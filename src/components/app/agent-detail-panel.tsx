@@ -4,6 +4,7 @@
 // 由 store.detailAgentId 控制开关，非 null 时打开
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
@@ -45,6 +46,8 @@ import {
   RefreshCw,
   AlertCircle,
   ListTodo,
+  History,
+  RotateCcw,
   type LucideIcon,
 } from 'lucide-react'
 import {
@@ -105,6 +108,19 @@ interface TaskBrief {
   status: string
   priority: string
   progress: number
+  createdAt: string
+}
+
+interface AgentVersion {
+  id: string
+  version: number
+  name: string
+  description: string
+  model: string
+  temperature: number
+  capabilities: string
+  tags: string
+  note: string
   createdAt: string
 }
 
@@ -194,22 +210,29 @@ export function AgentDetailPanel() {
   const [error, setError] = useState<string | null>(null)
   const [retryKey, setRetryKey] = useState(0)
   const [promptOpen, setPromptOpen] = useState(false)
+  const [versions, setVersions] = useState<AgentVersion[]>([])
+  const [versionsOpen, setVersionsOpen] = useState(false)
+  const [rollingBack, setRollingBack] = useState<string | null>(null)
 
   // 并发拉取详情 + 统计
   const fetchData = useCallback(async (id: string) => {
     setLoading(true)
     setError(null)
     setPromptOpen(false)
+    setVersionsOpen(false)
     try {
-      const [agentRes, statsRes] = await Promise.all([
+      const [agentRes, statsRes, versionsRes] = await Promise.all([
         api<{ agent: AgentInfo }>(`/api/agents/${id}`),
         api<{ stats: AgentStats }>(`/api/agents/${id}/stats`),
+        api<{ versions: AgentVersion[] }>(`/api/agents/${id}/versions`).catch(() => ({ versions: [] })),
       ])
       setAgent(agentRes.agent)
       setStats(statsRes.stats)
+      setVersions(versionsRes.versions)
     } catch (e) {
       setAgent(null)
       setStats(null)
+      setVersions([])
       setError(e instanceof Error ? e.message : '加载失败')
     } finally {
       setLoading(false)
@@ -254,6 +277,28 @@ export function AgentDetailPanel() {
   const handleTaskClick = () => {
     setDetailAgentId(null)
     setView('tasks')
+  }
+
+  // 回滚到指定版本
+  const handleRollback = async (versionId: string, versionNum: number) => {
+    if (!detailAgentId) return
+    if (!confirm(`确认回滚到 v${versionNum}？当前配置将被保存为新快照，便于再次恢复。`)) return
+    setRollingBack(versionId)
+    try {
+      const res = await api<{ agent: AgentInfo; newSnapshotVersion: number }>(`/api/agents/${detailAgentId}/rollback`, {
+        method: 'POST',
+        body: JSON.stringify({ versionId }),
+      })
+      setAgent(res.agent)
+      // 重新加载版本列表
+      const versionsRes = await api<{ versions: AgentVersion[] }>(`/api/agents/${detailAgentId}/versions`)
+      setVersions(versionsRes.versions)
+      toast.success(`已回滚到 v${versionNum}`, { description: `当前配置已保存为 v${res.newSnapshotVersion} 快照` })
+    } catch (e) {
+      toast.error('回滚失败', { description: (e as Error).message })
+    } finally {
+      setRollingBack(null)
+    }
   }
 
   const info = agent ? getAgentTypeInfo(agent.type) : null
@@ -617,7 +662,103 @@ export function AgentDetailPanel() {
                     )}
                   </Section>
 
-                  {/* 6. 底部操作 */}
+                  {/* 6. 版本历史 */}
+                  <Section title="版本历史" desc={`${versions.length} 个版本快照`}>
+                    <Collapsible open={versionsOpen} onOpenChange={setVersionsOpen}>
+                      <CollapsibleTrigger asChild>
+                        <button className="flex w-full items-center justify-between rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs hover:bg-muted/60 transition-colors">
+                          <span className="flex items-center gap-1.5">
+                            <History className="h-3.5 w-3.5 text-violet-500" />
+                            <span className="font-medium">配置版本管理</span>
+                            {versions.length > 0 && (
+                              <Badge variant="outline" className="h-4 text-[9px] px-1.5 font-mono">
+                                v1 → v{versions[0].version}
+                              </Badge>
+                            )}
+                          </span>
+                          <ChevronDown className={cn('h-3.5 w-3.5 text-muted-foreground transition-transform', versionsOpen && 'rotate-180')} />
+                        </button>
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="space-y-1.5 pt-2">
+                        {versions.length === 0 ? (
+                          <div className="rounded-lg border border-dashed border-border p-4 text-center">
+                            <History className="h-5 w-5 mx-auto text-muted-foreground/50 mb-1" />
+                            <p className="text-[11px] text-muted-foreground">暂无版本记录</p>
+                            <p className="text-[10px] text-muted-foreground/70 mt-0.5">编辑配置后会自动创建快照</p>
+                          </div>
+                        ) : (
+                          <div className="max-h-64 overflow-y-auto scrollbar-thin space-y-1.5 pr-1">
+                            {versions.map((v, idx) => (
+                              <div
+                                key={v.id}
+                                className={cn(
+                                  'group rounded-lg border p-2.5 transition-all',
+                                  idx === 0
+                                    ? 'border-emerald-500/30 bg-emerald-500/[0.03]'
+                                    : 'border-border bg-card/50 hover:border-violet-500/40'
+                                )}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className={cn(
+                                      'flex h-5 w-5 shrink-0 items-center justify-center rounded text-[9px] font-mono font-bold',
+                                      idx === 0
+                                        ? 'bg-emerald-500 text-white'
+                                        : 'bg-muted text-muted-foreground'
+                                    )}>
+                                      {v.version}
+                                    </span>
+                                    <span className="text-xs font-medium truncate">{v.name}</span>
+                                    {idx === 0 && (
+                                      <Badge className="h-3.5 text-[9px] px-1 py-0 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
+                                        最新
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <span className="text-[10px] text-muted-foreground shrink-0">
+                                    {formatRelativeTime(v.createdAt)}
+                                  </span>
+                                </div>
+                                <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                                  <span className="font-mono">{v.model}</span>
+                                  <span>·</span>
+                                  <span>T={v.temperature.toFixed(2)}</span>
+                                  {v.capabilities && (
+                                    <>
+                                      <span>·</span>
+                                      <span className="truncate">{v.capabilities.split(/[,，]/)[0]}</span>
+                                    </>
+                                  )}
+                                </div>
+                                {v.note && (
+                                  <p className="mt-1 text-[10px] text-muted-foreground/80 line-clamp-1">
+                                    {v.note}
+                                  </p>
+                                )}
+                                {idx !== 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRollback(v.id, v.version)}
+                                    disabled={rollingBack !== null}
+                                    className="mt-1.5 flex items-center gap-1 text-[10px] text-violet-600 dark:text-violet-400 hover:underline disabled:opacity-50"
+                                  >
+                                    {rollingBack === v.id ? (
+                                      <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                                    ) : (
+                                      <RotateCcw className="h-2.5 w-2.5" />
+                                    )}
+                                    {rollingBack === v.id ? '回滚中…' : '回滚到此版本'}
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </CollapsibleContent>
+                    </Collapsible>
+                  </Section>
+
+                  {/* 7. 底部操作 */}
                   <div className="flex gap-2 pt-1">
                     <Button
                       onClick={handleStartConversation}

@@ -1075,3 +1075,91 @@ Stage Summary（交接文档）：
 4. 命令面板搜索历史 + 智能推荐
 5. 成本估算精确化（记录真实 input/output token）
 6. 工作流执行历史记录与回看
+
+---
+Task ID: 18 (cron review: 智能体版本管理 + 命令面板搜索历史 + 样式打磨)
+Agent: 主 Agent (webDevReview)
+Task: QA + 智能体配置版本管理 + 命令面板搜索历史 + 样式打磨
+
+Work Log:
+- 阅读 worklog.md 了解 v1.6.0 状态（工作流真实执行 + 模型成本估算）
+- agent-browser QA：11 视图全部渲染正常，0 console error，API 全部 200
+
+【新功能 1：智能体配置版本管理】
+- Prisma schema 新增 AgentVersion 模型（id/agentId/version/name/description/systemPrompt/model/temperature/capabilities/tags/config/note/createdAt），db:push 同步
+- 更新 /api/agents/[id] PATCH：配置字段变更时自动创建版本快照（保存当前配置为 v{N+1}），支持 _versionNote
+- 新增 /api/agents/[id]/versions GET：列出某智能体所有版本快照（按版本号倒序）
+- 新增 /api/agents/[id]/rollback POST：回滚到指定版本（先保存当前配置为快照，再恢复目标版本配置）
+- agent-detail-panel.tsx 新增版本历史 Section（Collapsible 折叠）：
+  - 触发器：History 图标 + "配置版本管理" + v1→vN 徽章
+  - 版本列表：每项含版本号圆标（最新=emerald/历史=muted）+ 名称 + 模型 + 温度 + 能力 + 备注 + 相对时间
+  - 最新版本标记"最新"徽章，历史版本显示"回滚到此版本"按钮
+  - 空状态友好引导（"编辑配置后会自动创建快照"）
+  - 回滚 confirm 二次确认 + rollingBack loading 态 + toast 反馈
+  - 回滚后自动刷新版本列表
+- 重启 dev server 解决 PrismaClient 缓存问题（旧进程不识别 AgentVersion 模型）
+- 实测：编辑 Atlas →改名"Atlas Pro"→保存→版本 v1 创建（保存前快照）→再改回"Atlas"→保存→版本 v2 创建→详情面板展开版本历史→显示 2 个版本→v1 有"回滚到此版本"按钮
+
+【新功能 2：命令面板搜索历史】
+- command-palette.tsx 新增 searchHistory state + localStorage 持久化：
+  - 搜索有结果时自动记录（recordSearch），去重 + 最新在前 + 最多 8 条
+  - localStorage key: agentforge_search_history
+  - 清除历史按钮（clearHistory）
+- 新增 QUICK_SUGGESTIONS 快捷推荐词（Atlas/多智能体/论文/任务/工作流/对话）
+- 命令面板无搜索词时显示"最近搜索"组（Clock 图标 + 历史词 + 清除按钮）+ 快捷推荐（TrendingUp 图标）
+  - 有历史时显示 5 条历史 + 3 条推荐
+  - 无历史时显示 6 条推荐
+  - 点击历史/推荐词直接填入搜索框触发搜索
+- 实测：搜索"Atlas"→关闭→重开命令面板→"最近搜索"显示 Atlas→点击即搜
+
+【样式打磨 v1.7】
+- globals.css 新增 10 个工具类：
+  - card-glow：卡片 hover 光晕（渐变 ::before 伪元素）
+  - count-up：数字滚动入场动画
+  - row-hover：表格行 hover 渐变背景
+  - tag-bounce：标签 hover 弹跳缩放（cubic-bezier 弹性）
+  - progress-shine：进度条流光动画
+  - empty-float：空状态图标浮动
+  - input-focus-glow：输入框聚焦发光环
+  - icon-spin-hover：图标 hover 旋转 180°
+  - tooltip-in：Tooltip 淡入
+  - slide-in-right：侧滑入场
+- sidebar.tsx 主题切换图标添加 icon-spin-hover（Sun/Moon hover 旋转）
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 版本管理：编辑→快照创建→详情面板显示版本→回滚按钮可用，API 200
+- 命令面板搜索历史：搜索后重开显示"最近搜索"，localStorage 持久化
+- 移动端 390px: 920 元素正常
+- 桌面端 1440px: 全功能正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v1.7.0，在 v1.6.0 基础上新增智能体配置版本管理（自动快照 + 回滚）+ 命令面板搜索历史 + 10 个新样式工具类。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. QA 验证 11 视图 0 error
+2. Prisma 新增 AgentVersion 模型
+3. /api/agents/[id] PATCH 自动创建版本快照
+4. 新增 /api/agents/[id]/versions 列表 API
+5. 新增 /api/agents/[id]/rollback 回滚 API
+6. agent-detail-panel 新增版本历史 Section（折叠列表 + 回滚）
+7. 命令面板搜索历史（localStorage 持久化 + 清除）+ 快捷推荐
+8. 10 个新 CSS 工具类（card-glow/row-hover/tag-bounce/progress-shine 等）
+9. 主题切换图标 icon-spin-hover 动画
+
+### 未解决问题或风险
+- 工作流执行为同步串行，复杂并行 DAG 仍按拓扑顺序串行执行
+- 通知中心为轮询（60s），非 WebSocket 实时推送
+- 成本估算的 input/output token 比例为粗略 40/60 估算
+- 版本数量无上限，长期使用可能累积过多（建议后续加清理策略）
+
+### 下一阶段建议优先事项
+1. 通知系统升级为 WebSocket/SSE 实时推送
+2. 工作流并行执行支持（DAG 并行分支）
+3. 版本数量上限 + 自动清理旧版本策略
+4. 成本估算精确化（记录真实 input/output token）
+5. 工作流执行历史记录与回看
+6. 智能体对比视图增加版本对比功能

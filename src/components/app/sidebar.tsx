@@ -170,7 +170,7 @@ function SidebarContent() {
                 onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
                 className={cn('w-full justify-start gap-3 text-muted-foreground hover:text-foreground', sidebarCollapsed && 'justify-center px-0')}
               >
-                {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
+                {theme === 'dark' ? <Sun className="h-[18px] w-[18px] icon-spin-hover" /> : <Moon className="h-[18px] w-[18px] icon-spin-hover" />}
                 {!sidebarCollapsed && <span>切换主题</span>}
               </Button>
             </TooltipTrigger>

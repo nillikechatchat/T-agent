@@ -354,3 +354,100 @@
 .btn-shine:hover::after {
   left: 150%;
 }
+
+/* ====== 新增样式打磨 v1.7 ====== */
+
+/* 卡片 hover 光晕 */
+.card-glow {
+  position: relative;
+  transition: box-shadow 0.3s ease;
+}
+.card-glow::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: linear-gradient(135deg, oklch(0.62 0.15 162 / 0.15), oklch(0.65 0.13 196 / 0.1));
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  z-index: -1;
+  pointer-events: none;
+}
+.card-glow:hover::before {
+  opacity: 1;
+}
+
+/* 数字滚动动画 */
+@keyframes count-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.count-up {
+  animation: count-up 0.4s ease-out;
+}
+
+/* 表格行 hover 渐变 */
+.row-hover {
+  transition: background-color 0.15s ease;
+}
+.row-hover:hover {
+  background: linear-gradient(90deg, oklch(0.62 0.15 162 / 0.04), transparent);
+}
+
+/* 标签 hover 弹跳 */
+.tag-bounce {
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.tag-bounce:hover {
+  transform: scale(1.08) rotate(-1deg);
+}
+
+/* Tooltip 淡入 */
+@keyframes tooltip-in {
+  from { opacity: 0; transform: scale(0.96) translateY(2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* 进度条流光 */
+@keyframes progress-shine {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.progress-shine {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    oklch(1 0 0 / 0.3) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: progress-shine 2s infinite;
+}
+
+/* 侧滑面板入场 */
+@keyframes slide-in-right {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+/* 空状态图标浮动 */
+@keyframes empty-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.empty-float {
+  animation: empty-float 3s ease-in-out infinite;
+}
+
+/* 焦点输入框发光 */
+.input-focus-glow:focus-within {
+  box-shadow: 0 0 0 3px oklch(0.62 0.15 162 / 0.15);
+}
+
+/* 图标旋转 hover */
+.icon-spin-hover {
+  transition: transform 0.4s ease;
+}
+.icon-spin-hover:hover {
+  transform: rotate(180deg);
+}

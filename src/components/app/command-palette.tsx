@@ -23,6 +23,9 @@ import {
   AlertTriangle,
   ExternalLink,
   Hash,
+  Clock,
+  TrendingUp,
+  X,
 } from 'lucide-react'
 import {
   CommandDialog,
@@ -80,6 +83,46 @@ export function CommandPalette() {
   const [results, setResults] = useState<SearchResults | null>(null)
   const [searching, setSearching] = useState(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [searchHistory, setSearchHistory] = useState<string[]>([])
+
+  // 快捷推荐词
+  const QUICK_SUGGESTIONS = [
+    'Atlas',
+    '多智能体',
+    '论文',
+    '任务',
+    '工作流',
+    '对话',
+  ]
+
+  // 加载搜索历史
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('agentforge_search_history')
+      if (stored) setSearchHistory(JSON.parse(stored).slice(0, 8))
+    } catch {}
+  }, [])
+
+  // 记录搜索历史
+  const recordSearch = useCallback((q: string) => {
+    const trimmed = q.trim()
+    if (!trimmed || trimmed.length < 1) return
+    setSearchHistory((prev) => {
+      const next = [trimmed, ...prev.filter((s) => s !== trimmed)].slice(0, 8)
+      try {
+        localStorage.setItem('agentforge_search_history', JSON.stringify(next))
+      } catch {}
+      return next
+    })
+  }, [])
+
+  // 清除搜索历史
+  const clearHistory = useCallback(() => {
+    setSearchHistory([])
+    try {
+      localStorage.removeItem('agentforge_search_history')
+    } catch {}
+  }, [])
 
   // Keyboard shortcut: Cmd+K / Ctrl+K
   useEffect(() => {
@@ -115,6 +158,9 @@ export function CommandPalette() {
       try {
         const data = await api<SearchResults>(`/api/search?q=${encodeURIComponent(q)}`)
         setResults(data)
+        // 有结果时记录搜索历史
+        const total = data.agents.length + data.tasks.length + data.papers.length + data.news.length + data.conversations.length
+        if (total > 0) recordSearch(q)
       } catch {
         setResults(null)
       } finally {
@@ -321,6 +367,55 @@ export function CommandPalette() {
         {/* 静态快捷操作（无搜索词时显示） */}
         {!query.trim() && (
           <>
+            {/* 搜索历史 + 快捷推荐 */}
+            {(searchHistory.length > 0 || QUICK_SUGGESTIONS.length > 0) && (
+              <CommandGroup heading={
+                <span className="flex items-center justify-between w-full">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-violet-600 dark:text-violet-400">
+                    <Clock className="h-3 w-3" />
+                    {searchHistory.length > 0 ? '最近搜索' : '快捷推荐'}
+                  </span>
+                  {searchHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearHistory}
+                      className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                      清除
+                    </button>
+                  )}
+                </span>
+              }>
+                {/* 搜索历史 chips */}
+                {searchHistory.slice(0, 5).map((term) => (
+                  <CommandItem
+                    key={`hist-${term}`}
+                    value={`history ${term}`}
+                    onSelect={() => setQuery(term)}
+                    className="flex items-center gap-3 px-3 py-2 cursor-pointer"
+                  >
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <span className="text-sm flex-1">{term}</span>
+                    <kbd className="text-[10px] text-muted-foreground">搜索</kbd>
+                  </CommandItem>
+                ))}
+                {/* 快捷推荐 chips（无历史时显示更多） */}
+                {QUICK_SUGGESTIONS.slice(0, searchHistory.length > 0 ? 3 : 6).map((term) => (
+                  <CommandItem
+                    key={`sug-${term}`}
+                    value={`suggest ${term}`}
+                    onSelect={() => setQuery(term)}
+                    className="flex items-center gap-3 px-3 py-2 cursor-pointer"
+                  >
+                    <TrendingUp className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                    <span className="text-sm flex-1">{term}</span>
+                    <kbd className="text-[10px] text-muted-foreground">搜索</kbd>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            <CommandSeparator />
             <CommandGroup heading={
               <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                 <Sparkles className="h-3 w-3" />

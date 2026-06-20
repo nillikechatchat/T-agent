@@ -28,6 +28,25 @@ model Agent {
   conversations Conversation[]
   tasks        Task[]
   runs         AgentRun[]
+  versions     AgentVersion[]
+}
+
+// 智能体配置版本历史：每次保存配置时自动创建快照，支持回滚
+model AgentVersion {
+  id           String   @id @default(cuid())
+  agentId      String
+  version      Int      // 版本号（递增）
+  name         String
+  description  String
+  systemPrompt String
+  model        String
+  temperature  Float
+  capabilities String
+  tags         String
+  config       String   @default("{}") // JSON: 额外配置快照
+  note         String   @default("") // 版本备注
+  createdAt    DateTime @default(now())
+  agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
 }
 
 model Conversation {
