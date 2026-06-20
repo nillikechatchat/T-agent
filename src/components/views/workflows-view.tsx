@@ -25,6 +25,16 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
   Bot,
   Search,
   Code2,
@@ -53,6 +63,7 @@ import {
   History,
   Clock,
   CheckCircle2,
+  Check,
   XCircle,
   ChevronDown,
 } from 'lucide-react'
@@ -1035,9 +1046,46 @@ export function WorkflowsView() {
     try {
       await api(`/api/workflows/runs/${runId}`, { method: 'DELETE' })
       setHistoryRuns((prev) => prev.filter((r) => r.id !== runId))
+      setSelectedRunIds((prev) => { const n = new Set(prev); n.delete(runId); return n })
       toast.success('执行记录已删除')
     } catch (e) {
       toast.error('删除失败', { description: (e as Error).message })
+    }
+  }
+
+  // 批量选择
+  const [selectedRunIds, setSelectedRunIds] = useState<Set<string>>(new Set())
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
+
+  const toggleRunSelect = (id: string) => {
+    setSelectedRunIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const toggleSelectAllRuns = () => {
+    if (selectedRunIds.size === historyRuns.length) {
+      setSelectedRunIds(new Set())
+    } else {
+      setSelectedRunIds(new Set(historyRuns.map((r) => r.id)))
+    }
+  }
+
+  const handleBatchDelete = async () => {
+    setBatchDeleteOpen(false)
+    try {
+      const res = await api<{ deleted: number }>('/api/workflows/runs', {
+        method: 'DELETE',
+        body: JSON.stringify({ ids: Array.from(selectedRunIds) }),
+      })
+      toast.success(`已删除 ${res.deleted} 条记录`)
+      setHistoryRuns((prev) => prev.filter((r) => !selectedRunIds.has(r.id)))
+      setSelectedRunIds(new Set())
+    } catch (e) {
+      toast.error('批量删除失败', { description: (e as Error).message })
     }
   }
 
@@ -1637,14 +1685,65 @@ export function WorkflowsView() {
                 <div className="text-xs text-muted-foreground">运行工作流后会自动记录历史</div>
               </div>
             ) : (
+              <>
+                {/* 批量操作栏 */}
+                <div className="flex items-center justify-between gap-2 pb-2 mb-1 border-b border-border">
+                  <button
+                    type="button"
+                    onClick={toggleSelectAllRuns}
+                    className="flex items-center gap-1.5 text-[10px] text-muted-foreground hover:text-foreground"
+                  >
+                    <span className={cn(
+                      'flex h-3.5 w-3.5 items-center justify-center rounded border',
+                      selectedRunIds.size === historyRuns.length && historyRuns.length > 0
+                        ? 'border-violet-500 bg-violet-500 text-white'
+                        : 'border-border'
+                    )}>
+                      {selectedRunIds.size === historyRuns.length && historyRuns.length > 0 && <Check className="h-2.5 w-2.5" />}
+                    </span>
+                    {selectedRunIds.size === historyRuns.length ? '取消全选' : '全选'}
+                  </button>
+                  {selectedRunIds.size > 0 && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-violet-600 dark:text-violet-400">已选 {selectedRunIds.size} 项</span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-6 gap-1 text-[10px] border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                        onClick={() => setBatchDeleteOpen(true)}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        批量删除
+                      </Button>
+                    </div>
+                  )}
+                </div>
               <div className="space-y-2">
                 {historyRuns.map((run) => (
                   <div
                     key={run.id}
-                    className="group rounded-lg border border-border bg-card/50 p-3 transition-all hover:border-violet-500/40 hover:shadow-sm"
+                    className={cn(
+                      'group rounded-lg border p-3 transition-all hover:shadow-sm',
+                      selectedRunIds.has(run.id)
+                        ? 'border-violet-500 ring-1 ring-violet-500/30 bg-violet-500/[0.03]'
+                        : 'border-border bg-card/50 hover:border-violet-500/40'
+                    )}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleRunSelect(run.id)}
+                          className={cn(
+                            'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-all',
+                            selectedRunIds.has(run.id)
+                              ? 'border-violet-500 bg-violet-500 text-white'
+                              : 'border-border hover:border-violet-500/60'
+                          )}
+                          aria-label="选择"
+                        >
+                          {selectedRunIds.has(run.id) && <Check className="h-2.5 w-2.5" />}
+                        </button>
                         {run.success ? (
                           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
                         ) : (
@@ -1695,10 +1794,32 @@ export function WorkflowsView() {
                   </div>
                 ))}
               </div>
+              </>
             )}
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* 批量删除确认 */}
+      <AlertDialog open={batchDeleteOpen} onOpenChange={setBatchDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>确认批量删除 {selectedRunIds.size} 条执行记录？</AlertDialogTitle>
+            <AlertDialogDescription>
+              此操作将永久删除选中的 {selectedRunIds.size} 条工作流执行记录，包含输入、输出与步骤详情，且不可恢复。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleBatchDelete}
+              className="bg-destructive text-white hover:bg-destructive/90"
+            >
+              确认删除 {selectedRunIds.size} 条
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* 执行详情 Dialog */}
       {runDetail && (

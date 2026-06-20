@@ -120,12 +120,20 @@ export async function GET() {
 
           notifications.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
 
-          const unread = notifications.filter((n) => n.severity === 'error' || n.severity === 'warning').length
+          // 获取已删除通知列表
+          const dismissedSetting = await db.setting.findUnique({ where: { key: 'notifications.dismissed' } })
+          const dismissedIds: string[] = dismissedSetting?.value ? (() => {
+            try { return JSON.parse(dismissedSetting.value) as string[] } catch { return [] }
+          })() : []
+          const visible = notifications.filter((n) => !dismissedIds.includes(n.id))
+
+          const unread = visible.filter((n) => n.severity === 'error' || n.severity === 'warning').length
 
           send('notifications', {
-            notifications: notifications.slice(0, 12),
+            notifications: visible.slice(0, 12),
+            dismissedIds,
             summary: {
-              total: notifications.length,
+              total: visible.length,
               unread,
               agentCount,
               activeTaskCount: taskCount,

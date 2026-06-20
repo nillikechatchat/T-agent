@@ -65,3 +65,18 @@ export async function GET(req: Request) {
 
   return NextResponse.json({ runs })
 }
+
+// 批量删除执行历史
+export async function DELETE(req: Request) {
+  try {
+    const body = await req.json()
+    const { ids } = body as { ids?: string[]; all?: boolean }
+    if (Array.isArray(ids) && ids.length > 0) {
+      const result = await db.workflowRun.deleteMany({ where: { id: { in: ids } } })
+      return NextResponse.json({ deleted: result.count })
+    }
+    return NextResponse.json({ error: 'ids 不能为空' }, { status: 400 })
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
+}

@@ -1462,3 +1462,71 @@ Stage Summary（交接文档）：
 4. 通知删除持久化（后端 API + 数据库）
 5. 暗色模式深度打磨（对比度/过渡）
 6. 工作流执行历史批量删除
+
+---
+Task ID: 23 (cron review: 通知删除持久化 + 工作流历史批量删除)
+Agent: 主 Agent (webDevReview)
+Task: QA + 通知删除持久化 + 工作流执行历史批量删除
+
+Work Log:
+- 阅读 worklog.md 了解 v2.1.0 状态（通知单条删除 + 工作流历史时间范围筛选）
+- agent-browser QA：11 视图全部渲染正常，0 console error
+
+【新功能 1：通知删除持久化】
+- 新增 /api/notifications/dismiss API（POST/DELETE）：
+  - POST { id } - 添加到 Setting 表 notifications.dismissed（JSON 数组，最多 200 条）
+  - DELETE ?id= - 从 dismissed 列表移除
+  - 使用 db.setting.upsert 持久化
+- 升级 /api/notifications GET：返回 dismissedIds[]，通知列表过滤掉已删除项
+- 升级 /api/notifications/stream SSE：同样返回 dismissedIds + 过滤
+- 升级 notifications-popover.tsx：
+  - handleDismiss 改为 async，POST /api/notifications/dismiss 持久化
+  - fetchData 初始化 dismissedIds 从 API 响应
+  - SSE notifications 事件同步 dismissedIds
+  - NotifData 类型扩展 dismissedIds?: string[]
+- 实测：8 条通知→删除 1 条→刷新页面→仍为 7 条（持久化生效）
+
+【新功能 2：工作流执行历史批量删除】
+- /api/workflows/runs 新增 DELETE handler：批量删除 { ids: string[] }
+- workflows-view.tsx 新增：
+  - selectedRunIds state（Set<string>）
+  - toggleRunSelect / toggleSelectAllRuns / handleBatchDelete 函数
+  - 批量操作栏：全选/取消全选按钮 + 已选计数 + 批量删除按钮（rose 主题）
+  - 每条记录左侧复选框（violet 主题，选中态 ring 高亮）
+  - AlertDialog 二次确认（显示选中数量）
+- 实测：全选→批量删除按钮显示→点击→确认对话框→"确认批量删除 1 条"
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 11 视图全部正常渲染（buttons > 0）
+- 通知删除持久化：刷新后仍为 7 条
+- 工作流历史批量删除：全选+批量删除+确认对话框可用
+- 移动端 390px: 548 元素正常
+- 桌面端 1440px: 全功能正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v2.2.0，在 v2.1.0 基础上新增通知删除持久化 + 工作流历史批量删除。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. QA 验证 11 视图 0 error
+2. 新增 /api/notifications/dismiss POST/DELETE API（Setting 表持久化）
+3. /api/notifications GET + SSE stream 返回 dismissedIds + 过滤
+4. notifications-popover handleDismiss 持久化 + 初始化 dismissedIds
+5. /api/workflows/runs DELETE 批量删除 handler
+6. 工作流历史批量选择 + 批量删除 + AlertDialog 确认
+
+### 未解决问题或风险
+- 工作流执行为同步串行，复杂并行 DAG 仍按拓扑顺序串行执行
+- 成本估算的 input/output token 比例为粗略 40/60 估算
+- 通知 dismissed 列表无上限清理（已限制 200 条）
+
+### 下一阶段建议优先事项
+1. 工作流并行执行支持（DAG 并行分支）
+2. 成本估算精确化（记录真实 input/output token）
+3. 智能体对比视图增加版本对比功能
+4. 暗色模式深度打磨（对比度/过渡）
+5. 通知支持按智能体筛选
+6. 工作流执行历史导出功能

@@ -92,8 +92,9 @@ export function NotificationsPopover() {
   const fetchData = useCallback(async () => {
     setLoading(true)
     try {
-      const d = await api<NotifData>('/api/notifications')
+      const d = await api<NotifData & { dismissedIds?: string[] }>('/api/notifications')
       setData(d)
+      if (d.dismissedIds) setDismissedIds(new Set(d.dismissedIds))
     } catch {
       setData(null)
     } finally {
@@ -116,9 +117,10 @@ export function NotificationsPopover() {
       })
       es.addEventListener('notifications', (e) => {
         try {
-          const payload = JSON.parse(e.data) as NotifData & { timestamp?: string }
+          const payload = JSON.parse(e.data) as NotifData & { timestamp?: string; dismissedIds?: string[] }
           if (payload.notifications && payload.summary) {
             setData(payload)
+            if (payload.dismissedIds) setDismissedIds(new Set(payload.dismissedIds))
             setLoading(false)
             setSseStatus('connected')
           }
@@ -166,9 +168,15 @@ export function NotificationsPopover() {
     setReadIds(new Set(data.notifications.map((n) => n.id)))
   }, [data])
 
-  const handleDismiss = useCallback((e: React.MouseEvent, id: string) => {
+  const handleDismiss = useCallback(async (e: React.MouseEvent, id: string) => {
     e.stopPropagation()
     setDismissedIds((prev) => new Set(prev).add(id))
+    // 持久化到后端
+    try {
+      await api('/api/notifications/dismiss', { method: 'POST', body: JSON.stringify({ id }) })
+    } catch {
+      // 后端失败不影响前端体验
+    }
   }, [])
 
   const unreadCount = data?.notifications.filter((n) => !readIds.has(n.id) && !dismissedIds.has(n.id) && (n.severity === 'error' || n.severity === 'warning')).length ?? 0
