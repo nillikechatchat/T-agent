@@ -119,6 +119,15 @@
   body {
     @apply bg-background text-foreground;
     font-feature-settings: "cv11", "ss01";
+    transition: background-color 0.3s ease, color 0.3s ease;
+  }
+  /* 暗色模式过渡：所有元素颜色平滑切换 */
+  html {
+    color-scheme: light dark;
+  }
+  html.dark body,
+  html:not(.dark) body {
+    transition: background-color 0.3s ease, color 0.3s ease;
   }
 }
 

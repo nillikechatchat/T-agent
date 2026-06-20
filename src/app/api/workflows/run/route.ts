@@ -1,0 +1,198 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+import { chatCompletion } from '@/lib/llm'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 120
+
+// 工作流真实执行：拓扑排序后链式调用 LLM，节点间传递输出
+interface RunNode {
+  id: string
+  agentId: string
+  agentName: string
+  agentType: string
+  config: { temperature: number; maxTokens: number }
+}
+
+interface RunEdge {
+  from: string
+  to: string
+}
+
+// 拓扑排序（Kahn 算法）
+function topoSort(nodes: RunNode[], edges: RunEdge[]): RunNode[] {
+  const inDegree = new Map<string, number>()
+  const adj = new Map<string, string[]>()
+  for (const n of nodes) {
+    inDegree.set(n.id, 0)
+    adj.set(n.id, [])
+  }
+  for (const e of edges) {
+    if (!adj.has(e.from)) adj.set(e.from, [])
+    adj.get(e.from)!.push(e.to)
+    inDegree.set(e.to, (inDegree.get(e.to) || 0) + 1)
+  }
+  const queue = nodes.filter((n) => (inDegree.get(n.id) || 0) === 0)
+  const result: RunNode[] = []
+  while (queue.length > 0) {
+    const node = queue.shift()!
+    result.push(node)
+    const nexts = adj.get(node.id) || []
+    for (const next of nexts) {
+      const deg = (inDegree.get(next) || 0) - 1
+      inDegree.set(next, deg)
+      if (deg === 0) {
+        const n = nodes.find((x) => x.id === next)
+        if (n) queue.push(n)
+      }
+    }
+  }
+  // 处理环（未排序的节点追加到末尾）
+  for (const n of nodes) {
+    if (!result.find((r) => r.id === n.id)) result.push(n)
+  }
+  return result
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json()
+    const { nodes = [], edges = [], input = '', workflowName = '未命名工作流' } = body as {
+      nodes: RunNode[]
+      edges: RunEdge[]
+      input: string
+      workflowName: string
+    }
+
+    if (!nodes.length) {
+      return NextResponse.json({ error: '工作流没有节点' }, { status: 400 })
+    }
+
+    // 查询所有节点对应的智能体配置
+    const agentIds = Array.from(new Set(nodes.map((n) => n.agentId)))
+    const agents = await db.agent.findMany({ where: { id: { in: agentIds } } })
+    const agentMap = new Map(agents.map((a) => [a.id, a]))
+
+    const order = topoSort(nodes, edges)
+    const outputs = new Map<string, string>()
+    const steps: Array<{
+      nodeId: string
+      agentName: string
+      agentType: string
+      input: string
+      output: string
+      status: 'success' | 'failed' | 'skipped'
+      duration: number
+      tokens: number
+      error?: string
+    }> = []
+
+    let totalTokens = 0
+    let totalDuration = 0
+    const startTime = Date.now()
+
+    for (let i = 0; i < order.length; i++) {
+      const node = order[i]
+      const agent = agentMap.get(node.agentId)
+
+      if (!agent) {
+        steps.push({
+          nodeId: node.id,
+          agentName: node.agentName,
+          agentType: node.agentType,
+          input: '',
+          output: '',
+          status: 'skipped',
+          duration: 0,
+          tokens: 0,
+          error: '智能体不存在',
+        })
+        continue
+      }
+
+      // 构建输入：上游节点输出拼接 + 初始输入
+      const upstreamEdges = edges.filter((e) => e.to === node.id)
+      const upstreamOutputs = upstreamEdges
+        .map((e) => outputs.get(e.from))
+        .filter(Boolean)
+
+      let nodeInput = ''
+      if (i === 0 || upstreamOutputs.length === 0) {
+        // 起始节点使用用户输入
+        nodeInput = input || '请开始处理。'
+      } else {
+        // 后续节点使用上游输出
+        nodeInput = upstreamOutputs.length === 1
+          ? upstreamOutputs[0]
+          : upstreamOutputs.map((o, idx) => `【输入 ${idx + 1}】\n${o}`).join('\n\n')
+      }
+
+      const nodeStart = Date.now()
+      try {
+        // 构建消息
+        const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+          { role: 'system', content: agent.systemPrompt || `你是${agent.name}，一个${agent.type}类型的智能助手。` },
+          { role: 'user', content: nodeInput },
+        ]
+
+        const reply = await chatCompletion(messages, {
+          model: agent.model || 'glm-4.6',
+          temperature: node.config?.temperature ?? agent.temperature,
+        })
+
+        const duration = Date.now() - nodeStart
+        const tokens = Math.ceil((nodeInput.length + reply.length) / 3)
+        totalTokens += tokens
+        totalDuration += duration
+        outputs.set(node.id, reply)
+
+        steps.push({
+          nodeId: node.id,
+          agentName: node.agentName,
+          agentType: node.agentType,
+          input: nodeInput.slice(0, 500),
+          output: reply,
+          status: 'success',
+          duration,
+          tokens,
+        })
+      } catch (e) {
+        const duration = Date.now() - nodeStart
+        const errMsg = (e as Error).message
+        outputs.set(node.id, `[执行失败: ${errMsg}]`)
+
+        steps.push({
+          nodeId: node.id,
+          agentName: node.agentName,
+          agentType: node.agentType,
+          input: nodeInput.slice(0, 500),
+          output: '',
+          status: 'failed',
+          duration,
+          tokens: 0,
+          error: errMsg,
+        })
+      }
+    }
+
+    const finalOutput = outputs.get(order[order.length - 1]?.id || '') || ''
+
+    return NextResponse.json({
+      success: steps.every((s) => s.status === 'success'),
+      workflowName,
+      steps,
+      finalOutput,
+      summary: {
+        totalSteps: steps.length,
+        successSteps: steps.filter((s) => s.status === 'success').length,
+        failedSteps: steps.filter((s) => s.status === 'failed').length,
+        totalTokens,
+        totalDuration: Date.now() - startTime,
+        avgDuration: steps.length ? Math.round(totalDuration / steps.length) : 0,
+      },
+    })
+  } catch (e) {
+    console.error('Workflow run error:', e)
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
+}

@@ -1340,6 +1340,331 @@ function ModelUsageDashboard({
           </Table>
         </CardContent>
       </Card>
+
+      {/* 模型成本估算 */}
+      <CostEstimationDashboard />
+    </>
+  )
+}
+
+// ====================================================
+// 模型成本估算子组件
+// ====================================================
+interface CostByModel {
+  model: string
+  inputTokens: number
+  outputTokens: number
+  cost: number
+  runs: number
+  avgCostPerRun: number
+  pricing: { input: number; output: number }
+}
+interface CostData {
+  costByModel: CostByModel[]
+  dailyCost: Array<{ date: string; cost: number; tokens: number }>
+  totalCost: number
+  monthlyEst: number
+  dailyAvgCost: number
+  freeModels: number
+  paidModels: number
+}
+
+function formatCost(n: number): string {
+  if (n >= 1000) return `¥${(n / 1000).toFixed(1)}K`
+  if (n >= 1) return `¥${n.toFixed(2)}`
+  if (n > 0) return `¥${n.toFixed(3)}`
+  return '免费'
+}
+
+function CostEstimationDashboard() {
+  const [data, setData] = useState<CostData | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    api<CostData>('/api/analytics/cost')
+      .then((d) => setData(d))
+      .catch((e) => console.error('cost load error', e))
+      .finally(() => setLoading(false))
+  }, [])
+
+  if (loading) {
+    return (
+      <>
+        <div className="flex items-center gap-2 pt-2">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-sm">
+            <DollarSign className="h-4 w-4" />
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold">模型成本估算</h3>
+            <p className="text-[11px] text-muted-foreground">加载中…</p>
+          </div>
+        </div>
+        <Card>
+          <CardContent className="p-6">
+            <div className="h-32 animate-pulse rounded bg-muted" />
+          </CardContent>
+        </Card>
+      </>
+    )
+  }
+
+  if (!data) return null
+
+  return (
+    <>
+      {/* section 标题 */}
+      <div className="flex items-center gap-2 pt-2">
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-sm">
+          <DollarSign className="h-4 w-4" />
+        </div>
+        <div>
+          <h3 className="text-sm font-semibold">模型成本估算</h3>
+          <p className="text-[11px] text-muted-foreground">按模型定价计算 Token 消耗花费（单位：元 / 百万 tokens）</p>
+        </div>
+      </div>
+
+      {/* 成本概览卡片 */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Card className="relative overflow-hidden card-lift">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-amber-500 to-orange-600" />
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[10px] text-muted-foreground uppercase tracking-wide">近 14 天总成本</span>
+              <DollarSign className="h-3.5 w-3.5 text-amber-500" />
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
+              {formatCost(data.totalCost)}
+            </div>
+            <div className="text-[10px] text-muted-foreground mt-0.5">
+              日均 {formatCost(data.dailyAvgCost)}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="relative overflow-hidden card-lift">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-500 to-teal-600" />
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[10px] text-muted-foreground uppercase tracking-wide">月度预估</span>
+              <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+              {formatCost(data.monthlyEst)}
+            </div>
+            <div className="text-[10px] text-muted-foreground mt-0.5">
+              基于近 14 天日均折算
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="relative overflow-hidden card-lift">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-cyan-500 to-blue-500" />
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[10px] text-muted-foreground uppercase tracking-wide">免费模型</span>
+              <Coins className="h-3.5 w-3.5 text-cyan-500" />
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-cyan-600 dark:text-cyan-400">
+              {data.freeModels}
+            </div>
+            <div className="text-[10px] text-muted-foreground mt-0.5">
+              / {data.freeModels + data.paidModels} 个模型
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="relative overflow-hidden card-lift">
+          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-violet-500 to-purple-600" />
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[10px] text-muted-foreground uppercase tracking-wide">付费模型</span>
+              <Cpu className="h-3.5 w-3.5 text-violet-500" />
+            </div>
+            <div className="text-2xl font-bold tabular-nums text-violet-600 dark:text-violet-400">
+              {data.paidModels}
+            </div>
+            <div className="text-[10px] text-muted-foreground mt-0.5">
+              产生费用
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* 双栏：每日成本趋势 + 模型成本对比 */}
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+        {/* 每日成本趋势 */}
+        <Card className="lg:col-span-3">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+              <TrendingUp className="h-3.5 w-3.5 text-amber-500" />
+              每日成本趋势
+            </CardTitle>
+            <CardDescription className="text-xs">近 14 天 Token 消耗折算成本（元）</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ResponsiveContainer width="100%" height={220}>
+              <ComposedChart data={data.dailyCost}>
+                <defs>
+                  <linearGradient id="costGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.8} />
+                    <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.1} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.3} />
+                <XAxis dataKey="date" tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" interval="preserveStartEnd" />
+                <YAxis tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => `¥${v}`} />
+                <RTooltip
+                  content={({ active, payload, label }) => {
+                    if (!active || !payload?.length) return null
+                    const d = payload[0].payload as { cost: number; tokens: number }
+                    return (
+                      <div className="rounded-lg border border-border bg-card px-3 py-2 shadow-lg">
+                        <div className="text-xs font-semibold">{label}</div>
+                        <div className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
+                          成本 ¥{d.cost.toFixed(3)}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {fmtNum(d.tokens)} tokens
+                        </div>
+                      </div>
+                    )
+                  }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="cost"
+                  stroke="#f59e0b"
+                  strokeWidth={2}
+                  fill="url(#costGrad)"
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </CardContent>
+        </Card>
+
+        {/* 模型成本占比 */}
+        <Card className="lg:col-span-2">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+              <PieIcon className="h-3.5 w-3.5 text-amber-500" />
+              成本占比
+            </CardTitle>
+            <CardDescription className="text-xs">各模型成本占比（免费模型不计入）</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ResponsiveContainer width="100%" height={220}>
+              <PieChart>
+                <Pie
+                  data={data.costByModel.filter((m) => m.cost > 0)}
+                  dataKey="cost"
+                  nameKey="model"
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={45}
+                  outerRadius={75}
+                  paddingAngle={2}
+                  stroke="none"
+                >
+                  {data.costByModel.filter((m) => m.cost > 0).map((_, i) => (
+                    <Cell key={i} fill={MODEL_COLORS[i % MODEL_COLORS.length]} />
+                  ))}
+                </Pie>
+                <RTooltip
+                  content={({ active, payload }) => {
+                    if (!active || !payload?.length) return null
+                    const d = payload[0].payload as CostByModel
+                    return (
+                      <div className="rounded-lg border border-border bg-card px-3 py-2 shadow-lg">
+                        <div className="text-xs font-mono font-medium">{d.model}</div>
+                        <div className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
+                          ¥{d.cost.toFixed(3)}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {d.runs} 次调用 · 均 ¥{d.avgCostPerRun.toFixed(4)}
+                        </div>
+                      </div>
+                    )
+                  }}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* 模型成本明细表 */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+            <DollarSign className="h-3.5 w-3.5 text-amber-500" />
+            模型成本明细
+          </CardTitle>
+          <CardDescription className="text-xs">各模型的输入/输出 Token、单价、总成本与单次平均成本</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[120px]">模型</TableHead>
+                <TableHead className="text-right">调用次数</TableHead>
+                <TableHead className="text-right">输入 Token</TableHead>
+                <TableHead className="text-right">输出 Token</TableHead>
+                <TableHead className="text-right">单价(输入/输出)</TableHead>
+                <TableHead className="text-right">总成本</TableHead>
+                <TableHead className="text-right">单次成本</TableHead>
+                <TableHead className="text-right">占比</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.costByModel.map((m, i) => {
+                const costPct = data.totalCost > 0 ? (m.cost / data.totalCost) * 100 : 0
+                const color = MODEL_COLORS[i % MODEL_COLORS.length]
+                const isFree = m.pricing.input === 0 && m.pricing.output === 0
+                return (
+                  <TableRow key={m.model} className="group">
+                    <TableCell className="font-mono text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ background: color }} />
+                        {m.model}
+                        {isFree && (
+                          <span className="text-[9px] px-1 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400">免费</span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-xs">{m.runs}</TableCell>
+                    <TableCell className="text-right tabular-nums text-xs text-muted-foreground">{fmtNum(m.inputTokens)}</TableCell>
+                    <TableCell className="text-right tabular-nums text-xs text-muted-foreground">{fmtNum(m.outputTokens)}</TableCell>
+                    <TableCell className="text-right tabular-nums text-xs text-muted-foreground">
+                      {isFree ? '免费' : `¥${m.pricing.input}/¥${m.pricing.output}`}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-xs font-medium text-amber-600 dark:text-amber-400">
+                      {isFree ? '—' : formatCost(m.cost)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-xs text-muted-foreground">
+                      {isFree ? '—' : `¥${m.avgCostPerRun.toFixed(4)}`}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {isFree ? (
+                        <span className="text-[10px] text-muted-foreground">—</span>
+                      ) : (
+                        <div className="flex items-center justify-end gap-1.5">
+                          <div className="h-1.5 w-16 rounded-full bg-muted overflow-hidden">
+                            <div
+                              className="h-full rounded-full transition-all duration-500"
+                              style={{ width: `${costPct}%`, background: color }}
+                            />
+                          </div>
+                          <span className="text-[10px] tabular-nums text-muted-foreground w-10 text-right">{costPct.toFixed(1)}%</span>
+                        </div>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
     </>
   )
 }

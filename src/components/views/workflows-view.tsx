@@ -467,6 +467,13 @@ export function WorkflowsView() {
   const [running, setRunning] = useState(false)
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null)
   const [logs, setLogs] = useState<LogEntry[]>([])
+  const [runInputOpen, setRunInputOpen] = useState(false)
+  const [runInput, setRunInput] = useState('')
+  const [nodeOutputs, setNodeOutputs] = useState<Record<string, string>>({})
+  const [runResult, setRunResult] = useState<{
+    finalOutput: string
+    summary: { totalSteps: number; successSteps: number; failedSteps: number; totalTokens: number; totalDuration: number }
+  } | null>(null)
 
   // 节点拖拽状态
   const [dragState, setDragState] = useState<{
@@ -832,7 +839,7 @@ export function WorkflowsView() {
     toast.success('已自动布局')
   }
 
-  // 运行工作流（模拟执行）
+  // 运行工作流（真实 LLM 链式执行）
   const runWorkflow = async () => {
     if (nodes.length === 0) {
       toast.error('画布为空，请先添加节点')
@@ -842,56 +849,95 @@ export function WorkflowsView() {
       toast.error('节点之间未连线，请先连接节点')
       return
     }
+    // 打开输入对话框
+    setRunInputOpen(true)
+  }
+
+  // 真实执行：调用后端 /api/workflows/run
+  const executeWorkflow = async (input: string) => {
+    setRunInputOpen(false)
     setRunning(true)
     setLogs([])
+    setNodeOutputs({})
+    setRunResult(null)
+
     const order = topoSort(nodes, edges)
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
     const newLogs: LogEntry[] = []
     const pushLog = (text: string, level: LogEntry['level'] = 'info') => {
       newLogs.push({ id: uid('l'), time: nowTime(), text, level })
       setLogs([...newLogs])
     }
 
-    pushLog(
-      `▶ 工作流「${workflowName}」开始执行，共 ${order.length} 个节点`,
-      'info'
-    )
-    await sleep(300)
+    pushLog(`▶ 工作流「${workflowName}」开始执行，共 ${order.length} 个节点`, 'info')
+    pushLog(`输入: ${input.slice(0, 80)}${input.length > 80 ? '…' : ''}`, 'step')
 
-    for (let i = 0; i < order.length; i++) {
-      const node = order[i]
-      const info = getAgentTypeInfo(node.agentType)
-      setActiveNodeId(node.id)
-      pushLog(
-        `[${i + 1}/${order.length}] ${node.agentName}（${info.label}）开始执行…`,
-        'step'
-      )
-      await sleep(800)
-      const downstream = edges.filter((e) => e.from === node.id).map((e) => e.to)
-      const downNodes = downstream
-        .map((id) => nodes.find((n) => n.id === id))
-        .filter(Boolean) as WorkflowNode[]
-      if (downNodes.length > 0) {
-        const names = downNodes.map((n) => n.agentName).join('、')
-        pushLog(
-          `[${i + 1}/${order.length}] ${node.agentName} 完成，输出传递给：${names}`,
-          'success'
-        )
-      } else {
-        pushLog(
-          `[${i + 1}/${order.length}] ${node.agentName} 完成（终末节点）`,
-          'success'
-        )
+    try {
+      const res = await api<{
+        success: boolean
+        steps: Array<{
+          nodeId: string
+          agentName: string
+          agentType: string
+          input: string
+          output: string
+          status: 'success' | 'failed' | 'skipped'
+          duration: number
+          tokens: number
+          error?: string
+        }>
+        finalOutput: string
+        summary: { totalSteps: number; successSteps: number; failedSteps: number; totalTokens: number; totalDuration: number }
+      }>('/api/workflows/run', {
+        method: 'POST',
+        body: JSON.stringify({
+          nodes: nodes.map((n) => ({
+            id: n.id,
+            agentId: n.agentId,
+            agentName: n.agentName,
+            agentType: n.agentType,
+            config: n.config,
+          })),
+          edges: edges.map((e) => ({ from: e.from, to: e.to })),
+          input,
+          workflowName,
+        }),
+      })
+
+      // 按步骤高亮节点并写日志
+      for (let i = 0; i < res.steps.length; i++) {
+        const step = res.steps[i]
+        setActiveNodeId(step.nodeId)
+        const info = getAgentTypeInfo(step.agentType)
+        if (step.status === 'success') {
+          pushLog(`[${i + 1}/${res.steps.length}] ${step.agentName}（${info.label}）执行完成 · ${step.duration}ms · ${step.tokens} tokens`, 'success')
+          setNodeOutputs((prev) => ({ ...prev, [step.nodeId]: step.output }))
+        } else if (step.status === 'failed') {
+          pushLog(`[${i + 1}/${res.steps.length}] ${step.agentName}（${info.label}）执行失败: ${step.error}`, 'info')
+        } else {
+          pushLog(`[${i + 1}/${res.steps.length}] ${step.agentName} 跳过: ${step.error}`, 'info')
+        }
       }
-      await sleep(200)
-    }
 
-    setActiveNodeId(null)
-    pushLog(`✓ 工作流执行完成，共 ${order.length} 步`, 'success')
-    toast.success('工作流执行完成', {
-      description: `共 ${order.length} 个节点顺利执行`,
-    })
-    setRunning(false)
+      setActiveNodeId(null)
+      setRunResult({ finalOutput: res.finalOutput, summary: res.summary })
+
+      if (res.success) {
+        pushLog(`✓ 工作流执行完成 · ${res.summary.totalSteps} 步 · ${res.summary.totalTokens} tokens · ${res.summary.totalDuration}ms`, 'success')
+        toast.success('工作流执行完成', {
+          description: `${res.summary.totalSteps} 个节点 · ${res.summary.totalTokens} tokens`,
+        })
+      } else {
+        pushLog(`⚠ 工作流执行结束（部分失败）· 成功 ${res.summary.successSteps}/${res.summary.totalSteps}`, 'info')
+        toast.warning('工作流部分执行失败', {
+          description: `成功 ${res.summary.successSteps}/${res.summary.totalSteps} 步`,
+        })
+      }
+    } catch (e) {
+      pushLog(`✗ 工作流执行出错: ${(e as Error).message}`, 'info')
+      toast.error('工作流执行失败', { description: (e as Error).message })
+    } finally {
+      setRunning(false)
+    }
   }
 
   // 画布内容尺寸（动态扩展以支持滚动）
@@ -1389,6 +1435,116 @@ export function WorkflowsView() {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* 运行输入对话框 */}
+      <Dialog open={runInputOpen} onOpenChange={setRunInputOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
+                <Play className="h-3.5 w-3.5" />
+              </div>
+              运行工作流
+            </DialogTitle>
+            <DialogDescription>
+              输入初始内容，工作流将按拓扑顺序依次调用各智能体，节点间传递输出。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-[11px] text-muted-foreground">
+              <div className="flex items-center gap-2 mb-1">
+                <GitBranch className="h-3 w-3 text-emerald-500" />
+                <span className="font-medium text-foreground">{workflowName}</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span>{nodes.length} 节点</span>
+                <span>{edges.length} 连线</span>
+                <span className="text-emerald-600 dark:text-emerald-400">将真实调用 LLM</span>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="run-input">初始输入</Label>
+              <textarea
+                id="run-input"
+                value={runInput}
+                onChange={(e) => setRunInput(e.target.value)}
+                placeholder="例如：请调研 2025 年多智能体系统的最新进展，并生成一份分析报告。"
+                rows={5}
+                className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 resize-none"
+              />
+              <p className="text-[10px] text-muted-foreground">
+                起始节点将接收此输入；后续节点接收上游节点的输出。
+              </p>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-auto"
+                onClick={() => setRunInputOpen(false)}
+              >
+                取消
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => executeWorkflow(runInput || '请开始处理。')}
+                className="bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
+              >
+                <Play className="h-3.5 w-3.5 mr-1.5" />
+                开始执行
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* 运行结果面板 */}
+      {runResult && (
+        <Dialog open onOpenChange={() => setRunResult(null)}>
+          <DialogContent className="sm:max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <FileText className="h-3.5 w-3.5" />
+                </div>
+                工作流执行结果
+              </DialogTitle>
+              <DialogDescription>
+                {runResult.summary.successSteps}/{runResult.summary.totalSteps} 步成功 · {runResult.summary.totalTokens} tokens · {runResult.summary.totalDuration}ms
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex-1 overflow-y-auto scrollbar-thin space-y-3 pr-1">
+              <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3">
+                <div className="flex items-center gap-1.5 mb-2">
+                  <Target className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span className="text-xs font-semibold">最终输出</span>
+                </div>
+                <pre className="text-xs whitespace-pre-wrap break-words font-mono leading-relaxed text-foreground/90">
+                  {runResult.finalOutput || '（无输出）'}
+                </pre>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-center">
+                  <div className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{runResult.summary.successSteps}</div>
+                  <div className="text-[10px] text-muted-foreground">成功步数</div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-center">
+                  <div className="text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400">{runResult.summary.failedSteps}</div>
+                  <div className="text-[10px] text-muted-foreground">失败步数</div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-center">
+                  <div className="text-lg font-bold tabular-nums">{runResult.summary.totalTokens}</div>
+                  <div className="text-[10px] text-muted-foreground">总 Token</div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-center">
+                  <div className="text-lg font-bold tabular-nums">{runResult.summary.totalDuration}ms</div>
+                  <div className="text-[10px] text-muted-foreground">总耗时</div>
+                </div>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   )
 }

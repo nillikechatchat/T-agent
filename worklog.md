@@ -985,3 +985,93 @@ Stage Summary（交接文档）：
 4. 命令面板搜索历史 + 智能推荐
 5. 模型成本估算（按模型定价计算花费）
 6. 暗色模式细节打磨（对比度/过渡动画）
+
+---
+Task ID: 17 (cron review: 工作流真实执行 + 模型成本估算)
+Agent: 主 Agent (webDevReview)
+Task: QA + 工作流真实 LLM 链式执行 + 模型成本估算仪表盘 + 样式打磨
+
+Work Log:
+- 阅读 worklog.md 了解 v1.5.0 状态（11 视图 + 模型用量仪表盘 + 样式打磨）
+- agent-browser QA：11 视图全部渲染正常，0 console error，API 全部 200
+- 发现工作流"运行"为模拟执行（sleep 延迟 + 假日志），决定实现真实 LLM 链式调用
+
+【新功能 1：工作流真实 LLM 链式执行】
+- 新增 API /api/workflows/run（POST）：
+  - 接收 nodes/edges/input/workflowName
+  - 拓扑排序（Kahn 算法）确定执行顺序
+  - 查询每个节点对应的 Agent 配置（systemPrompt/model/temperature）
+  - 链式调用 chatCompletion：起始节点用用户输入，后续节点用上游节点输出拼接
+  - 返回 steps[]（每个节点的 input/output/status/duration/tokens）+ finalOutput + summary
+  - maxDuration=120s 支持多节点长链路
+- 升级 workflows-view.tsx：
+  - runWorkflow 改为打开输入对话框（runInputOpen）
+  - 新增 executeWorkflow(input)：调用 /api/workflows/run，按步骤高亮节点 + 写日志 + 存 nodeOutputs
+  - 新增运行输入对话框：工作流信息卡 + textarea 输入 + "将真实调用 LLM" 提示 + 开始执行按钮
+  - 新增运行结果面板：最终输出（emerald 卡片 + pre 展示）+ 4 统计卡（成功/失败/token/耗时）
+  - 日志格式：[n/N] agentName（类型）执行完成 · Xms · Y tokens
+  - 成功/部分失败/全失败 三种 toast 反馈
+- 实测：加载"研究分析报告链"预设（3 节点 Scholar→Insight→Atlas）→点击运行→输入"请用一句话介绍多智能体系统的核心价值"→3 步全部成功（666ms + 10283ms + 4952ms = 15901ms，1008 tokens）→结果面板显示 Atlas 生成的详细分析报告
+
+【新功能 2：模型成本估算仪表盘】
+- 新增 API /api/analytics/cost（GET）：
+  - 遍历近 1000 条 AgentRun，按 model 聚合
+  - 查 getModelInfo 获取定价（pricing.input/output，单位元/百万token）
+  - 成本计算：inputTokens(40%) × inputPrice/1M + outputTokens(60%) × outputPrice/1M
+  - 返回 costByModel[]（model/inputTokens/outputTokens/cost/runs/avgCostPerRun/pricing）+ dailyCost[14] + totalCost + monthlyEst + dailyAvgCost + freeModels + paidModels
+- analytics-view.tsx 新增 CostEstimationDashboard 子组件（~300 行）：
+  1. 成本概览卡片（4 张）：近 14 天总成本（amber）+ 月度预估（emerald）+ 免费模型数（cyan）+ 付费模型数（violet），每张顶部渐变色条 + card-lift 悬浮
+  2. 每日成本趋势（ComposedChart + Area）：amber 渐变填充 + ¥前缀 Y轴 + 自定义 Tooltip（成本+token）
+  3. 成本占比饼图：免费模型不计入，环形图 + 模型名 Tooltip
+  4. 模型成本明细表（8 列）：模型/调用/输入Token/输出Token/单价/总成本/单次成本/占比条，免费模型特殊标记
+  5. formatCost 函数：¥K/¥0.00/¥0.000/免费 四级格式化
+- 实测：5 个模型全部显示，总成本 ¥0.179，月度预估 ¥0.38，免费模型 1（glm-4-flash）
+
+【样式打磨】
+- globals.css：
+  - body 添加 background-color/color 0.3s 过渡，暗色模式切换更平滑
+  - html color-scheme: light dark 声明
+- analytics-view.tsx：
+  - 移除未使用的 maxCost 变量
+  - 成本卡片 card-lift 悬浮效果 + 顶部渐变色条
+- workflows-view.tsx：
+  - 运行输入对话框：工作流信息卡（emerald 高亮"将真实调用 LLM"）
+  - 运行结果面板：emerald 边框最终输出卡 + 4 统计卡（emerald/rose/default/default）
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 工作流真实执行: 3 节点链式调用成功，15901ms，1008 tokens，生成详细分析报告
+- 成本仪表盘: "模型成本估算" + "每日成本趋势" + "模型成本明细" + "月度预估" 全部 FOUND
+- 成本 API: totalCost ¥0.179, monthlyEst ¥0.38, 5 models
+- 移动端 390px: 920 元素正常
+- 桌面端 1440px: 全功能正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v1.6.0，在 v1.5.0 基础上新增工作流真实 LLM 链式执行 + 模型成本估算仪表盘。11 视图全部可用，0 lint error，0 console error。工作流从模拟执行升级为真实调用 LLM，节点间传递输出。
+
+### 本轮已完成
+1. QA 验证 11 视图 0 error
+2. 新增 /api/workflows/run 工作流执行 API（拓扑排序 + 链式 LLM 调用）
+3. workflows-view 真实执行：输入对话框 + executeWorkflow + 运行结果面板
+4. 新增 /api/analytics/cost 成本估算 API（按模型定价计算）
+5. analytics-view 新增 CostEstimationDashboard（4 概览卡 + 趋势图 + 占比饼图 + 明细表）
+6. 暗色模式切换过渡动画
+7. 实测工作流 3 节点链式执行成功（Scholar→Insight→Atlas）
+
+### 未解决问题或风险
+- 工作流执行为同步串行，复杂并行 DAG 仍按拓扑顺序串行执行
+- 通知中心为轮询（60s），非 WebSocket 实时推送
+- 智能体版本管理（配置历史/回滚）未实现
+- 命令面板搜索无搜索历史/快捷结果
+- 成本估算的 input/output token 比例为粗略 40/60 估算
+
+### 下一阶段建议优先事项
+1. 通知系统升级为 WebSocket/SSE 实时推送
+2. 工作流并行执行支持（DAG 并行分支）
+3. 智能体版本管理（配置历史/回滚）
+4. 命令面板搜索历史 + 智能推荐
+5. 成本估算精确化（记录真实 input/output token）
+6. 工作流执行历史记录与回看
