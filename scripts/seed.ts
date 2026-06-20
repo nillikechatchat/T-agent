@@ -57,6 +57,14 @@ async function seed() {
       tags: '协调,多智能体,工作流',
       temperature: 0.4,
     },
+    {
+      name: 'Hermes',
+      description: '主管智能体，具备记忆与全局视角，协调调度多个智能体完成复杂任务，持续追踪进度。',
+      type: 'supervisor',
+      capabilities: '记忆,任务追踪,全局协调,主动追问,多智能体调度',
+      tags: '主管,记忆,协调,Hermes',
+      temperature: 0.4,
+    },
   ]
 
   for (const a of agents) {

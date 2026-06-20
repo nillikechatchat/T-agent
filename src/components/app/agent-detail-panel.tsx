@@ -33,6 +33,7 @@ import {
   BarChart3,
   Sparkles,
   Network,
+  Crown,
   Activity,
   CheckCircle2,
   Clock,
@@ -67,6 +68,7 @@ const TYPE_ICON_MAP: Record<string, LucideIcon> = {
   BarChart3,
   Sparkles,
   Network,
+  Crown,
 }
 
 // ---------- 类型定义 ----------

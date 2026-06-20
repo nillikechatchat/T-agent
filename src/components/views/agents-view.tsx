@@ -70,6 +70,7 @@ import {
   BarChart3,
   Sparkles,
   Network,
+  Crown,
   Plus,
   MessageSquare,
   Pencil,
@@ -114,6 +115,7 @@ const TYPE_ICON_MAP: Record<string, typeof Bot> = {
   BarChart3,
   Sparkles,
   Network,
+  Crown,
 }
 
 // ---------- 状态点映射 ----------

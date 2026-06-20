@@ -38,8 +38,42 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     take: 20,
   })
 
+  // 主管智能体记忆增强：为 supervisor 类型注入跨会话记忆上下文
+  let memoryContext = ''
+  if (conversation.agent.type === 'supervisor') {
+    // 查找该智能体近 7 天的其他会话历史（作为长期记忆）
+    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+    const otherConvs = await db.conversation.findMany({
+      where: {
+        agentId: conversation.agentId,
+        id: { not: id },
+        updatedAt: { gte: weekAgo },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 3,
+      select: { id: true, title: true },
+    })
+    const memories: string[] = []
+    for (const oc of otherConvs) {
+      const msgs = await db.message.findMany({
+        where: { conversationId: oc.id, role: 'user' },
+        orderBy: { createdAt: 'asc' },
+        take: 3,
+        select: { content: true },
+      })
+      if (msgs.length > 0) {
+        memories.push(`【${oc.title}】${msgs.map((m) => m.content.slice(0, 100)).join(' | ')}`)
+      }
+    }
+    if (memories.length > 0) {
+      memoryContext = `\n\n## 跨会话记忆（近 7 天用户偏好与历史）\n${memories.join('\n')}\n\n请在回复中适当引用这些记忆，保持对话连贯性。`
+    }
+  }
+
+  const systemPrompt = conversation.agent.systemPrompt + memoryContext
+
   const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: conversation.agent.systemPrompt },
+    { role: 'system', content: systemPrompt },
     ...history.map((m) => ({
       role: m.role as 'user' | 'assistant',
       content: m.content,

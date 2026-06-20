@@ -1656,3 +1656,86 @@ Stage Summary（交接文档）：
 4. 暗色模式深度打磨（对比度/过渡）
 5. 工作流历史图表支持切换时间维度
 6. 通知支持优先级排序
+
+---
+Task ID: 26 (用户需求: 工作流使用说明 + Markdown/a2ui 渲染 + Hermes 主管智能体)
+Agent: 主 Agent
+Task: 工作流使用指南 + 对话 Markdown/a2ui 排版渲染 + 主管智能体 Hermes（记忆功能）
+
+Work Log:
+- 用户提出三个需求：1) 工作流怎么使用 2) 对话支持 markdown/a2ui 渲染 3) 增加主管智能体（记忆，类似 Hermes）
+- agent-browser QA：11 视图全部渲染正常，0 console error
+
+【需求 1：工作流使用说明】
+- workflows-view.tsx 空状态区新增 emerald 主题"使用步骤"卡片：
+  - 5 步图文说明：拖拽节点→连线→调整参数→运行→查看日志/历史
+  - 关键词高亮（智能体托盘/输出端口/输入端口/真实调用 LLM/历史）
+  - 底部提示"也可直接加载下方预设模板"
+- 实测：工作流视图显示"使用步骤"卡片，包含完整操作指引
+
+【需求 2：对话 Markdown + a2ui 渲染】
+- 新增 src/components/chat/message-content.tsx（~200 行）：
+  - ReactMarkdown 渲染：h1/h2/h3/ul/ol/li/blockquote/a/table/th/td/hr/strong/code
+  - 代码高亮：react-syntax-highlighter Prism oneDark 主题，自动语言检测
+  - 行内代码：bg-muted px-1 py-0.5 圆角
+  - a2ui 富 UI 卡片协议：```a2ui 代码块内含 JSON，前端解析渲染为交互式卡片
+    - 8 种卡片类型：info/success/warning/error/task/stat/timeline/agent
+    - 每种类型独立配色 + 图标
+    - 支持 items 列表 / stats 统计卡 / agents 智能体列表 / steps 步骤时间线
+    - 解析失败降级为普通 JSON 代码块
+  - useMemo 分割 content 为 markdown 段落 + a2ui 卡片段落
+- chat-view.tsx MessageBubble 升级：
+  - 助手消息使用 <MessageContent> 渲染（支持 Markdown + a2ui）
+  - 用户消息保持纯文本 whitespace-pre-wrap
+  - 移除助手气泡的 whitespace-pre-wrap（由 Markdown 接管排版）
+- 实测：发送"请用markdown格式回复"→助手回复渲染出 h2 标题 + strong 加粗 + 表格内容
+
+【需求 3：Hermes 主管智能体（记忆功能）】
+- agents.ts 新增 supervisor 类型：
+  - AgentType 联合类型追加 'supervisor'
+  - AGENT_TYPES 新增 { type: 'supervisor', label: '主管智能体', icon: 'Crown', gradient: 'from-rose-500 to-pink-500' }
+  - DEFAULT_SYSTEM_PROMPTS.supervisor：Hermes 人设（记忆/任务追踪/全局协调/主动追问）+ a2ui 输出指引
+- agents-view.tsx / chat-view.tsx / agent-detail-panel.tsx 三处 TYPE_ICON_MAP 新增 Crown 图标
+- chat-view.tsx SUGGESTIONS 新增 supervisor 建议提示词
+- DB 创建 Hermes 智能体（name=Hermes, type=supervisor, model=glm-4.6, temperature=0.4）
+- scripts/seed.ts 新增 Hermes 种子数据
+- /api/conversations/[id]/messages POST 主管记忆增强：
+  - supervisor 类型智能体自动注入跨会话记忆上下文
+  - 查询近 7 天该智能体的其他会话用户消息（最多 3 个会话 × 3 条消息）
+  - 拼接为"跨会话记忆"系统提示，让 LLM 引用历史偏好保持连贯性
+- 实测：智能体视图显示 Hermes（主管智能体），对话视图智能体下拉含 Hermes（8 个智能体）
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 11 视图全部正常渲染（buttons > 0）
+- 工作流使用步骤：emerald 卡片 + 5 步说明 FOUND
+- Markdown 渲染：h2 标题 + strong 加粗 + 表格内容渲染正常
+- Hermes 主管：智能体列表 + 对话下拉均显示 Hermes
+- a2ui 卡片：组件已就绪，待 LLM 输出 a2ui 代码块时触发
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v2.5.0，新增工作流使用指南 + 对话 Markdown/a2ui 渲染 + Hermes 主管智能体（记忆功能）。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. 工作流使用步骤指南（5 步 emerald 卡片）
+2. MessageContent 组件（ReactMarkdown + 代码高亮 + a2ui 富 UI 卡片）
+3. chat-view 消息气泡接入 Markdown 渲染
+4. supervisor 智能体类型（Crown 图标 + rose 渐变）
+5. Hermes 主管智能体（DB 创建 + seed 更新）
+6. 主管记忆增强：跨会话记忆上下文注入
+7. 建议提示词 + 人设系统提示词
+
+### 未解决问题或风险
+- a2ui 卡片依赖 LLM 主动输出 ```a2ui 代码块，需在 systemPrompt 中引导
+- 记忆为简单文本拼接，未做向量化检索（长期记忆量大时需优化）
+- 工作流执行为同步串行
+
+### 下一阶段建议优先事项
+1. a2ui 卡片更多类型（chart/graph/form）
+2. 主管智能体调度真实子智能体（当前仅记忆，未真正调用其他 agent）
+3. 记忆向量化检索（长期记忆量大时）
+4. 对话消息复制/重新生成
+5. 工作流并行执行

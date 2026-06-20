@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { MessageContent } from '@/components/chat/message-content'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,6 +43,7 @@ import {
   Code2,
   BarChart3,
   Network,
+  Crown,
   Eraser,
   ArrowRight,
   Clock,
@@ -85,6 +87,7 @@ const TYPE_ICON_MAP: Record<string, typeof Bot> = {
   BarChart3,
   Sparkles,
   Network,
+  Crown,
 }
 
 // ---------- 建议提示词 ----------
@@ -95,6 +98,7 @@ const SUGGESTIONS: Record<AgentType, string[]> = {
   analyst: ['分析近 14 天运行趋势', '哪些智能体成功率最低？', '给出本周任务完成率洞察'],
   creative: ['为一款智能体平台写 slogan', '构思 3 个产品宣传文案', '设计一个 hero banner 概念'],
   coordinator: ['拆解"上线一个新功能"为子任务', '协调多个智能体完成周报', '规划下一次产品发布流程'],
+  supervisor: ['帮我规划一个完整的智能体项目，并记住我的偏好', '协调多个智能体帮我调研并总结多智能体系统', '追踪我的任务进度，主动提醒未完成项'],
 }
 
 // ---------- 时间格式化 ----------
@@ -670,13 +674,13 @@ function MessageBubble({
         </div>
         <div
           className={cn(
-            'rounded-xl px-3 py-2 text-sm whitespace-pre-wrap break-words',
+            'rounded-xl px-3 py-2 text-sm break-words',
             isUser
-              ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white rounded-tr-sm'
+              ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white rounded-tr-sm whitespace-pre-wrap'
               : 'bg-muted text-foreground rounded-tl-sm border border-border/50'
           )}
         >
-          {message.content}
+          {isUser ? message.content : <MessageContent content={message.content} />}
         </div>
       </div>
     </div>

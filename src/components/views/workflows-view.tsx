@@ -1512,6 +1512,22 @@ export function WorkflowsView() {
                       从左侧拖入智能体到画布，点击节点右侧端口再点击下一节点的左侧端口完成连线。
                       也可直接加载下方预设模板快速开始。
                     </p>
+                    <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 text-left max-w-md mx-auto">
+                      <div className="flex items-center gap-1.5 mb-1.5">
+                        <Info className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">使用步骤</span>
+                      </div>
+                      <ol className="space-y-1 text-[11px] text-muted-foreground list-decimal pl-4">
+                        <li>从左侧<span className="text-foreground font-medium">智能体托盘</span>拖拽节点到画布</li>
+                        <li>点击节点<span className="text-foreground font-medium">右侧输出端口</span>，再点击下一节点<span className="text-foreground font-medium">左侧输入端口</span>完成连线</li>
+                        <li>点击节点选中后，在右侧面板调整<span className="text-foreground font-medium">温度、Token 上限</span>等参数</li>
+                        <li>点击顶部<span className="text-foreground font-medium">「运行」</span>按钮，输入初始内容，工作流将按拓扑顺序<span className="text-emerald-600 dark:text-emerald-400 font-medium">真实调用 LLM</span>链式执行</li>
+                        <li>运行结果在右侧<span className="text-foreground font-medium">运行日志</span>实时显示，点击<span className="text-foreground font-medium">「历史」</span>查看历次记录</li>
+                      </ol>
+                      <div className="mt-2 pt-2 border-t border-emerald-500/20 text-[10px] text-muted-foreground">
+                        💡 也可直接加载下方预设模板（如「研究分析报告链」），一键体验完整工作流。
+                      </div>
+                    </div>
                   </div>
                   <div className="flex flex-wrap gap-2 justify-center">
                     {PRESETS.slice(0, 3).map((p) => {

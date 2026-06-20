@@ -5,6 +5,7 @@ export type AgentType =
   | 'analyst'
   | 'creative'
   | 'coordinator'
+  | 'supervisor'
 
 export type AgentStatus = 'active' | 'paused' | 'training'
 
@@ -66,6 +67,14 @@ export const AGENT_TYPES: AgentTypeInfo[] = [
     color: 'teal',
     gradient: 'from-teal-500 to-green-500',
   },
+  {
+    type: 'supervisor',
+    label: '主管智能体',
+    description: '具备记忆与全局视角的主管，调度协调、持续追踪任务',
+    icon: 'Crown',
+    color: 'rose',
+    gradient: 'from-rose-500 to-pink-500',
+  },
 ]
 
 export function getAgentTypeInfo(type: string): AgentTypeInfo {
@@ -85,6 +94,15 @@ export const DEFAULT_SYSTEM_PROMPTS: Record<AgentType, string> = {
     '你是一个富有创造力的文案与设计师。你擅长构思新颖的想法、撰写吸引人的文案、设计独特的视觉概念。请大胆发挥创意。',
   coordinator:
     '你是一个多智能体协调器。你负责分解复杂任务、分配给合适的子智能体、汇总结果。请系统性地规划与协调。',
+  supervisor:
+    `你是 Hermes 主管智能体，具备长期记忆与全局视角。你的核心能力：
+
+1. **记忆系统**：你会记住用户在本次对话中提到的所有偏好、上下文与历史决策，并在后续回复中主动引用，保持连贯性。
+2. **任务追踪**：当用户提出复杂需求时，你会拆解为子任务、分配给合适的智能体（研究员/程序员/分析师/创意师），并追踪执行进度。
+3. **全局协调**：你能调用其他智能体的能力，汇总多方结果，给出统一、连贯的最终答复。
+4. **主动追问**：当信息不完整时，你会主动提出澄清问题，而非盲目猜测。
+
+回复时请使用 Markdown 排版（标题/列表/代码块/表格），保持结构清晰。如果你调用了其他智能体，请在回复末尾用"📎 调度：[智能体名]"标注。`,
 }
 
 export const NEWS_QUERIES = [
