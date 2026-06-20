@@ -76,6 +76,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       status: failed ? 'failed' : 'success',
       tokensUsed: userMsg.tokens + assistantMsg.tokens,
       duration,
+      model: conversation.agent.model || 'glm-4.6',
     },
   })
 

@@ -909,3 +909,79 @@ Stage Summary（交接文档）：
 4. 命令面板搜索历史 + 智能推荐
 5. Token 用量按模型维度统计仪表盘
 6. 暗色模式细节打磨（对比度/过渡动画）
+
+---
+Task ID: 16 (cron review: 模型用量仪表盘 + 样式打磨)
+Agent: 主 Agent (webDevReview)
+Task: QA + 模型用量仪表盘 + 样式细节打磨
+
+Work Log:
+- 阅读 worklog.md 了解 v1.4.0 状态（11 视图 + 跨资源搜索 + 通知中心 + 批量操作）
+- agent-browser QA：11 视图全部渲染正常，0 console error，API 全部 200
+- 发现 papers 视图首次加载有短暂空白（loading skeleton），等待后正常显示 17 篇论文
+
+【新功能：模型用量仪表盘】
+- Prisma schema 新增 AgentRun.model 字段，db:push 同步
+- 重新 seed 175 条运行记录，随机分配到 5 个 GLM 模型（glm-4.6/4.5/4-flash/4-plus/4-air）
+- 更新 /api/analytics：新增 usageByModel（按模型聚合 runs/tokens/successRate/avgDuration/avgTokens）、tokensByDayModel（14天×模型矩阵）、modelNames
+- 更新 /api/conversations/[id]/messages POST：记录 agent.model 到 AgentRun
+- 重启 dev server 解决 PrismaClient 缓存问题（旧进程不识别 model 字段）
+- analytics-view.tsx 新增 ModelUsageDashboard 子组件（~280 行）：
+  1. 模型概览卡片（5 张）：顶部色条 + 模型名 + Token 大字 + 调用次数 + 占比进度条
+  2. Token 分布饼图：innerRadius 环形图 + 自定义 Tooltip + 图例
+  3. 每日 Token 堆叠面积图：14 天 × 5 模型渐变堆叠 + 详细 Tooltip
+  4. 模型性能对比表：7 列（模型/调用/Token/均值/成功率/耗时/占比条）
+- 实测：5 个模型全部显示（glm-4.5: 66.5K / glm-4-flash: 48.0K / glm-4.6: 37.2K / glm-4-air: 36.2K / glm-4-plus: 27.8K），8 个图表渲染正常
+
+【样式打磨】
+- sidebar.tsx：
+  - 导航项 hover 添加 translate-x-0.5 微位移
+  - 激活态添加 emerald 渐变背景叠加层 + shadow-emerald-500/10
+  - 图标激活态 scale-110 + hover scale-110
+  - 激活指示条添加 transition-all duration-300
+  - 版本号 v1.1.0 → v1.5.0
+- agents-view.tsx：
+  - 智能体卡片添加 stagger-in 入场动画（每张延迟 50ms，最大 400ms）
+  - 卡片外层包裹 div 带 animationDelay 内联样式
+- chat-view.tsx：
+  - 消息气泡添加 stagger-in 入场动画
+- globals.css（上轮新增的 12 个工具类已可用）：view-fade-in / card-lift / glass / text-gradient-animated / float-slow / stagger-in / skeleton-shimmer / btn-shine / link-underline 等
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error（清除后重新验证）
+- 模型用量仪表盘: "模型用量仪表盘" + "模型性能对比" 均 FOUND
+- 5 个模型数据正确显示，8 个图表渲染
+- 智能体视图: 599 元素，6 个 stagger-in 动画卡片
+- 版本号: v1.5.0 显示
+- API: /api/analytics 返回 usageByModel(5) + tokensByDayModel(14) + modelNames(5)
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v1.5.0，在 v1.4.0 基础上新增模型用量仪表盘（4 个子模块）+ 全站样式打磨。11 视图全部可用，0 lint error，0 console error。数据库 AgentRun 新增 model 字段，175 条运行记录覆盖 5 个 GLM 模型。
+
+### 本轮已完成
+1. QA 验证 11 视图 0 error
+2. AgentRun schema 新增 model 字段 + 重新 seed
+3. /api/analytics 扩展 usageByModel + tokensByDayModel + modelNames
+4. messages API 记录 model 到 AgentRun
+5. analytics-view 新增 ModelUsageDashboard（概览卡 + 饼图 + 堆叠面积图 + 对比表）
+6. sidebar 导航动画打磨（hover 位移 + 激活渐变 + 图标缩放）
+7. agents-view 卡片错落入场动画
+8. chat-view 消息气泡入场动画
+9. 版本号升级 v1.5.0
+
+### 未解决问题或风险
+- 工作流"运行"仍为模拟执行（未真正调用 LLM 链式编排）
+- 通知中心为轮询（60s），非 WebSocket 实时推送
+- 模型用量仪表盘的 model 数据依赖 seed 随机分配，真实对话会按 agent.model 记录
+- 命令面板搜索无搜索历史/快捷结果
+
+### 下一阶段建议优先事项
+1. 工作流真实执行（链式调用 LLM，节点间传递输出）
+2. 通知系统升级为 WebSocket/SSE 实时推送
+3. 智能体版本管理（配置历史/回滚）
+4. 命令面板搜索历史 + 智能推荐
+5. 模型成本估算（按模型定价计算花费）
+6. 暗色模式细节打磨（对比度/过渡动画）

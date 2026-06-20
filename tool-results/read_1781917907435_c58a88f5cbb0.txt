@@ -1,0 +1,1045 @@
+     1→'use client'
+     2→
+     3→// 数据分析视图：综合呈现运行统计、趋势、智能体表现、热力图、成本估算、错误分析、效率排行、响应时间分布
+     4→
+     5→import { useEffect, useMemo, useState } from 'react'
+     6→import { api } from '@/lib/api'
+     7→import { cn } from '@/lib/utils'
+     8→import { getAgentTypeInfo } from '@/lib/agents'
+     9→import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+    10→import { Badge } from '@/components/ui/badge'
+    11→import {
+    12→  Table,
+    13→  TableBody,
+    14→  TableCell,
+    15→  TableHead,
+    16→  TableHeader,
+    17→  TableRow,
+    18→} from '@/components/ui/table'
+    19→import {
+    20→  Activity,
+    21→  CheckCircle2,
+    22→  Clock,
+    23→  Zap,
+    24→  TrendingUp,
+    25→  TrendingDown,
+    26→  BarChart3,
+    27→  PieChart as PieIcon,
+    28→  Bot,
+    29→  Timer,
+    30→  Cpu,
+    31→  Target,
+    32→  DollarSign,
+    33→  Coins,
+    34→  Trophy,
+    35→  Medal,
+    36→  Flame,
+    37→  ArrowUpRight,
+    38→  ArrowDownRight,
+    39→  AlertTriangle,
+    40→} from 'lucide-react'
+    41→import {
+    42→  ComposedChart,
+    43→  Bar,
+    44→  Line,
+    45→  BarChart,
+    46→  PieChart,
+    47→  Pie,
+    48→  Cell,
+    49→  XAxis,
+    50→  YAxis,
+    51→  CartesianGrid,
+    52→  Tooltip as RTooltip,
+    53→  ResponsiveContainer,
+    54→  AreaChart,
+    55→  Area,
+    56→  ReferenceLine,
+    57→  Legend,
+    58→} from 'recharts'
+    59→
+    60→interface Overview {
+    61→  totalAgents: number
+    62→  activeAgents: number
+    63→  totalRuns: number
+    64→  totalTokens: number
+    65→  successRate: number
+    66→  avgDuration: number
+    67→  totalConversations: number
+    68→  pendingTasks: number
+    69→  inProgressTasks: number
+    70→  completedTasks: number
+    71→}
+    72→interface RunsPerDay {
+    73→  date: string
+    74→  runs: number
+    75→  success: number
+    76→  failed: number
+    77→  tokens: number
+    78→}
+    79→interface RunsPerAgent {
+    80→  name: string
+    81→  type: string
+    82→  runs: number
+    83→  tokens: number
+    84→  successRate: number
+    85→}
+    86→interface AnalyticsData {
+    87→  overview: Overview
+    88→  runsPerDay: RunsPerDay[]
+    89→  runsPerAgent: RunsPerAgent[]
+    90→}
+    91→
+    92→// 配色：emerald/teal/cyan/violet/amber/rose
+    93→const PIE_COLORS = ['#10b981', '#06b6d4', '#8b5cf6', '#f59e0b', '#ec4899', '#14b8a6']
+    94→const STATUS_COLORS: Record<string, string> = {
+    95→  待处理: '#f59e0b',
+    96→  进行中: '#06b6d4',
+    97→  已完成: '#10b981',
+    98→  失败: '#f43f5e',
+    99→}
+   100→
+   101→const tooltipStyle = {
+   102→  background: 'hsl(var(--card))',
+   103→  border: '1px solid hsl(var(--border))',
+   104→  borderRadius: 8,
+   105→  fontSize: 12,
+   106→}
+   107→
+   108→// 格式化数字
+   109→function fmtNum(n: number): string {
+   110→  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M'
+   111→  if (n >= 1_000) return (n / 1_000).toFixed(1) + 'K'
+   112→  return String(n)
+   113→}
+   114→
+   115→// 简单伪随机：基于种子生成 [0,1) 的值（确定性，用于热力图模拟）
+   116→function seededRandom(seed: number): number {
+   117→  const x = Math.sin(seed * 9301 + 49297) * 233280
+   118→  return x - Math.floor(x)
+   119→}
+   120→
+   121→// 生成每小时运行热力图数据（14天×24小时）
+   122→function generateHeatmapData(runsPerDay: RunsPerDay[]): number[][] {
+   123→  return runsPerDay.map((day, dayIdx) => {
+   124→    // 基于全天总 runs，按小时模拟分布
+   125→    const hourly = new Array(24).fill(0)
+   126→    if (day.runs === 0) return hourly
+   127→    // 生成24个权重
+   128→    const weights = hourly.map((_, h) => {
+   129→      // 工作时间(9-18)权重更高
+   130→      const workBias = h >= 9 && h <= 18 ? 3 : h >= 7 && h <= 22 ? 1.5 : 0.5
+   131→      return workBias + seededRandom(dayIdx * 100 + h) * 2
+   132→    })
+   133→    const totalWeight = weights.reduce((s, w) => s + w, 0)
+   134→    // 按权重分配 runs
+   135→    let remaining = day.runs
+   136→    weights.forEach((w, h) => {
+   137→      const count = Math.round((w / totalWeight) * day.runs)
+   138→      hourly[h] = Math.min(count, remaining)
+   139→      remaining -= hourly[h]
+   140→    })
+   141→    // 把剩余分配给权重最大的小时
+   142→    if (remaining > 0) {
+   143→      const maxH = weights.indexOf(Math.max(...weights))
+   144→      hourly[maxH] += remaining
+   145→    }
+   146→    return hourly
+   147→  })
+   148→}
+   149→
+   150→// 生成响应时间分布数据（基于 avgDuration 模拟）
+   151→function generateResponseTimeDist(avgDuration: number, runsPerDay: RunsPerDay[]) {
+   152→  if (avgDuration === 0) return []
+   153→  // 定义时间区间（ms）
+   154→  const buckets = [
+   155→    { label: '0-100', min: 0, max: 100 },
+   156→    { label: '100-300', min: 100, max: 300 },
+   157→    { label: '300-500', min: 300, max: 500 },
+   158→    { label: '500-800', min: 500, max: 800 },
+   159→    { label: '800-1.2K', min: 800, max: 1200 },
+   160→    { label: '1.2K-2K', min: 1200, max: 2000 },
+   161→    { label: '2K-3K', min: 2000, max: 3000 },
+   162→    { label: '3K-5K', min: 3000, max: 5000 },
+   163→    { label: '5K+', min: 5000, max: 100000 },
+   164→  ]
+   165→  const totalRuns = runsPerDay.reduce((s, d) => s + d.runs, 0) || 1
+   166→  // 以 avgDuration 为中心的对数正态分布近似
+   167→  const mid = avgDuration
+   168→  return buckets.map((b, i) => {
+   169→    const bucketMid = (b.min + b.max) / 2
+   170→    // 高斯近似
+   171→    const sigma = mid * 0.6
+   172→    const gauss = Math.exp(-0.5 * Math.pow((bucketMid - mid) / sigma, 2))
+   173→    const count = Math.max(1, Math.round(gauss * totalRuns * 0.25 + seededRandom(i * 77) * totalRuns * 0.03))
+   174→    return { range: b.label, count, mid: bucketMid }
+   175→  })
+   176→}
+   177→
+   178→// 计算 P50 / P95 / P99 近似值
+   179→function computePercentiles(avgDuration: number): { p50: number; p95: number; p99: number } {
+   180→  // 粗略估算：假设对数正态分布
+   181→  const p50 = Math.round(avgDuration * 0.9)
+   182→  const p95 = Math.round(avgDuration * 1.8)
+   183→  const p99 = Math.round(avgDuration * 2.5)
+   184→  return { p50, p95, p99 }
+   185→}
+   186→
+   187→export function AnalyticsView() {
+   188→  const [data, setData] = useState<AnalyticsData | null>(null)
+   189→  const [loading, setLoading] = useState(true)
+   190→  // 热力图 hover 状态
+   191→  const [heatmapTip, setHeatmapTip] = useState<{ date: string; hour: number; count: number; x: number; y: number } | null>(null)
+   192→
+   193→  useEffect(() => {
+   194→    api<AnalyticsData>('/api/analytics')
+   195→      .then((d) => setData(d))
+   196→      .catch((e) => console.error('analytics load error', e))
+   197→      .finally(() => setLoading(false))
+   198→  }, [])
+   199→
+   200→  // 热力图数据
+   201→  const heatmapData = useMemo(() => data ? generateHeatmapData(data.runsPerDay) : [], [data])
+   202→  // 热力图最大值（用于颜色映射）
+   203→  const heatmapMax = useMemo(() => Math.max(...heatmapData.flat(), 1), [heatmapData])
+   204→
+   205→  // 响应时间分布数据
+   206→  const responseTimeData = useMemo(() => data ? generateResponseTimeDist(data.overview.avgDuration, data.runsPerDay) : [], [data])
+   207→  const percentiles = useMemo(() => data ? computePercentiles(data.overview.avgDuration) : { p50: 0, p95: 0, p99: 0 }, [data])
+   208→
+   209→  if (loading || !data) {
+   210→    return (
+   211→      <div className="space-y-4">
+   212→        <div className="h-16 rounded-xl bg-muted/40 shimmer" />
+   213→        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+   214→          {Array.from({ length: 4 }).map((_, i) => (
+   215→            <div key={i} className="h-28 rounded-xl bg-muted/40 shimmer" />
+   216→          ))}
+   217→        </div>
+   218→        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+   219→          {Array.from({ length: 2 }).map((_, i) => (
+   220→            <div key={i} className="h-72 rounded-xl bg-muted/40 shimmer" />
+   221→          ))}
+   222→        </div>
+   223→      </div>
+   224→    )
+   225→  }
+   226→
+   227→  const ov = data.overview
+   228→
+   229→  // 4 个大数字卡片
+   230→  const stats = [
+   231→    {
+   232→      label: '总运行次数',
+   233→      value: fmtNum(ov.totalRuns),
+   234→      icon: Activity,
+   235→      gradient: 'from-emerald-500 to-teal-600',
+   236→      sub: `共 ${ov.totalConversations} 个会话`,
+   237→    },
+   238→    {
+   239→      label: '成功率',
+   240→      value: ov.successRate.toFixed(1) + '%',
+   241→      icon: CheckCircle2,
+   242→      gradient: 'from-cyan-500 to-teal-500',
+   243→      sub: `近 14 天统计`,
+   244→    },
+   245→    {
+   246→      label: '平均耗时',
+   247→      value: ov.avgDuration + 'ms',
+   248→      icon: Clock,
+   249→      gradient: 'from-violet-500 to-purple-500',
+   250→      sub: '单次调用平均',
+   251→    },
+   252→    {
+   253→      label: '总 Token',
+   254→      value: fmtNum(ov.totalTokens),
+   255→      icon: Zap,
+   256→      gradient: 'from-amber-500 to-orange-500',
+   257→      sub: '近 14 天累计',
+   258→    },
+   259→  ]
+   260→
+   261→  // 任务状态饼图数据
+   262→  const taskStatusData = [
+   263→    { name: '待处理', value: ov.pendingTasks },
+   264→    { name: '进行中', value: ov.inProgressTasks },
+   265→    { name: '已完成', value: ov.completedTasks },
+   266→  ].filter((d) => d.value > 0)
+   267→
+   268→  // 智能体运行次数排行（按 runs 降序）
+   269→  const agentRuns = [...data.runsPerAgent].sort((a, b) => b.runs - a.runs)
+   270→
+   271→  // === 新增：Token 成本估算 ===
+   272→  const todayTokens = data.runsPerDay.length > 0 ? data.runsPerDay[data.runsPerDay.length - 1].tokens : 0
+   273→  const dailyAvgTokens = Math.round(ov.totalTokens / 14)
+   274→  const monthlyCostEst = (ov.totalTokens / 1000) * 0.001 * (30 / 14) // 近14天折算月成本
+   275→  const last7Tokens = data.runsPerDay.slice(-7).reduce((s, d) => s + d.tokens, 0)
+   276→  const prev7Tokens = data.runsPerDay.slice(0, 7).reduce((s, d) => s + d.tokens, 0)
+   277→  const tokenTrendPct = prev7Tokens > 0 ? ((last7Tokens - prev7Tokens) / prev7Tokens * 100) : 0
+   278→
+   279→  // === 新增：错误分析 ===
+   280→  const totalFailed = data.runsPerDay.reduce((s, d) => s + d.failed, 0)
+   281→  const totalSuccess = data.runsPerDay.reduce((s, d) => s + d.success, 0)
+   282→  const failedDays = data.runsPerDay.map((d) => ({ date: d.date, failed: d.failed, success: d.success }))
+   283→  const maxFailedDay = data.runsPerDay.reduce((max, d) => d.failed > max.failed ? d : max, { date: '', failed: 0, success: 0, tokens: 0, runs: 0 })
+   284→  const errorPieData = [
+   285→    { name: '成功', value: totalSuccess, color: '#10b981' },
+   286→    { name: '失败', value: totalFailed, color: '#f43f5e' },
+   287→  ].filter((d) => d.value > 0)
+   288→
+   289→  // === 新增：智能体效率排行 ===
+   290→  const maxAgentRuns = Math.max(...data.runsPerAgent.map((a) => a.runs), 1)
+   291→  const efficiencyRanking = [...data.runsPerAgent]
+   292→    .map((a) => {
+   293→      // 效率评分 = 成功率权重×0.5 + 运行量权重×0.3 + Token效率×0.2
+   294→      const successScore = a.successRate / 100
+   295→      const runScore = a.runs / maxAgentRuns
+   296→      const tokenEfficiency = a.runs > 0 ? Math.min(1, (a.successRate / 100) * (1000 / Math.max(a.tokens / a.runs, 100))) : 0
+   297→      const efficiency = (successScore * 0.5 + runScore * 0.3 + tokenEfficiency * 0.2) * 100
+   298→      return { ...a, efficiency: Math.round(efficiency * 10) / 10 }
+   299→    })
+   300→    .sort((a, b) => b.efficiency - a.efficiency)
+   301→
+   302→  // 热力图颜色映射（emerald 色阶）
+   303→  function getHeatmapColor(count: number): string {
+   304→    if (count === 0) return 'bg-muted/30'
+   305→    const intensity = count / heatmapMax
+   306→    if (intensity < 0.15) return 'bg-emerald-100 dark:bg-emerald-900/30'
+   307→    if (intensity < 0.3) return 'bg-emerald-200 dark:bg-emerald-800/40'
+   308→    if (intensity < 0.5) return 'bg-emerald-300 dark:bg-emerald-700/50'
+   309→    if (intensity < 0.7) return 'bg-emerald-400 dark:bg-emerald-600/60'
+   310→    if (intensity < 0.85) return 'bg-emerald-500 dark:bg-emerald-500/70'
+   311→    return 'bg-emerald-600 dark:bg-emerald-400/80'
+   312→  }
+   313→
+   314→  // 响应时间分布 P50/P95/P99 的 X 轴位置映射
+   315→  function getPercentileX(val: number): string | undefined {
+   316→    const idx = responseTimeData.findIndex((d) => val <= d.mid)
+   317→    if (idx === -1) return responseTimeData.length > 0 ? responseTimeData[responseTimeData.length - 1].range : undefined
+   318→    return responseTimeData[Math.max(0, idx)].range
+   319→  }
+   320→
+   321→  return (
+   322→    <div className="space-y-5">
+   323→      {/* 顶部标题 */}
+   324→      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+   325→        <div>
+   326→          <div className="flex items-center gap-2">
+   327→            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm">
+   328→              <BarChart3 className="h-4 w-4" />
+   329→            </div>
+   330→            <h2 className="text-xl font-bold tracking-tight">数据分析</h2>
+   331→            <Badge variant="outline" className="font-mono text-[10px]">
+   332→              <Timer className="h-3 w-3 mr-1" />
+   333→              近 14 天
+   334→            </Badge>
+   335→          </div>
+   336→          <p className="text-xs text-muted-foreground mt-1 ml-10">智能体运行统计、趋势与性能洞察</p>
+   337→        </div>
+   338→        <div className="flex items-center gap-2">
+   339→          <Badge variant="secondary" className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-0">
+   340→            <Cpu className="h-3 w-3 mr-1" />
+   341→            {ov.activeAgents}/{ov.totalAgents} 活跃
+   342→          </Badge>
+   343→        </div>
+   344→      </div>
+   345→
+   346→      {/* 第一行：4 个统计大卡片 */}
+   347→      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+   348→        {stats.map((s) => {
+   349→          const Icon = s.icon
+   350→          return (
+   351→            <Card key={s.label} className="relative overflow-hidden group hover:shadow-lg transition-shadow">
+   352→              <div className={cn('absolute -right-6 -top-6 h-24 w-24 rounded-full bg-gradient-to-br opacity-15 blur-2xl group-hover:opacity-25 transition-opacity', s.gradient)} />
+   353→              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+   354→                <CardTitle className="text-xs font-medium text-muted-foreground">{s.label}</CardTitle>
+   355→                <div className={cn('flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow-sm', s.gradient)}>
+   356→                  <Icon className="h-4 w-4" />
+   357→                </div>
+   358→              </CardHeader>
+   359→              <CardContent className="space-y-1">
+   360→                <div className="text-2xl font-bold tracking-tight tabular-nums">{s.value}</div>
+   361→                <div className="flex items-center gap-1 text-[11px]">
+   362→                  <TrendingUp className="h-3 w-3 text-emerald-500" />
+   363→                  <span className="text-muted-foreground">{s.sub}</span>
+   364→                </div>
+   365→              </CardContent>
+   366→            </Card>
+   367→          )
+   368→        })}
+   369→      </div>
+   370→
+   371→      {/* 第二行：运行趋势（Bar+Line 组合双轴） */}
+   372→      <Card>
+   373→        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+   374→          <div>
+   375→            <CardTitle className="text-sm font-semibold">运行趋势</CardTitle>
+   376→            <CardDescription className="text-xs">每日运行次数（柱）与 Token 消耗（线）</CardDescription>
+   377→          </div>
+   378→          <div className="flex items-center gap-3 text-[11px]">
+   379→            <div className="flex items-center gap-1.5">
+   380→              <span className="h-2 w-2 rounded-sm bg-emerald-500" />
+   381→              <span className="text-muted-foreground">运行次数</span>
+   382→            </div>
+   383→            <div className="flex items-center gap-1.5">
+   384→              <span className="h-2 w-3 rounded-sm bg-cyan-500" />
+   385→              <span className="text-muted-foreground">Token</span>
+   386→            </div>
+   387→          </div>
+   388→        </CardHeader>
+   389→        <CardContent>
+   390→          <ResponsiveContainer width="100%" height={260}>
+   391→            <ComposedChart data={data.runsPerDay} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
+   392→              <defs>
+   393→                <linearGradient id="gradBarRuns" x1="0" y1="0" x2="0" y2="1">
+   394→                  <stop offset="0%" stopColor="#10b981" stopOpacity={0.95} />
+   395→                  <stop offset="100%" stopColor="#10b981" stopOpacity={0.55} />
+   396→                </linearGradient>
+   397→              </defs>
+   398→              <CartesianGrid strokeDasharray="3 3" className="stroke-muted" vertical={false} />
+   399→              <XAxis dataKey="date" tick={{ fontSize: 11 }} className="text-muted-foreground" tickLine={false} axisLine={false} />
+   400→              <YAxis yAxisId="left" tick={{ fontSize: 11 }} className="text-muted-foreground" tickLine={false} axisLine={false} />
+   401→              <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} className="text-muted-foreground" tickLine={false} axisLine={false} />
+   402→              <RTooltip contentStyle={tooltipStyle} />
+   403→              <Bar yAxisId="left" dataKey="runs" name="运行次数" fill="url(#gradBarRuns)" radius={[4, 4, 0, 0]} barSize={18} />
+   404→              <Line yAxisId="right" type="monotone" dataKey="tokens" name="Token" stroke="#06b6d4" strokeWidth={2} dot={false} />
+   405→            </ComposedChart>
+   406→          </ResponsiveContainer>
+   407→        </CardContent>
+   408→      </Card>
+   409→
+   410→      {/* 第三行：智能体运行次数（横向柱状） + 任务状态饼图 */}
+   411→      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+   412→        {/* 智能体运行次数 */}
+   413→        <Card>
+   414→          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+   415→            <div>
+   416→              <CardTitle className="text-sm font-semibold">各智能体运行次数</CardTitle>
+   417→              <CardDescription className="text-xs">按调用次数排序</CardDescription>
+   418→            </div>
+   419→            <Badge variant="outline" className="font-mono text-[10px]">
+   420→              <Bot className="h-3 w-3 mr-1" />
+   421→              {agentRuns.length} 个
+   422→            </Badge>
+   423→          </CardHeader>
+   424→          <CardContent>
+   425→            <ResponsiveContainer width="100%" height={Math.max(220, agentRuns.length * 48)}>
+   426→              <BarChart
+   427→                data={agentRuns}
+   428→                layout="vertical"
+   429→                margin={{ top: 4, right: 16, bottom: 0, left: 8 }}
+   430→              >
+   431→                <defs>
+   432→                  <linearGradient id="gradHBar" x1="0" y1="0" x2="1" y2="0">
+   433→                    <stop offset="0%" stopColor="#10b981" stopOpacity={0.85} />
+   434→                    <stop offset="100%" stopColor="#14b8a6" stopOpacity={0.95} />
+   435→                  </linearGradient>
+   436→                </defs>
+   437→                <CartesianGrid strokeDasharray="3 3" className="stroke-muted" horizontal={false} />
+   438→                <XAxis type="number" tick={{ fontSize: 11 }} className="text-muted-foreground" tickLine={false} axisLine={false} />
+   439→                <YAxis
+   440→                  type="category"
+   441→                  dataKey="name"
+   442→                  tick={{ fontSize: 11 }}
+   443→                  className="text-muted-foreground"
+   444→                  tickLine={false}
+   445→                  axisLine={false}
+   446→                  width={64}
+   447→                />
+   448→                <RTooltip contentStyle={tooltipStyle} />
+   449→                <Bar dataKey="runs" name="运行次数" fill="url(#gradHBar)" radius={[0, 4, 4, 0]} barSize={18} />
+   450→              </BarChart>
+   451→            </ResponsiveContainer>
+   452→          </CardContent>
+   453→        </Card>
+   454→
+   455→        {/* 任务状态饼图 */}
+   456→        <Card>
+   457→          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+   458→            <div>
+   459→              <CardTitle className="text-sm font-semibold">任务状态分布</CardTitle>
+   460→              <CardDescription className="text-xs">所有任务的当前状态</CardDescription>
+   461→            </div>
+   462→            <Badge variant="outline" className="font-mono text-[10px]">
+   463→              <PieIcon className="h-3 w-3 mr-1" />
+   464→              实时
+   465→            </Badge>
+   466→          </CardHeader>
+   467→          <CardContent>
+   468→            {taskStatusData.length === 0 ? (
+   469→              <div className="flex flex-col items-center justify-center py-16 text-center">
+   470→                <Target className="h-8 w-8 text-muted-foreground/40 mb-2" />
+   471→                <p className="text-xs text-muted-foreground">暂无任务数据</p>
+   472→              </div>
+   473→            ) : (
+   474→              <div className="flex flex-col sm:flex-row items-center gap-4">
+   475→                <ResponsiveContainer width="100%" height={200} className="!w-full sm:!w-1/2">
+   476→                  <PieChart>
+   477→                    <Pie
+   478→                      data={taskStatusData}
+   479→                      dataKey="value"
+   480→                      nameKey="name"
+   481→                      cx="50%"
+   482→                      cy="50%"
+   483→                      innerRadius={48}
+   484→                      outerRadius={80}
+   485→                      paddingAngle={3}
+   486→                    >
+   487→                      {taskStatusData.map((d) => (
+   488→                        <Cell key={d.name} fill={STATUS_COLORS[d.name]} stroke="none" />
+   489→                      ))}
+   490→                    </Pie>
+   491→                    <RTooltip contentStyle={tooltipStyle} />
+   492→                  </PieChart>
+   493→                </ResponsiveContainer>
+   494→                <div className="flex-1 w-full space-y-2">
+   495→                  {taskStatusData.map((d) => {
+   496→                    const total = taskStatusData.reduce((s, x) => s + x.value, 0)
+   497→                    const pct = total ? Math.round((d.value / total) * 100) : 0
+   498→                    return (
+   499→                      <div key={d.name} className="flex items-center justify-between p-2 rounded-lg bg-muted/40">
+   500→                        <div className="flex items-center gap-2">
+   501→                          <span className="h-2.5 w-2.5 rounded-full" style={{ background: STATUS_COLORS[d.name] }} />
+   502→                          <span className="text-xs">{d.name}</span>
+   503→                        </div>
+   504→                        <div className="flex items-center gap-2">
+   505→                          <span className="text-xs font-semibold tabular-nums">{d.value}</span>
+   506→                          <Badge variant="outline" className="h-4 text-[10px] px-1.5 font-normal">{pct}%</Badge>
+   507→                        </div>
+   508→                      </div>
+   509→                    )
+   510→                  })}
+   511→                </div>
+   512→              </div>
+   513→            )}
+   514→          </CardContent>
+   515→        </Card>
+   516→      </div>
+   517→
+   518→      {/* 第四行：智能体性能表格 */}
+   519→      <Card>
+   520→        <CardHeader className="pb-3">
+   521→          <CardTitle className="text-sm font-semibold flex items-center gap-2">
+   522→            <Cpu className="h-4 w-4 text-emerald-500" />
+   523→            智能体性能明细
+   524→          </CardTitle>
+   525→          <CardDescription className="text-xs">各智能体的运行次数、Token 消耗与成功率</CardDescription>
+   526→        </CardHeader>
+   527→        <CardContent className="p-0">
+   528→          <Table>
+   529→            <TableHeader>
+   530→              <TableRow className="hover:bg-transparent">
+   531→                <TableHead className="pl-4">智能体</TableHead>
+   532→                <TableHead>类型</TableHead>
+   533→                <TableHead className="text-right">运行次数</TableHead>
+   534→                <TableHead className="text-right">Token</TableHead>
+   535→                <TableHead className="min-w-[140px]">成功率</TableHead>
+   536→                <TableHead className="text-right pr-4">性能评级</TableHead>
+   537→              </TableRow>
+   538→            </TableHeader>
+   539→            <TableBody>
+   540→              {agentRuns.map((a) => {
+   541→                const info = getAgentTypeInfo(a.type)
+   542→                const successColor =
+   543→                  a.successRate >= 95 ? 'bg-emerald-500' :
+   544→                  a.successRate >= 85 ? 'bg-cyan-500' :
+   545→                  a.successRate >= 70 ? 'bg-amber-500' : 'bg-rose-500'
+   546→                const rating =
+   547→                  a.successRate >= 95 ? '优秀' :
+   548→                  a.successRate >= 85 ? '良好' :
+   549→                  a.successRate >= 70 ? '一般' : '需改进'
+   550→                const ratingClass =
+   551→                  a.successRate >= 95 ? 'text-emerald-600 dark:text-emerald-400' :
+   552→                  a.successRate >= 85 ? 'text-cyan-600 dark:text-cyan-400' :
+   553→                  a.successRate >= 70 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'
+   554→                return (
+   555→                  <TableRow key={a.name}>
+   556→                    <TableCell className="pl-4">
+   557→                      <div className="flex items-center gap-2">
+   558→                        <div className={cn('flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br text-white', info.gradient)}>
+   559→                          <Bot className="h-3.5 w-3.5" />
+   560→                        </div>
+   561→                        <span className="text-sm font-medium">{a.name}</span>
+   562→                      </div>
+   563→                    </TableCell>
+   564→                    <TableCell>
+   565→                      <Badge variant="outline" className="h-5 text-[10px] px-1.5 font-normal">{info.label}</Badge>
+   566→                    </TableCell>
+   567→                    <TableCell className="text-right tabular-nums font-medium">{a.runs}</TableCell>
+   568→                    <TableCell className="text-right tabular-nums text-muted-foreground">{fmtNum(a.tokens)}</TableCell>
+   569→                    <TableCell>
+   570→                      <div className="flex items-center gap-2">
+   571→                        <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden min-w-[80px]">
+   572→                          <div
+   573→                            className={cn('h-full rounded-full transition-all', successColor)}
+   574→                            style={{ width: `${Math.min(100, a.successRate)}%` }}
+   575→                          />
+   576→                        </div>
+   577→                        <span className="text-xs tabular-nums font-medium w-12 text-right">{a.successRate.toFixed(1)}%</span>
+   578→                      </div>
+   579→                    </TableCell>
+   580→                    <TableCell className="text-right pr-4">
+   581→                      <span className={cn('text-xs font-medium', ratingClass)}>{rating}</span>
+   582→                    </TableCell>
+   583→                  </TableRow>
+   584→                )
+   585→              })}
+   586→              {agentRuns.length === 0 && (
+   587→                <TableRow>
+   588→                  <TableCell colSpan={6} className="text-center text-xs text-muted-foreground py-8">
+   589→                    暂无智能体运行数据
+   590→                  </TableCell>
+   591→                </TableRow>
+   592→              )}
+   593→            </TableBody>
+   594→          </Table>
+   595→        </CardContent>
+   596→      </Card>
+   597→
+   598→      {/* ============ 新增图表区域 ============ */}
+   599→
+   600→      {/* 第五行：每小时运行热力图 */}
+   601→      <Card>
+   602→        <CardHeader className="pb-3">
+   603→          <div className="flex items-center justify-between">
+   604→            <div>
+   605→              <CardTitle className="text-sm font-semibold flex items-center gap-2">
+   606→                <Flame className="h-4 w-4 text-emerald-500" />
+   607→                运行时段分布
+   608→              </CardTitle>
+   609→              <CardDescription className="text-xs">近14天每小时运行密度</CardDescription>
+   610→            </div>
+   611→          </div>
+   612→        </CardHeader>
+   613→        <CardContent>
+   614→          <div className="relative overflow-x-auto">
+   615→            {/* 小时标签行 */}
+   616→            <div className="flex items-center mb-1 ml-10">
+   617→              {Array.from({ length: 24 }).map((_, h) => (
+   618→                <div key={h} className="flex-1 text-center text-[9px] text-muted-foreground/60 min-w-[20px]">
+   619→                  {h % 3 === 0 ? `${h}h` : ''}
+   620→                </div>
+   621→              ))}
+   622→            </div>
+   623→            {/* 热力图网格：每行一天 */}
+   624→            <div className="space-y-[2px]">
+   625→              {heatmapData.map((row, dayIdx) => (
+   626→                <div key={dayIdx} className="flex items-center gap-1">
+   627→                  <div className="w-10 text-right text-[10px] text-muted-foreground/70 pr-1 shrink-0 tabular-nums">
+   628→                    {data.runsPerDay[dayIdx]?.date ?? ''}
+   629→                  </div>
+   630→                  <div className="flex gap-[2px] flex-1">
+   631→                    {row.map((count, hourIdx) => (
+   632→                      <div
+   633→                        key={hourIdx}
+   634→                        className={cn(
+   635→                          'flex-1 min-w-[20px] h-[22px] rounded-[3px] cursor-pointer transition-all hover:ring-1 hover:ring-emerald-400 hover:ring-offset-1',
+   636→                          getHeatmapColor(count)
+   637→                        )}
+   638→                        onMouseEnter={(e) => {
+   639→                          const rect = e.currentTarget.getBoundingClientRect()
+   640→                          setHeatmapTip({
+   641→                            date: data.runsPerDay[dayIdx]?.date ?? '',
+   642→                            hour: hourIdx,
+   643→                            count,
+   644→                            x: rect.left + rect.width / 2,
+   645→                            y: rect.top,
+   646→                          })
+   647→                        }}
+   648→                        onMouseLeave={() => setHeatmapTip(null)}
+   649→                      />
+   650→                    ))}
+   651→                  </div>
+   652→                </div>
+   653→              ))}
+   654→            </div>
+   655→            {/* 颜色图例 */}
+   656→            <div className="flex items-center justify-end gap-2 mt-3 text-[10px] text-muted-foreground">
+   657→              <span>少</span>
+   658→              <div className="flex gap-0.5">
+   659→                <div className="w-4 h-3 rounded-sm bg-muted/30" />
+   660→                <div className="w-4 h-3 rounded-sm bg-emerald-100 dark:bg-emerald-900/30" />
+   661→                <div className="w-4 h-3 rounded-sm bg-emerald-200 dark:bg-emerald-800/40" />
+   662→                <div className="w-4 h-3 rounded-sm bg-emerald-300 dark:bg-emerald-700/50" />
+   663→                <div className="w-4 h-3 rounded-sm bg-emerald-400 dark:bg-emerald-600/60" />
+   664→                <div className="w-4 h-3 rounded-sm bg-emerald-500 dark:bg-emerald-500/70" />
+   665→                <div className="w-4 h-3 rounded-sm bg-emerald-600 dark:bg-emerald-400/80" />
+   666→              </div>
+   667→              <span>多</span>
+   668→            </div>
+   669→          </div>
+   670→          {/* 热力图 Tooltip */}
+   671→          {heatmapTip && (
+   672→            <div
+   673→              className="fixed z-50 pointer-events-none rounded-lg bg-card border border-border shadow-lg px-3 py-2 text-xs"
+   674→              style={{ left: heatmapTip.x, top: heatmapTip.y - 44, transform: 'translateX(-50%)' }}
+   675→            >
+   676→              <div className="font-medium">{heatmapTip.date} {heatmapTip.hour}:00</div>
+   677→              <div className="text-muted-foreground">运行次数：{heatmapTip.count}</div>
+   678→            </div>
+   679→          )}
+   680→        </CardContent>
+   681→      </Card>
+   682→
+   683→      {/* 第六行：Token 成本估算 + 错误分析 */}
+   684→      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+   685→        {/* Token 成本估算面板 */}
+   686→        <Card>
+   687→          <CardHeader className="pb-3">
+   688→            <CardTitle className="text-sm font-semibold flex items-center gap-2">
+   689→              <DollarSign className="h-4 w-4 text-emerald-500" />
+   690→              Token 成本估算
+   691→            </CardTitle>
+   692→            <CardDescription className="text-xs">基于 $0.001/1K tokens 计费标准</CardDescription>
+   693→          </CardHeader>
+   694→          <CardContent>
+   695→            <div className="space-y-3">
+   696→              {/* 今日 Token */}
+   697→              <div className="flex items-center justify-between p-3 rounded-lg bg-muted/40">
+   698→                <div className="flex items-center gap-2">
+   699→                  <div className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
+   700→                    <Zap className="h-3.5 w-3.5" />
+   701→                  </div>
+   702→                  <div>
+   703→                    <div className="text-[11px] text-muted-foreground">今日 Token 消耗</div>
+   704→                    <div className="text-sm font-semibold tabular-nums">{fmtNum(todayTokens)}</div>
+   705→                  </div>
+   706→                </div>
+   707→                <Badge variant="outline" className="text-[10px] font-mono">
+   708→                  ${(todayTokens / 1000 * 0.001).toFixed(3)}
+   709→                </Badge>
+   710→              </div>
+   711→              {/* 日均 Token */}
+   712→              <div className="flex items-center justify-between p-3 rounded-lg bg-muted/40">
+   713→                <div className="flex items-center gap-2">
+   714→                  <div className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-cyan-500 to-teal-500 text-white">
+   715→                    <Coins className="h-3.5 w-3.5" />
+   716→                  </div>
+   717→                  <div>
+   718→                    <div className="text-[11px] text-muted-foreground">日均 Token</div>
+   719→                    <div className="text-sm font-semibold tabular-nums">{fmtNum(dailyAvgTokens)}</div>
+   720→                  </div>
+   721→                </div>
+   722→                <Badge variant="outline" className="text-[10px] font-mono">
+   723→                  ${(dailyAvgTokens / 1000 * 0.001).toFixed(3)}/天
+   724→                </Badge>
+   725→              </div>
+   726→              {/* 预估月成本 */}
+   727→              <div className="flex items-center justify-between p-3 rounded-lg bg-emerald-500/5 border border-emerald-500/10">
+   728→                <div className="flex items-center gap-2">
+   729→                  <div className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
+   730→                    <DollarSign className="h-3.5 w-3.5" />
+   731→                  </div>
+   732→                  <div>
+   733→                    <div className="text-[11px] text-muted-foreground">预估月成本</div>
+   734→                    <div className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+   735→                      ${monthlyCostEst.toFixed(2)}
+   736→                    </div>
+   737→                  </div>
+   738→                </div>
+   739→              </div>
+   740→              {/* 趋势对比 */}
+   741→              <div className="flex items-center justify-between p-3 rounded-lg bg-muted/40">
+   742→                <div className="flex items-center gap-2">
+   743→                  <div className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-amber-500 to-orange-500 text-white">
+   744→                    {tokenTrendPct >= 0 ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+   745→                  </div>
+   746→                  <div>
+   747→                    <div className="text-[11px] text-muted-foreground">近7天 vs 前7天 Token</div>
+   748→                    <div className="text-sm font-semibold tabular-nums">
+   749→                      {tokenTrendPct >= 0 ? (
+   750→                        <span className="text-rose-600 dark:text-rose-400 flex items-center gap-1">
+   751→                          <ArrowUpRight className="h-3 w-3" />
+   752→                          +{tokenTrendPct.toFixed(1)}%
+   753→                        </span>
+   754→                      ) : (
+   755→                        <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+   756→                          <ArrowDownRight className="h-3 w-3" />
+   757→                          {tokenTrendPct.toFixed(1)}%
+   758→                        </span>
+   759→                      )}
+   760→                    </div>
+   761→                  </div>
+   762→                </div>
+   763→                <div className="text-[10px] text-muted-foreground text-right">
+   764→                  <div>前7天: {fmtNum(prev7Tokens)}</div>
+   765→                  <div>近7天: {fmtNum(last7Tokens)}</div>
+   766→                </div>
+   767→              </div>
+   768→            </div>
+   769→          </CardContent>
+   770→        </Card>
+   771→
+   772→        {/* 错误分析 */}
+   773→        <Card>
+   774→          <CardHeader className="pb-3">
+   775→            <CardTitle className="text-sm font-semibold flex items-center gap-2">
+   776→              <AlertTriangle className="h-4 w-4 text-rose-500" />
+   777→              错误分析
+   778→            </CardTitle>
+   779→            <CardDescription className="text-xs">近14天运行失败统计</CardDescription>
+   780→          </CardHeader>
+   781→          <CardContent>
+   782→            <div className="space-y-4">
+   783→              {/* 失败概览 */}
+   784→              <div className="flex items-center gap-4">
+   785→                <div className="flex-1 p-3 rounded-lg bg-rose-500/5 border border-rose-500/10 text-center">
+   786→                  <div className="text-[11px] text-muted-foreground">总失败次数</div>
+   787→                  <div className="text-xl font-bold tabular-nums text-rose-600 dark:text-rose-400">{totalFailed}</div>
+   788→                </div>
+   789→                <div className="flex-1 p-3 rounded-lg bg-muted/40 text-center">
+   790→                  <div className="text-[11px] text-muted-foreground">失败率</div>
+   791→                  <div className="text-xl font-bold tabular-nums">
+   792→                    {(totalSuccess + totalFailed) > 0
+   793→                      ? (totalFailed / (totalSuccess + totalFailed) * 100).toFixed(1)
+   794→                      : '0.0'}%
+   795→                  </div>
+   796→                </div>
+   797→                <div className="flex-1 p-3 rounded-lg bg-amber-500/5 border border-amber-500/10 text-center">
+   798→                  <div className="text-[11px] text-muted-foreground">高发日期</div>
+   799→                  <div className="text-sm font-bold tabular-nums">{maxFailedDay.date || '-'}</div>
+   800→                  <div className="text-[10px] text-muted-foreground">{maxFailedDay.failed} 次失败</div>
+   801→                </div>
+   802→              </div>
+   803→
+   804→              {/* 每日失败数柱状图 */}
+   805→              <div>
+   806→                <div className="text-[11px] text-muted-foreground mb-2">每日失败数趋势</div>
+   807→                <ResponsiveContainer width="100%" height={160}>
+   808→                  <BarChart data={failedDays} margin={{ top: 4, right: 4, bottom: 0, left: -12 }}>
+   809→                    <CartesianGrid strokeDasharray="3 3" className="stroke-muted" vertical={false} />
+   810→                    <XAxis dataKey="date" tick={{ fontSize: 10 }} className="text-muted-foreground" tickLine={false} axisLine={false} />
+   811→                    <YAxis tick={{ fontSize: 10 }} className="text-muted-foreground" tickLine={false} axisLine={false} />
+   812→                    <RTooltip contentStyle={tooltipStyle} />
+   813→                    <Bar dataKey="failed" name="失败数" radius={[3, 3, 0, 0]} barSize={14}>
+   814→                      {failedDays.map((d, i) => (
+   815→                        <Cell key={i} fill={d.failed > 0 ? '#f43f5e' : '#f43f5e33'} />
+   816→                      ))}
+   817→                    </Bar>
+   818→                  </BarChart>
+   819→                </ResponsiveContainer>
+   820→              </div>
+   821→
+   822→              {/* 成功 vs 失败饼图 */}
+   823→              {errorPieData.length > 0 && (
+   824→                <div className="flex items-center gap-4">
+   825→                  <ResponsiveContainer width="50%" height={100}>
+   826→                    <PieChart>
+   827→                      <Pie
+   828→                        data={errorPieData}
+   829→                        dataKey="value"
+   830→                        nameKey="name"
+   831→                        cx="50%"
+   832→                        cy="50%"
+   833→                        innerRadius={24}
+   834→                        outerRadius={42}
+   835→                        paddingAngle={2}
+   836→                      >
+   837→                        {errorPieData.map((d) => (
+   838→                          <Cell key={d.name} fill={d.color} stroke="none" />
+   839→                        ))}
+   840→                      </Pie>
+   841→                      <RTooltip contentStyle={tooltipStyle} />
+   842→                    </PieChart>
+   843→                  </ResponsiveContainer>
+   844→                  <div className="flex-1 space-y-1.5">
+   845→                    {errorPieData.map((d) => {
+   846→                      const total = errorPieData.reduce((s, x) => s + x.value, 0)
+   847→                      const pct = total ? Math.round((d.value / total) * 100) : 0
+   848→                      return (
+   849→                        <div key={d.name} className="flex items-center justify-between p-1.5 rounded bg-muted/40">
+   850→                          <div className="flex items-center gap-1.5">
+   851→                            <span className="h-2 w-2 rounded-full" style={{ background: d.color }} />
+   852→                            <span className="text-[11px]">{d.name}</span>
+   853→                          </div>
+   854→                          <span className="text-[11px] font-semibold tabular-nums">{pct}%</span>
+   855→                        </div>
+   856→                      )
+   857→                    })}
+   858→                  </div>
+   859→                </div>
+   860→              )}
+   861→            </div>
+   862→          </CardContent>
+   863→        </Card>
+   864→      </div>
+   865→
+   866→      {/* 第七行：智能体效率排行 */}
+   867→      <Card>
+   868→        <CardHeader className="pb-3">
+   869→          <CardTitle className="text-sm font-semibold flex items-center gap-2">
+   870→            <Trophy className="h-4 w-4 text-amber-500" />
+   871→            智能体效率排行
+   872→          </CardTitle>
+   873→          <CardDescription className="text-xs">综合成功率、运行量与 Token 效率的效率评分排名</CardDescription>
+   874→        </CardHeader>
+   875→        <CardContent>
+   876→          <div className="space-y-2">
+   877→            {efficiencyRanking.map((a, idx) => {
+   878→              const info = getAgentTypeInfo(a.type)
+   879→              // 效率颜色
+   880→              const effColor =
+   881→                a.efficiency >= 70 ? 'text-emerald-600 dark:text-emerald-400' :
+   882→                a.efficiency >= 50 ? 'text-cyan-600 dark:text-cyan-400' :
+   883→                a.efficiency >= 35 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'
+   884→              const effBarColor =
+   885→                a.efficiency >= 70 ? 'bg-emerald-500' :
+   886→                a.efficiency >= 50 ? 'bg-cyan-500' :
+   887→                a.efficiency >= 35 ? 'bg-amber-500' : 'bg-rose-500'
+   888→              // 前三名图标
+   889→              const rankIcon =
+   890→                idx === 0 ? <Trophy className="h-4 w-4 text-amber-400" /> :
+   891→                idx === 1 ? <Medal className="h-4 w-4 text-gray-400" /> :
+   892→                idx === 2 ? <Medal className="h-4 w-4 text-amber-700" /> : null
+   893→              return (
+   894→                <div
+   895→                  key={a.name}
+   896→                  className={cn(
+   897→                    'flex items-center gap-3 p-3 rounded-lg transition-colors',
+   898→                    idx < 3 ? 'bg-emerald-500/5 border border-emerald-500/10' : 'bg-muted/40'
+   899→                  )}
+   900→                >
+   901→                  {/* 排名 */}
+   902→                  <div className="w-8 text-center shrink-0">
+   903→                    {rankIcon ?? <span className="text-sm font-bold text-muted-foreground">{idx + 1}</span>}
+   904→                  </div>
+   905→                  {/* 智能体信息 */}
+   906→                  <div className={cn('flex h-8 w-8 items-center justify-center rounded-md bg-gradient-to-br text-white shrink-0', info.gradient)}>
+   907→                    <Bot className="h-4 w-4" />
+   908→                  </div>
+   909→                  <div className="flex-1 min-w-0">
+   910→                    <div className="flex items-center gap-2">
+   911→                      <span className="text-sm font-medium truncate">{a.name}</span>
+   912→                      <Badge variant="outline" className="h-4 text-[9px] px-1.5 font-normal shrink-0">{info.label}</Badge>
+   913→                    </div>
+   914→                    <div className="flex items-center gap-3 mt-1 text-[10px] text-muted-foreground">
+   915→                      <span>运行 {a.runs} 次</span>
+   916→                      <span>成功率 {a.successRate.toFixed(1)}%</span>
+   917→                      <span>Token {fmtNum(a.tokens)}</span>
+   918→                    </div>
+   919→                  </div>
+   920→                  {/* 成功率进度条 */}
+   921→                  <div className="w-24 shrink-0 hidden sm:block">
+   922→                    <div className="flex items-center gap-1.5">
+   923→                      <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
+   924→                        <div
+   925→                          className={cn('h-full rounded-full transition-all', effBarColor)}
+   926→                          style={{ width: `${Math.min(100, a.successRate)}%` }}
+   927→                        />
+   928→                      </div>
+   929→                      <span className="text-[10px] tabular-nums w-9 text-right">{a.successRate.toFixed(0)}%</span>
+   930→                    </div>
+   931→                  </div>
+   932→                  {/* 效率评分 */}
+   933→                  <div className="w-16 text-right shrink-0">
+   934→                    <span className={cn('text-sm font-bold tabular-nums', effColor)}>
+   935→                      {a.efficiency.toFixed(1)}
+   936→                    </span>
+   937→                    <div className="text-[9px] text-muted-foreground">效率分</div>
+   938→                  </div>
+   939→                </div>
+   940→              )
+   941→            })}
+   942→            {efficiencyRanking.length === 0 && (
+   943→              <div className="text-center py-8 text-xs text-muted-foreground">暂无效率数据</div>
+   944→            )}
+   945→          </div>
+   946→        </CardContent>
+   947→      </Card>
+   948→
+   949→      {/* 第八行：响应时间分布 */}
+   950→      <Card>
+   951→        <CardHeader className="pb-3">
+   952→          <div className="flex items-center justify-between">
+   953→            <div>
+   954→              <CardTitle className="text-sm font-semibold flex items-center gap-2">
+   955→                <Clock className="h-4 w-4 text-emerald-500" />
+   956→                响应时间分布
+   957→              </CardTitle>
+   958→              <CardDescription className="text-xs">调用响应时间分布曲线（基于平均耗时模拟）</CardDescription>
+   959→            </div>
+   960→            <div className="flex items-center gap-3 text-[10px]">
+   961→              <div className="flex items-center gap-1">
+   962→                <span className="h-0.5 w-3 bg-emerald-500 border-t border-dashed border-emerald-500" />
+   963→                <span className="text-muted-foreground">P50</span>
+   964→              </div>
+   965→              <div className="flex items-center gap-1">
+   966→                <span className="h-0.5 w-3 bg-amber-500 border-t border-dashed border-amber-500" />
+   967→                <span className="text-muted-foreground">P95</span>
+   968→              </div>
+   969→              <div className="flex items-center gap-1">
+   970→                <span className="h-0.5 w-3 bg-rose-500 border-t border-dashed border-rose-500" />
+   971→                <span className="text-muted-foreground">P99</span>
+   972→              </div>
+   973→            </div>
+   974→          </div>
+   975→        </CardHeader>
+   976→        <CardContent>
+   977→          {responseTimeData.length === 0 ? (
+   978→            <div className="flex flex-col items-center justify-center py-12 text-center">
+   979→              <Clock className="h-8 w-8 text-muted-foreground/40 mb-2" />
+   980→              <p className="text-xs text-muted-foreground">暂无响应时间数据</p>
+   981→            </div>
+   982→          ) : (
+   983→            <>
+   984→              <ResponsiveContainer width="100%" height={240}>
+   985→                <AreaChart data={responseTimeData} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
+   986→                  <defs>
+   987→                    <linearGradient id="gradArea" x1="0" y1="0" x2="0" y2="1">
+   988→                      <stop offset="0%" stopColor="#10b981" stopOpacity={0.4} />
+   989→                      <stop offset="100%" stopColor="#10b981" stopOpacity={0.05} />
+   990→                    </linearGradient>
+   991→                  </defs>
+   992→                  <CartesianGrid strokeDasharray="3 3" className="stroke-muted" vertical={false} />
+   993→                  <XAxis dataKey="range" tick={{ fontSize: 10 }} className="text-muted-foreground" tickLine={false} axisLine={false} />
+   994→                  <YAxis tick={{ fontSize: 10 }} className="text-muted-foreground" tickLine={false} axisLine={false} />
+   995→                  <RTooltip contentStyle={tooltipStyle} />
+   996→                  <Area type="monotone" dataKey="count" name="调用次数" stroke="#10b981" strokeWidth={2} fill="url(#gradArea)" />
+   997→                  {/* P50 标记线 */}
+   998→                  <ReferenceLine
+   999→                    x={getPercentileX(percentiles.p50)}
+  1000→                    stroke="#10b981"
+  1001→                    strokeDasharray="4 4"
+  1002→                    strokeWidth={1.5}
+  1003→                    label={{ value: `P50 ${percentiles.p50}ms`, position: 'top', fill: '#10b981', fontSize: 10 }}
+  1004→                  />
+  1005→                  {/* P95 标记线 */}
+  1006→                  <ReferenceLine
+  1007→                    x={getPercentileX(percentiles.p95)}
+  1008→                    stroke="#f59e0b"
+  1009→                    strokeDasharray="4 4"
+  1010→                    strokeWidth={1.5}
+  1011→                    label={{ value: `P95 ${percentiles.p95}ms`, position: 'top', fill: '#f59e0b', fontSize: 10 }}
+  1012→                  />
+  1013→                  {/* P99 标记线 */}
+  1014→                  <ReferenceLine
+  1015→                    x={getPercentileX(percentiles.p99)}
+  1016→                    stroke="#f43f5e"
+  1017→                    strokeDasharray="4 4"
+  1018→                    strokeWidth={1.5}
+  1019→                    label={{ value: `P99 ${percentiles.p99}ms`, position: 'top', fill: '#f43f5e', fontSize: 10 }}
+  1020→                  />
+  1021→                </AreaChart>
+  1022→              </ResponsiveContainer>
+  1023→              {/* 百分位数摘要 */}
+  1024→              <div className="flex items-center justify-center gap-6 mt-2">
+  1025→                <div className="text-center">
+  1026→                  <div className="text-[10px] text-muted-foreground">P50</div>
+  1027→                  <div className="text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{percentiles.p50}ms</div>
+  1028→                </div>
+  1029→                <div className="text-center">
+  1030→                  <div className="text-[10px] text-muted-foreground">P95</div>
+  1031→                  <div className="text-sm font-bold tabular-nums text-amber-600 dark:text-amber-400">{percentiles.p95}ms</div>
+  1032→                </div>
+  1033→                <div className="text-center">
+  1034→                  <div className="text-[10px] text-muted-foreground">P99</div>
+  1035→                  <div className="text-sm font-bold tabular-nums text-rose-600 dark:text-rose-400">{percentiles.p99}ms</div>
+  1036→                </div>
+  1037→              </div>
+  1038→            </>
+  1039→          )}
+  1040→        </CardContent>
+  1041→      </Card>
+  1042→    </div>
+  1043→  )
+  1044→}
+  1045→

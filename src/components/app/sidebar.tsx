@@ -96,17 +96,20 @@ function SidebarContent() {
                     <button
                       onClick={() => setView(item.key)}
                       className={cn(
-                        'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all',
+                        'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200',
                         active
-                          ? 'bg-sidebar-accent text-sidebar-accent-foreground shadow-sm'
-                          : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground',
+                          ? 'bg-sidebar-accent text-sidebar-accent-foreground shadow-sm shadow-emerald-500/10'
+                          : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground hover:translate-x-0.5',
                         sidebarCollapsed && 'justify-center'
                       )}
                     >
                       {active && (
-                        <span className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-gradient-to-b from-emerald-500 to-teal-600" />
+                        <>
+                          <span className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-gradient-to-b from-emerald-500 to-teal-600 transition-all duration-300" />
+                          <span className="absolute inset-0 rounded-lg bg-gradient-to-r from-emerald-500/5 to-teal-500/5 pointer-events-none" />
+                        </>
                       )}
-                      <Icon className={cn('h-[18px] w-[18px] shrink-0', active && 'text-emerald-500')} />
+                      <Icon className={cn('h-[18px] w-[18px] shrink-0 transition-transform duration-200', active && 'text-emerald-500 scale-110 group-hover:scale-110')} />
                       {!sidebarCollapsed && (
                         <>
                           <span className="truncate flex-1 text-left">{item.label}</span>
@@ -150,7 +153,7 @@ function SidebarContent() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">版本</span>
-                  <span className="font-mono">v1.1.0</span>
+                  <span className="font-mono">v1.5.0</span>
                 </div>
               </div>
             </div>

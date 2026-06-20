@@ -54,6 +54,52 @@ export async function GET() {
     successRate: a.successRate,
   }))
 
+  // Token usage by model
+  const modelMap = new Map<string, { model: string; runs: number; tokens: number; success: number; failed: number; duration: number }>()
+  for (const r of runs) {
+    const key = r.model || 'glm-4.6'
+    if (!modelMap.has(key)) {
+      modelMap.set(key, { model: key, runs: 0, tokens: 0, success: 0, failed: 0, duration: 0 })
+    }
+    const m = modelMap.get(key)!
+    m.runs++
+    m.tokens += r.tokensUsed
+    m.duration += r.duration
+    if (r.status === 'success') m.success++
+    else m.failed++
+  }
+  const usageByModel = Array.from(modelMap.values()).map((m) => ({
+    ...m,
+    successRate: m.runs ? Math.round((m.success / m.runs) * 1000) / 10 : 100,
+    avgDuration: m.runs ? Math.round(m.duration / m.runs) : 0,
+    avgTokens: m.runs ? Math.round(m.tokens / m.runs) : 0,
+  })).sort((a, b) => b.tokens - a.tokens)
+
+  // Token usage by day and model (for stacked area chart)
+  const tokensByDayModel: Array<{ date: string; total: number; models: Record<string, number> }> = []
+  const modelNames = Array.from(modelMap.keys())
+  for (let d = 13; d >= 0; d--) {
+    const day = new Date(now - d * 86400000)
+    const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime()
+    const dayEnd = dayStart + 86400000
+    const dayRuns = runs.filter((r) => {
+      const t = r.createdAt.getTime()
+      return t >= dayStart && t < dayEnd
+    })
+    const modelsObj: Record<string, number> = {}
+    let total = 0
+    for (const mn of modelNames) {
+      const t = dayRuns.filter((r) => (r.model || 'glm-4.6') === mn).reduce((s, r) => s + r.tokensUsed, 0)
+      modelsObj[mn] = t
+      total += t
+    }
+    tokensByDayModel.push({
+      date: `${day.getMonth() + 1}/${day.getDate()}`,
+      total,
+      models: modelsObj,
+    })
+  }
+
   return NextResponse.json({
     overview: {
       totalAgents,
@@ -69,5 +115,8 @@ export async function GET() {
     },
     runsPerDay: days,
     runsPerAgent,
+    usageByModel,
+    tokensByDayModel,
+    modelNames,
   })
 }

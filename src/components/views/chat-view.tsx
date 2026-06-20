@@ -636,7 +636,7 @@ function MessageBubble({
   const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
 
   return (
-    <div className={cn('flex gap-2.5', isUser ? 'flex-row-reverse' : 'flex-row')}>
+    <div className={cn('flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')}>
       {/* 头像 */}
       <Avatar className="h-7 w-7 shrink-0 shadow-sm">
         {isUser ? (

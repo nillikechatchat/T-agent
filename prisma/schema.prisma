@@ -72,6 +72,7 @@ model AgentRun {
   status     String   @default("success") // success, failed, timeout
   tokensUsed Int      @default(0)
   duration   Int      @default(0) // ms
+  model      String   @default("glm-4.6") // 使用的模型
   createdAt  DateTime @default(now())
   agent      Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
 }

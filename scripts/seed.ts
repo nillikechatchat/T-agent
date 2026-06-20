@@ -129,7 +129,8 @@ async function seed() {
   // Seed some agent runs for analytics
   const allAgents = await db.agent.findMany()
   const now = Date.now()
-  const runs: Array<{ agentId: string; status: string; tokensUsed: number; duration: number; createdAt: Date }> = []
+  const models = ['glm-4.6', 'glm-4.5', 'glm-4-flash', 'glm-4-plus', 'glm-4-air']
+  const runs: Array<{ agentId: string; status: string; tokensUsed: number; duration: number; model: string; createdAt: Date }> = []
   for (let d = 13; d >= 0; d--) {
     const day = new Date(now - d * 24 * 60 * 60 * 1000)
     const count = 8 + Math.floor(Math.random() * 12)
@@ -140,6 +141,7 @@ async function seed() {
         status: Math.random() > 0.12 ? 'success' : 'failed',
         tokensUsed: 300 + Math.floor(Math.random() * 1800),
         duration: 800 + Math.floor(Math.random() * 4200),
+        model: models[Math.floor(Math.random() * models.length)],
         createdAt: new Date(day.getTime() + Math.floor(Math.random() * 86400000)),
       })
     }

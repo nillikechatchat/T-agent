@@ -83,10 +83,23 @@ interface RunsPerAgent {
   tokens: number
   successRate: number
 }
+interface UsageByModel {
+  model: string
+  runs: number
+  tokens: number
+  success: number
+  failed: number
+  successRate: number
+  avgDuration: number
+  avgTokens: number
+}
 interface AnalyticsData {
   overview: Overview
   runsPerDay: RunsPerDay[]
   runsPerAgent: RunsPerAgent[]
+  usageByModel?: UsageByModel[]
+  tokensByDayModel?: Array<{ date: string; total: number; models: Record<string, number> }>
+  modelNames?: string[]
 }
 
 // 配色：emerald/teal/cyan/violet/amber/rose
@@ -1039,6 +1052,294 @@ export function AnalyticsView() {
           )}
         </CardContent>
       </Card>
+
+      {/* 第九行：模型用量仪表盘 */}
+      {data?.usageByModel && data.usageByModel.length > 0 && (
+        <ModelUsageDashboard
+          usageByModel={data.usageByModel}
+          tokensByDayModel={data.tokensByDayModel || []}
+          modelNames={data.modelNames || []}
+        />
+      )}
     </div>
+  )
+}
+
+// ====================================================
+// 模型用量仪表盘子组件
+// ====================================================
+const MODEL_COLORS = ['#10b981', '#06b6d4', '#8b5cf6', '#f59e0b', '#ec4899', '#14b8a6', '#84cc16']
+
+function ModelUsageDashboard({
+  usageByModel,
+  tokensByDayModel,
+  modelNames,
+}: {
+  usageByModel: UsageByModel[]
+  tokensByDayModel: Array<{ date: string; total: number; models: Record<string, number> }>
+  modelNames: string[]
+}) {
+  const totalTokens = usageByModel.reduce((s, m) => s + m.tokens, 0)
+  const totalRuns = usageByModel.reduce((s, m) => s + m.runs, 0)
+
+  // 为堆叠面积图准备数据
+  const stackedData = useMemo(() => {
+    return tokensByDayModel.map((d) => ({
+      date: d.date,
+      ...d.models,
+    }))
+  }, [tokensByDayModel])
+
+  return (
+    <>
+      {/* section 标题 */}
+      <div className="flex items-center gap-2 pt-2">
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow-sm">
+          <Cpu className="h-4 w-4" />
+        </div>
+        <div>
+          <h3 className="text-sm font-semibold">模型用量仪表盘</h3>
+          <p className="text-[11px] text-muted-foreground">按模型维度分析 Token 消耗、调用频次与性能表现</p>
+        </div>
+      </div>
+
+      {/* 模型概览卡片 */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        {usageByModel.slice(0, 5).map((m, i) => {
+          const color = MODEL_COLORS[i % MODEL_COLORS.length]
+          const tokenPct = totalTokens ? (m.tokens / totalTokens) * 100 : 0
+          return (
+            <Card key={m.model} className="relative overflow-hidden card-lift">
+              <div
+                className="absolute inset-x-0 top-0 h-1"
+                style={{ background: color }}
+              />
+              <CardContent className="p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-mono font-medium truncate">{m.model}</span>
+                  <span
+                    className="h-2 w-2 rounded-full shrink-0"
+                    style={{ background: color }}
+                  />
+                </div>
+                <div className="space-y-0.5">
+                  <div className="text-lg font-bold tabular-nums">{fmtNum(m.tokens)}</div>
+                  <div className="text-[10px] text-muted-foreground">Token 消耗</div>
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                  <span>{m.runs} 次调用</span>
+                  <span className="tabular-nums">{tokenPct.toFixed(1)}%</span>
+                </div>
+                {/* token 占比条 */}
+                <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{ width: `${tokenPct}%`, background: color }}
+                  />
+                </div>
+              </CardContent>
+            </Card>
+          )
+        })}
+      </div>
+
+      {/* 双栏：Token 分布饼图 + 每日 Token 堆叠面积图 */}
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+        {/* Token 分布饼图 */}
+        <Card className="lg:col-span-2">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+              <PieIcon className="h-3.5 w-3.5 text-violet-500" />
+              Token 分布
+            </CardTitle>
+            <CardDescription className="text-xs">各模型 Token 消耗占比</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ResponsiveContainer width="100%" height={220}>
+              <PieChart>
+                <Pie
+                  data={usageByModel}
+                  dataKey="tokens"
+                  nameKey="model"
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={50}
+                  outerRadius={80}
+                  paddingAngle={2}
+                  stroke="none"
+                >
+                  {usageByModel.map((_, i) => (
+                    <Cell key={i} fill={MODEL_COLORS[i % MODEL_COLORS.length]} />
+                  ))}
+                </Pie>
+                <RTooltip
+                  content={({ active, payload }) => {
+                    if (!active || !payload?.length) return null
+                    const d = payload[0].payload as UsageByModel
+                    const pct = totalTokens ? ((d.tokens / totalTokens) * 100).toFixed(1) : '0'
+                    return (
+                      <div className="rounded-lg border border-border bg-card px-3 py-2 shadow-lg">
+                        <div className="text-xs font-mono font-medium">{d.model}</div>
+                        <div className="text-[11px] text-muted-foreground mt-0.5">
+                          {fmtNum(d.tokens)} tokens · {pct}%
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {d.runs} 次调用 · 成功率 {d.successRate}%
+                        </div>
+                      </div>
+                    )
+                  }}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+            {/* 图例 */}
+            <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 mt-2">
+              {usageByModel.map((m, i) => (
+                <div key={m.model} className="flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 rounded-sm"
+                    style={{ background: MODEL_COLORS[i % MODEL_COLORS.length] }}
+                  />
+                  <span className="text-[10px] font-mono text-muted-foreground">{m.model}</span>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* 每日 Token 堆叠面积图 */}
+        <Card className="lg:col-span-3">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+              <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />
+              每日 Token 消耗趋势（按模型）
+            </CardTitle>
+            <CardDescription className="text-xs">近 14 天各模型 Token 用量堆叠</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ResponsiveContainer width="100%" height={220}>
+              <AreaChart data={stackedData}>
+                <defs>
+                  {modelNames.map((mn, i) => (
+                    <linearGradient key={mn} id={`grad-${mn}`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor={MODEL_COLORS[i % MODEL_COLORS.length]} stopOpacity={0.8} />
+                      <stop offset="95%" stopColor={MODEL_COLORS[i % MODEL_COLORS.length]} stopOpacity={0.1} />
+                    </linearGradient>
+                  ))}
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.3} />
+                <XAxis dataKey="date" tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" interval="preserveStartEnd" />
+                <YAxis tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => fmtNum(v)} />
+                <RTooltip
+                  content={({ active, payload, label }) => {
+                    if (!active || !payload?.length) return null
+                    const total = payload.reduce((s, p) => s + (p.value as number), 0)
+                    return (
+                      <div className="rounded-lg border border-border bg-card px-3 py-2 shadow-lg space-y-1">
+                        <div className="text-xs font-semibold">{label}</div>
+                        <div className="text-[11px] text-muted-foreground">总计 {fmtNum(total)} tokens</div>
+                        <div className="space-y-0.5 pt-1 border-t border-border">
+                          {payload.map((p) => (
+                            <div key={p.dataKey as string} className="flex items-center justify-between gap-3 text-[10px]">
+                              <span className="flex items-center gap-1">
+                                <span className="h-2 w-2 rounded-sm" style={{ background: p.color }} />
+                                <span className="font-mono">{p.dataKey}</span>
+                              </span>
+                              <span className="tabular-nums font-medium">{fmtNum(p.value as number)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  }}
+                />
+                {modelNames.map((mn, i) => (
+                  <Area
+                    key={mn}
+                    type="monotone"
+                    dataKey={mn}
+                    stackId="1"
+                    stroke={MODEL_COLORS[i % MODEL_COLORS.length]}
+                    strokeWidth={1.5}
+                    fill={`url(#grad-${mn})`}
+                  />
+                ))}
+              </AreaChart>
+            </ResponsiveContainer>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* 模型性能对比表 */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+            <BarChart3 className="h-3.5 w-3.5 text-cyan-500" />
+            模型性能对比
+          </CardTitle>
+          <CardDescription className="text-xs">各模型的调用频次、Token、成功率与响应速度横向对比</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[140px]">模型</TableHead>
+                <TableHead className="text-right">调用次数</TableHead>
+                <TableHead className="text-right">Token 消耗</TableHead>
+                <TableHead className="text-right">平均 Token</TableHead>
+                <TableHead className="text-right">成功率</TableHead>
+                <TableHead className="text-right">平均耗时</TableHead>
+                <TableHead className="text-right">占比</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {usageByModel.map((m, i) => {
+                const tokenPct = totalTokens ? (m.tokens / totalTokens) * 100 : 0
+                const runPct = totalRuns ? (m.runs / totalRuns) * 100 : 0
+                const color = MODEL_COLORS[i % MODEL_COLORS.length]
+                return (
+                  <TableRow key={m.model} className="group">
+                    <TableCell className="font-mono text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2.5 w-2.5 rounded-sm shrink-0" style={{ background: color }} />
+                        {m.model}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-xs">{m.runs}</TableCell>
+                    <TableCell className="text-right tabular-nums text-xs font-medium">{fmtNum(m.tokens)}</TableCell>
+                    <TableCell className="text-right tabular-nums text-xs text-muted-foreground">{m.avgTokens}</TableCell>
+                    <TableCell className="text-right">
+                      <span className={cn(
+                        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums',
+                        m.successRate >= 90
+                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                          : m.successRate >= 75
+                            ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                            : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                      )}>
+                        {m.successRate >= 90 ? <CheckCircle2 className="h-2.5 w-2.5" /> : <AlertTriangle className="h-2.5 w-2.5" />}
+                        {m.successRate}%
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-xs text-muted-foreground">{m.avgDuration}ms</TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <div className="h-1.5 w-16 rounded-full bg-muted overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-500"
+                            style={{ width: `${tokenPct}%`, background: color }}
+                          />
+                        </div>
+                        <span className="text-[10px] tabular-nums text-muted-foreground w-10 text-right">{tokenPct.toFixed(1)}%</span>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </>
   )
 }

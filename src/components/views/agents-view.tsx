@@ -577,9 +577,9 @@ export function AgentsView() {
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map((agent) => (
+          {filtered.map((agent, idx) => (
+            <div key={agent.id} className="stagger-in" style={{ animationDelay: `${Math.min(idx * 50, 400)}ms` }}>
             <AgentCard
-              key={agent.id}
               agent={agent}
               selectMode={selectMode}
               selected={selectedIds.has(agent.id)}
@@ -590,6 +590,7 @@ export function AgentsView() {
               onDelete={() => setDeleteId(agent.id)}
               onToggle={() => handleToggleStatus(agent)}
             />
+            </div>
           ))}
         </div>
       )}
