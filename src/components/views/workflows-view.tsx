@@ -1089,6 +1089,60 @@ export function WorkflowsView() {
     }
   }
 
+  // 导出执行历史为 JSON
+  const handleExportJSON = () => {
+    const exportData = historyRuns.map((r) => ({
+      workflowName: r.workflowName,
+      success: r.success,
+      totalSteps: r.totalSteps,
+      successSteps: r.successSteps,
+      failedSteps: r.failedSteps,
+      totalTokens: r.totalTokens,
+      totalDuration: r.totalDuration,
+      nodeCount: r.nodeCount,
+      edgeCount: r.edgeCount,
+      input: r.input,
+      finalOutput: r.finalOutput,
+      createdAt: r.createdAt,
+    }))
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `workflow-runs-${new Date().toISOString().slice(0, 10)}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+    toast.success(`已导出 ${exportData.length} 条记录`)
+  }
+
+  // 导出执行历史为 CSV
+  const handleExportCSV = () => {
+    const headers = ['工作流名称', '状态', '成功步数', '总步数', 'Token', '耗时(ms)', '节点数', '输入', '时间']
+    const rows = historyRuns.map((r) => [
+      r.workflowName,
+      r.success ? '成功' : '失败',
+      r.successSteps,
+      r.totalSteps,
+      r.totalTokens,
+      r.totalDuration,
+      r.nodeCount,
+      `"${r.input.replace(/"/g, '""').slice(0, 200)}"`,
+      new Date(r.createdAt).toLocaleString('zh-CN'),
+    ])
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n')
+    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `workflow-runs-${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+    toast.success(`已导出 ${rows.length} 条记录`)
+  }
+
+  // 导出下拉
+  const [exportOpen, setExportOpen] = useState(false)
+
   // 画布内容尺寸（动态扩展以支持滚动）
   const contentW = Math.max(2400, ...nodes.map((n) => n.x + NODE_W + 120))
   const contentH = Math.max(1600, ...nodes.map((n) => n.y + NODE_H + 120))
@@ -1608,6 +1662,43 @@ export function WorkflowsView() {
             <DialogDescription>
               查看工作流的历次执行记录，包含输入、输出、耗时与步骤详情。
             </DialogDescription>
+            {historyRuns.length > 0 && (
+              <div className="relative">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="absolute -top-12 right-0 h-7 gap-1 text-[11px]"
+                  onClick={() => setExportOpen((v) => !v)}
+                >
+                  <Download className="h-3 w-3" />
+                  导出
+                  <ChevronDown className="h-3 w-3" />
+                </Button>
+                {exportOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setExportOpen(false)} />
+                    <div className="absolute -top-4 right-0 z-50 w-32 rounded-md border border-border bg-popover p-1 shadow-lg">
+                      <button
+                        type="button"
+                        onClick={() => { handleExportJSON(); setExportOpen(false) }}
+                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
+                      >
+                        <Download className="h-3 w-3 text-emerald-500" />
+                        JSON 格式
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { handleExportCSV(); setExportOpen(false) }}
+                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
+                      >
+                        <Download className="h-3 w-3 text-cyan-500" />
+                        CSV 格式
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
           </DialogHeader>
           {/* 搜索 + 筛选 */}
           <div className="flex items-center gap-2 px-1 pb-2">

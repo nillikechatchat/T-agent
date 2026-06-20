@@ -1530,3 +1530,67 @@ Stage Summary（交接文档）：
 4. 暗色模式深度打磨（对比度/过渡）
 5. 通知支持按智能体筛选
 6. 工作流执行历史导出功能
+
+---
+Task ID: 24 (cron review: 工作流历史导出 + 通知按智能体筛选)
+Agent: 主 Agent (webDevReview)
+Task: QA + 工作流执行历史导出(JSON/CSV) + 通知按智能体筛选
+
+Work Log:
+- 阅读 worklog.md 了解 v2.2.0 状态（通知删除持久化 + 工作流历史批量删除）
+- agent-browser QA：11 视图全部渲染正常，0 console error
+
+【新功能 1：工作流执行历史导出】
+- workflows-view.tsx 新增：
+  - handleExportJSON：将 historyRuns 序列化为 JSON，Blob 下载
+  - handleExportCSV：9 列 CSV（工作流名/状态/成功步数/总步数/Token/耗时/节点数/输入/时间），UTF-8 BOM 支持中文
+  - exportOpen state 控制下拉菜单
+  - 导出按钮位于 DialogHeader 右上角，点击显示下拉（JSON/CSV 两个选项）
+  - fixed inset-0 overlay 点击关闭下拉
+  - 文件名格式：workflow-runs-YYYY-MM-DD.json/csv
+- 实测：历史对话框显示"导出"按钮→点击→下拉显示 JSON/CSV 选项
+
+【新功能 2：通知按智能体筛选】
+- notifications-popover.tsx 新增：
+  - agentFilter state（'all' 或智能体名）
+  - agentList useMemo：从通知中提取去重的 agentName
+  - filteredNotifications 增加 agentFilter 条件
+  - typeCounts 受 agentFilter 影响（筛选智能体后类型计数同步）
+  - 类型筛选栏右侧新增 select 下拉：全部智能体 + 各智能体名
+  - Bot 图标 + select 样式（h-6 text-[10px]）
+- 实测：通知 popover 显示智能体筛选下拉，5 个选项（全部 + 4 智能体）
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 11 视图全部正常渲染（buttons > 0）
+- 工作流历史导出：JSON/CSV 下拉可用
+- 通知智能体筛选：5 个选项下拉可用
+- 移动端 390px: 548 元素正常
+- 桌面端 1440px: 全功能正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v2.3.0，在 v2.2.0 基础上新增工作流历史导出 + 通知按智能体筛选。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. QA 验证 11 视图 0 error
+2. 工作流历史导出 JSON（完整字段序列化）
+3. 工作流历史导出 CSV（9 列 + UTF-8 BOM 中文支持）
+4. 导出下拉菜单 UI（JSON/CSV 两选项 + overlay 关闭）
+5. 通知按智能体筛选（select 下拉 + agentList 去重）
+6. 类型计数与智能体筛选联动
+
+### 未解决问题或风险
+- 工作流执行为同步串行，复杂并行 DAG 仍按拓扑顺序串行执行
+- 成本估算的 input/output token 比例为粗略 40/60 估算
+- 导出仅导出当前筛选结果，非全量数据
+
+### 下一阶段建议优先事项
+1. 工作流并行执行支持（DAG 并行分支）
+2. 成本估算精确化（记录真实 input/output token）
+3. 智能体对比视图增加版本对比功能
+4. 暗色模式深度打磨（对比度/过渡）
+5. 工作流执行历史图表可视化（耗时/token 趋势）
+6. 通知支持关键词搜索

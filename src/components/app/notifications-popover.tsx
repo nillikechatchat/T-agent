@@ -88,6 +88,7 @@ export function NotificationsPopover() {
   const [sseStatus, setSseStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting')
   const [typeFilter, setTypeFilter] = useState<'all' | 'task' | 'alert' | 'chat'>('all')
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set())
+  const [agentFilter, setAgentFilter] = useState<string>('all')
 
   const fetchData = useCallback(async () => {
     setLoading(true)
@@ -182,18 +183,19 @@ export function NotificationsPopover() {
   const unreadCount = data?.notifications.filter((n) => !readIds.has(n.id) && !dismissedIds.has(n.id) && (n.severity === 'error' || n.severity === 'warning')).length ?? 0
   const hasUnread = unreadCount > 0
 
-  // 按类型筛选 + 排除已删除的通知
+  // 按类型 + 智能体筛选 + 排除已删除的通知
   const filteredNotifications = useMemo(() => {
     if (!data) return []
-    const notDismissed = data.notifications.filter((n) => !dismissedIds.has(n.id))
-    if (typeFilter === 'all') return notDismissed
-    return notDismissed.filter((n) => n.type === typeFilter)
-  }, [data, typeFilter, dismissedIds])
+    let result = data.notifications.filter((n) => !dismissedIds.has(n.id))
+    if (typeFilter !== 'all') result = result.filter((n) => n.type === typeFilter)
+    if (agentFilter !== 'all') result = result.filter((n) => n.agentName === agentFilter)
+    return result
+  }, [data, typeFilter, agentFilter, dismissedIds])
 
-  // 各类型计数（排除已删除）
+  // 各类型计数（排除已删除，但不受类型/智能体筛选影响）
   const typeCounts = useMemo(() => {
     if (!data) return { all: 0, task: 0, alert: 0, chat: 0 }
-    const visible = data.notifications.filter((n) => !dismissedIds.has(n.id))
+    const visible = data.notifications.filter((n) => !dismissedIds.has(n.id) && (agentFilter === 'all' || n.agentName === agentFilter))
     const counts = { all: visible.length, task: 0, alert: 0, chat: 0 }
     for (const n of visible) {
       if (n.type === 'task') counts.task++
@@ -201,6 +203,16 @@ export function NotificationsPopover() {
       else if (n.type === 'chat') counts.chat++
     }
     return counts
+  }, [data, dismissedIds, agentFilter])
+
+  // 智能体列表（从通知中提取，去重）
+  const agentList = useMemo(() => {
+    if (!data) return []
+    const names = new Set<string>()
+    for (const n of data.notifications) {
+      if (n.agentName && !dismissedIds.has(n.id)) names.add(n.agentName)
+    }
+    return Array.from(names)
   }, [data, dismissedIds])
 
   const SSE_STATUS_META = {
@@ -256,7 +268,7 @@ export function NotificationsPopover() {
 
         {/* 类型筛选标签 */}
         {data && data.notifications.length > 0 && (
-          <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
+          <div className="flex items-center gap-1 border-b border-border px-2 py-1.5 flex-wrap">
             {([
               { key: 'all', label: '全部', count: typeCounts.all, color: '' },
               { key: 'task', label: '任务', count: typeCounts.task, color: 'text-amber-600 dark:text-amber-400' },
@@ -283,6 +295,22 @@ export function NotificationsPopover() {
                 </span>
               </button>
             ))}
+            {/* 智能体筛选 */}
+            {agentList.length > 0 && (
+              <div className="ml-auto flex items-center gap-1">
+                <Bot className="h-3 w-3 text-muted-foreground" />
+                <select
+                  value={agentFilter}
+                  onChange={(e) => setAgentFilter(e.target.value)}
+                  className="h-6 rounded-md border border-border bg-background px-1.5 text-[10px] text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
+                >
+                  <option value="all">全部智能体</option>
+                  {agentList.map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
         )}
 
