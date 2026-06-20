@@ -451,3 +451,98 @@
 .icon-spin-hover:hover {
   transform: rotate(180deg);
 }
+
+/* ====== v1.8 样式打磨 ====== */
+
+/* 骨架屏带文字 shimmer */
+.skeleton-text {
+  background: linear-gradient(
+    90deg,
+    oklch(0.5 0.02 200 / 0.08) 25%,
+    oklch(0.5 0.02 200 / 0.15) 50%,
+    oklch(0.5 0.02 200 / 0.08) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.8s infinite;
+  border-radius: 4px;
+}
+.dark .skeleton-text {
+  background: linear-gradient(
+    90deg,
+    oklch(1 0 0 / 0.06) 25%,
+    oklch(1 0 0 / 0.12) 50%,
+    oklch(1 0 0 / 0.06) 75%
+  );
+  background-size: 200% 100%;
+}
+
+/* 卡片边框渐变 hover */
+.border-gradient-hover {
+  position: relative;
+  background-clip: padding-box;
+  transition: border-color 0.3s ease;
+}
+.border-gradient-hover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(135deg, oklch(0.62 0.15 162 / 0.5), oklch(0.65 0.13 196 / 0.3));
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+.border-gradient-hover:hover::after {
+  opacity: 1;
+}
+
+/* 标签淡入 */
+@keyframes badge-in {
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1); }
+}
+.badge-in {
+  animation: badge-in 0.25s ease-out;
+}
+
+/* 对话气泡入场（从左/右滑入） */
+@keyframes bubble-in-left {
+  from { opacity: 0; transform: translateX(-12px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes bubble-in-right {
+  from { opacity: 0; transform: translateX(12px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.bubble-in-left {
+  animation: bubble-in-left 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.bubble-in-right {
+  animation: bubble-in-right 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 移动端安全区适配 */
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0);
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0);
+}
+
+/* 长文本截断（多行） */
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.line-clamp-3 {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

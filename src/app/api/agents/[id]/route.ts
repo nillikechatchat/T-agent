@@ -33,10 +33,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         orderBy: { version: 'desc' },
         select: { version: true },
       })
+      const newVersionNum = (lastVersion?.version || 0) + 1
       await db.agentVersion.create({
         data: {
           agentId: id,
-          version: (lastVersion?.version || 0) + 1,
+          version: newVersionNum,
           name: current.name,
           description: current.description,
           systemPrompt: current.systemPrompt,
@@ -45,9 +46,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           capabilities: current.capabilities,
           tags: current.tags,
           config: JSON.stringify({ type: current.type, status: current.status }),
-          note: body._versionNote || `保存前快照 v${(lastVersion?.version || 0) + 1}`,
+          note: body._versionNote || `保存前快照 v${newVersionNum}`,
         },
       })
+
+      // 自动清理：保留最近 20 个版本，删除更早的
+      const MAX_VERSIONS = 20
+      const allVersions = await db.agentVersion.findMany({
+        where: { agentId: id },
+        orderBy: { version: 'desc' },
+        select: { id: true },
+      })
+      if (allVersions.length > MAX_VERSIONS) {
+        const toDelete = allVersions.slice(MAX_VERSIONS).map((v) => v.id)
+        await db.agentVersion.deleteMany({ where: { id: { in: toDelete } } })
+      }
     }
   }
 

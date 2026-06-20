@@ -176,18 +176,46 @@ export async function POST(req: NextRequest) {
     }
 
     const finalOutput = outputs.get(order[order.length - 1]?.id || '') || ''
+    const success = steps.every((s) => s.status === 'success')
+    const totalDurationMs = Date.now() - startTime
+    const successSteps = steps.filter((s) => s.status === 'success').length
+    const failedSteps = steps.filter((s) => s.status === 'failed').length
+
+    // 记录执行历史
+    const body2 = body as { workflowId?: string }
+    try {
+      await db.workflowRun.create({
+        data: {
+          workflowId: body2.workflowId || null,
+          workflowName,
+          input: input.slice(0, 2000),
+          finalOutput: finalOutput.slice(0, 10000),
+          steps: JSON.stringify(steps),
+          success,
+          totalSteps: steps.length,
+          successSteps,
+          failedSteps,
+          totalTokens,
+          totalDuration: totalDurationMs,
+          nodeCount: nodes.length,
+          edgeCount: edges.length,
+        },
+      })
+    } catch (e) {
+      console.error('Failed to record workflow run:', e)
+    }
 
     return NextResponse.json({
-      success: steps.every((s) => s.status === 'success'),
+      success,
       workflowName,
       steps,
       finalOutput,
       summary: {
         totalSteps: steps.length,
-        successSteps: steps.filter((s) => s.status === 'success').length,
-        failedSteps: steps.filter((s) => s.status === 'failed').length,
+        successSteps,
+        failedSteps,
         totalTokens,
-        totalDuration: Date.now() - startTime,
+        totalDuration: totalDurationMs,
         avgDuration: steps.length ? Math.round(totalDuration / steps.length) : 0,
       },
     })

@@ -1,0 +1,38 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+
+export const dynamic = 'force-dynamic'
+
+// 获取单次执行详情（含步骤 JSON）
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  const run = await db.workflowRun.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      workflowId: true,
+      workflowName: true,
+      input: true,
+      finalOutput: true,
+      steps: true,
+      success: true,
+      totalSteps: true,
+      successSteps: true,
+      failedSteps: true,
+      totalTokens: true,
+      totalDuration: true,
+      nodeCount: true,
+      edgeCount: true,
+      createdAt: true,
+    },
+  })
+  if (!run) return NextResponse.json({ error: '执行记录不存在' }, { status: 404 })
+  return NextResponse.json({ run: { ...run, steps: JSON.parse(run.steps) } })
+}
+
+// 删除执行记录
+export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  await db.workflowRun.delete({ where: { id } })
+  return NextResponse.json({ ok: true })
+}

@@ -1163,3 +1163,80 @@ Stage Summary（交接文档）：
 4. 成本估算精确化（记录真实 input/output token）
 5. 工作流执行历史记录与回看
 6. 智能体对比视图增加版本对比功能
+
+---
+Task ID: 19 (cron review: 工作流执行历史 + 版本自动清理 + 样式打磨)
+Agent: 主 Agent (webDevReview)
+Task: QA + 工作流执行历史记录与回看 + 版本数量自动清理 + 样式打磨 v1.8
+
+Work Log:
+- 阅读 worklog.md 了解 v1.7.0 状态（智能体版本管理 + 命令面板搜索历史）
+- agent-browser QA：11 视图全部渲染正常，0 console error，API 全部 200
+
+【新功能 1：工作流执行历史记录与回看】
+- Prisma 新增 WorkflowRun 模型（id/workflowId/workflowName/input/finalOutput/steps JSON/success/totalSteps/successSteps/failedSteps/totalTokens/totalDuration/nodeCount/edgeCount/createdAt），Workflow 关联 runs[]
+- 更新 /api/workflows/run POST：执行完成后自动创建 WorkflowRun 记录（input 截断 2000、finalOutput 截断 10000、steps JSON 序列化）
+- 新增 /api/workflows/runs GET：列出执行历史（支持 workflowId 筛选，limit 最大 50）
+- 新增 /api/workflows/runs/[id] GET/DELETE：单次执行详情（含 steps 反序列化）/ 删除记录
+- workflows-view.tsx 新增：
+  - "历史"按钮（violet 主题，History 图标）位于"打开"按钮旁
+  - 执行历史 Dialog：加载骨架 + 空状态（empty-float 浮动图标）+ 历史列表
+    - 每条记录：成功/失败图标 + 工作流名 + N/M 步徽章 + 时间 + 输入预览 + 耗时/tokens/节点数 + 查看详情/删除按钮
+  - 执行详情 Dialog：4 概览统计卡（成功/失败/tokens/耗时）+ 输入展示 + 步骤时间线（编号圆标 + 智能体名/类型 + 耗时/tokens + 输出预览 max-h-32 滚动）+ 最终输出（emerald 卡片）
+- 重启 dev server 解决 PrismaClient 缓存问题（旧进程不识别 WorkflowRun 模型）
+- 实测：加载预设→运行→执行历史显示 1 条记录（3/3 步成功，8418ms，372 tokens）→查看详情显示步骤时间线 + 各步输出
+
+【新功能 2：版本数量自动清理】
+- /api/agents/[id] PATCH 新增自动清理逻辑：
+  - 每次创建版本快照后检查版本总数
+  - 保留最近 20 个版本（MAX_VERSIONS=20）
+  - 超出部分按版本号倒序删除旧版本
+- 避免长期使用累积过多版本记录
+
+【样式打磨 v1.8】
+- globals.css 新增 8 个工具类：
+  - skeleton-text：骨架屏文字 shimmer（浅/深模式适配）
+  - border-gradient-hover：卡片边框渐变 hover（mask 技巧实现渐变边框）
+  - badge-in：标签淡入缩放动画
+  - bubble-in-left/bubble-in-right：对话气泡左右滑入动画
+  - safe-bottom/safe-top：移动端安全区适配（env safe-area-inset）
+  - line-clamp-2/line-clamp-3：多行文本截断
+- 历史列表卡片 hover 边框 violet 高亮 + shadow-sm
+- 执行详情步骤时间线：编号圆标（success=emerald/failed=rose/skipped=muted）+ 输出预览背景色区分
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 工作流执行历史：运行后历史 Dialog 显示记录，详情 Dialog 显示完整步骤时间线
+- 版本自动清理：MAX_VERSIONS=20 逻辑已就位
+- 模型仪表盘 + 成本估算：分析视图 "BOTH FOUND"
+- 移动端 390px: 920 元素正常
+- 桌面端 1440px: 全功能正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v1.8.0，在 v1.7.0 基础上新增工作流执行历史记录与回看 + 版本数量自动清理 + 8 个新样式工具类。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. QA 验证 11 视图 0 error
+2. Prisma 新增 WorkflowRun 模型
+3. /api/workflows/run 自动记录执行历史
+4. 新增 /api/workflows/runs 列表 + /api/workflows/runs/[id] 详情/删除 API
+5. workflows-view 新增"历史"按钮 + 执行历史 Dialog + 执行详情 Dialog（步骤时间线）
+6. /api/agents/[id] PATCH 版本自动清理（MAX_VERSIONS=20）
+7. 8 个新 CSS 工具类（skeleton-text/border-gradient-hover/bubble-in/safe-area/line-clamp 等）
+
+### 未解决问题或风险
+- 工作流执行为同步串行，复杂并行 DAG 仍按拓扑顺序串行执行
+- 通知中心为轮询（60s），非 WebSocket 实时推送
+- 成本估算的 input/output token 比例为粗略 40/60 估算
+- 工作流执行历史无上限（建议后续加定期清理）
+
+### 下一阶段建议优先事项
+1. 通知系统升级为 WebSocket/SSE 实时推送
+2. 工作流并行执行支持（DAG 并行分支）
+3. 成本估算精确化（记录真实 input/output token）
+4. 工作流执行历史定期清理策略
+5. 智能体对比视图增加版本对比功能
+6. 工作流执行历史支持搜索/筛选

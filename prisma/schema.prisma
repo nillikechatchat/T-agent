@@ -126,8 +126,29 @@ model Workflow {
   description String   @default("")
   nodes       WorkflowNode[]
   edges       WorkflowEdge[]
+  runs        WorkflowRun[]
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+// 工作流执行历史记录
+model WorkflowRun {
+  id          String   @id @default(cuid())
+  workflowId  String?
+  workflowName String  @default("未命名工作流")
+  input       String   @default("")
+  finalOutput String   @default("")
+  steps       String   @default("[]") // JSON: 执行步骤数组
+  success     Boolean  @default(false)
+  totalSteps  Int      @default(0)
+  successSteps Int     @default(0)
+  failedSteps Int      @default(0)
+  totalTokens Int      @default(0)
+  totalDuration Int    @default(0)
+  nodeCount   Int      @default(0)
+  edgeCount   Int      @default(0)
+  createdAt   DateTime @default(now())
+  workflow    Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
 }
 
 model WorkflowNode {

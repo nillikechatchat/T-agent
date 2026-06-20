@@ -50,6 +50,11 @@ import {
   FolderOpen,
   RefreshCw,
   Download,
+  History,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  ChevronDown,
 } from 'lucide-react'
 
 // ====================================================
@@ -85,6 +90,40 @@ interface LogEntry {
   time: string
   text: string
   level: 'info' | 'success' | 'step'
+}
+
+// 工作流执行历史
+interface WorkflowRunBrief {
+  id: string
+  workflowId: string | null
+  workflowName: string
+  input: string
+  finalOutput: string
+  success: boolean
+  totalSteps: number
+  successSteps: number
+  failedSteps: number
+  totalTokens: number
+  totalDuration: number
+  nodeCount: number
+  edgeCount: number
+  createdAt: string
+}
+
+interface WorkflowRunStep {
+  nodeId: string
+  agentName: string
+  agentType: string
+  input: string
+  output: string
+  status: 'success' | 'failed' | 'skipped'
+  duration: number
+  tokens: number
+  error?: string
+}
+
+interface WorkflowRunDetail extends WorkflowRunBrief {
+  steps: WorkflowRunStep[]
 }
 
 // ====================================================
@@ -474,6 +513,10 @@ export function WorkflowsView() {
     finalOutput: string
     summary: { totalSteps: number; successSteps: number; failedSteps: number; totalTokens: number; totalDuration: number }
   } | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyRuns, setHistoryRuns] = useState<WorkflowRunBrief[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [runDetail, setRunDetail] = useState<WorkflowRunDetail | null>(null)
 
   // 节点拖拽状态
   const [dragState, setDragState] = useState<{
@@ -940,6 +983,41 @@ export function WorkflowsView() {
     }
   }
 
+  // 打开执行历史
+  const handleOpenHistory = async () => {
+    setHistoryOpen(true)
+    setHistoryLoading(true)
+    try {
+      const res = await api<{ runs: WorkflowRunBrief[] }>('/api/workflows/runs?limit=30')
+      setHistoryRuns(res.runs)
+    } catch (e) {
+      toast.error('加载执行历史失败', { description: (e as Error).message })
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
+
+  // 查看执行详情
+  const handleViewRunDetail = async (runId: string) => {
+    try {
+      const res = await api<{ run: WorkflowRunDetail }>(`/api/workflows/runs/${runId}`)
+      setRunDetail(res.run)
+    } catch (e) {
+      toast.error('加载执行详情失败', { description: (e as Error).message })
+    }
+  }
+
+  // 删除执行记录
+  const handleDeleteRun = async (runId: string) => {
+    try {
+      await api(`/api/workflows/runs/${runId}`, { method: 'DELETE' })
+      setHistoryRuns((prev) => prev.filter((r) => r.id !== runId))
+      toast.success('执行记录已删除')
+    } catch (e) {
+      toast.error('删除失败', { description: (e as Error).message })
+    }
+  }
+
   // 画布内容尺寸（动态扩展以支持滚动）
   const contentW = Math.max(2400, ...nodes.map((n) => n.x + NODE_W + 120))
   const contentH = Math.max(1600, ...nodes.map((n) => n.y + NODE_H + 120))
@@ -992,6 +1070,16 @@ export function WorkflowsView() {
           >
             <FolderOpen className="h-3.5 w-3.5 mr-1.5" />
             <span className="hidden sm:inline">打开</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleOpenHistory}
+            disabled={running}
+            className="border-violet-500/30 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10"
+          >
+            <History className="h-3.5 w-3.5 mr-1.5" />
+            <span className="hidden sm:inline">历史</span>
           </Button>
           <Button
             variant="outline"
@@ -1435,6 +1523,207 @@ export function WorkflowsView() {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* 执行历史 Dialog */}
+      <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
+        <DialogContent className="sm:max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-400">
+                <History className="h-3.5 w-3.5" />
+              </div>
+              执行历史
+            </DialogTitle>
+            <DialogDescription>
+              查看工作流的历次执行记录，包含输入、输出、耗时与步骤详情。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex-1 overflow-y-auto scrollbar-thin pr-1">
+            {historyLoading ? (
+              <div className="space-y-2 py-4">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="h-16 animate-pulse rounded-lg bg-muted" />
+                ))}
+              </div>
+            ) : historyRuns.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted empty-float">
+                  <History className="h-6 w-6 text-muted-foreground" />
+                </div>
+                <div className="text-sm font-medium">暂无执行记录</div>
+                <div className="text-xs text-muted-foreground">运行工作流后会自动记录历史</div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {historyRuns.map((run) => (
+                  <div
+                    key={run.id}
+                    className="group rounded-lg border border-border bg-card/50 p-3 transition-all hover:border-violet-500/40 hover:shadow-sm"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {run.success ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                        ) : (
+                          <XCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                        )}
+                        <span className="text-sm font-medium truncate">{run.workflowName}</span>
+                        <Badge variant="outline" className="h-4 text-[9px] px-1.5 font-mono shrink-0">
+                          {run.successSteps}/{run.totalSteps}
+                        </Badge>
+                      </div>
+                      <span className="text-[10px] text-muted-foreground shrink-0 flex items-center gap-1">
+                        <Clock className="h-2.5 w-2.5" />
+                        {new Date(run.createdAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                    {run.input && (
+                      <p className="mt-1 text-[11px] text-muted-foreground line-clamp-1">
+                        输入：{run.input}
+                      </p>
+                    )}
+                    <div className="mt-1.5 flex items-center gap-3 text-[10px] text-muted-foreground">
+                      <span>{run.totalDuration}ms</span>
+                      <span>·</span>
+                      <span>{run.totalTokens} tokens</span>
+                      <span>·</span>
+                      <span>{run.nodeCount} 节点</span>
+                    </div>
+                    <div className="mt-2 flex items-center gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 text-[11px] text-violet-600 dark:text-violet-400 hover:bg-violet-500/10"
+                        onClick={() => handleViewRunDetail(run.id)}
+                      >
+                        <Target className="h-3 w-3 mr-1" />
+                        查看详情
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 text-[11px] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                        onClick={() => handleDeleteRun(run.id)}
+                      >
+                        <Trash2 className="h-3 w-3 mr-1" />
+                        删除
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* 执行详情 Dialog */}
+      {runDetail && (
+        <Dialog open onOpenChange={() => setRunDetail(null)}>
+          <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-hidden flex flex-col">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <div className={cn(
+                  'flex h-7 w-7 items-center justify-center rounded-lg text-white',
+                  runDetail.success ? 'bg-emerald-500' : 'bg-rose-500'
+                )}>
+                  {runDetail.success ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
+                </div>
+                执行详情 · {runDetail.workflowName}
+              </DialogTitle>
+              <DialogDescription>
+                {runDetail.successSteps}/{runDetail.totalSteps} 步成功 · {runDetail.totalTokens} tokens · {runDetail.totalDuration}ms
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex-1 overflow-y-auto scrollbar-thin space-y-3 pr-1">
+              {/* 概览统计 */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-center">
+                  <div className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{runDetail.successSteps}</div>
+                  <div className="text-[10px] text-muted-foreground">成功</div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-center">
+                  <div className="text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400">{runDetail.failedSteps}</div>
+                  <div className="text-[10px] text-muted-foreground">失败</div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-center">
+                  <div className="text-lg font-bold tabular-nums">{runDetail.totalTokens}</div>
+                  <div className="text-[10px] text-muted-foreground">tokens</div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/30 p-2.5 text-center">
+                  <div className="text-lg font-bold tabular-nums">{runDetail.totalDuration}ms</div>
+                  <div className="text-[10px] text-muted-foreground">耗时</div>
+                </div>
+              </div>
+
+              {/* 输入 */}
+              {runDetail.input && (
+                <div className="rounded-lg border border-border bg-muted/30 p-3">
+                  <div className="text-[11px] font-semibold text-muted-foreground mb-1">输入</div>
+                  <pre className="text-xs whitespace-pre-wrap break-words font-mono leading-relaxed">{runDetail.input}</pre>
+                </div>
+              )}
+
+              {/* 步骤时间线 */}
+              <div className="rounded-lg border border-border p-3">
+                <div className="text-[11px] font-semibold text-muted-foreground mb-2">执行步骤</div>
+                <div className="space-y-2">
+                  {runDetail.steps.map((step, i) => {
+                    const info = getAgentTypeInfo(step.agentType)
+                    return (
+                      <div key={i} className="flex gap-2.5">
+                        <div className={cn(
+                          'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold',
+                          step.status === 'success'
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : step.status === 'failed'
+                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                              : 'bg-muted text-muted-foreground'
+                        )}>
+                          {i + 1}
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium truncate">
+                              {step.agentName}
+                              <span className="text-muted-foreground ml-1">({info.label})</span>
+                            </span>
+                            <span className="text-[10px] text-muted-foreground shrink-0">
+                              {step.duration}ms · {step.tokens} tok
+                            </span>
+                          </div>
+                          {step.output && (
+                            <pre className="text-[11px] whitespace-pre-wrap break-words font-mono leading-relaxed text-muted-foreground bg-muted/30 rounded p-2 max-h-32 overflow-y-auto scrollbar-thin">
+                              {step.output.slice(0, 500)}
+                              {step.output.length > 500 ? '…' : ''}
+                            </pre>
+                          )}
+                          {step.error && (
+                            <p className="text-[11px] text-rose-600 dark:text-rose-400">{step.error}</p>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* 最终输出 */}
+              {runDetail.finalOutput && (
+                <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3">
+                  <div className="flex items-center gap-1.5 mb-1">
+                    <Target className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-[11px] font-semibold">最终输出</span>
+                  </div>
+                  <pre className="text-xs whitespace-pre-wrap break-words font-mono leading-relaxed text-foreground/90 max-h-64 overflow-y-auto scrollbar-thin">
+                    {runDetail.finalOutput}
+                  </pre>
+                </div>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* 运行输入对话框 */}
       <Dialog open={runInputOpen} onOpenChange={setRunInputOpen}>
