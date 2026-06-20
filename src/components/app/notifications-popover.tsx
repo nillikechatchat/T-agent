@@ -25,6 +25,7 @@ import {
   Clock,
   Check,
   Inbox,
+  X,
 } from 'lucide-react'
 
 interface Notification {
@@ -86,6 +87,7 @@ export function NotificationsPopover() {
   const [readIds, setReadIds] = useState<Set<string>>(new Set())
   const [sseStatus, setSseStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting')
   const [typeFilter, setTypeFilter] = useState<'all' | 'task' | 'alert' | 'chat'>('all')
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set())
 
   const fetchData = useCallback(async () => {
     setLoading(true)
@@ -164,27 +166,34 @@ export function NotificationsPopover() {
     setReadIds(new Set(data.notifications.map((n) => n.id)))
   }, [data])
 
-  const unreadCount = data?.notifications.filter((n) => !readIds.has(n.id) && (n.severity === 'error' || n.severity === 'warning')).length ?? 0
+  const handleDismiss = useCallback((e: React.MouseEvent, id: string) => {
+    e.stopPropagation()
+    setDismissedIds((prev) => new Set(prev).add(id))
+  }, [])
+
+  const unreadCount = data?.notifications.filter((n) => !readIds.has(n.id) && !dismissedIds.has(n.id) && (n.severity === 'error' || n.severity === 'warning')).length ?? 0
   const hasUnread = unreadCount > 0
 
-  // 按类型筛选后的通知
+  // 按类型筛选 + 排除已删除的通知
   const filteredNotifications = useMemo(() => {
     if (!data) return []
-    if (typeFilter === 'all') return data.notifications
-    return data.notifications.filter((n) => n.type === typeFilter)
-  }, [data, typeFilter])
+    const notDismissed = data.notifications.filter((n) => !dismissedIds.has(n.id))
+    if (typeFilter === 'all') return notDismissed
+    return notDismissed.filter((n) => n.type === typeFilter)
+  }, [data, typeFilter, dismissedIds])
 
-  // 各类型计数
+  // 各类型计数（排除已删除）
   const typeCounts = useMemo(() => {
     if (!data) return { all: 0, task: 0, alert: 0, chat: 0 }
-    const counts = { all: data.notifications.length, task: 0, alert: 0, chat: 0 }
-    for (const n of data.notifications) {
+    const visible = data.notifications.filter((n) => !dismissedIds.has(n.id))
+    const counts = { all: visible.length, task: 0, alert: 0, chat: 0 }
+    for (const n of visible) {
       if (n.type === 'task') counts.task++
       else if (n.type === 'alert') counts.alert++
       else if (n.type === 'chat') counts.chat++
     }
     return counts
-  }, [data])
+  }, [data, dismissedIds])
 
   const SSE_STATUS_META = {
     connected: { color: 'bg-emerald-500', label: '实时', textColor: 'text-emerald-600 dark:text-emerald-400', bgColor: 'bg-emerald-500/10' },
@@ -306,7 +315,7 @@ export function NotificationsPopover() {
                 const TypeIcon = TYPE_ICON[n.type]
                 const isRead = readIds.has(n.id)
                 return (
-                  <div key={n.id}>
+                  <div key={n.id} className="group/item relative">
                     {idx > 0 && <Separator className="my-0" />}
                     <button
                       type="button"
@@ -326,13 +335,13 @@ export function NotificationsPopover() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="text-xs font-medium leading-snug line-clamp-2">{n.title}</div>
+                          <div className="text-xs font-medium leading-snug line-clamp-2 pr-5">{n.title}</div>
                           {!isRead && (n.severity === 'error' || n.severity === 'warning') && (
                             <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" />
                           )}
                         </div>
                         {n.desc && (
-                          <div className="mt-0.5 text-[11px] text-muted-foreground truncate">{n.desc}</div>
+                          <div className="mt-0.5 text-[11px] text-muted-foreground truncate pr-4">{n.desc}</div>
                         )}
                         <div className="mt-1 flex items-center gap-2">
                           <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
@@ -347,6 +356,16 @@ export function NotificationsPopover() {
                           )}
                         </div>
                       </div>
+                    </button>
+                    {/* 删除按钮 */}
+                    <button
+                      type="button"
+                      onClick={(e) => handleDismiss(e, n.id)}
+                      className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-all hover:bg-rose-500/10 hover:text-rose-500 group-hover/item:opacity-100"
+                      title="删除此通知"
+                      aria-label="删除此通知"
+                    >
+                      <X className="h-3 w-3" />
                     </button>
                   </div>
                 )

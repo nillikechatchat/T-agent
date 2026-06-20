@@ -3,12 +3,13 @@ import { db } from '@/lib/db'
 
 export const dynamic = 'force-dynamic'
 
-// 列出工作流执行历史（可选按 workflowId / success / 搜索词筛选）
+// 列出工作流执行历史（可选按 workflowId / success / 搜索词 / 时间范围筛选）
 export async function GET(req: Request) {
   const url = new URL(req.url)
   const workflowId = url.searchParams.get('workflowId')
   const success = url.searchParams.get('success')
   const q = url.searchParams.get('q')?.trim()
+  const range = url.searchParams.get('range') // today / 7d / 30d / all
   const limit = Math.min(parseInt(url.searchParams.get('limit') || '20'), 50)
 
   const where: Record<string, unknown> = {}
@@ -21,6 +22,23 @@ export async function GET(req: Request) {
       { input: { contains: q } },
       { finalOutput: { contains: q } },
     ]
+  }
+  if (range && range !== 'all') {
+    const now = Date.now()
+    let since: number
+    if (range === 'today') {
+      const d = new Date()
+      since = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+    } else if (range === '7d') {
+      since = now - 7 * 24 * 60 * 60 * 1000
+    } else if (range === '30d') {
+      since = now - 30 * 24 * 60 * 60 * 1000
+    } else {
+      since = 0
+    }
+    if (since > 0) {
+      where.createdAt = { gte: new Date(since) }
+    }
   }
 
   const runs = await db.workflowRun.findMany({

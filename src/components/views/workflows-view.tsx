@@ -519,6 +519,7 @@ export function WorkflowsView() {
   const [runDetail, setRunDetail] = useState<WorkflowRunDetail | null>(null)
   const [historySearch, setHistorySearch] = useState('')
   const [historyFilter, setHistoryFilter] = useState<'all' | 'success' | 'failed'>('all')
+  const [historyRange, setHistoryRange] = useState<'all' | 'today' | '7d' | '30d'>('all')
 
   // 节点拖拽状态
   const [dragState, setDragState] = useState<{
@@ -985,14 +986,15 @@ export function WorkflowsView() {
     }
   }
 
-  // 加载执行历史（带搜索 + 筛选）
-  const loadHistory = useCallback(async (search: string, filter: 'all' | 'success' | 'failed') => {
+  // 加载执行历史（带搜索 + 筛选 + 时间范围）
+  const loadHistory = useCallback(async (search: string, filter: 'all' | 'success' | 'failed', range: 'all' | 'today' | '7d' | '30d') => {
     setHistoryLoading(true)
     try {
       const params = new URLSearchParams({ limit: '30' })
       if (search.trim()) params.set('q', search.trim())
       if (filter === 'success') params.set('success', 'true')
       if (filter === 'failed') params.set('success', 'false')
+      if (range !== 'all') params.set('range', range)
       const res = await api<{ runs: WorkflowRunBrief[] }>(`/api/workflows/runs?${params.toString()}`)
       setHistoryRuns(res.runs)
     } catch (e) {
@@ -1007,15 +1009,16 @@ export function WorkflowsView() {
     setHistoryOpen(true)
     setHistorySearch('')
     setHistoryFilter('all')
-    await loadHistory('', 'all')
+    setHistoryRange('all')
+    await loadHistory('', 'all', 'all')
   }
 
-  // 搜索/筛选防抖
+  // 搜索/筛选/时间范围防抖
   useEffect(() => {
     if (!historyOpen) return
-    const t = setTimeout(() => loadHistory(historySearch, historyFilter), 300)
+    const t = setTimeout(() => loadHistory(historySearch, historyFilter, historyRange), 300)
     return () => clearTimeout(t)
-  }, [historySearch, historyFilter, historyOpen, loadHistory])
+  }, [historySearch, historyFilter, historyRange, historyOpen, loadHistory])
 
   // 查看执行详情
   const handleViewRunDetail = async (runId: string) => {
@@ -1588,6 +1591,32 @@ export function WorkflowsView() {
                   )}
                 >
                   {f === 'all' ? '全部' : f === 'success' ? '成功' : '失败'}
+                </button>
+              ))}
+            </div>
+          </div>
+          {/* 时间范围筛选 */}
+          <div className="flex items-center gap-2 px-1 pb-2">
+            <span className="text-[10px] text-muted-foreground shrink-0">时间</span>
+            <div className="flex items-center gap-1 rounded-md border border-border bg-muted/30 p-0.5">
+              {([
+                { key: 'all', label: '全部' },
+                { key: 'today', label: '今天' },
+                { key: '7d', label: '近7天' },
+                { key: '30d', label: '近30天' },
+              ] as const).map((r) => (
+                <button
+                  key={r.key}
+                  type="button"
+                  onClick={() => setHistoryRange(r.key)}
+                  className={cn(
+                    'rounded px-2 py-1 text-[10px] font-medium transition-colors',
+                    historyRange === r.key
+                      ? 'bg-violet-500 text-white'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {r.label}
                 </button>
               ))}
             </div>

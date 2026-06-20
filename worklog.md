@@ -1391,3 +1391,74 @@ Stage Summary（交接文档）：
 4. 通知支持标记单条已读/删除
 5. 工作流执行历史按时间范围筛选
 6. 暗色模式深度打磨（对比度/过渡）
+
+---
+Task ID: 22 (cron review: 通知单条删除 + 工作流历史时间范围筛选)
+Agent: 主 Agent (webDevReview)
+Task: QA + 通知单条删除 + 工作流执行历史时间范围筛选
+
+Work Log:
+- 阅读 worklog.md 了解 v2.0.0 状态（通知类型筛选 + SSE 状态可视化）
+- agent-browser QA：11 视图全部渲染正常，0 console error
+
+【新功能 1：通知单条删除】
+- notifications-popover.tsx 新增 dismissedIds state（Set<string>）
+- handleDismiss 函数：stopPropagation + 添加到 dismissedIds
+- filteredNotifications 排除 dismissedIds
+- typeCounts 排除 dismissedIds（计数同步）
+- unreadCount 排除 dismissedIds
+- 每个通知项新增删除按钮（X 图标）：
+  - absolute right-2 top-2，opacity-0 group-hover/item:opacity-100（hover 显示）
+  - hover bg-rose-500/10 + text-rose-500
+  - stopPropagation 防止触发通知点击
+  - 标题/描述添加 pr-5/pr-4 避免与删除按钮重叠
+- 实测：8 条通知→点击删除→7 条，计数同步更新
+
+【新功能 2：工作流执行历史时间范围筛选】
+- /api/workflows/runs GET 新增 range 参数（today/7d/30d/all）
+  - today: 当天 00:00 起
+  - 7d: 近 7 天
+  - 30d: 近 30 天
+  - all: 不限
+  - where.createdAt = { gte: new Date(since) }
+- workflows-view.tsx 新增 historyRange state（all/today/7d/30d）
+- loadHistory + handleOpenHistory + useEffect 防抖均传递 range
+- 历史对话框新增时间范围筛选栏：
+  - 4 按钮：全部/今天/近7天/近30天
+  - 激活态 bg-violet-500 text-white
+  - 位于成功/失败筛选器下方
+- 实测：4 个时间范围按钮可用，筛选结果正确
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 11 视图全部正常渲染（buttons > 0）
+- 通知删除：8→7 条，hover 显示 X 按钮
+- 工作流历史时间范围：全部/今天/近7天/近30天 可切换
+- 移动端 390px: 548 元素正常
+- 桌面端 1440px: 全功能正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v2.1.0，在 v2.0.0 基础上新增通知单条删除 + 工作流历史时间范围筛选。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. QA 验证 11 视图 0 error
+2. 通知单条删除（dismissedIds + hover X 按钮 + 计数同步）
+3. /api/workflows/runs 新增 range 参数（today/7d/30d/all）
+4. 工作流历史对话框新增时间范围筛选栏（4 按钮 violet 主题）
+5. loadHistory/handleOpenHistory/useEffect 全链路传递 range
+
+### 未解决问题或风险
+- 工作流执行为同步串行，复杂并行 DAG 仍按拓扑顺序串行执行
+- 成本估算的 input/output token 比例为粗略 40/60 估算
+- 通知删除仅前端状态，刷新后恢复（纯前端 dismiss）
+
+### 下一阶段建议优先事项
+1. 工作流并行执行支持（DAG 并行分支）
+2. 成本估算精确化（记录真实 input/output token）
+3. 智能体对比视图增加版本对比功能
+4. 通知删除持久化（后端 API + 数据库）
+5. 暗色模式深度打磨（对比度/过渡）
+6. 工作流执行历史批量删除
