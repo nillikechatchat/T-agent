@@ -1861,3 +1861,79 @@ Stage Summary（交接文档）：
 3. 记忆向量化检索
 4. 智能体 @ 调度真实路由到对应 agent
 5. 对话消息复制/重新生成
+
+---
+Task ID: 29 (架构重构: 多运行时支持 - Hermes/OpenClaw 等)
+Agent: 主 Agent
+Task: 调研 Hermes Agent / OpenClaw 运行时，重构支持多运行时承载智能体
+
+调研结论：
+- Hermes Agent (NousResearch/hermes-agent)：自改进 AI agent，内置学习循环/技能/记忆/多平台消息，Python CLI 工具（hermes 命令），支持 MCP 客户端
+- OpenClaw (openclaw/openclaw)：AI agent runtime，支持多模型(GPT-4o/Claude/Gemini/DeepSeek)，持久记忆，插件工具组合，TaskFlows 工作流，Node 24 CLI
+- 两者都是外部系统依赖（CLI 进程），不是 npm 包可直接 import
+- 运行时概念：agentRuntime.id（openclaw/codex/copilot/claude-cli），Provider（openai/anthropic），Model（gpt-5.5/claude-opus），Channel（Telegram/Discord）
+- 架构：Runtime = 拥有一个 prepared model loop 的组件，接收 prompt → 驱动模型输出 → 处理原生工具调用 → 返回完成的 turn
+
+重构方案：
+1. RuntimeAdapter 抽象层：统一接口，支持多种运行时后端
+2. 内置运行时：现有 chatCompletion（GLM 系列直连）
+3. Hermes Agent 运行时：CLI 桥接（hermes 命令），支持技能/记忆/工具
+4. OpenClaw 运行时：CLI 桥接（openclaw 命令），支持 TaskFlows/多模型
+5. MCP 运行时：SDK 桥接（未来扩展）
+6. Agent.runtime 字段：每个智能体可绑定运行时
+7. 运行时注册表：动态注册/发现运行时
+8. 运行时管理 UI：设置页配置运行时
+
+重构实现：
+1. src/lib/runtime.ts（~250 行）：RuntimeAdapter 抽象层
+   - RuntimeType: 'built-in' | 'hermes' | 'openclaw' | 'mcp'
+   - RuntimeInfo: id/label/description/icon/available/installHint/capabilities
+   - RuntimeMessage/RuntimeOptions/RuntimeResult: 统一接口
+   - BuiltinRuntime: 内置 LLM 运行时（chatCompletion 封装）
+   - HermesRuntime: Hermes Agent CLI 桥接（hermes 命令 + --no-tui + --max-turns）
+   - OpenClawRuntime: OpenClaw CLI 桥接（openclaw 命令 + --no-tui）
+   - registerRuntime/getRuntime/listRuntimes/checkAllRuntimes: 注册表
+   - executeWithRuntime: 统一执行入口（按 runtime 类型路由）
+2. Prisma schema: Agent 新增 runtime + runtimeConfig 字段，db:push 同步
+3. /api/agents POST/PATCH: 支持 runtime + runtimeConfig 参数
+4. /api/runtimes GET: 列出所有运行时 + 健康检查（which hermes/openclaw）
+5. src/lib/hermes.ts: hermesChat 重构，查询 agent.runtime → executeWithRuntime 路由
+6. agents-view.tsx: 编辑表单新增运行时选择器（built-in/hermes/openclaw 三选项 + 说明）
+7. AgentForm 接口 + EMPTY_FORM + openEdit + handleSave 全链路支持 runtime
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- /api/runtimes: built-in:true, hermes:false, openclaw:false（CLI 未安装）
+- 智能体编辑表单：运行时选择器显示，3 选项可选
+- 对话功能：built-in 运行时正常工作，Markdown 渲染正常
+- 11 视图全部正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v3.1.0，完成多运行时架构重构。支持内置/Hermes Agent/OpenClaw 三种运行时，每个智能体可独立绑定运行时。0 lint error，0 console error。
+
+### 架构说明
+- **RuntimeAdapter 抽象层**：统一接口，所有运行时实现 execute(messages, options) → result
+- **运行时注册表**：动态注册/发现，支持扩展（MCP 等）
+- **Agent.runtime 字段**：每个智能体可绑定不同运行时
+- **hermesChat 路由**：查询 agent.runtime → executeWithRuntime 分发
+- **CLI 桥接**：Hermes/OpenClaw 通过 child_process exec 调用 CLI，自动检测可用性
+
+### 安装运行时
+- 内置运行时：开箱即用（GLM 系列）
+- Hermes Agent: `curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash`
+- OpenClaw: `npm install -g openclaw` 或参考 https://docs.openclaw.ai
+
+### 未解决问题或风险
+- Hermes/OpenClaw CLI 未安装时，运行时不可用（已显示"需安装 CLI"提示）
+- CLI 桥接为同步 exec，长任务可能超时（已设 120s timeout）
+- 工作流执行仍使用内置运行时（未按节点 agent.runtime 分发）
+
+### 下一阶段建议优先事项
+1. 工作流节点按 agent.runtime 分发执行
+2. 运行时配置面板（profile/agent/tools 等高级配置）
+3. MCP 运行时适配器
+4. 运行时健康检查定时任务
+5. 运行时切换时的降级策略

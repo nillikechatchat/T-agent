@@ -13,11 +13,13 @@ model Agent {
   id           String   @id @default(cuid())
   name         String
   description  String
-  type         String   @default("assistant") // assistant, researcher, coder, analyst, creative, coordinator
+  type         String   @default("assistant") // assistant, researcher, coder, analyst, creative, coordinator, supervisor
   systemPrompt String   @default("")
   model        String   @default("glm-4.6")
   temperature  Float    @default(0.7)
   status       String   @default("active") // active, paused, training
+  runtime      String   @default("built-in") // built-in, hermes, openclaw, mcp
+  runtimeConfig String  @default("{}") // JSON: 运行时特有配置（profile/agent/tools）
   avatar       String   @default("")
   capabilities String   @default("") // comma-separated
   tags         String   @default("") // comma-separated

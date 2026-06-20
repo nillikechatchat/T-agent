@@ -145,6 +145,7 @@ interface AgentForm {
   type: AgentType
   model: string
   temperature: number
+  runtime: string
   capabilities: string
   tags: string
   systemPrompt: string
@@ -156,6 +157,7 @@ const EMPTY_FORM: AgentForm = {
   type: 'assistant',
   model: 'glm-4.6',
   temperature: 0.7,
+  runtime: 'built-in',
   capabilities: '',
   tags: '',
   systemPrompt: DEFAULT_SYSTEM_PROMPTS.assistant,
@@ -271,6 +273,7 @@ export function AgentsView() {
       type: agent.type as AgentType,
       model: agent.model || 'glm-4.6',
       temperature: agent.temperature,
+      runtime: (agent as Agent & { runtime?: string }).runtime || 'built-in',
       capabilities: agent.capabilities,
       tags: agent.tags,
       systemPrompt: agent.systemPrompt,
@@ -309,6 +312,7 @@ export function AgentsView() {
         type: form.type,
         model: form.model,
         temperature: form.temperature,
+        runtime: form.runtime,
         capabilities: form.capabilities.trim(),
         tags: form.tags.trim(),
         systemPrompt: form.systemPrompt.trim(),
@@ -845,6 +849,47 @@ export function AgentsView() {
                       </p>
                     </div>
                   )}
+                </div>
+
+                {/* 运行时选择 */}
+                <div className="space-y-1.5">
+                  <Label className="flex items-center gap-1.5">
+                    <Cpu className="h-3.5 w-3.5" />
+                    运行时
+                  </Label>
+                  <Select value={form.runtime} onValueChange={(v) => setForm({ ...form, runtime: v })}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectLabel className="text-[11px] text-muted-foreground">运行时（Runtime）</SelectLabel>
+                        <SelectItem value="built-in">
+                          <span className="flex items-center gap-2">
+                            <span className="font-medium">内置运行时</span>
+                            <span className="text-[10px] text-muted-foreground">GLM 系列直连，开箱即用</span>
+                          </span>
+                        </SelectItem>
+                        <SelectItem value="hermes">
+                          <span className="flex items-center gap-2">
+                            <span className="font-medium">Hermes Agent</span>
+                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                          </span>
+                        </SelectItem>
+                        <SelectItem value="openclaw">
+                          <span className="flex items-center gap-2">
+                            <span className="font-medium">OpenClaw</span>
+                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                          </span>
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-muted-foreground">
+                    {form.runtime === 'built-in' && '基于 z-ai-web-dev-sdk 的内置 LLM 运行时，支持 GLM 系列模型'}
+                    {form.runtime === 'hermes' && 'NousResearch Hermes Agent，内置技能学习循环/记忆/工具，需安装 hermes CLI'}
+                    {form.runtime === 'openclaw' && 'OpenClaw agent runtime，支持多模型/TaskFlows 工作流，需安装 openclaw CLI'}
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">

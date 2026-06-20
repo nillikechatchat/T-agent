@@ -74,6 +74,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(body.model !== undefined && { model: body.model }),
       ...(body.temperature !== undefined && { temperature: body.temperature }),
       ...(body.status !== undefined && { status: body.status }),
+      ...(body.runtime !== undefined && { runtime: body.runtime }),
+      ...(body.runtimeConfig !== undefined && { runtimeConfig: typeof body.runtimeConfig === 'string' ? body.runtimeConfig : JSON.stringify(body.runtimeConfig) }),
       ...(body.capabilities !== undefined && { capabilities: body.capabilities }),
       ...(body.tags !== undefined && { tags: body.tags }),
     },

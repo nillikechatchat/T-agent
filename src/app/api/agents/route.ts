@@ -15,7 +15,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
-    const { name, description, type = 'assistant', systemPrompt, temperature, capabilities, tags, model } = body
+    const { name, description, type = 'assistant', systemPrompt, temperature, capabilities, tags, model, runtime, runtimeConfig } = body
 
     if (!name || !description) {
       return NextResponse.json({ error: 'name 和 description 必填' }, { status: 400 })
@@ -29,6 +29,8 @@ export async function POST(req: NextRequest) {
         systemPrompt: systemPrompt || DEFAULT_SYSTEM_PROMPTS[type as keyof typeof DEFAULT_SYSTEM_PROMPTS] || '你是一个智能助手。',
         model: model || 'glm-4.6',
         temperature: typeof temperature === 'number' ? temperature : 0.7,
+        runtime: runtime || 'built-in',
+        runtimeConfig: runtimeConfig ? (typeof runtimeConfig === 'string' ? runtimeConfig : JSON.stringify(runtimeConfig)) : '{}',
         capabilities: capabilities || '',
         tags: tags || '',
         status: 'active',

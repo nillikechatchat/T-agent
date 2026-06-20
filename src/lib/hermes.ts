@@ -9,6 +9,7 @@
 
 import { db } from '@/lib/db'
 import { chatCompletion } from '@/lib/llm'
+import { executeWithRuntime, type RuntimeType, type RuntimeMessage, type RuntimeOptions } from '@/lib/runtime'
 
 export const HERMES_SYSTEM_PROMPT = `你是 Hermes 主管智能体，本平台的底座运行时。你具备以下核心能力：
 
@@ -290,6 +291,17 @@ export async function hermesChat(
 ): Promise<{ reply: string; workflowsExecuted: WorkflowExecutionResult[] }> {
   const { model = 'glm-4.6', temperature = 0.7, agentId, conversationId } = options
 
+  // 查询 agent 的运行时配置
+  let runtimeType: RuntimeType = 'built-in'
+  let runtimeConfig: Record<string, unknown> = {}
+  if (agentId) {
+    const agent = await db.agent.findUnique({ where: { id: agentId }, select: { runtime: true, runtimeConfig: true } })
+    if (agent?.runtime) {
+      runtimeType = agent.runtime as RuntimeType
+      try { runtimeConfig = JSON.parse(agent.runtimeConfig || '{}') } catch {}
+    }
+  }
+
   // 1. 构建记忆上下文
   let memoryContext = ''
   if (agentId && conversationId) {
@@ -307,7 +319,6 @@ export async function hermesChat(
       for (const mention of mentions) {
         const wf = await resolveWorkflow(mention)
         if (wf) {
-          // 提取工作流输入：去掉 @引用 后的剩余文本，或用整条消息
           const wfInput = lastUserMsg.content.replace(/@[^\s@,，。.!！?？]{2,20}/g, '').trim() || '请开始处理'
           try {
             const result = await executeWorkflow(wf.id, wfInput)
@@ -325,20 +336,31 @@ export async function hermesChat(
   const baseSystemPrompt = messages.find((m) => m.role === 'system')?.content || HERMES_SYSTEM_PROMPT
   const fullSystemPrompt = baseSystemPrompt + memoryContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
 
-  // 4. 调用 LLM
-  const llmMessages = [
-    { role: 'system' as const, content: fullSystemPrompt },
-    ...messages.filter((m) => m.role !== 'system'),
+  // 4. 构建运行时消息
+  const runtimeMessages: RuntimeMessage[] = [
+    { role: 'system', content: fullSystemPrompt },
+    ...messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content })),
   ]
+
+  // 5. 通过运行时注册表执行（支持 built-in / hermes / openclaw）
+  const runtimeOptions: RuntimeOptions = {
+    model,
+    temperature,
+    maxTurns: 8,
+    systemPrompt: fullSystemPrompt,
+    hermesProfile: runtimeConfig.hermesProfile as string | undefined,
+    openclawAgent: runtimeConfig.openclawAgent as string | undefined,
+  }
 
   let reply = ''
   try {
-    reply = await chatCompletion(llmMessages, { model, temperature })
+    const result = await executeWithRuntime(runtimeType, runtimeMessages, runtimeOptions)
+    reply = result.content
   } catch (e) {
-    reply = `抱歉，调用模型时出错：${(e as Error).message}`
+    reply = `抱歉，运行时「${runtimeType}」调用出错：${(e as Error).message}`
   }
 
-  // 5. 如果有工作流执行，在回复末尾追加调度标注
+  // 6. 如果有工作流执行，在回复末尾追加调度标注
   if (workflowsExecuted.length > 0) {
     const agentNames = [...new Set(workflowsExecuted.flatMap((w) => w.steps.map((s) => s.agentName)))]
     reply += `\n\n📎 调度：${agentNames.join('、')}`
