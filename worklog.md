@@ -1739,3 +1739,43 @@ Stage Summary（交接文档）：
 3. 记忆向量化检索（长期记忆量大时）
 4. 对话消息复制/重新生成
 5. 工作流并行执行
+
+---
+Task ID: 27 (bug 修复: Markdown 表格未渲染)
+Agent: 主 Agent
+Task: 修复对话 Markdown 表格未渲染问题
+
+Work Log:
+- 用户反馈"对话未能渲染markdown的返回"
+- agent-browser 检查发现：h1/h2/ul/strong 正常渲染，但表格被当作纯文本显示在 <p> 标签内
+- 根因：react-markdown v10 默认不支持 GFM（GitHub Flavored Markdown），表格/删除线/任务列表需要 remark-gfm 插件
+- 修复：
+  1. `bun add remark-gfm` 安装插件
+  2. message-content.tsx import remarkGfm
+  3. ReactMarkdown 添加 `remarkPlugins={[remarkGfm]}`
+- 实测：发送"用markdown表格对比 React Vue Angular"→助手回复正确渲染为 HTML table（1 table, 4 th, 40 td, 10 strong, 11 rows）
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- Markdown 表格：11 行 HTML table 正确渲染
+- 11 视图全部正常
+
+Stage Summary:
+### 项目当前状态
+平台 v2.5.1，修复 Markdown 表格渲染问题（添加 remark-gfm 插件）。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. 诊断：react-markdown v10 缺少 remark-gfm 导致 GFM 表格不渲染
+2. 安装 remark-gfm@4.0.1
+3. MessageContent 组件添加 remarkPlugins={[remarkGfm]}
+4. 实测表格、加粗、标题均正常渲染
+
+### 未解决问题或风险
+- 无新增风险
+
+### 下一阶段建议优先事项
+1. a2ui 卡片更多类型
+2. 主管智能体调度真实子智能体
+3. 对话消息复制/重新生成
+4. 工作流并行执行
