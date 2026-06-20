@@ -9,6 +9,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
 import { getAgentTypeInfo } from '@/lib/agents'
+import { localRuntime } from '@/lib/local-runtime'
 import {
   Sheet,
   SheetContent,
@@ -215,6 +216,12 @@ export function AgentDetailPanel() {
   const [versions, setVersions] = useState<AgentVersion[]>([])
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [rollingBack, setRollingBack] = useState<string | null>(null)
+  const [runtimeStats, setRuntimeStats] = useState<{
+    totalMemories: number; shortTermMemories: number; longTermMemories: number;
+    preferences: number; avgImportance: number; totalDreams: number; lastDreamAt: string | null;
+  } | null>(null)
+  const [memoriesOpen, setMemoriesOpen] = useState(false)
+  const [dreaming, setDreaming] = useState(false)
 
   // 并发拉取详情 + 统计
   const fetchData = useCallback(async (id: string) => {
@@ -222,15 +229,18 @@ export function AgentDetailPanel() {
     setError(null)
     setPromptOpen(false)
     setVersionsOpen(false)
+    setMemoriesOpen(false)
     try {
-      const [agentRes, statsRes, versionsRes] = await Promise.all([
+      const [agentRes, statsRes, versionsRes, rtStatsRes] = await Promise.all([
         api<{ agent: AgentInfo }>(`/api/agents/${id}`),
         api<{ stats: AgentStats }>(`/api/agents/${id}/stats`),
         api<{ versions: AgentVersion[] }>(`/api/agents/${id}/versions`).catch(() => ({ versions: [] })),
+        api<{ stats: { totalMemories: number; shortTermMemories: number; longTermMemories: number; preferences: number; avgImportance: number; totalDreams: number; lastDreamAt: string | null } }>(`/api/agents/${id}/runtime-stats`).catch(() => null),
       ])
       setAgent(agentRes.agent)
       setStats(statsRes.stats)
       setVersions(versionsRes.versions)
+      setRuntimeStats(rtStatsRes?.stats || null)
     } catch (e) {
       setAgent(null)
       setStats(null)
@@ -300,6 +310,41 @@ export function AgentDetailPanel() {
       toast.error('回滚失败', { description: (e as Error).message })
     } finally {
       setRollingBack(null)
+    }
+  }
+
+  // 触发做梦
+  const handleDream = async () => {
+    if (!detailAgentId) return
+    setDreaming(true)
+    try {
+      const res = await api<{ dream: { summary: string; newMemories: number; consolidated: number; forgotten: number }; insights: string[] }>(`/api/agents/${detailAgentId}/dreams`, {
+        method: 'POST',
+        body: JSON.stringify({ type: 'consolidation' }),
+      })
+      toast.success('做梦完成', {
+        description: res.dream.summary || `整理 ${res.dream.consolidated} 条，生成 ${res.dream.newMemories} 条洞察`,
+      })
+      // 刷新统计
+      const rtStatsRes = await api<{ stats: { totalMemories: number; shortTermMemories: number; longTermMemories: number; preferences: number; avgImportance: number; totalDreams: number; lastDreamAt: string | null } }>(`/api/agents/${detailAgentId}/runtime-stats`)
+      setRuntimeStats(rtStatsRes.stats)
+    } catch (e) {
+      toast.error('做梦失败', { description: (e as Error).message })
+    } finally {
+      setDreaming(false)
+    }
+  }
+
+  // 清空记忆
+  const handleClearMemories = async () => {
+    if (!detailAgentId) return
+    if (!confirm('确认清空该智能体的所有记忆？此操作不可恢复。')) return
+    try {
+      await api(`/api/agents/${detailAgentId}/memories?clearAll=true`, { method: 'DELETE' })
+      toast.success('已清空所有记忆')
+      setRuntimeStats((prev) => prev ? { ...prev, totalMemories: 0, shortTermMemories: 0, longTermMemories: 0, preferences: 0 } : null)
+    } catch (e) {
+      toast.error('清空失败', { description: (e as Error).message })
     }
   }
 
@@ -664,7 +709,85 @@ export function AgentDetailPanel() {
                     )}
                   </Section>
 
-                  {/* 6. 版本历史 */}
+                  {/* 6. 运行时管理：记忆 + 做梦 */}
+                  <Section title="运行时管理" desc="记忆模块 + 做梦模块">
+                    {/* 记忆统计卡片 */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="rounded-lg border border-border bg-card/50 p-2.5">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[10px] text-muted-foreground">总记忆</span>
+                          <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">{runtimeStats?.totalMemories ?? 0}</span>
+                        </div>
+                        <div className="flex gap-1">
+                          <Badge variant="outline" className="h-4 text-[9px] px-1">短期 {runtimeStats?.shortTermMemories ?? 0}</Badge>
+                          <Badge variant="outline" className="h-4 text-[9px] px-1 border-emerald-500/30 text-emerald-600 dark:text-emerald-400">长期 {runtimeStats?.longTermMemories ?? 0}</Badge>
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-border bg-card/50 p-2.5">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-[10px] text-muted-foreground">做梦次数</span>
+                          <span className="text-[10px] font-mono text-violet-600 dark:text-violet-400">{runtimeStats?.totalDreams ?? 0}</span>
+                        </div>
+                        <div className="text-[9px] text-muted-foreground">
+                          {runtimeStats?.lastDreamAt ? `上次: ${formatRelativeTime(runtimeStats.lastDreamAt)}` : '尚未做梦'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 记忆详情折叠 */}
+                    <Collapsible open={memoriesOpen} onOpenChange={setMemoriesOpen}>
+                      <CollapsibleTrigger asChild>
+                        <button className="flex w-full items-center justify-between rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs hover:bg-muted/60 transition-colors">
+                          <span className="flex items-center gap-1.5">
+                            <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-500/20 text-[8px]">🧠</span>
+                            <span className="font-medium">记忆详情</span>
+                            {runtimeStats && (
+                              <span className="text-[10px] text-muted-foreground">
+                                平均重要性 {(runtimeStats.avgImportance * 100).toFixed(0)}%
+                              </span>
+                            )}
+                          </span>
+                          <ChevronDown className={cn('h-3.5 w-3.5 text-muted-foreground transition-transform', memoriesOpen && 'rotate-180')} />
+                        </button>
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="pt-2">
+                        <MemoryList agentId={detailAgentId!} />
+                      </CollapsibleContent>
+                    </Collapsible>
+
+                    {/* 做梦按钮 */}
+                    <div className="flex gap-2">
+                      <Button
+                        onClick={handleDream}
+                        disabled={dreaming}
+                        size="sm"
+                        className="flex-1 h-8 bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white"
+                      >
+                        {dreaming ? (
+                          <>
+                            <RefreshCw className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                            做梦中…
+                          </>
+                        ) : (
+                          <>
+                            <span className="mr-1">🌙</span>
+                            触发做梦
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        onClick={handleClearMemories}
+                        disabled={dreaming}
+                        variant="outline"
+                        size="sm"
+                        className="h-8 border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                      >
+                        清空记忆
+                      </Button>
+                    </div>
+                  </Section>
+
+                  {/* 7. 版本历史 */}
                   <Section title="版本历史" desc={`${versions.length} 个版本快照`}>
                     <Collapsible open={versionsOpen} onOpenChange={setVersionsOpen}>
                       <CollapsibleTrigger asChild>
@@ -785,6 +908,76 @@ export function AgentDetailPanel() {
 }
 
 // ---------- 子组件 ----------
+
+// 记忆列表组件
+function MemoryList({ agentId }: { agentId: string }) {
+  const [memories, setMemories] = useState<Array<{
+    id: string; type: string; category: string; content: string; summary: string;
+    importance: number; accessCount: number; decay: number; source: string; createdAt: string; tags: string;
+  }>>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    api<{ items: typeof memories }>(`/api/agents/${agentId}/memories?limit=20`)
+      .then((res) => setMemories(res.items || []))
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }, [agentId])
+
+  if (loading) {
+    return <div className="space-y-1.5">{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+  }
+
+  if (memories.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed border-border p-3 text-center">
+        <p className="text-[11px] text-muted-foreground">暂无记忆</p>
+        <p className="text-[10px] text-muted-foreground/70 mt-0.5">对话后会自动提取记忆</p>
+      </div>
+    )
+  }
+
+  const typeColors: Record<string, string> = {
+    short_term: 'bg-muted text-muted-foreground',
+    long_term: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+    preference: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
+    fact: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+    skill: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
+  }
+  const typeLabels: Record<string, string> = {
+    short_term: '短期',
+    long_term: '长期',
+    preference: '偏好',
+    fact: '事实',
+    skill: '技能',
+    episodic: '情景',
+    semantic: '语义',
+  }
+
+  return (
+    <div className="max-h-48 overflow-y-auto scrollbar-thin space-y-1.5 pr-1">
+      {memories.map((m) => (
+        <div key={m.id} className="group rounded-md border border-border bg-card/50 p-2 hover:border-emerald-500/40 transition-colors">
+          <div className="flex items-start justify-between gap-1.5">
+            <span className={cn('shrink-0 rounded px-1 py-0.5 text-[8px] font-medium', typeColors[m.type] || typeColors.short_term)}>
+              {typeLabels[m.type] || m.type}
+            </span>
+            <span className="text-[9px] text-muted-foreground tabular-nums shrink-0">
+              {(m.importance * 100).toFixed(0)}%
+            </span>
+          </div>
+          <p className="text-[11px] leading-snug mt-1 line-clamp-2">{m.content}</p>
+          <div className="flex items-center gap-2 mt-1 text-[9px] text-muted-foreground">
+            <span>访问 {m.accessCount} 次</span>
+            <span>·</span>
+            <span>衰减 {(m.decay * 100).toFixed(0)}%</span>
+            {m.source === 'dream' && <><span>·</span><span className="text-violet-500">来自做梦</span></>}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 // 区块标题
 function Section({

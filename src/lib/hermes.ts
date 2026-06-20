@@ -10,6 +10,7 @@
 import { db } from '@/lib/db'
 import { chatCompletion } from '@/lib/llm'
 import { executeWithRuntime, type RuntimeType, type RuntimeMessage, type RuntimeOptions } from '@/lib/runtime'
+import { localRuntime } from '@/lib/local-runtime'
 
 export const HERMES_SYSTEM_PROMPT = `你是 Hermes 主管智能体，本平台的底座运行时。你具备以下核心能力：
 
@@ -302,10 +303,11 @@ export async function hermesChat(
     }
   }
 
-  // 1. 构建记忆上下文
+  // 1. 构建记忆上下文（使用新的 MemoryModule）
   let memoryContext = ''
   if (agentId && conversationId) {
-    memoryContext = await buildMemoryContext(agentId, conversationId)
+    const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
+    memoryContext = await localRuntime.memory.buildContext(agentId, lastUserContent.slice(0, 200))
   }
 
   // 2. 解析用户最后一条消息中的 @工作流 引用
@@ -364,6 +366,16 @@ export async function hermesChat(
   if (workflowsExecuted.length > 0) {
     const agentNames = [...new Set(workflowsExecuted.flatMap((w) => w.steps.map((s) => s.agentName)))]
     reply += `\n\n📎 调度：${agentNames.join('、')}`
+  }
+
+  // 7. 异步提取记忆（不阻塞回复）
+  if (agentId && conversationId && lastUserMsg) {
+    localRuntime.memory
+      .extractFromConversation(agentId, conversationId, [
+        { role: 'user', content: lastUserMsg.content },
+        { role: 'assistant', content: reply },
+      ])
+      .catch(() => {}) // 静默失败，不影响主流程
   }
 
   return { reply, workflowsExecuted }

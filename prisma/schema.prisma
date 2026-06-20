@@ -31,6 +31,55 @@ model Agent {
   tasks        Task[]
   runs         AgentRun[]
   versions     AgentVersion[]
+  memories     Memory[]
+  dreams       Dream[]
+}
+
+// 记忆模块：存储智能体的短期/长期记忆
+model Memory {
+  id          String   @id @default(cuid())
+  agentId     String
+  type        String   @default("short_term") // short_term, long_term, episodic, semantic, preference
+  category    String   @default("general") // general, user_preference, fact, skill, event, insight
+  content     String   // 记忆内容
+  summary     String   @default("") // 记忆摘要
+  importance  Float    @default(0.5) // 重要性 0-1
+  accessCount Int      @default(0) // 访问次数
+  decay       Float    @default(1.0) // 衰减系数 0-1（遗忘曲线）
+  source      String   @default("conversation") // conversation, dream, manual, system
+  sourceId    String   @default("") // 来源 ID（会话 ID/做梦 ID）
+  tags        String   @default("") // 逗号分隔标签
+  metadata    String   @default("{}") // JSON 额外元数据
+  createdAt   DateTime @default(now())
+  lastAccessed DateTime @default(now())
+  consolidated Boolean  @default(false) // 是否已在"做梦"中整理过
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, type])
+  @@index([agentId, importance])
+  @@index([agentId, lastAccessed])
+}
+
+// 做梦模块：离线记忆整理、洞察生成、记忆强化
+model Dream {
+  id          String   @id @default(cuid())
+  agentId     String
+  type        String   @default("consolidation") // consolidation, insight, rehearsal, nightmare
+  status      String   @default("pending") // pending, processing, completed, failed
+  inputMemories String @default("[]") // JSON: 输入记忆 ID 列表
+  outputInsights String @default("[]") // JSON: 生成的洞察列表
+  summary     String   @default("") // 做梦摘要
+  newMemories Int      @default(0) // 生成的新记忆数
+  consolidated Int     @default(0) // 整理的记忆数
+  forgotten   Int      @default(0) // 遗忘的记忆数
+  duration    Int      @default(0) // ms
+  model       String   @default("glm-4.6")
+  createdAt   DateTime @default(now())
+  completedAt DateTime?
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, status])
+  @@index([agentId, createdAt])
 }
 
 // 智能体配置版本历史：每次保存配置时自动创建快照，支持回滚

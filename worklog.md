@@ -1937,3 +1937,99 @@ Stage Summary（交接文档）：
 3. MCP 运行时适配器
 4. 运行时健康检查定时任务
 5. 运行时切换时的降级策略
+
+---
+Task ID: 30 (本地运行时管理：记忆模块 + 做梦模块)
+Agent: 主 Agent
+Task: 加入本地运行时管理，包括记忆模块和做梦模块，更好地管理 agent
+
+Work Log:
+- 用户需求：加入本地运行时管理的记忆模块和做梦模块
+- 设计：参考 Hermes Agent 的记忆系统 + OpenClaw 的 dreaming 概念，实现完整的记忆生命周期管理
+
+【DB Schema 新增】
+- Memory 模型：id/agentId/type(short_term/long_term/episodic/semantic/preference)/category/content/summary/importance/accessCount/decay/source/sourceId/tags/metadata/createdAt/lastAccessed/consolidated
+  - 索引：[agentId, type], [agentId, importance], [agentId, lastAccessed]
+- Dream 模型：id/agentId/type(consolidation/insight/rehearsal/nightmare)/status/inputMemories/outputInsights/summary/newMemories/consolidated/forgotten/duration/model/createdAt/completedAt
+  - 索引：[agentId, status], [agentId, createdAt]
+- Agent 关联：memories[], dreams[]
+
+【记忆模块（MemoryModule）】src/lib/local-runtime.ts
+- create：创建记忆（type/category/importance/source/tags）
+- retrieve：关键词检索 + 重要性排序 + 衰减加权评分（关键词匹配×3/摘要×2/标签×1 + importance×5 + decay + accessCount）
+- list：分页列出记忆
+- applyDecay：艾宾浩斯遗忘曲线衰减（stability = 24×(1+importance×3+accessCount×0.5)，decay = e^(-t/S)×原decay）
+  - decay < 0.1 且 importance < 0.7 → 遗忘（删除）
+- reinforce：提升记忆重要性（被引用时 +0.05 importance, +0.1 decay）
+- extractFromConversation：LLM 辅助从对话提取记忆（分析对话→提取偏好/事实/技能→创建记忆）
+- buildContext：构建记忆上下文注入 system prompt
+- delete/clearAll：删除记忆
+
+【做梦模块（DreamModule）】src/lib/local-runtime.ts
+- dream：触发做梦（离线记忆整理）
+  1. 收集待整理记忆（short_term + 未整理的）
+  2. LLM 分析记忆：发现模式/关联/洞察，识别强化/遗忘
+  3. 强化记忆：type→long_term, importance+0.15, decay=1.0, consolidated=true
+  4. 遗忘记忆：importance<0.7 的删除
+  5. 生成新洞察记忆：source='dream'
+  6. 标记其余为已整理
+- list：列出做梦记录
+- get：获取做梦详情
+
+【API 路由】
+- /api/agents/[id]/memories GET/POST/DELETE：记忆 CRUD + 检索 + 清空
+- /api/agents/[id]/dreams GET/POST：做梦记录列表 + 触发做梦
+- /api/agents/[id]/runtime-stats GET：记忆+做梦统计
+
+【hermes.ts 集成】
+- hermesChat 使用 localRuntime.memory.buildContext 替代旧的 buildMemoryContext
+- 对话回复后异步调用 extractFromConversation 自动提取记忆（不阻塞回复）
+
+【UI：详情面板新增"运行时管理"Section】
+- 记忆统计卡片：总记忆数 + 短期/长期分类 + 做梦次数 + 上次做梦时间
+- 记忆详情折叠：MemoryList 组件展示记忆列表（类型徽章 + 重要性 + 访问次数 + 衰减 + 来源）
+- 触发做梦按钮：violet 渐变，loading 态"做梦中…"
+- 清空记忆按钮：rose 主题，二次确认
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- runtime-stats API：正常返回统计
+- memories API：正常返回记忆列表
+- 记忆自动提取：发送偏好消息后→5 条记忆自动创建
+- 做梦功能：整理 5 条记忆→强化 4, 遗忘 1, 生成 2 条洞察
+- 做梦后统计：6 条记忆（5-1+2），全部长期，平均重要性 85.8%
+- 11 视图全部正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v3.2.0，新增本地运行时管理系统（记忆模块 + 做梦模块）。agent 具备完整的记忆生命周期：对话提取→检索使用→衰减遗忘→做梦整理→洞察生成。0 lint error，0 console error。
+
+### 本轮已完成
+1. DB schema 新增 Memory + Dream 模型（含索引）
+2. MemoryModule：创建/检索/衰减/遗忘/强化/提取/上下文构建
+3. DreamModule：做梦整理/洞察生成/强化/遗忘
+4. LocalRuntimeManager 单例 + getStats 统计
+5. API：memories CRUD + dreams 触发/列表 + runtime-stats
+6. hermes.ts 集成：buildContext + 自动提取记忆
+7. 详情面板"运行时管理"Section：统计卡片 + 记忆列表 + 做梦按钮 + 清空记忆
+8. 艾宾浩斯遗忘曲线实现
+
+### 记忆生命周期
+1. **提取**：对话后 LLM 自动提取偏好/事实/技能→创建 short_term 记忆
+2. **检索**：对话时按关键词+重要性+衰减加权检索相关记忆注入 context
+3. **衰减**：按艾宾浩斯曲线 decay = e^(-t/S)，低重要性+高衰减→遗忘
+4. **做梦**：离线整理短期记忆→强化重要记忆为长期→生成洞察→遗忘冗余
+
+### 未解决问题或风险
+- 记忆提取为异步 LLM 调用，可能延迟
+- 做梦为手动触发，未实现定时自动做梦
+- 记忆检索为关键词匹配，未做向量化语义检索
+
+### 下一阶段建议优先事项
+1. 定时自动做梦（cron 或闲置触发）
+2. 记忆向量化语义检索
+3. 做梦历史记录与回看 UI
+4. 记忆手动编辑/添加
+5. 跨 agent 记忆共享
