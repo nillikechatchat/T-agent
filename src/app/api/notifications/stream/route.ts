@@ -1,0 +1,171 @@
+import { db } from '@/lib/db'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 300
+
+// SSE 实时通知流：每 15 秒推送最新通知摘要
+export async function GET() {
+  const encoder = new TextEncoder()
+
+  let intervalId: ReturnType<typeof setInterval> | null = null
+  let heartbeatId: ReturnType<typeof setInterval> | null = null
+  let closed = false
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const enqueue = (data: string) => {
+        if (closed) return
+        try {
+          controller.enqueue(encoder.encode(data))
+        } catch {
+          // 流已关闭，清理定时器
+          closed = true
+          if (intervalId) { clearInterval(intervalId); intervalId = null }
+          if (heartbeatId) { clearInterval(heartbeatId); heartbeatId = null }
+        }
+      }
+
+      const send = (event: string, data: unknown) => {
+        enqueue(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+      }
+
+      const fetchAndPush = async () => {
+        if (closed) return
+        try {
+          const now = new Date()
+          const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+          const fiveMinAgo = new Date(now.getTime() - 5 * 60 * 1000)
+
+          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount] = await Promise.all([
+            db.task.findMany({
+              where: { updatedAt: { gte: dayAgo } },
+              orderBy: { updatedAt: 'desc' },
+              take: 6,
+              include: { agent: { select: { name: true, type: true } } },
+            }),
+            db.agentRun.findMany({
+              where: { status: 'failed', createdAt: { gte: dayAgo } },
+              orderBy: { createdAt: 'desc' },
+              take: 4,
+              include: { agent: { select: { name: true } } },
+            }),
+            db.conversation.findMany({
+              where: { updatedAt: { gte: dayAgo } },
+              orderBy: { updatedAt: 'desc' },
+              take: 3,
+              include: { agent: { select: { name: true, type: true } }, _count: { select: { messages: true } } },
+            }),
+            db.agent.count(),
+            db.task.count({ where: { status: { in: ['pending', 'in_progress'] } } }),
+            db.agentRun.count({ where: { createdAt: { gte: dayAgo } } }),
+            db.agentRun.count({ where: { createdAt: { gte: fiveMinAgo } } }),
+          ])
+
+          // await 完成后再次检查 closed（流可能在查询期间被关闭）
+          if (closed) return
+
+          type Notification = {
+            id: string
+            type: 'task' | 'alert' | 'chat' | 'system'
+            title: string
+            desc: string
+            time: string
+            agentName?: string
+            severity: 'info' | 'success' | 'warning' | 'error'
+          }
+
+          const notifications: Notification[] = []
+
+          for (const t of recentTasks) {
+            let severity: Notification['severity'] = 'info'
+            let title = ''
+            if (t.status === 'completed') { severity = 'success'; title = `任务完成 · ${t.title}` }
+            else if (t.status === 'failed') { severity = 'error'; title = `任务失败 · ${t.title}` }
+            else if (t.status === 'in_progress') { severity = 'info'; title = `进行中 · ${t.title}（${t.progress}%）` }
+            else { severity = 'warning'; title = `新任务 · ${t.title}` }
+            notifications.push({
+              id: `task-${t.id}`,
+              type: 'task',
+              title,
+              desc: t.agent?.name ? `指派给 ${t.agent.name}` : '',
+              time: t.updatedAt.toISOString(),
+              agentName: t.agent?.name,
+              severity,
+            })
+          }
+
+          for (const r of failedRuns) {
+            notifications.push({
+              id: `alert-${r.id}`,
+              type: 'alert',
+              title: `运行异常 · ${r.agent?.name ?? '未知'}`,
+              desc: `耗时 ${r.duration}ms，消耗 ${r.tokensUsed} tokens`,
+              time: r.createdAt.toISOString(),
+              agentName: r.agent?.name,
+              severity: 'error',
+            })
+          }
+
+          for (const c of recentConversations) {
+            notifications.push({
+              id: `chat-${c.id}`,
+              type: 'chat',
+              title: `对话更新 · ${c.title}`,
+              desc: `${c._count.messages} 条消息 · ${c.agent?.name ?? ''}`,
+              time: c.updatedAt.toISOString(),
+              agentName: c.agent?.name,
+              severity: 'info',
+            })
+          }
+
+          notifications.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
+
+          const unread = notifications.filter((n) => n.severity === 'error' || n.severity === 'warning').length
+
+          send('notifications', {
+            notifications: notifications.slice(0, 12),
+            summary: {
+              total: notifications.length,
+              unread,
+              agentCount,
+              activeTaskCount: taskCount,
+              runsToday: runCount,
+              recentActivity: recentRunsCount,
+            },
+            timestamp: now.toISOString(),
+          })
+        } catch (e) {
+          if (!closed) send('error', { message: (e as Error).message })
+        }
+      }
+
+      // 初始连接确认
+      send('connected', { message: 'SSE 连接已建立', time: Date.now() })
+
+      // 首次立即推送
+      fetchAndPush()
+
+      // 每 15 秒推送
+      intervalId = setInterval(fetchAndPush, 15000)
+
+      // 心跳每 30 秒
+      heartbeatId = setInterval(() => {
+        enqueue(`: heartbeat ${Date.now()}\n\n`)
+      }, 30000)
+    },
+    cancel() {
+      closed = true
+      if (intervalId) clearInterval(intervalId)
+      if (heartbeatId) clearInterval(heartbeatId)
+    },
+  })
+
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    },
+  })
+}

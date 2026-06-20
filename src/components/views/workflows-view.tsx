@@ -4,7 +4,7 @@
 // 三栏布局：左侧智能体托盘 + 预设 / 中间可视化画布 / 右侧节点属性 + 运行日志
 // 纯前端实现：拖拽节点、SVG 连线、模拟执行（拓扑排序逐节点高亮）
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AnimatePresence, motion } from 'framer-motion'
 import { api } from '@/lib/api'
@@ -517,6 +517,8 @@ export function WorkflowsView() {
   const [historyRuns, setHistoryRuns] = useState<WorkflowRunBrief[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [runDetail, setRunDetail] = useState<WorkflowRunDetail | null>(null)
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'success' | 'failed'>('all')
 
   // 节点拖拽状态
   const [dragState, setDragState] = useState<{
@@ -983,19 +985,37 @@ export function WorkflowsView() {
     }
   }
 
-  // 打开执行历史
-  const handleOpenHistory = async () => {
-    setHistoryOpen(true)
+  // 加载执行历史（带搜索 + 筛选）
+  const loadHistory = useCallback(async (search: string, filter: 'all' | 'success' | 'failed') => {
     setHistoryLoading(true)
     try {
-      const res = await api<{ runs: WorkflowRunBrief[] }>('/api/workflows/runs?limit=30')
+      const params = new URLSearchParams({ limit: '30' })
+      if (search.trim()) params.set('q', search.trim())
+      if (filter === 'success') params.set('success', 'true')
+      if (filter === 'failed') params.set('success', 'false')
+      const res = await api<{ runs: WorkflowRunBrief[] }>(`/api/workflows/runs?${params.toString()}`)
       setHistoryRuns(res.runs)
     } catch (e) {
       toast.error('加载执行历史失败', { description: (e as Error).message })
     } finally {
       setHistoryLoading(false)
     }
+  }, [])
+
+  // 打开执行历史
+  const handleOpenHistory = async () => {
+    setHistoryOpen(true)
+    setHistorySearch('')
+    setHistoryFilter('all')
+    await loadHistory('', 'all')
   }
+
+  // 搜索/筛选防抖
+  useEffect(() => {
+    if (!historyOpen) return
+    const t = setTimeout(() => loadHistory(historySearch, historyFilter), 300)
+    return () => clearTimeout(t)
+  }, [historySearch, historyFilter, historyOpen, loadHistory])
 
   // 查看执行详情
   const handleViewRunDetail = async (runId: string) => {
@@ -1538,6 +1558,40 @@ export function WorkflowsView() {
               查看工作流的历次执行记录，包含输入、输出、耗时与步骤详情。
             </DialogDescription>
           </DialogHeader>
+          {/* 搜索 + 筛选 */}
+          <div className="flex items-center gap-2 px-1 pb-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="text"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="搜索工作流名、输入或输出…"
+                className="h-8 w-full rounded-md border border-input bg-background pl-8 pr-3 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            </div>
+            <div className="flex items-center gap-1 rounded-md border border-border bg-muted/30 p-0.5">
+              {(['all', 'success', 'failed'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setHistoryFilter(f)}
+                  className={cn(
+                    'rounded px-2 py-1 text-[10px] font-medium transition-colors',
+                    historyFilter === f
+                      ? f === 'success'
+                        ? 'bg-emerald-500 text-white'
+                        : f === 'failed'
+                          ? 'bg-rose-500 text-white'
+                          : 'bg-primary text-primary-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {f === 'all' ? '全部' : f === 'success' ? '成功' : '失败'}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="flex-1 overflow-y-auto scrollbar-thin pr-1">
             {historyLoading ? (
               <div className="space-y-2 py-4">

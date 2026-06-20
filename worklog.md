@@ -1240,3 +1240,82 @@ Stage Summary（交接文档）：
 4. 工作流执行历史定期清理策略
 5. 智能体对比视图增加版本对比功能
 6. 工作流执行历史支持搜索/筛选
+
+---
+Task ID: 20 (cron review: SSE 实时通知 + 工作流历史搜索 + bug 修复)
+Agent: 主 Agent (webDevReview)
+Task: QA + SSE 实时通知 + 工作流执行历史搜索/筛选 + 修复 workflows-view 崩溃 bug
+
+Work Log:
+- 阅读 worklog.md 了解 v1.8.0 状态（工作流执行历史 + 版本自动清理）
+- agent-browser QA：11 视图全部渲染正常，0 console error
+
+【Bug 修复：workflows-view 崩溃】
+- 发现导航到工作流视图后页面崩溃（"Application error: a client-side exception"）
+- 排查发现 src/components/views/workflows-view.tsx 第 7 行 import 缺少 useCallback
+- 修复：`import { useEffect, useMemo, useRef, useState }` → `import { useCallback, useEffect, useMemo, useRef, useState }`
+- 修复后工作流视图正常渲染，所有功能恢复
+
+【新功能 1：SSE 实时通知】
+- 新增 /api/notifications/stream（SSE 端点）：
+  - ReadableStream + text/event-stream，每 15s 推送通知摘要
+  - 45s 心跳保活，cancel 时清理 interval
+  - 推送 notifications[] + summary{total/unread/agentCount/activeTaskCount/runsToday/recentActivity}
+  - 完善的 closed 状态检查（enqueue/send/fetchAndPush 三层防护），避免 Controller already closed 错误
+- 升级 notifications-popover.tsx：
+  - EventSource 连接 /api/notifications/stream，监听 'notifications' 事件实时更新
+  - SSE 断开自动降级为 30s 轮询
+  - 初次加载仍用 REST 立即展示
+  - Bell 按钮添加 emerald 实时连接指示点（左上角 pulse-ring）
+  - Bell hover rotate-12 动画
+  - 通知中心标题旁添加"实时"徽章（emerald 脉动圆点）
+- 实测：SSE 连接成功（connected 事件），通知实时推送，"实时"徽章显示
+
+【新功能 2：工作流执行历史搜索/筛选】
+- 升级 /api/workflows/runs GET：新增 q（搜索词）+ success（true/false）筛选参数
+  - q 匹配 workflowName/input/finalOutput（OR 查询）
+  - success 筛选成功/失败记录
+- workflows-view.tsx 新增：
+  - historySearch + historyFilter state
+  - loadHistory(search, filter) 函数（useCallback）
+  - 300ms 防抖 useEffect 触发搜索
+  - 历史对话框顶部搜索栏：Search 图标 + input + 全部/成功/失败 三按钮筛选器
+  - 筛选按钮激活态：成功=emerald/失败=rose/全部=primary
+- 实测：搜索"研究"→显示匹配记录，全部/成功/失败筛选可用
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 11 视图全部正常渲染（buttons > 0）
+- SSE 通知：连接成功，实时推送，"实时"徽章显示
+- 工作流历史搜索：输入"研究"→匹配记录显示
+- 工作流历史筛选：全部/成功/失败 三按钮可用
+- workflows-view 崩溃 bug 已修复
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v1.9.0，在 v1.8.0 基础上新增 SSE 实时通知 + 工作流历史搜索/筛选，修复 workflows-view 崩溃 bug。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. QA 验证 11 视图
+2. 修复 workflows-view 缺少 useCallback import 导致的崩溃
+3. 新增 /api/notifications/stream SSE 端点（15s 推送 + 心跳 + 降级处理）
+4. notifications-popover 升级为 SSE 实时 + REST 兜底 + 降级轮询
+5. Bell 按钮实时指示点 + "实时"徽章
+6. /api/workflows/runs 新增 q + success 筛选参数
+7. 工作流历史对话框新增搜索栏 + 全部/成功/失败筛选器
+
+### 未解决问题或风险
+- SSE 连接在 dev server 热重载时可能短暂断开（已降级处理）
+- 工作流执行为同步串行，复杂并行 DAG 仍按拓扑顺序串行执行
+- 成本估算的 input/output token 比例为粗略 40/60 估算
+- 工作流执行历史无上限（建议后续加定期清理）
+
+### 下一阶段建议优先事项
+1. 工作流并行执行支持（DAG 并行分支）
+2. 成本估算精确化（记录真实 input/output token）
+3. 智能体对比视图增加版本对比功能
+4. SSE 连接状态可视化（连接中/已连接/断开）
+5. 通知支持按类型筛选（任务/告警/会话）
+6. 工作流执行历史支持按时间范围筛选

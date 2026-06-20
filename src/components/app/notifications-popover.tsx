@@ -96,14 +96,45 @@ export function NotificationsPopover() {
     }
   }, [])
 
-  // 初次加载 + 每 60s 轮询
+  // SSE 实时推送（每 15s）+ 初次加载兜底
   useEffect(() => {
+    // 先用 REST 拉取一次（立即展示）
     fetchData()
-    const t = setInterval(fetchData, 60000)
-    return () => clearInterval(t)
+
+    let es: EventSource | null = null
+    let pollTimer: ReturnType<typeof setInterval> | null = null
+
+    try {
+      es = new EventSource('/api/notifications/stream')
+      es.addEventListener('notifications', (e) => {
+        try {
+          const payload = JSON.parse(e.data) as NotifData & { timestamp?: string }
+          if (payload.notifications && payload.summary) {
+            setData(payload)
+            setLoading(false)
+          }
+        } catch {}
+      })
+      es.onerror = () => {
+        // SSE 断开后降级为轮询
+        es?.close()
+        es = null
+        if (!pollTimer) {
+          pollTimer = setInterval(fetchData, 30000)
+        }
+      }
+    } catch {
+      // EventSource 不支持，降级轮询
+      pollTimer = setInterval(fetchData, 30000)
+    }
+
+    return () => {
+      es?.close()
+      if (pollTimer) clearInterval(pollTimer)
+    }
   }, [fetchData])
 
-  // 打开时刷新
+  // 打开时刷新（REST 立即拉取最新）
   useEffect(() => {
     if (open) fetchData()
   }, [open, fetchData])
@@ -130,8 +161,10 @@ export function NotificationsPopover() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="icon" className="h-9 w-9 relative shrink-0">
-          <Bell className="h-4 w-4" />
+        <Button variant="outline" size="icon" className="h-9 w-9 relative shrink-0 group">
+          <Bell className="h-4 w-4 transition-transform group-hover:rotate-12" />
+          {/* 实时连接指示点 */}
+          <span className="absolute -left-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-background pulse-ring" title="实时连接" />
           {hasUnread && (
             <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white pulse-ring">
               {unreadCount > 9 ? '9+' : unreadCount}
@@ -146,7 +179,13 @@ export function NotificationsPopover() {
               <Bell className="h-3.5 w-3.5" />
             </div>
             <div>
-              <div className="text-sm font-semibold">通知中心</div>
+              <div className="text-sm font-semibold flex items-center gap-1.5">
+                通知中心
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-medium text-emerald-600 dark:text-emerald-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  实时
+                </span>
+              </div>
               <div className="text-[10px] text-muted-foreground">
                 {data ? `${data.summary.agentCount} 智能体 · ${data.summary.activeTaskCount} 活跃任务 · 今日 ${data.summary.runsToday} 次运行` : '加载中…'}
               </div>
