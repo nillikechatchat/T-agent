@@ -2033,3 +2033,96 @@ Stage Summary（交接文档）：
 3. 做梦历史记录与回看 UI
 4. 记忆手动编辑/添加
 5. 跨 agent 记忆共享
+
+---
+Task ID: 31 (全局 review + 版本号统一 + 细节改进)
+Agent: 主 Agent
+Task: 全局 review 项目，统一版本号，改进架构/逻辑/UX 细节
+
+头脑风暴 - 发现的问题：
+
+**P0 版本号不一致（5处）**：
+- sidebar.tsx: v1.5.0
+- dashboard-view.tsx: v1.1.0
+- settings-view.tsx 标题: v1.3.0
+- settings-view.tsx 关于卡片: v1.3.0
+- package.json: 0.2.0
+- 实际应为 v3.2.0
+
+**P1 UX/细节**：
+- Dashboard hero badges 还显示旧的"新增·模板市场""新增·工作流编排"，应更新为当前新功能
+- Footer 缺少版本号、缺少运行时/记忆模块等新功能描述
+- Dashboard 描述文案未提及多运行时/记忆/做梦等核心新功能
+- 没有统一版本常量，散落各处难维护
+
+**P2 架构**：
+- 版本号应集中管理
+
+改进实施：
+
+1. **创建统一版本管理** src/lib/version.ts：
+   - PLATFORM_VERSION = 'v3.2.0'
+   - PLATFORM_INFO: name/fullName/description/build/copyright/features
+   - VERSION_HIGHLIGHTS: 当前版本新功能（多运行时/记忆+做梦/工作流@关联）
+
+2. **sidebar.tsx**：v1.5.0 → PLATFORM_VERSION，import 版本常量
+
+3. **dashboard-view.tsx**：
+   - v1.1.0 → PLATFORM_VERSION
+   - hero badges 从硬编码改为 VERSION_HIGHLIGHTS.map 动态渲染
+   - 旧 badges "新增·模板市场""新增·工作流编排" → "新增·多运行时""新增·记忆+做梦模块""新增·工作流@关联对话"
+   - 描述文案更新：添加"多运行时/记忆+做梦/工作流链式编排/Markdown 渲染"
+
+4. **settings-view.tsx**：
+   - 标题 v1.3.0 → PLATFORM_VERSION
+   - 关于卡片 v1.3.0 → PLATFORM_VERSION
+
+5. **footer.tsx** 重写：
+   - 新增版本号 Badge（font-mono）
+   - 功能图标行：多运行时(emerald Cpu) + 记忆+做梦(violet Brain) + 工作流(teal Workflow) + GLM-4.6(cyan Globe)
+   - safe-bottom 移动端安全区适配
+   - 响应式：移动端隐藏文字仅显示图标
+
+6. **layout.tsx**：title 添加 v3.2.0，description 更新，keywords 添加 Hermes/OpenClaw/记忆模块/做梦模块
+
+7. **package.json**：version 0.2.0 → 3.2.0
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 页面 title: "AgentForge · 智能体管理平台 v3.2.0" ✓
+- Dashboard: v3.2.0 + 新功能 badges（多运行时/记忆+做梦模块/工作流@关联对话）✓
+- Sidebar: v3.2.0 ✓
+- Settings: v3.2.0（标题 + 关于卡片）✓
+- Footer: 版本号 + 功能图标 ✓
+- 11 视图全部正常
+- 移动端 390px: 605 元素正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v3.2.0，完成全局 review 与版本号统一。创建统一版本管理文件，5 处版本号不一致全部修正，Dashboard/Footer/Settings 细节更新。0 lint error，0 console error。
+
+### 本轮已完成
+1. 创建 src/lib/version.ts 统一版本管理
+2. 5 处版本号统一到 v3.2.0（sidebar/dashboard/settings×2/package.json）
+3. Dashboard hero badges 动态化 + 更新为当前新功能
+4. Dashboard 描述文案更新
+5. Footer 重写：版本号 + 功能图标 + 响应式
+6. layout.tsx metadata 更新
+7. 版本号集中管理架构改进
+
+### 架构改进
+- 版本号从散落硬编码改为集中管理（lib/version.ts）
+- 所有组件通过 import { PLATFORM_VERSION } 引用
+- VERSION_HIGHLIGHTS 动态渲染 badges，便于版本迭代
+
+### 未解决问题或风险
+- 无新增风险
+
+### 下一阶段建议优先事项
+1. 定时自动做梦
+2. 记忆向量化语义检索
+3. 工作流并行执行
+4. 运行时健康检查定时任务
+5. 对话消息复制/重新生成

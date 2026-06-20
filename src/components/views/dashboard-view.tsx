@@ -9,6 +9,7 @@ import { Progress } from '@/components/ui/progress'
 import { useAppStore } from '@/lib/store'
 import { getAgentTypeInfo, AGENT_TYPES } from '@/lib/agents'
 import { cn } from '@/lib/utils'
+import { PLATFORM_VERSION, VERSION_HIGHLIGHTS } from '@/lib/version'
 import {
   Bot,
   Activity,
@@ -167,24 +168,31 @@ export function DashboardView() {
             <div className="flex items-center gap-2 flex-wrap">
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
                 <Sparkles className="h-3 w-3 mr-1" />
-                v1.1.0
+                {PLATFORM_VERSION}
               </Badge>
               <Badge variant="outline" className="font-normal">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 mr-1.5 pulse-ring" />
                 所有服务运行正常
               </Badge>
-              <Badge className="bg-violet-500/15 text-violet-600 dark:text-violet-400 border-0 text-[10px]">
-                新增 · 模板市场
-              </Badge>
-              <Badge className="bg-teal-500/15 text-teal-600 dark:text-teal-400 border-0 text-[10px]">
-                新增 · 工作流编排
-              </Badge>
+              {VERSION_HIGHLIGHTS.map((h) => (
+                <Badge
+                  key={h.label}
+                  className={cn(
+                    'border-0 text-[10px]',
+                    h.color === 'violet' && 'bg-violet-500/15 text-violet-600 dark:text-violet-400',
+                    h.color === 'emerald' && 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+                    h.color === 'teal' && 'bg-teal-500/15 text-teal-600 dark:text-teal-400',
+                  )}
+                >
+                  {h.isNew && '新增 · '}{h.label}
+                </Badge>
+              ))}
             </div>
             <h2 className="text-2xl font-bold tracking-tight">
               欢迎使用 <span className="text-gradient">AgentForge</span>
             </h2>
             <p className="text-sm text-muted-foreground max-w-xl">
-              一站式 AI 智能体管理平台。创建、编排、对话与分析你的智能体，并实时追踪 AI 前沿动态与学术论文。
+              一站式 AI 智能体管理平台。支持多运行时（内置/Hermes/OpenClaw）、记忆+做梦模块、工作流链式编排、Markdown 渲染，并实时追踪 AI 前沿动态与学术论文。
             </p>
           </div>
           <div className="flex flex-wrap gap-2">

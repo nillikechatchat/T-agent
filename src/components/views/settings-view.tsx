@@ -8,6 +8,7 @@ import { useTheme } from 'next-themes'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { toast } from 'sonner'
+import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -1090,7 +1091,7 @@ export function SettingsView() {
           </div>
           <h2 className="text-xl font-bold tracking-tight">平台设置</h2>
           <Badge variant="outline" className="font-mono text-[10px]">
-            v1.3.0
+            {PLATFORM_VERSION}
           </Badge>
         </div>
         <p className="text-xs text-muted-foreground mt-1 ml-10">
@@ -1507,7 +1508,7 @@ export function SettingsView() {
         <CardContent>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {[
-              { label: '平台版本', value: 'v1.3.0', icon: SettingsIcon },
+              { label: '平台版本', value: PLATFORM_VERSION, icon: SettingsIcon },
               { label: '可用模型', value: `${AVAILABLE_MODELS.length} 款`, icon: Cpu },
               { label: '已配置厂商', value: `${configuredProviderCount} / ${PROVIDER_META.length}`, icon: Plug },
               { label: '运行环境', value: 'Next.js 16 · TS 5', icon: Bot },

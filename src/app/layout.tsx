@@ -16,9 +16,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AgentForge · 智能体管理平台",
-  description: "一站式 AI 智能体管理平台：创建、编排、对话、分析，并实时追踪 AI 前沿动态与论文。",
-  keywords: ["AI Agent", "智能体平台", "LLM", "多智能体", "Agent Management"],
+  title: "AgentForge · 智能体管理平台 v3.2.0",
+  description: "一站式 AI 智能体管理平台：多运行时支持、记忆+做梦模块、工作流编排、Markdown 渲染、实时追踪 AI 前沿动态与论文。",
+  keywords: ["AI Agent", "智能体平台", "LLM", "多智能体", "Agent Management", "Hermes", "OpenClaw", "记忆模块", "做梦模块"],
   authors: [{ name: "AgentForge" }],
   icons: {
     icon: "https://z-cdn.chatglm.cn/z-ai/static/logo.svg",

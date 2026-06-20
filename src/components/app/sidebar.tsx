@@ -2,6 +2,7 @@
 
 import { useAppStore, ViewKey } from '@/lib/store'
 import { cn } from '@/lib/utils'
+import { PLATFORM_VERSION } from '@/lib/version'
 import {
   LayoutDashboard,
   Bot,
@@ -153,7 +154,7 @@ function SidebarContent() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">版本</span>
-                  <span className="font-mono">v1.5.0</span>
+                  <span className="font-mono">{PLATFORM_VERSION}</span>
                 </div>
               </div>
             </div>
