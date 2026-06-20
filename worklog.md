@@ -1319,3 +1319,75 @@ Stage Summary（交接文档）：
 4. SSE 连接状态可视化（连接中/已连接/断开）
 5. 通知支持按类型筛选（任务/告警/会话）
 6. 工作流执行历史支持按时间范围筛选
+
+---
+Task ID: 21 (cron review: 通知类型筛选 + SSE 状态可视化)
+Agent: 主 Agent (webDevReview)
+Task: QA + 通知按类型筛选 + SSE 连接状态可视化 + 样式打磨
+
+Work Log:
+- 阅读 worklog.md 了解 v1.9.0 状态（SSE 实时通知 + 工作流历史搜索）
+- agent-browser QA：11 视图全部渲染正常，0 console error
+
+【新功能 1：通知按类型筛选】
+- notifications-popover.tsx 新增 typeFilter state（all/task/alert/chat）
+- useMemo 计算 filteredNotifications + typeCounts（各类型计数）
+- 通知列表上方新增类型筛选标签栏：
+  - 4 个标签：全部(N)/任务(N)/告警(N)/会话(N)
+  - 激活态 bg-primary，非激活态按类型着色（任务=amber/告警=rose/会话=cyan）
+  - 每个标签带计数徽章
+- 筛选后无结果显示"该类型暂无通知"空状态
+- 通知列表改用 filteredNotifications 渲染
+- 实测：点击"告警"→仅显示运行异常通知，点击"全部"→恢复全部
+
+【新功能 2：SSE 连接状态可视化】
+- notifications-popover.tsx 新增 sseStatus state（connecting/connected/disconnected）
+- SSE 事件监听更新状态：
+  - connected 事件 → setSseStatus('connected')
+  - notifications 事件 → setSseStatus('connected')
+  - onerror → setSseStatus('disconnected') + 降级轮询
+- SSE_STATUS_META 常量：connected=emerald"实时"/connecting=amber"连接中"/disconnected=muted"已断开"
+- Bell 按钮左上角指示点颜色随状态变化（emerald/amber/muted），connected 时 pulse-ring
+- 通知中心标题旁徽章动态显示状态文字 + 对应颜色
+- 实测：连接成功显示"实时"(emerald 脉动)，断开显示"已断开"(muted)
+
+【样式打磨】
+- 通知空状态图标添加 empty-float 浮动动画
+- 类型筛选标签 hover 背景 + 按类型着色
+- 筛选标签计数徽章 tabular-nums
+- Bell hover rotate-12 动画
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 11 视图全部正常渲染（buttons > 0）
+- 通知类型筛选：全部(8)/任务(4)/告警(1)/会话(3)，点击告警仅显示运行异常
+- SSE 状态：连接成功显示"实时"，Bell 指示点 emerald 脉动
+- 移动端 390px: 548 元素正常
+- 桌面端 1440px: 全功能正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v2.0.0，在 v1.9.0 基础上新增通知按类型筛选 + SSE 连接状态可视化。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. QA 验证 11 视图 0 error
+2. 通知按类型筛选（全部/任务/告警/会话，带计数徽章）
+3. SSE 连接状态可视化（connecting/connected/disconnected 三态）
+4. Bell 指示点 + 标题徽章动态颜色
+5. 通知空状态浮动动画
+6. 筛选标签按类型着色
+
+### 未解决问题或风险
+- 工作流执行为同步串行，复杂并行 DAG 仍按拓扑顺序串行执行
+- 成本估算的 input/output token 比例为粗略 40/60 估算
+- SSE 连接在 dev server 热重载时可能短暂断开（已降级处理 + 状态可视化）
+
+### 下一阶段建议优先事项
+1. 工作流并行执行支持（DAG 并行分支）
+2. 成本估算精确化（记录真实 input/output token）
+3. 智能体对比视图增加版本对比功能
+4. 通知支持标记单条已读/删除
+5. 工作流执行历史按时间范围筛选
+6. 暗色模式深度打磨（对比度/过渡）

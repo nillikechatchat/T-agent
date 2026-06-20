@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useMemo } from 'react'
 import { useAppStore, ViewKey } from '@/lib/store'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -48,6 +48,7 @@ interface NotifData {
     agentCount: number
     activeTaskCount: number
     runsToday: number
+    recentActivity?: number
   }
 }
 
@@ -83,6 +84,8 @@ export function NotificationsPopover() {
   const [data, setData] = useState<NotifData | null>(null)
   const [loading, setLoading] = useState(false)
   const [readIds, setReadIds] = useState<Set<string>>(new Set())
+  const [sseStatus, setSseStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting')
+  const [typeFilter, setTypeFilter] = useState<'all' | 'task' | 'alert' | 'chat'>('all')
 
   const fetchData = useCallback(async () => {
     setLoading(true)
@@ -106,16 +109,21 @@ export function NotificationsPopover() {
 
     try {
       es = new EventSource('/api/notifications/stream')
+      es.addEventListener('connected', () => {
+        setSseStatus('connected')
+      })
       es.addEventListener('notifications', (e) => {
         try {
           const payload = JSON.parse(e.data) as NotifData & { timestamp?: string }
           if (payload.notifications && payload.summary) {
             setData(payload)
             setLoading(false)
+            setSseStatus('connected')
           }
         } catch {}
       })
       es.onerror = () => {
+        setSseStatus('disconnected')
         // SSE 断开后降级为轮询
         es?.close()
         es = null
@@ -124,6 +132,7 @@ export function NotificationsPopover() {
         }
       }
     } catch {
+      setSseStatus('disconnected')
       // EventSource 不支持，降级轮询
       pollTimer = setInterval(fetchData, 30000)
     }
@@ -158,13 +167,42 @@ export function NotificationsPopover() {
   const unreadCount = data?.notifications.filter((n) => !readIds.has(n.id) && (n.severity === 'error' || n.severity === 'warning')).length ?? 0
   const hasUnread = unreadCount > 0
 
+  // 按类型筛选后的通知
+  const filteredNotifications = useMemo(() => {
+    if (!data) return []
+    if (typeFilter === 'all') return data.notifications
+    return data.notifications.filter((n) => n.type === typeFilter)
+  }, [data, typeFilter])
+
+  // 各类型计数
+  const typeCounts = useMemo(() => {
+    if (!data) return { all: 0, task: 0, alert: 0, chat: 0 }
+    const counts = { all: data.notifications.length, task: 0, alert: 0, chat: 0 }
+    for (const n of data.notifications) {
+      if (n.type === 'task') counts.task++
+      else if (n.type === 'alert') counts.alert++
+      else if (n.type === 'chat') counts.chat++
+    }
+    return counts
+  }, [data])
+
+  const SSE_STATUS_META = {
+    connected: { color: 'bg-emerald-500', label: '实时', textColor: 'text-emerald-600 dark:text-emerald-400', bgColor: 'bg-emerald-500/10' },
+    connecting: { color: 'bg-amber-500', label: '连接中', textColor: 'text-amber-600 dark:text-amber-400', bgColor: 'bg-amber-500/10' },
+    disconnected: { color: 'bg-muted-foreground', label: '已断开', textColor: 'text-muted-foreground', bgColor: 'bg-muted' },
+  } as const
+  const sseMeta = SSE_STATUS_META[sseStatus]
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="icon" className="h-9 w-9 relative shrink-0 group">
           <Bell className="h-4 w-4 transition-transform group-hover:rotate-12" />
-          {/* 实时连接指示点 */}
-          <span className="absolute -left-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-background pulse-ring" title="实时连接" />
+          {/* SSE 连接状态指示点 */}
+          <span
+            className={cn('absolute -left-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-background', sseMeta.color, sseStatus === 'connected' && 'pulse-ring')}
+            title={sseStatus === 'connected' ? '实时连接' : sseStatus === 'connecting' ? '连接中' : '已断开'}
+          />
           {hasUnread && (
             <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white pulse-ring">
               {unreadCount > 9 ? '9+' : unreadCount}
@@ -181,9 +219,9 @@ export function NotificationsPopover() {
             <div>
               <div className="text-sm font-semibold flex items-center gap-1.5">
                 通知中心
-                <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-medium text-emerald-600 dark:text-emerald-400">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  实时
+                <span className={cn('inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-medium', sseMeta.bgColor, sseMeta.textColor)}>
+                  <span className={cn('h-1.5 w-1.5 rounded-full', sseMeta.color, sseStatus === 'connected' && 'animate-pulse')} />
+                  {sseMeta.label}
                 </span>
               </div>
               <div className="text-[10px] text-muted-foreground">
@@ -198,6 +236,38 @@ export function NotificationsPopover() {
             </Button>
           )}
         </div>
+
+        {/* 类型筛选标签 */}
+        {data && data.notifications.length > 0 && (
+          <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
+            {([
+              { key: 'all', label: '全部', count: typeCounts.all, color: '' },
+              { key: 'task', label: '任务', count: typeCounts.task, color: 'text-amber-600 dark:text-amber-400' },
+              { key: 'alert', label: '告警', count: typeCounts.alert, color: 'text-rose-600 dark:text-rose-400' },
+              { key: 'chat', label: '会话', count: typeCounts.chat, color: 'text-cyan-600 dark:text-cyan-400' },
+            ] as const).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setTypeFilter(tab.key)}
+                className={cn(
+                  'flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium transition-colors',
+                  typeFilter === tab.key
+                    ? 'bg-primary text-primary-foreground'
+                    : cn('text-muted-foreground hover:bg-muted hover:text-foreground', tab.color)
+                )}
+              >
+                {tab.label}
+                <span className={cn(
+                  'rounded-full px-1 text-[9px] tabular-nums',
+                  typeFilter === tab.key ? 'bg-primary-foreground/20' : 'bg-muted'
+                )}>
+                  {tab.count}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
 
         <ScrollArea className="max-h-[420px]">
           {loading && !data ? (
@@ -214,15 +284,23 @@ export function NotificationsPopover() {
             </div>
           ) : !data || data.notifications.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted empty-float">
                 <Inbox className="h-6 w-6 text-muted-foreground" />
               </div>
               <div className="text-sm font-medium">暂无通知</div>
               <div className="text-xs text-muted-foreground">最近 24 小时没有新动态</div>
             </div>
+          ) : filteredNotifications.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                <Inbox className="h-6 w-6 text-muted-foreground" />
+              </div>
+              <div className="text-sm font-medium">该类型暂无通知</div>
+              <div className="text-xs text-muted-foreground">切换其他类型查看</div>
+            </div>
           ) : (
             <div className="py-1">
-              {data.notifications.map((n, idx) => {
+              {filteredNotifications.map((n, idx) => {
                 const sev = SEVERITY_META[n.severity]
                 const SevIcon = sev.icon
                 const TypeIcon = TYPE_ICON[n.type]
