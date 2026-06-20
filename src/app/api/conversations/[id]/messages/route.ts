@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { chatCompletion } from '@/lib/llm'
+import { hermesChat } from '@/lib/hermes'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+export const maxDuration = 120
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -38,42 +38,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     take: 20,
   })
 
-  // 主管智能体记忆增强：为 supervisor 类型注入跨会话记忆上下文
-  let memoryContext = ''
-  if (conversation.agent.type === 'supervisor') {
-    // 查找该智能体近 7 天的其他会话历史（作为长期记忆）
-    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-    const otherConvs = await db.conversation.findMany({
-      where: {
-        agentId: conversation.agentId,
-        id: { not: id },
-        updatedAt: { gte: weekAgo },
-      },
-      orderBy: { updatedAt: 'desc' },
-      take: 3,
-      select: { id: true, title: true },
-    })
-    const memories: string[] = []
-    for (const oc of otherConvs) {
-      const msgs = await db.message.findMany({
-        where: { conversationId: oc.id, role: 'user' },
-        orderBy: { createdAt: 'asc' },
-        take: 3,
-        select: { content: true },
-      })
-      if (msgs.length > 0) {
-        memories.push(`【${oc.title}】${msgs.map((m) => m.content.slice(0, 100)).join(' | ')}`)
-      }
-    }
-    if (memories.length > 0) {
-      memoryContext = `\n\n## 跨会话记忆（近 7 天用户偏好与历史）\n${memories.join('\n')}\n\n请在回复中适当引用这些记忆，保持对话连贯性。`
-    }
-  }
-
-  const systemPrompt = conversation.agent.systemPrompt + memoryContext
-
+  // 构建 LLM 消息（使用 agent 的 systemPrompt 作为基础，Hermes 运行时会在其上叠加记忆+工作流）
   const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: systemPrompt },
+    { role: 'system', content: conversation.agent.systemPrompt },
     ...history.map((m) => ({
       role: m.role as 'user' | 'assistant',
       content: m.content,
@@ -81,18 +48,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   ]
 
   const start = Date.now()
-  let reply = ''
-  let failed = false
-  try {
-    reply = await chatCompletion(llmMessages, {
-      temperature: conversation.agent.temperature,
-      model: conversation.agent.model || 'glm-4.6',
-    })
-  } catch (e) {
-    failed = true
-    reply = `抱歉，调用模型时出错：${(e as Error).message}`
-  }
+  // 经由 Hermes 运行时调用（底座：记忆 + 工作流工具 + 智能体调度）
+  const { reply, workflowsExecuted } = await hermesChat(llmMessages, {
+    temperature: conversation.agent.temperature,
+    model: conversation.agent.model || 'glm-4.6',
+    agentId: conversation.agentId,
+    conversationId: id,
+  })
   const duration = Date.now() - start
+  const failed = reply.startsWith('抱歉，调用模型时出错')
 
   const assistantMsg = await db.message.create({
     data: {
@@ -121,5 +85,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   await db.conversation.update({ where: { id }, data: { updatedAt: new Date() } })
 
-  return NextResponse.json({ userMessage: userMsg, assistantMessage: assistantMsg })
+  return NextResponse.json({
+    userMessage: userMsg,
+    assistantMessage: assistantMsg,
+    workflowsExecuted: workflowsExecuted.length > 0 ? workflowsExecuted.map((w) => ({
+      workflowName: w.workflowName,
+      success: w.success,
+      steps: w.steps.length,
+      totalTokens: w.totalTokens,
+      totalDuration: w.totalDuration,
+    })) : undefined,
+  })
 }

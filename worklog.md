@@ -1779,3 +1779,85 @@ Stage Summary:
 2. 主管智能体调度真实子智能体
 3. 对话消息复制/重新生成
 4. 工作流并行执行
+
+---
+Task ID: 28 (架构改造: Hermes 底座运行时 + 工作流关联对话)
+Agent: 主 Agent
+Task: 改造项目底座为 Hermes 运行时，工作流模板可在对话中 @关联使用
+
+Work Log:
+- 用户需求：底座运行时是 Hermes，工作流模板可关联到 Hermes 对话中使用
+- 架构设计：Hermes 作为所有对话的底座运行时层，统一处理记忆+工作流工具+智能体调度
+
+【改造 1：Hermes 底座运行时】
+- 新增 src/lib/hermes.ts（~250 行）：
+  - HERMES_SYSTEM_PROMPT：主管人设（记忆/工作流工具/智能体调度/输出规范）
+  - hermesChat() 统一入口：替代直接 chatCompletion 调用
+    1. buildMemoryContext：跨会话记忆上下文（近7天其他会话用户消息）
+    2. parseWorkflowMentions：解析用户消息中的 @工作流名 引用
+    3. resolveWorkflow + executeWorkflow：模糊匹配工作流名→拓扑排序链式执行
+    4. formatWorkflowResult：格式化执行结果注入 system prompt
+    5. 调用 chatCompletion，末尾追加 📎 调度标注
+  - executeWorkflow：复用工作流执行逻辑（拓扑排序+链式 LLM 调用+历史记录）
+  - 返回 { reply, workflowsExecuted } 供前端展示
+
+【改造 2：对话 API 集成 Hermes】
+- /api/conversations/[id]/messages POST：
+  - 替换 chatCompletion 为 hermesChat
+  - 传递 agentId + conversationId（用于记忆上下文）
+  - 返回 workflowsExecuted 数组（前端可展示执行的工作流）
+  - maxDuration 提升到 120s（工作流执行耗时较长）
+
+【改造 3：工作流关联对话 @提及】
+- 新增 /api/conversations/mentionable GET：返回可 @ 提及的工作流+智能体列表
+- chat-view.tsx 新增 @ 提及选择器：
+  - mentionable state：加载工作流+智能体
+  - mentionQuery + mentionIndex state：当前查询+选中索引
+  - handleInputChange：检测光标位置 @ 引用（正则 /@([^\s@]*)$/）
+  - mentionCandidates：useMemo 过滤匹配的工作流+智能体
+  - 键盘导航：↑↓ 选择 · Enter/Tab 确认 · Esc 取消
+  - insertMention：替换 @查询 为 @名称，恢复光标
+  - UI：底部弹出选择器（工作流=violet WF图标/智能体=emerald Bot图标）
+  - placeholder 提示"输入 @ 可提及工作流"
+  - 底部状态栏显示"输入 @ 触发工作流（N 个可用）"
+
+【实测验证】
+- mentionable API：1 工作流 + 8 智能体
+- 发送"@研究分析报告链 请分析多智能体系统的核心价值"：
+  - 工作流自动执行（Scholar→Insight→Atlas 3步链式调用）
+  - 工作流执行历史记录（runs API 可见）
+  - 助手回复引用工作流结果 + 末尾"📎 调度：Scholar、Insight、Atlas"
+  - Markdown 渲染正常（标题/表格/列表）
+- @ 提及选择器：输入@研究→显示工作流候选→可点击/键盘选择
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 11 视图全部正常渲染
+- 工作流 @ 触发：执行成功，调度标注正确
+- @ 提及选择器：工作流+智能体候选可显示
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v3.0.0，完成架构改造：Hermes 作为底座运行时，工作流模板可在对话中 @关联使用。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. Hermes 底座运行时（hermes.ts：记忆+工作流工具+智能体调度）
+2. 对话 API 集成 Hermes（hermesChat 替代 chatCompletion）
+3. mentionable API（可 @ 提及的工作流+智能体列表）
+4. 对话 @ 提及选择器（键盘导航+鼠标点击+violet/emerald 配色）
+5. 工作流 @ 触发执行（模糊匹配+拓扑排序+链式 LLM+历史记录）
+6. 调度标注（📎 调度：智能体名）
+
+### 未解决问题或风险
+- 工作流执行为同步串行，多工作流并行时耗时较长
+- 记忆为简单文本拼接，未做向量化检索
+- @ 提及仅支持工作流名模糊匹配，未来可扩展智能体调度
+
+### 下一阶段建议优先事项
+1. 对话消息显示工作流执行结果卡片（a2ui）
+2. 工作流并行执行
+3. 记忆向量化检索
+4. 智能体 @ 调度真实路由到对应 agent
+5. 对话消息复制/重新生成

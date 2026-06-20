@@ -137,6 +137,9 @@ export function ChatView() {
 
   const [input, setInput] = useState('')
   const [deleteConvId, setDeleteConvId] = useState<string | null>(null)
+  const [mentionable, setMentionable] = useState<{ workflows: Array<{ id: string; name: string; description: string; nodeCount: number; type: 'workflow' }>; agents: Array<{ id: string; name: string; type: string; description: string; kind: 'agent' }> }>({ workflows: [], agents: [] })
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null)
+  const [mentionIndex, setMentionIndex] = useState(0)
   const [deleting, setDeleting] = useState(false)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -157,6 +160,10 @@ export function ChatView() {
       .then((res) => setAgents(res.agents))
       .catch((e) => toast.error('加载智能体失败', { description: (e as Error).message }))
       .finally(() => setLoadingAgents(false))
+    // 加载可 @ 提及的工作流+智能体
+    api<{ workflows: Array<{ id: string; name: string; description: string; nodeCount: number; type: 'workflow' }>; agents: Array<{ id: string; name: string; type: string; description: string; kind: 'agent' }> }>('/api/conversations/mentionable')
+      .then(setMentionable)
+      .catch(() => {})
   }, [])
 
   // 智能体变化时，加载该智能体的会话列表
@@ -279,8 +286,82 @@ export function ChatView() {
     }
   }
 
+  // 计算 @ 提及候选列表
+  const mentionCandidates = useMemo(() => {
+    if (!mentionQuery) return []
+    const q = mentionQuery.toLowerCase()
+    const wfs = mentionable.workflows
+      .filter((w) => w.name.toLowerCase().includes(q))
+      .slice(0, 4)
+      .map((w) => ({ ...w, kind: 'workflow' as const }))
+    const ags = mentionable.agents
+      .filter((a) => a.name.toLowerCase().includes(q))
+      .slice(0, 3)
+      .map((a) => ({ ...a, kind: 'agent' as const }))
+    return [...wfs, ...ags]
+  }, [mentionQuery, mentionable])
+
+  // 处理输入变化，检测 @ 提及
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value
+    setInput(val)
+    // 检测光标位置的 @ 引用
+    const cursorPos = e.target.selectionStart
+    const beforeCursor = val.slice(0, cursorPos)
+    const atMatch = beforeCursor.match(/@([^\s@]*)$/)
+    if (atMatch) {
+      setMentionQuery(atMatch[1])
+      setMentionIndex(0)
+    } else {
+      setMentionQuery(null)
+    }
+  }
+
+  // 插入提及
+  const insertMention = (name: string) => {
+    const ta = textareaRef.current
+    if (!ta) return
+    const cursorPos = ta.selectionStart
+    const before = input.slice(0, cursorPos)
+    const after = input.slice(cursorPos)
+    const newBefore = before.replace(/@([^\s@]*)$/, `@${name} `)
+    const newVal = newBefore + after
+    setInput(newVal)
+    setMentionQuery(null)
+    // 恢复焦点
+    setTimeout(() => {
+      ta.focus()
+      const newPos = newBefore.length
+      ta.setSelectionRange(newPos, newPos)
+    }, 0)
+  }
+
   // 键盘事件
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // @ 提及导航
+    if (mentionQuery && mentionCandidates.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setMentionIndex((i) => (i + 1) % mentionCandidates.length)
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setMentionIndex((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length)
+        return
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault()
+        const selected = mentionCandidates[mentionIndex]
+        if (selected) insertMention(selected.name)
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setMentionQuery(null)
+        return
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       handleSend()
@@ -556,12 +637,53 @@ export function ChatView() {
         {currentConv && (
           <footer className="border-t border-border p-3 bg-card/60">
             <div className="relative">
+              {/* @ 提及选择器 */}
+              {mentionQuery !== null && mentionCandidates.length > 0 && (
+                <div className="absolute bottom-full left-0 right-0 mb-1 rounded-lg border border-border bg-popover shadow-lg overflow-hidden z-20 max-h-60 overflow-y-auto scrollbar-thin">
+                  <div className="px-2 py-1 text-[10px] text-muted-foreground border-b border-border bg-muted/30">
+                    @ 提及工作流或智能体（↑↓ 选择 · Enter 确认 · Esc 取消）
+                  </div>
+                  {mentionCandidates.map((c, i) => (
+                    <button
+                      key={c.id + i}
+                      type="button"
+                      onMouseDown={(e) => { e.preventDefault(); insertMention(c.name) }}
+                      onClick={(e) => { e.preventDefault(); insertMention(c.name) }}
+                      className={cn(
+                        'flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors',
+                        i === mentionIndex ? 'bg-emerald-500/10' : 'hover:bg-muted/60'
+                      )}
+                    >
+                      <div className={cn(
+                        'flex h-6 w-6 shrink-0 items-center justify-center rounded text-[10px] font-bold',
+                        c.kind === 'workflow' ? 'bg-violet-500/10 text-violet-600 dark:text-violet-400' : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                      )}>
+                        {c.kind === 'workflow' ? 'WF' : <Bot className="h-3 w-3" />}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-medium truncate">{c.name}</span>
+                          <span className={cn(
+                            'text-[9px] px-1 rounded shrink-0',
+                            c.kind === 'workflow' ? 'bg-violet-500/10 text-violet-600 dark:text-violet-400' : 'bg-muted text-muted-foreground'
+                          )}>
+                            {c.kind === 'workflow' ? '工作流' : '智能体'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-muted-foreground truncate">
+                          {c.kind === 'workflow' ? `${c.nodeCount} 节点 · ${c.description || '多智能体协作'}` : c.description}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
               <Textarea
                 ref={textareaRef}
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={handleInputChange}
                 onKeyDown={handleKeyDown}
-                placeholder={`向 ${currentAgent.name} 发送消息…  (Enter 发送 / Shift+Enter 换行)`}
+                placeholder={`向 ${currentAgent.name} 发送消息…  输入 @ 可提及工作流  (Enter 发送 / Shift+Enter 换行)`}
                 rows={2}
                 disabled={sending}
                 className="min-h-[56px] max-h-32 resize-none pr-24 text-sm"
@@ -591,7 +713,12 @@ export function ChatView() {
               </div>
             </div>
             <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted-foreground">
-              <span>Enter 发送 · Shift+Enter 换行</span>
+              <span className="flex items-center gap-2">
+                <span>Enter 发送 · Shift+Enter 换行</span>
+                {mentionable.workflows.length > 0 && (
+                  <span className="text-violet-600 dark:text-violet-400">· 输入 @ 触发工作流（{mentionable.workflows.length} 个可用）</span>
+                )}
+              </span>
               <span className="tabular-nums">{input.length} 字</span>
             </div>
           </footer>
