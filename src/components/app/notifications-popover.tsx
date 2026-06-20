@@ -26,6 +26,7 @@ import {
   Check,
   Inbox,
   X,
+  Search,
 } from 'lucide-react'
 
 interface Notification {
@@ -89,6 +90,7 @@ export function NotificationsPopover() {
   const [typeFilter, setTypeFilter] = useState<'all' | 'task' | 'alert' | 'chat'>('all')
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set())
   const [agentFilter, setAgentFilter] = useState<string>('all')
+  const [searchQuery, setSearchQuery] = useState('')
 
   const fetchData = useCallback(async () => {
     setLoading(true)
@@ -183,14 +185,22 @@ export function NotificationsPopover() {
   const unreadCount = data?.notifications.filter((n) => !readIds.has(n.id) && !dismissedIds.has(n.id) && (n.severity === 'error' || n.severity === 'warning')).length ?? 0
   const hasUnread = unreadCount > 0
 
-  // 按类型 + 智能体筛选 + 排除已删除的通知
+  // 按类型 + 智能体 + 关键词筛选 + 排除已删除的通知
   const filteredNotifications = useMemo(() => {
     if (!data) return []
     let result = data.notifications.filter((n) => !dismissedIds.has(n.id))
     if (typeFilter !== 'all') result = result.filter((n) => n.type === typeFilter)
     if (agentFilter !== 'all') result = result.filter((n) => n.agentName === agentFilter)
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase()
+      result = result.filter((n) =>
+        n.title.toLowerCase().includes(q) ||
+        n.desc.toLowerCase().includes(q) ||
+        (n.agentName?.toLowerCase().includes(q) ?? false)
+      )
+    }
     return result
-  }, [data, typeFilter, agentFilter, dismissedIds])
+  }, [data, typeFilter, agentFilter, dismissedIds, searchQuery])
 
   // 各类型计数（排除已删除，但不受类型/智能体筛选影响）
   const typeCounts = useMemo(() => {
@@ -265,6 +275,30 @@ export function NotificationsPopover() {
             </Button>
           )}
         </div>
+
+        {/* 关键词搜索 */}
+        {data && data.notifications.length > 0 && (
+          <div className="relative px-3 pb-2">
+            <Search className="pointer-events-none absolute left-5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="搜索通知标题、描述或智能体…"
+              className="h-7 w-full rounded-md border border-input bg-background pl-7 pr-7 text-[11px] placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                aria-label="清除搜索"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 类型筛选标签 */}
         {data && data.notifications.length > 0 && (

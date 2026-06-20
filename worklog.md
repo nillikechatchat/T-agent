@@ -1594,3 +1594,65 @@ Stage Summary（交接文档）：
 4. 暗色模式深度打磨（对比度/过渡）
 5. 工作流执行历史图表可视化（耗时/token 趋势）
 6. 通知支持关键词搜索
+
+---
+Task ID: 25 (cron review: 工作流历史图表 + 通知关键词搜索)
+Agent: 主 Agent (webDevReview)
+Task: QA + 工作流执行历史图表可视化 + 通知关键词搜索
+
+Work Log:
+- 阅读 worklog.md 了解 v2.3.0 状态（工作流历史导出 + 通知按智能体筛选）
+- agent-browser QA：11 视图全部渲染正常，0 console error
+
+【新功能 1：工作流执行历史图表可视化】
+- workflows-view.tsx 新增 recharts 导入（ResponsiveContainer/AreaChart/BarChart/Bar/Cell/XAxis/YAxis/CartesianGrid/Tooltip）
+- 历史对话框批量操作栏下方新增趋势图表区（historyRuns.length >= 2 时显示）：
+  1. 耗时趋势（AreaChart）：violet 渐变填充，X 轴序号，Y 轴 ms，自定义 Tooltip（工作流名 + 耗时）
+  2. Token 消耗趋势（BarChart）：按 success 着色（emerald 成功/rose 失败），自定义 Tooltip
+  - 双栏 grid sm:grid-cols-2，高度 80px 紧凑展示
+  - 数据 reverse 后按时间正序展示
+- 实测：2 条运行记录→图表显示，"耗时趋势 (ms)" + "Token 消耗趋势" 均 FOUND，2 个 recharts SVG
+
+【新功能 2：通知关键词搜索】
+- notifications-popover.tsx 新增 searchQuery state
+- filteredNotifications 增加 searchQuery 条件（匹配 title/desc/agentName，不区分大小写）
+- 通知中心标题栏下方新增搜索输入框：
+  - Search 图标 + input + 清除按钮（X 图标，有内容时显示）
+  - placeholder "搜索通知标题、描述或智能体…"
+  - h-7 text-[11px] 紧凑样式
+- 实测：输入"Atlas"→通知从 7 条过滤为 3 条
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 11 视图全部正常渲染（buttons > 0）
+- 工作流历史图表：2 条记录时显示耗时趋势 + Token 消耗趋势双图表
+- 通知关键词搜索：输入 Atlas→过滤为 3 条
+- 移动端 390px: 548 元素正常
+- 桌面端 1440px: 全功能正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v2.4.0，在 v2.3.0 基础上新增工作流历史图表可视化 + 通知关键词搜索。11 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. QA 验证 11 视图 0 error
+2. 工作流历史耗时趋势图（AreaChart violet 渐变）
+3. 工作流历史 Token 消耗趋势图（BarChart 按成功/失败着色）
+4. 图表仅在 >=2 条记录时显示
+5. 通知关键词搜索（title/desc/agentName 匹配）
+6. 搜索清除按钮（X 图标）
+
+### 未解决问题或风险
+- 工作流执行为同步串行，复杂并行 DAG 仍按拓扑顺序串行执行
+- 成本估算的 input/output token 比例为粗略 40/60 估算
+- 图表仅展示当前筛选结果
+
+### 下一阶段建议优先事项
+1. 工作流并行执行支持（DAG 并行分支）
+2. 成本估算精确化（记录真实 input/output token）
+3. 智能体对比视图增加版本对比功能
+4. 暗色模式深度打磨（对比度/过渡）
+5. 工作流历史图表支持切换时间维度
+6. 通知支持优先级排序

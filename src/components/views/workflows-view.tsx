@@ -67,6 +67,18 @@ import {
   XCircle,
   ChevronDown,
 } from 'lucide-react'
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip as RTooltip,
+} from 'recharts'
 
 // ====================================================
 // 类型定义
@@ -1809,6 +1821,67 @@ export function WorkflowsView() {
                     </div>
                   )}
                 </div>
+                {/* 趋势图表 */}
+                {historyRuns.length >= 2 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-2">
+                    <div className="rounded-lg border border-border bg-card/30 p-2">
+                      <div className="text-[10px] font-semibold text-muted-foreground mb-1">耗时趋势 (ms)</div>
+                      <ResponsiveContainer width="100%" height={80}>
+                        <AreaChart data={[...historyRuns].reverse().map((r, i) => ({ idx: i + 1, duration: r.totalDuration, name: r.workflowName.slice(0, 8) }))}>
+                          <defs>
+                            <linearGradient id="durGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.7} />
+                              <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.1} />
+                            </linearGradient>
+                          </defs>
+                          <XAxis dataKey="idx" tick={{ fontSize: 9 }} stroke="hsl(var(--muted-foreground))" />
+                          <YAxis tick={{ fontSize: 9 }} stroke="hsl(var(--muted-foreground))" width={30} />
+                          <RTooltip
+                            content={({ active, payload }) => {
+                              if (!active || !payload?.length) return null
+                              const d = payload[0].payload as { duration: number; name: string }
+                              return (
+                                <div className="rounded border border-border bg-card px-2 py-1 text-[10px] shadow-lg">
+                                  <div className="font-medium truncate">{d.name}</div>
+                                  <div className="text-violet-600 dark:text-violet-400">{d.duration}ms</div>
+                                </div>
+                              )
+                            }}
+                          />
+                          <Area type="monotone" dataKey="duration" stroke="#8b5cf6" strokeWidth={1.5} fill="url(#durGrad)" />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="rounded-lg border border-border bg-card/30 p-2">
+                      <div className="text-[10px] font-semibold text-muted-foreground mb-1">Token 消耗趋势</div>
+                      <ResponsiveContainer width="100%" height={80}>
+                        <BarChart data={[...historyRuns].reverse().map((r, i) => ({ idx: i + 1, tokens: r.totalTokens, name: r.workflowName.slice(0, 8), success: r.success }))}>
+                          <XAxis dataKey="idx" tick={{ fontSize: 9 }} stroke="hsl(var(--muted-foreground))" />
+                          <YAxis tick={{ fontSize: 9 }} stroke="hsl(var(--muted-foreground))" width={30} />
+                          <RTooltip
+                            content={({ active, payload }) => {
+                              if (!active || !payload?.length) return null
+                              const d = payload[0].payload as { tokens: number; name: string; success: boolean }
+                              return (
+                                <div className="rounded border border-border bg-card px-2 py-1 text-[10px] shadow-lg">
+                                  <div className="font-medium truncate">{d.name}</div>
+                                  <div className={d.success ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                                    {d.tokens} tokens
+                                  </div>
+                                </div>
+                              )
+                            }}
+                          />
+                          <Bar dataKey="tokens" radius={[2, 2, 0, 0]}>
+                            {[...historyRuns].reverse().map((r, i) => (
+                              <Cell key={i} fill={r.success ? '#10b981' : '#f43f5e'} />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
               <div className="space-y-2">
                 {historyRuns.map((run) => (
                   <div
