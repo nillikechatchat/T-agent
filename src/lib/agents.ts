@@ -110,6 +110,9 @@ export const NEWS_QUERIES = [
   'LLM autonomous agents new release',
   'OpenAI Anthropic Google agent framework',
   'multi-agent systems research breakthrough',
+  'AI agent memory optimization 2025',
+  'AI agent tool use reasoning 2025',
+  'AI agent self-improvement reflection 2025',
 ]
 
 export const PAPER_QUERIES = [
@@ -117,4 +120,73 @@ export const PAPER_QUERIES = [
   'large language model agent research',
   'multi-agent collaboration LLM paper',
   'tool use reasoning LLM arxiv',
+  'agent memory consolidation reflection arxiv 2025',
+  'ReAct chain-of-thought agent optimization arxiv',
+  'MARS memory enhanced agent self-improvement',
+  'agent dreaming reflection self-play arxiv',
 ]
+
+// 智能体优化方向标签（从资讯/论文中提取关键词匹配）
+export const OPTIMIZATION_DIRECTIONS = [
+  {
+    key: 'memory',
+    label: '记忆优化',
+    color: 'violet',
+    keywords: ['memory', '记忆', 'consolidation', 'retrieval', 'forgetting', 'RAG', 'context window'],
+    description: '记忆检索、上下文压缩、遗忘曲线、长期记忆固化',
+    techniques: ['RAG 检索增强', '记忆分级（短期/长期/情景）', '艾宾浩斯遗忘曲线', '记忆压缩与摘要', '向量化语义检索'],
+  },
+  {
+    key: 'reasoning',
+    label: '推理增强',
+    color: 'emerald',
+    keywords: ['reasoning', '推理', 'chain-of-thought', 'CoT', 'ReAct', 'tree-of-thought', 'planning'],
+    description: '链式推理、ReAct 范式、思维树、规划与反思',
+    techniques: ['Chain-of-Thought (CoT)', 'ReAct (推理+行动)', 'Tree-of-Thought (ToT)', '自反思 Reflexion', '多步规划'],
+  },
+  {
+    key: 'tool-use',
+    label: '工具调用',
+    color: 'cyan',
+    keywords: ['tool use', '工具', 'function calling', 'MCP', 'API', 'tool-augmented'],
+    description: '函数调用、MCP 协议、工具组合、API 编排',
+    techniques: ['Function Calling', 'MCP (Model Context Protocol)', '工具组合编排', 'API 自动发现', '工具使用反思'],
+  },
+  {
+    key: 'self-improvement',
+    label: '自我改进',
+    color: 'amber',
+    keywords: ['self-improvement', '自我改进', 'reflection', '反思', 'self-play', 'dreaming', 'skill learning'],
+    description: '自反思、做梦整理、技能学习、经验固化',
+    techniques: ['Reflexion 自反思', '做梦模块（离线整理）', '技能学习循环', '经验固化', '自我评估与迭代'],
+  },
+  {
+    key: 'multi-agent',
+    label: '多智能体协作',
+    color: 'teal',
+    keywords: ['multi-agent', '多智能体', 'collaboration', '协作', 'swarm', 'delegation', 'orchestration'],
+    description: '智能体分工、任务委派、群体智能、编排调度',
+    techniques: ['任务分解与委派', '群体智能 Swarm', '工作流编排', '角色分工与协调', '结果汇总与冲突解决'],
+  },
+  {
+    key: 'alignment',
+    label: '对齐与安全',
+    color: 'rose',
+    keywords: ['alignment', '对齐', 'safety', '安全', 'guardrails', 'RLHF', 'constitutional AI'],
+    description: '价值对齐、安全护栏、宪法 AI、人类反馈',
+    techniques: ['RLHF 人类反馈强化学习', 'Constitutional AI', '安全护栏 Guardrails', '输出过滤与审核', '偏好对齐'],
+  },
+] as const
+
+// 根据文本内容匹配优化方向
+export function matchOptimizationDirections(text: string): string[] {
+  const lower = text.toLowerCase()
+  return OPTIMIZATION_DIRECTIONS.filter((d) =>
+    d.keywords.some((kw) => lower.includes(kw.toLowerCase()))
+  ).map((d) => d.key)
+}
+
+// 获取优化方向详情
+export function getOptimizationDirection(key: string) {
+  return OPTIMIZATION_DIRECTIONS.find((d) => d.key === key)
+}

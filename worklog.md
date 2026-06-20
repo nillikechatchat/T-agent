@@ -2186,3 +2186,71 @@ Stage Summary：
 4. 记忆模块：搜索/筛选/添加/删除/清空/重要性进度条/标签
 5. 做梦模块：触发/历史/统计/状态
 6. 4 张统计卡片 + Tab 切换
+
+---
+Task ID: 33 (AI资讯/论文优化方向 + 智能体优化结合记忆和做梦)
+Agent: 主 Agent
+Task: 将AI资讯和论文最新技术优化方向融入，结合记忆和梦境优化智能体
+
+调研结论（web search）：
+- 2025 AI agent 优化方向：记忆优化（RAG/压缩/遗忘曲线）、推理增强（CoT/ReAct/ToT）、工具调用（MCP/Function Calling）、自我改进（Reflexion/做梦/技能学习）、多智能体协作（Swarm/编排）、对齐安全（RLHF/Constitutional AI）
+- 关键论文：MARS (Memory-enhanced Agents with Reflective Self-improvement)、SRMA (Self-Reflective Memory Architecture)、Agent Workflow Memory、Reflexion
+- 关键技术：做梦模块（离线记忆整理→洞察生成）、记忆分级（短期/长期/情景）、艾宾浩斯遗忘曲线
+
+实施内容：
+
+1. **agents.ts 新增优化方向系统**：
+   - NEWS_QUERIES 新增 3 条（记忆优化/工具调用/自我改进）
+   - PAPER_QUERIES 新增 4 条（记忆固化/ReAct/MARS/做梦反思）
+   - OPTIMIZATION_DIRECTIONS 常量：6 个方向（memory/reasoning/tool-use/self-improvement/multi-agent/alignment），每个含 label/color/keywords/description/techniques
+   - matchOptimizationDirections(text)：关键词匹配函数
+   - getOptimizationDirection(key)：获取方向详情
+
+2. **News view 优化方向标签**：
+   - NewsCard 新增优化方向标签区（Sparkles 图标 + 方向名 + 6 色配色）
+   - 从 title+snippet 匹配优化方向并显示
+
+3. **Papers view 优化方向标签**：
+   - PaperCard 新增优化方向标签（同上，从 title+abstract+tags 匹配）
+
+4. **优化方向 API** `/api/optimization/directions`：
+   - 从 30 篇资讯 + 20 篇论文中提取优化方向
+   - 每个方向关联相关资讯和论文（最多 5 篇）
+   - 如果传 agentId，结合该智能体的记忆+做梦生成个性化建议
+   - 建议基于：记忆类型分布、做梦洞察数量、记忆内容匹配
+
+5. **Memory view 新增「优化方向」Tab**：
+   - OptimizationTab 子组件（~140 行）
+   - 概览栏：从 N 篇资讯 + M 篇论文提取 K 个优化方向
+   - 基于记忆的个性化建议卡片（violet 主题，记忆匹配标记）
+   - 优化方向列表卡片：方向标签 + 描述 + 技术列表 + 相关资讯/论文链接
+   - 空状态引导
+
+6. **修复 local-runtime.ts 文件丢失**：重建完整的记忆+做梦模块代码
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- optimization API: 6 方向, 30 篇资讯分析
+- 优化方向 Tab: "智能体优化方向分析" + "记忆优化" + "基于记忆的个性化建议" 全部 FOUND
+- 12 视图全部正常
+
+Stage Summary：
+### 项目当前状态
+平台 v3.3.0，将 AI 资讯/论文最新技术优化方向融入平台，结合记忆和做梦生成智能体优化建议。12 视图全部可用，0 lint error，0 console error。
+
+### 本轮已完成
+1. 6 个优化方向定义（记忆/推理/工具/自我改进/多智能体/对齐安全）
+2. 资讯/论文搜索词扩展（7+8 条，覆盖最新优化技术）
+3. News/Papers 卡片显示优化方向标签
+4. /api/optimization/directions API（资讯+论文分析+记忆建议）
+5. Memory view 优化方向 Tab（概览+个性化建议+方向卡片+相关链接）
+6. local-runtime.ts 重建
+
+### 优化方向与记忆/做梦的结合
+- **记忆优化方向**：分析短期/长期记忆比例，建议触发做梦
+- **自我改进方向**：检查做梦洞察数量，建议定期做梦
+- **推理增强方向**：建议在系统提示词加入 CoT 指令
+- **工具调用方向**：建议接入 MCP 协议
+- **多智能体方向**：建议工作流编排，引用记忆中相关内容
+- **对齐安全方向**：建议审查记忆偏好与安全策略一致性

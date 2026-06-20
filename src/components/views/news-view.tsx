@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { matchOptimizationDirections, getOptimizationDirection } from '@/lib/agents'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -266,6 +267,7 @@ export function NewsView() {
 function NewsCard({ article }: { article: NewsArticle }) {
   const cat = CATEGORY_CONFIG[article.category] || CATEGORY_CONFIG.news
   const domain = getDomain(article.url)
+  const optDirections = matchOptimizationDirections(`${article.title} ${article.snippet}`)
   return (
     <Card className="group relative overflow-hidden hover:shadow-lg hover:border-emerald-500/40 transition-all">
       <div className={cn('absolute left-0 top-0 h-full w-0.5', cat.dot)} />
@@ -302,6 +304,34 @@ function NewsCard({ article }: { article: NewsArticle }) {
         <p className="text-sm text-muted-foreground line-clamp-3 leading-relaxed">
           {article.snippet || '暂无摘要'}
         </p>
+
+        {/* 优化方向标签 */}
+        {optDirections.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {optDirections.map((key) => {
+              const d = getOptimizationDirection(key)
+              if (!d) return null
+              return (
+                <span
+                  key={key}
+                  className={cn(
+                    'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-medium',
+                    d.color === 'violet' && 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
+                    d.color === 'emerald' && 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+                    d.color === 'cyan' && 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
+                    d.color === 'amber' && 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+                    d.color === 'teal' && 'bg-teal-500/10 text-teal-600 dark:text-teal-400',
+                    d.color === 'rose' && 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
+                  )}
+                  title={d.description}
+                >
+                  <Sparkles className="h-2 w-2" />
+                  {d.label}
+                </span>
+              )
+            })}
+          </div>
+        )}
 
         {/* 底部 */}
         <div className="flex items-center justify-between pt-1">

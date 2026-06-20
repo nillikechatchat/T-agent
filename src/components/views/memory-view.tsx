@@ -8,7 +8,7 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
-import { getAgentTypeInfo } from '@/lib/agents'
+import { getAgentTypeInfo, OPTIMIZATION_DIRECTIONS, getOptimizationDirection } from '@/lib/agents'
 import { PLATFORM_VERSION } from '@/lib/version'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -168,7 +168,7 @@ export function MemoryView() {
   // 筛选
   const [searchQuery, setSearchQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState<string>('all')
-  const [tab, setTab] = useState<'memories' | 'dreams'>('memories')
+  const [tab, setTab] = useState<'memories' | 'dreams' | 'optimization'>('memories')
 
   // 做梦
   const [dreaming, setDreaming] = useState(false)
@@ -397,6 +397,16 @@ export function MemoryView() {
           <Moon className="h-3.5 w-3.5" />
           做梦模块
           {stats && <Badge variant="outline" className="ml-1 h-4 text-[9px] px-1.5">{stats.totalDreams}</Badge>}
+        </button>
+        <button
+          onClick={() => setTab('optimization')}
+          className={cn(
+            'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
+            tab === 'optimization' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+          )}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          优化方向
         </button>
       </div>
 
@@ -671,6 +681,11 @@ export function MemoryView() {
         </div>
       )}
 
+      {/* 优化方向 Tab */}
+      {tab === 'optimization' && (
+        <OptimizationTab agentId={selectedAgentId} />
+      )}
+
       {/* 添加记忆 Dialog */}
       {addOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setAddOpen(false)}>
@@ -745,6 +760,149 @@ export function MemoryView() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  )
+}
+
+// ---------- 优化方向 Tab 子组件 ----------
+function OptimizationTab({ agentId }: { agentId: string | null }) {
+  const [data, setData] = useState<{
+    directions: Array<{
+      direction: string; label: string; color: string; description: string;
+      techniques: readonly string[];
+      articles: Array<{ title: string; url: string; source: string; snippet: string }>;
+      papers: Array<{ title: string; url: string; authors: string; tags: string }>;
+      count: number;
+    }>
+    agentAdvice?: Array<{ direction: string; label: string; advice: string; memoryBased: boolean }>
+    summary: { totalArticles: number; totalPapers: number; totalDirections: number; topDirection: string | null }
+  } | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    api<typeof data>(`/api/optimization/directions${agentId ? `?agentId=${agentId}` : ''}`)
+      .then((d) => { if (!cancelled) setData(d) })
+      .catch(() => { if (!cancelled) setData(null) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [agentId])
+
+  if (loading) {
+    return <div className="space-y-2">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-32" />)}</div>
+  }
+
+  if (!data) {
+    return <Card className="border-dashed"><CardContent className="py-12 text-center text-sm text-muted-foreground">加载优化方向失败</CardContent></Card>
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* 概览 */}
+      <div className="rounded-xl border border-border bg-gradient-to-br from-emerald-500/5 to-teal-500/5 p-4">
+        <div className="flex items-center gap-2 mb-2">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
+            <Sparkles className="h-3.5 w-3.5" />
+          </div>
+          <span className="text-sm font-semibold">智能体优化方向分析</span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          从 {data.summary.totalArticles} 篇资讯 + {data.summary.totalPapers} 篇论文中提取 {data.summary.totalDirections} 个优化方向
+          {agentId && '，结合该智能体的记忆与做梦生成个性化建议'}
+        </p>
+      </div>
+
+      {/* 个性化建议（如果有 agentId） */}
+      {data.agentAdvice && data.agentAdvice.length > 0 && (
+        <Card className="border-violet-500/20 bg-violet-500/5">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+              <Brain className="h-3.5 w-3.5 text-violet-500" />
+              基于记忆的个性化建议
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {data.agentAdvice.map((a) => (
+              <div key={a.direction} className="rounded-lg border border-border bg-card/50 p-2.5">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <span className="text-xs font-semibold">{a.label}</span>
+                  {a.memoryBased && <Badge className="h-3.5 text-[9px] px-1 bg-violet-500/10 text-violet-600 dark:text-violet-400 border-0">记忆匹配</Badge>}
+                </div>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">{a.advice}</p>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* 优化方向列表 */}
+      {data.directions.filter((d) => d.count > 0).map((d) => {
+        const dirMeta = getOptimizationDirection(d.direction)
+        return (
+          <Card key={d.direction} className="overflow-hidden">
+            <CardContent className="p-4 space-y-3">
+              {/* 方向标题 */}
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className={cn(
+                    'inline-flex items-center gap-0.5 rounded px-2 py-0.5 text-[10px] font-medium',
+                    d.color === 'violet' && 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
+                    d.color === 'emerald' && 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+                    d.color === 'cyan' && 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
+                    d.color === 'amber' && 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+                    d.color === 'teal' && 'bg-teal-500/10 text-teal-600 dark:text-teal-400',
+                    d.color === 'rose' && 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
+                  )}>
+                    <Sparkles className="h-2.5 w-2.5" />
+                    {d.label}
+                  </span>
+                  <span className="text-[10px] text-muted-foreground">{dirMeta?.description}</span>
+                </div>
+                <Badge variant="outline" className="h-5 text-[9px] px-1.5">{d.count} 篇相关</Badge>
+              </div>
+              {/* 技术列表 */}
+              <div className="flex flex-wrap gap-1">
+                {d.techniques.map((t) => (
+                  <span key={t} className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">{t}</span>
+                ))}
+              </div>
+              {/* 相关资讯 */}
+              {d.articles.length > 0 && (
+                <div className="space-y-1">
+                  <span className="text-[10px] text-muted-foreground font-medium">相关资讯</span>
+                  {d.articles.slice(0, 3).map((a, i) => (
+                    <a key={i} href={a.url} target="_blank" rel="noopener noreferrer" className="block text-[11px] text-emerald-600 dark:text-emerald-400 hover:underline truncate">
+                      · {a.title}
+                    </a>
+                  ))}
+                </div>
+              )}
+              {/* 相关论文 */}
+              {d.papers.length > 0 && (
+                <div className="space-y-1">
+                  <span className="text-[10px] text-muted-foreground font-medium">相关论文</span>
+                  {d.papers.slice(0, 3).map((p, i) => (
+                    <a key={i} href={p.url} target="_blank" rel="noopener noreferrer" className="block text-[11px] text-rose-600 dark:text-rose-400 hover:underline truncate">
+                      · {p.title}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )
+      })}
+
+      {/* 无优化方向 */}
+      {data.directions.every((d) => d.count === 0) && (
+        <Card className="border-dashed">
+          <CardContent className="py-12 text-center">
+            <Sparkles className="h-8 w-8 mx-auto text-muted-foreground/50 mb-2" />
+            <p className="text-sm font-medium">暂无优化方向数据</p>
+            <p className="text-xs text-muted-foreground mt-1">刷新资讯或论文后将自动分析优化方向</p>
+          </CardContent>
+        </Card>
+      )}
     </div>
   )
 }
