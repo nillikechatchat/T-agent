@@ -21,6 +21,7 @@ import {
   Workflow,
   X,
   GitCompare,
+  Brain,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -45,6 +46,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'templates', label: '模板市场', icon: LayoutTemplate, desc: '智能体模板库', isNew: true },
   { key: 'workflows', label: '工作流编排', icon: Workflow, desc: '多智能体协作画布', isNew: true },
   { key: 'compare', label: '智能体对比', icon: GitCompare, desc: '多智能体能力横向对比' },
+  { key: 'memory', label: '记忆与做梦', icon: Brain, desc: '记忆模块与做梦管理', isNew: true },
   { key: 'news', label: 'AI 资讯', icon: Newspaper, desc: '前沿动态实时追踪' },
   { key: 'papers', label: '论文', icon: BookOpen, desc: '学术论文检索与收藏' },
   { key: 'analytics', label: '分析', icon: BarChart3, desc: '运行数据可视化' },

@@ -11,6 +11,7 @@ export type ViewKey =
   | 'templates'
   | 'workflows'
   | 'compare'
+  | 'memory'
   | 'settings'
 
 interface AppState {
