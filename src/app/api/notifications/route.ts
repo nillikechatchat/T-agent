@@ -1,0 +1,124 @@
+import { NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+
+export const dynamic = 'force-dynamic'
+
+// 通知中心：聚合近期任务变动、运行告警、系统动态
+export async function GET() {
+  const now = new Date()
+  const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+
+  const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount] = await Promise.all([
+    db.task.findMany({
+      where: { updatedAt: { gte: dayAgo } },
+      orderBy: { updatedAt: 'desc' },
+      take: 8,
+      include: { agent: { select: { name: true, type: true } } },
+    }),
+    db.agentRun.findMany({
+      where: { status: 'failed', createdAt: { gte: dayAgo } },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      include: { agent: { select: { name: true } } },
+    }),
+    db.conversation.findMany({
+      where: { updatedAt: { gte: dayAgo } },
+      orderBy: { updatedAt: 'desc' },
+      take: 4,
+      include: { agent: { select: { name: true, type: true } }, _count: { select: { messages: true } } },
+    }),
+    db.agent.count(),
+    db.task.count({ where: { status: { in: ['pending', 'in_progress'] } } }),
+    db.agentRun.count({ where: { createdAt: { gte: dayAgo } } }),
+  ])
+
+  // 组装统一通知列表
+  type Notification = {
+    id: string
+    type: 'task' | 'alert' | 'chat' | 'system'
+    title: string
+    desc: string
+    time: string
+    agentName?: string
+    agentType?: string
+    severity: 'info' | 'success' | 'warning' | 'error'
+    actionView?: 'tasks' | 'chat' | 'agents' | 'analytics'
+    actionId?: string
+  }
+
+  const notifications: Notification[] = []
+
+  for (const t of recentTasks) {
+    let severity: Notification['severity'] = 'info'
+    let title = ''
+    if (t.status === 'completed') {
+      severity = 'success'
+      title = `任务完成 · ${t.title}`
+    } else if (t.status === 'failed') {
+      severity = 'error'
+      title = `任务失败 · ${t.title}`
+    } else if (t.status === 'in_progress') {
+      severity = 'info'
+      title = `进行中 · ${t.title}（${t.progress}%）`
+    } else {
+      severity = 'warning'
+      title = `新任务 · ${t.title}`
+    }
+    notifications.push({
+      id: `task-${t.id}`,
+      type: 'task',
+      title,
+      desc: t.agent?.name ? `指派给 ${t.agent.name}` : '',
+      time: t.updatedAt.toISOString(),
+      agentName: t.agent?.name,
+      agentType: t.agent?.type,
+      severity,
+      actionView: 'tasks',
+      actionId: t.id,
+    })
+  }
+
+  for (const r of failedRuns) {
+    notifications.push({
+      id: `alert-${r.id}`,
+      type: 'alert',
+      title: `运行异常 · ${r.agent?.name ?? '未知智能体'}`,
+      desc: `耗时 ${r.duration}ms，消耗 ${r.tokensUsed} tokens`,
+      time: r.createdAt.toISOString(),
+      agentName: r.agent?.name,
+      severity: 'error',
+      actionView: 'analytics',
+    })
+  }
+
+  for (const c of recentConversations) {
+    notifications.push({
+      id: `chat-${c.id}`,
+      type: 'chat',
+      title: `对话更新 · ${c.title}`,
+      desc: `${c._count.messages} 条消息 · ${c.agent?.name ?? ''}`,
+      time: c.updatedAt.toISOString(),
+      agentName: c.agent?.name,
+      agentType: c.agent?.type,
+      severity: 'info',
+      actionView: 'chat',
+      actionId: c.id,
+    })
+  }
+
+  // 按时间倒序
+  notifications.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
+
+  const unread = notifications.filter((n) => n.severity === 'error' || n.severity === 'warning').length
+
+  return NextResponse.json({
+    notifications: notifications.slice(0, 15),
+    summary: {
+      total: notifications.length,
+      unread,
+      agentCount,
+      activeTaskCount: taskCount,
+      runsToday: runCount,
+    },
+  })
+}

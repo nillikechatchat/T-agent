@@ -1,0 +1,79 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+
+export const dynamic = 'force-dynamic'
+
+// 统一搜索接口：跨智能体、任务、论文、资讯、会话五类资源
+export async function GET(req: NextRequest) {
+  const q = req.nextUrl.searchParams.get('q')?.trim() ?? ''
+  if (!q || q.length < 1) {
+    return NextResponse.json({ agents: [], tasks: [], papers: [], news: [], conversations: [] })
+  }
+  const keyword = q.toLowerCase()
+
+  // 并发查询各类资源
+  const [agents, tasks, papers, news, conversations] = await Promise.all([
+    db.agent.findMany({
+      where: {
+        OR: [
+          { name: { contains: keyword } },
+          { description: { contains: keyword } },
+          { capabilities: { contains: keyword } },
+          { tags: { contains: keyword } },
+        ],
+      },
+      take: 6,
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, name: true, description: true, type: true, status: true, model: true, successRate: true, totalRuns: true },
+    }),
+    db.task.findMany({
+      where: {
+        OR: [
+          { title: { contains: keyword } },
+          { description: { contains: keyword } },
+        ],
+      },
+      take: 6,
+      orderBy: { updatedAt: 'desc' },
+      include: { agent: { select: { name: true, type: true } } },
+    }),
+    db.paper.findMany({
+      where: {
+        OR: [
+          { title: { contains: keyword } },
+          { abstract: { contains: keyword } },
+          { authors: { contains: keyword } },
+          { tags: { contains: keyword } },
+        ],
+      },
+      take: 5,
+      orderBy: { fetchedAt: 'desc' },
+      select: { id: true, title: true, authors: true, url: true, tags: true, publishedAt: true },
+    }),
+    db.newsArticle.findMany({
+      where: {
+        OR: [
+          { title: { contains: keyword } },
+          { snippet: { contains: keyword } },
+          { source: { contains: keyword } },
+        ],
+      },
+      take: 5,
+      orderBy: { fetchedAt: 'desc' },
+      select: { id: true, title: true, snippet: true, source: true, url: true, category: true, publishedAt: true },
+    }),
+    db.conversation.findMany({
+      where: {
+        OR: [
+          { title: { contains: keyword } },
+          { agent: { name: { contains: keyword } } },
+        ],
+      },
+      take: 5,
+      orderBy: { updatedAt: 'desc' },
+      include: { agent: { select: { name: true, type: true } }, _count: { select: { messages: true } } },
+    }),
+  ])
+
+  return NextResponse.json({ agents, tasks, papers, news, conversations })
+}

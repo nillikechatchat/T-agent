@@ -1,0 +1,59 @@
+'use client'
+
+import { Sidebar } from '@/components/app/sidebar'
+import { Header } from '@/components/app/header'
+import { Footer } from '@/components/app/footer'
+import { useAppStore } from '@/lib/store'
+import { DashboardView } from '@/components/views/dashboard-view'
+import { AgentsView } from '@/components/views/agents-view'
+import { ChatView } from '@/components/views/chat-view'
+import { TasksView } from '@/components/views/tasks-view'
+import { NewsView } from '@/components/views/news-view'
+import { PapersView } from '@/components/views/papers-view'
+import { AnalyticsView } from '@/components/views/analytics-view'
+import { SettingsView } from '@/components/views/settings-view'
+import { TemplatesView } from '@/components/views/templates-view'
+import { WorkflowsView } from '@/components/views/workflows-view'
+import { CompareView } from '@/components/views/compare-view'
+import { AgentDetailPanel } from '@/components/app/agent-detail-panel'
+import { CommandPalette } from '@/components/app/command-palette'
+import { cn } from '@/lib/utils'
+
+export default function Home() {
+  const { view } = useAppStore()
+
+  // Chat view manages its own full-height layout without the standard padding wrapper
+  const isFullHeightView = view === 'chat' || view === 'workflows'
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-background">
+      <CommandPalette />
+      <Sidebar />
+      <div className="flex flex-1 flex-col overflow-hidden min-w-0">
+        <Header />
+        <main className="flex-1 overflow-y-auto scrollbar-thin">
+          {isFullHeightView ? (
+            <div key={view} className="h-full view-fade-in">
+              {view === 'chat' && <ChatView />}
+              {view === 'workflows' && <WorkflowsView />}
+            </div>
+          ) : (
+            <div key={view} className={cn('mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 view-fade-in')}>
+              {view === 'dashboard' && <DashboardView />}
+              {view === 'agents' && <AgentsView />}
+              {view === 'tasks' && <TasksView />}
+              {view === 'templates' && <TemplatesView />}
+              {view === 'compare' && <CompareView />}
+              {view === 'news' && <NewsView />}
+              {view === 'papers' && <PapersView />}
+              {view === 'analytics' && <AnalyticsView />}
+              {view === 'settings' && <SettingsView />}
+            </div>
+          )}
+        </main>
+        <Footer />
+      </div>
+      <AgentDetailPanel />
+    </div>
+  )
+}

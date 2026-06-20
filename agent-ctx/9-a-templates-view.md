@@ -1,0 +1,29 @@
+# Task 9-a · templates-view (Templates Gallery)
+
+- 文件：`/home/z/my-project/src/components/views/templates-view.tsx`
+- 导出：`TemplatesView`（'use client'）
+- 模板数量：14（前端常量数组，无后端 API）
+  - general: 客服管家 / 翻译专家 / 周报生成助手
+  - research: 论文综述助手 / 竞品分析研究员
+  - coding: 代码审查官 / API 文档生成器
+  - content: 短视频脚本家 / 品牌文案策划
+  - data: 销售数据分析师 / 财报解读师 / SQL 查询助手
+  - multiagent: 多智能体项目经理 / 研究团队协调器
+- 每个模板含完整 systemPrompt（5+ 句，3-7 条行为规范）、capabilities、tags、icon、gradient、featured、uses、rating
+- 关键功能：
+  - Hero：标题 + 副标题 + 3 统计卡（模板总数 / 分类数 / 已部署数，已部署从 GET /api/agents 实时拉取）
+  - 实时搜索框（按名 / 标语 / 描述 / 能力 / 标签过滤）
+  - 7 个分类 tabs（含全部）+ 分类计数
+  - 卡片网格 grid-cols-1 md:grid-cols-2 lg:grid-cols-3
+  - 卡片：渐变图标块 + 推荐 Badge + 评分（星星+数字）+ 使用次数 + 标语 + 描述(2 行截断) + 能力(前 3 + "+N") + 分类徽章 + 温度 + "使用此模板"按钮 + hover 上浮与 emerald 边框
+  - 使用模板 Dialog：可编辑名称 / 温度 Slider / 系统提示词 Textarea + 恢复模板默认按钮；ScrollArea 包裹；确认 → POST /api/agents → toast 成功 → setView('agents')；失败 toast 错误
+  - 空状态：搜索无结果友好提示 + 清除筛选按钮
+  - 创建中按钮 loading（白色 border-t 旋转点）
+- 分类徽章配色：general=emerald, research=cyan, coding=violet, content=pink, data=amber, multiagent=teal
+- 模板 gradient 全部避开 indigo/blue 作为主色（research 用 cyan→teal，coding 用 violet→fuchsia，data 用 amber→orange，其余 emerald/teal/pink）
+- Lint 结果：本文件 0 error / 0 warning（`bun run lint` 全项目通过）
+- 设计决策：
+  - 沿用 dashboard/agents 的 emerald/teal 渐变 hero + bg-grid + pulse-ring + text-gradient 视觉语言
+  - 模板图标通过 `TemplateIcon` 子组件渲染（内部 `ICON_MAP[name] ?? Bot`），避免在 render 中通过函数调用 `getIcon()` 创建组件触发 `react-hooks/static-components` lint 规则
+  - "已部署"统计静默失败处理（拉取失败显示 0），不阻塞主视图
+  - Dialog 中 systemPrompt 使用 `resize-y` 允许用户纵向拉伸，font-mono 便于阅读长提示词

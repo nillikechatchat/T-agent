@@ -1,0 +1,247 @@
+'use client'
+
+import { useAppStore, ViewKey } from '@/lib/store'
+import { cn } from '@/lib/utils'
+import {
+  LayoutDashboard,
+  Bot,
+  MessageSquare,
+  Newspaper,
+  BookOpen,
+  CheckSquare,
+  BarChart3,
+  Settings,
+  Sparkles,
+  ChevronLeft,
+  Zap,
+  Moon,
+  Sun,
+  LayoutTemplate,
+  Workflow,
+  X,
+  GitCompare,
+} from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip'
+import { useTheme } from 'next-themes'
+import { useEffect } from 'react'
+
+interface NavItem {
+  key: ViewKey
+  label: string
+  icon: typeof LayoutDashboard
+  desc: string
+  badge?: string
+  isNew?: boolean
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { key: 'dashboard', label: '仪表盘', icon: LayoutDashboard, desc: '总览平台运行状态' },
+  { key: 'agents', label: '智能体', icon: Bot, desc: '创建与管理智能体' },
+  { key: 'chat', label: '对话', icon: MessageSquare, desc: '与智能体实时对话' },
+  { key: 'tasks', label: '任务', icon: CheckSquare, desc: '任务编排与跟踪' },
+  { key: 'templates', label: '模板市场', icon: LayoutTemplate, desc: '智能体模板库', isNew: true },
+  { key: 'workflows', label: '工作流编排', icon: Workflow, desc: '多智能体协作画布', isNew: true },
+  { key: 'compare', label: '智能体对比', icon: GitCompare, desc: '多智能体能力横向对比' },
+  { key: 'news', label: 'AI 资讯', icon: Newspaper, desc: '前沿动态实时追踪' },
+  { key: 'papers', label: '论文', icon: BookOpen, desc: '学术论文检索与收藏' },
+  { key: 'analytics', label: '分析', icon: BarChart3, desc: '运行数据可视化' },
+  { key: 'settings', label: '设置', icon: Settings, desc: '平台配置' },
+]
+
+function SidebarContent() {
+  const { view, setView, sidebarCollapsed, toggleSidebar, setMobileSidebarOpen } = useAppStore()
+  const { theme, setTheme } = useTheme()
+
+  return (
+    <TooltipProvider delayDuration={0}>
+      <aside
+        className={cn(
+          'relative flex h-full flex-col border-r border-border bg-sidebar text-sidebar-foreground transition-all duration-300',
+          sidebarCollapsed ? 'w-[72px]' : 'w-64'
+        )}
+      >
+        {/* Logo */}
+        <div className="flex items-center gap-3 px-4 h-16 border-b border-sidebar-border shrink-0">
+          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/20">
+            <Sparkles className="h-5 w-5" />
+            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 pulse-ring" />
+          </div>
+          {!sidebarCollapsed && (
+            <div className="flex flex-col leading-tight flex-1 min-w-0">
+              <span className="text-sm font-bold tracking-tight">AgentForge</span>
+              <span className="text-[10px] text-muted-foreground">智能体管理平台</span>
+            </div>
+          )}
+          {/* Mobile close button */}
+          <button
+            onClick={() => setMobileSidebarOpen(false)}
+            className="lg:hidden p-1.5 rounded-md hover:bg-sidebar-accent text-muted-foreground"
+            aria-label="关闭菜单"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Nav */}
+        <nav className="flex-1 overflow-y-auto scrollbar-thin px-2 py-3">
+          <div className="space-y-1">
+            {NAV_ITEMS.map((item) => {
+              const active = view === item.key
+              const Icon = item.icon
+              return (
+                <Tooltip key={item.key}>
+                  <TooltipTrigger asChild>
+                    <button
+                      onClick={() => setView(item.key)}
+                      className={cn(
+                        'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all',
+                        active
+                          ? 'bg-sidebar-accent text-sidebar-accent-foreground shadow-sm'
+                          : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground',
+                        sidebarCollapsed && 'justify-center'
+                      )}
+                    >
+                      {active && (
+                        <span className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-gradient-to-b from-emerald-500 to-teal-600" />
+                      )}
+                      <Icon className={cn('h-[18px] w-[18px] shrink-0', active && 'text-emerald-500')} />
+                      {!sidebarCollapsed && (
+                        <>
+                          <span className="truncate flex-1 text-left">{item.label}</span>
+                          {item.isNew && (
+                            <Badge className="h-4 text-[9px] px-1 py-0 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
+                              NEW
+                            </Badge>
+                          )}
+                        </>
+                      )}
+                    </button>
+                  </TooltipTrigger>
+                  {sidebarCollapsed && (
+                    <TooltipContent side="right" className="flex flex-col gap-0.5">
+                      <span className="font-medium flex items-center gap-1.5">
+                        {item.label}
+                        {item.isNew && <span className="text-[9px] text-emerald-500">NEW</span>}
+                      </span>
+                      <span className="text-xs text-muted-foreground">{item.desc}</span>
+                    </TooltipContent>
+                  )}
+                </Tooltip>
+              )
+            })}
+          </div>
+
+          {!sidebarCollapsed && (
+            <div className="mt-6 rounded-xl border border-sidebar-border bg-gradient-to-br from-emerald-500/5 to-teal-500/5 p-3">
+              <div className="flex items-center gap-2 mb-2">
+                <Zap className="h-3.5 w-3.5 text-emerald-500" />
+                <span className="text-xs font-semibold">平台状态</span>
+              </div>
+              <div className="space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">运行中</span>
+                  <Badge variant="secondary" className="h-4 text-[10px] px-1.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">在线</Badge>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">模型</span>
+                  <span className="font-mono">glm-4.6</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">版本</span>
+                  <span className="font-mono">v1.1.0</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </nav>
+
+        {/* Footer */}
+        <div className="border-t border-sidebar-border p-2 space-y-1 shrink-0">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+                className={cn('w-full justify-start gap-3 text-muted-foreground hover:text-foreground', sidebarCollapsed && 'justify-center px-0')}
+              >
+                {theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
+                {!sidebarCollapsed && <span>切换主题</span>}
+              </Button>
+            </TooltipTrigger>
+            {sidebarCollapsed && <TooltipContent side="right">切换主题</TooltipContent>}
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={toggleSidebar}
+                className={cn('hidden lg:flex w-full justify-start gap-3 text-muted-foreground hover:text-foreground', sidebarCollapsed && 'justify-center px-0')}
+              >
+                <ChevronLeft className={cn('h-[18px] w-[18px] transition-transform', sidebarCollapsed && 'rotate-180')} />
+                {!sidebarCollapsed && <span>收起</span>}
+              </Button>
+            </TooltipTrigger>
+            {sidebarCollapsed && <TooltipContent side="right">展开侧栏</TooltipContent>}
+          </Tooltip>
+        </div>
+      </aside>
+    </TooltipProvider>
+  )
+}
+
+export function Sidebar() {
+  const { mobileSidebarOpen, setMobileSidebarOpen } = useAppStore()
+
+  // Close on Escape & lock scroll when open
+  useEffect(() => {
+    if (!mobileSidebarOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileSidebarOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = ''
+    }
+  }, [mobileSidebarOpen, setMobileSidebarOpen])
+
+  return (
+    <>
+      {/* Desktop sidebar */}
+      <div className="hidden lg:block shrink-0">
+        <SidebarContent />
+      </div>
+
+      {/* Mobile drawer */}
+      <div
+        className={cn(
+          'lg:hidden fixed inset-0 z-50 transition-all duration-300',
+          mobileSidebarOpen ? 'visible' : 'invisible'
+        )}
+      >
+        {/* Backdrop */}
+        <div
+          className={cn(
+            'absolute inset-0 bg-black/50 backdrop-blur-sm transition-opacity duration-300',
+            mobileSidebarOpen ? 'opacity-100' : 'opacity-0'
+          )}
+          onClick={() => setMobileSidebarOpen(false)}
+        />
+        {/* Drawer */}
+        <div
+          className={cn(
+            'absolute left-0 top-0 h-full transition-transform duration-300 ease-out',
+            mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+          )}
+        >
+          <SidebarContent />
+        </div>
+      </div>
+    </>
+  )
+}

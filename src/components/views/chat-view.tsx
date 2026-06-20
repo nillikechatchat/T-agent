@@ -1,0 +1,806 @@
+'use client'
+
+// 智能体对话视图：左侧会话列表 + 右侧聊天主区
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
+import { useAppStore } from '@/lib/store'
+import { getAgentTypeInfo, type AgentType } from '@/lib/agents'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Textarea } from '@/components/ui/textarea'
+import { Skeleton } from '@/components/ui/skeleton'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
+  Plus,
+  MessageSquare,
+  Send,
+  Trash2,
+  Bot,
+  Sparkles,
+  Search,
+  Code2,
+  BarChart3,
+  Network,
+  Eraser,
+  ArrowRight,
+  Clock,
+  Hash,
+} from 'lucide-react'
+
+// ---------- 类型定义 ----------
+interface Agent {
+  id: string
+  name: string
+  description: string
+  type: string
+  systemPrompt: string
+  temperature: number
+  status: string
+}
+
+interface Conversation {
+  id: string
+  title: string
+  agentId: string
+  createdAt: string
+  updatedAt: string
+  agent?: Agent
+  _count?: { messages: number }
+}
+
+interface Message {
+  id: string
+  role: string
+  content: string
+  tokens?: number
+  createdAt: string
+}
+
+// ---------- 图标映射 ----------
+const TYPE_ICON_MAP: Record<string, typeof Bot> = {
+  Bot,
+  Search,
+  Code2,
+  BarChart3,
+  Sparkles,
+  Network,
+}
+
+// ---------- 建议提示词 ----------
+const SUGGESTIONS: Record<AgentType, string[]> = {
+  assistant: ['帮我规划今天的工作清单', '用通俗的话解释一下量子计算', '写一段简洁的自我介绍'],
+  researcher: ['近一年 LLM Agent 有哪些关键进展？', '对比 ReAct 与 Tree-of-Thought', '推荐 5 篇多智能体协作论文'],
+  coder: ['用 TypeScript 写一个防抖函数', '解释 React useEffect 闭包陷阱', '帮我重构这段回调地狱代码'],
+  analyst: ['分析近 14 天运行趋势', '哪些智能体成功率最低？', '给出本周任务完成率洞察'],
+  creative: ['为一款智能体平台写 slogan', '构思 3 个产品宣传文案', '设计一个 hero banner 概念'],
+  coordinator: ['拆解"上线一个新功能"为子任务', '协调多个智能体完成周报', '规划下一次产品发布流程'],
+}
+
+// ---------- 时间格式化 ----------
+function formatTime(iso: string): string {
+  const d = new Date(iso)
+  const now = new Date()
+  const diff = now.getTime() - d.getTime()
+  const day = 24 * 60 * 60 * 1000
+  if (diff < 60 * 1000) return '刚刚'
+  if (diff < 60 * 60 * 1000) return `${Math.floor(diff / 60000)} 分钟前`
+  if (diff < day) return `${Math.floor(diff / 3600000)} 小时前`
+  if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`
+  return `${d.getMonth() + 1}/${d.getDate()}`
+}
+
+// ====================================================
+// 主视图
+// ====================================================
+export function ChatView() {
+  const {
+    selectedAgentId,
+    setSelectedAgentId,
+    selectedConversationId,
+    setSelectedConversationId,
+  } = useAppStore()
+
+  const [agents, setAgents] = useState<Agent[]>([])
+  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [currentConv, setCurrentConv] = useState<Conversation | null>(null)
+  const [messages, setMessages] = useState<Message[]>([])
+
+  const [loadingAgents, setLoadingAgents] = useState(true)
+  const [loadingConvs, setLoadingConvs] = useState(false)
+  const [loadingMsgs, setLoadingMsgs] = useState(false)
+  const [sending, setSending] = useState(false)
+
+  const [input, setInput] = useState('')
+  const [deleteConvId, setDeleteConvId] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
+  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  // 当前选中的智能体（store 优先，否则取第一个）
+  const currentAgent = useMemo(() => {
+    if (selectedAgentId) {
+      return agents.find((a) => a.id === selectedAgentId) ?? null
+    }
+    return agents[0] ?? null
+  }, [agents, selectedAgentId])
+
+  // 加载智能体列表
+  useEffect(() => {
+    setLoadingAgents(true)
+    api<{ agents: Agent[] }>('/api/agents')
+      .then((res) => setAgents(res.agents))
+      .catch((e) => toast.error('加载智能体失败', { description: (e as Error).message }))
+      .finally(() => setLoadingAgents(false))
+  }, [])
+
+  // 智能体变化时，加载该智能体的会话列表
+  const loadConversations = useCallback(async (agentId: string) => {
+    setLoadingConvs(true)
+    try {
+      const res = await api<{ conversations: Conversation[] }>(
+        `/api/conversations?agentId=${encodeURIComponent(agentId)}`
+      )
+      setConversations(res.conversations)
+    } catch (e) {
+      toast.error('加载会话失败', { description: (e as Error).message })
+    } finally {
+      setLoadingConvs(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (currentAgent) {
+      loadConversations(currentAgent.id)
+    } else {
+      setConversations([])
+    }
+    // 切换智能体时清空当前会话
+    setSelectedConversationId(null)
+    setCurrentConv(null)
+    setMessages([])
+  }, [currentAgent?.id])
+
+  // 加载会话详情
+  const loadConversation = useCallback(async (convId: string) => {
+    setLoadingMsgs(true)
+    try {
+      const res = await api<{ conversation: Conversation & { messages: Message[] } }>(
+        `/api/conversations/${convId}`
+      )
+      setCurrentConv(res.conversation)
+      setMessages(res.conversation.messages ?? [])
+    } catch (e) {
+      toast.error('加载会话失败', { description: (e as Error).message })
+    } finally {
+      setLoadingMsgs(false)
+    }
+  }, [])
+
+  // 选中会话变化
+  useEffect(() => {
+    if (selectedConversationId) {
+      loadConversation(selectedConversationId)
+    } else {
+      setCurrentConv(null)
+      setMessages([])
+    }
+  }, [selectedConversationId, loadConversation])
+
+  // 自动滚动到底部
+  useEffect(() => {
+    if (messagesEndRef.current) {
+      messagesEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    }
+  }, [messages, sending])
+
+  // 新建会话
+  const handleNewConversation = async () => {
+    if (!currentAgent) return
+    try {
+      const res = await api<{ conversation: Conversation }>('/api/conversations', {
+        method: 'POST',
+        body: JSON.stringify({ agentId: currentAgent.id }),
+      })
+      setConversations((prev) => [res.conversation, ...prev])
+      setSelectedConversationId(res.conversation.id)
+      toast.success('已新建会话')
+    } catch (e) {
+      toast.error('新建会话失败', { description: (e as Error).message })
+    }
+  }
+
+  // 切换智能体
+  const handleAgentChange = (agentId: string) => {
+    setSelectedAgentId(agentId)
+  }
+
+  // 发送消息
+  const handleSend = async (overrideContent?: string) => {
+    const content = (overrideContent ?? input).trim()
+    if (!content || !currentConv || sending) return
+
+    // 乐观更新：先追加用户消息
+    const optimisticUser: Message = {
+      id: `tmp-user-${Date.now()}`,
+      role: 'user',
+      content,
+      createdAt: new Date().toISOString(),
+    }
+    setMessages((prev) => [...prev, optimisticUser])
+    setInput('')
+    setSending(true)
+
+    try {
+      const res = await api<{ userMessage: Message; assistantMessage: Message }>(
+        `/api/conversations/${currentConv.id}/messages`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ content }),
+        }
+      )
+      // 替换乐观消息为真实消息
+      setMessages((prev) => [...prev.filter((m) => m.id !== optimisticUser.id), res.userMessage, res.assistantMessage])
+      // 刷新会话列表（消息数 / 时间会变化）
+      if (currentAgent) {
+        loadConversations(currentAgent.id)
+      }
+    } catch (e) {
+      // 移除乐观消息
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id))
+      toast.error('发送失败', { description: (e as Error).message })
+    } finally {
+      setSending(false)
+    }
+  }
+
+  // 键盘事件
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      handleSend()
+    }
+  }
+
+  // 删除会话
+  const handleConfirmDelete = async () => {
+    if (!deleteConvId) return
+    setDeleting(true)
+    try {
+      await api(`/api/conversations/${deleteConvId}`, { method: 'DELETE' })
+      setConversations((prev) => prev.filter((c) => c.id !== deleteConvId))
+      if (selectedConversationId === deleteConvId) {
+        setSelectedConversationId(null)
+      }
+      toast.success('会话已删除')
+      setDeleteConvId(null)
+    } catch (e) {
+      toast.error('删除失败', { description: (e as Error).message })
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  // 清空当前对话输入
+  const handleClearInput = () => setInput('')
+
+  // ---------- 加载中 ----------
+  if (loadingAgents) {
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-4 h-[calc(100vh-9rem)]">
+        <Skeleton className="h-full rounded-xl" />
+        <Skeleton className="h-full rounded-xl" />
+      </div>
+    )
+  }
+
+  // ---------- 无智能体 ----------
+  if (!currentAgent) {
+    return (
+      <div className="flex h-[calc(100vh-9rem)] items-center justify-center">
+        <div className="text-center space-y-3">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-muted/60 text-muted-foreground">
+            <Bot className="h-7 w-7" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-medium">还没有可对话的智能体</p>
+            <p className="text-xs text-muted-foreground">请先到「智能体管理」创建一个。</p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const agentInfo = getAgentTypeInfo(currentAgent.type)
+  const AgentIcon = TYPE_ICON_MAP[agentInfo.icon] ?? Bot
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-4 h-[calc(100vh-9rem)]">
+      {/* ============ 左侧栏 ============ */}
+      <aside className="flex flex-col rounded-xl border border-border bg-card/50 overflow-hidden">
+        {/* 智能体选择 */}
+        <div className="p-3 border-b border-border space-y-2">
+          <Select value={currentAgent.id} onValueChange={handleAgentChange}>
+            <SelectTrigger className="h-9">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {agents.map((a) => {
+                const info = getAgentTypeInfo(a.type)
+                const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
+                return (
+                  <SelectItem key={a.id} value={a.id}>
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className={cn(
+                          'flex h-4 w-4 items-center justify-center rounded bg-gradient-to-br text-white',
+                          info.gradient
+                        )}
+                      >
+                        <Icon className="h-2.5 w-2.5" />
+                      </span>
+                      <span className="truncate">{a.name}</span>
+                    </span>
+                  </SelectItem>
+                )
+              })}
+            </SelectContent>
+          </Select>
+
+          <Button
+            onClick={handleNewConversation}
+            size="sm"
+            className="w-full h-8 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
+          >
+            <Plus className="h-3.5 w-3.5 mr-1" />
+            新建会话
+          </Button>
+        </div>
+
+        {/* 会话列表 */}
+        <div className="flex-1 min-h-0">
+          <ScrollArea className="h-full">
+            {loadingConvs ? (
+              <div className="p-3 space-y-2">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} className="h-16 w-full rounded-lg" />
+                ))}
+              </div>
+            ) : conversations.length === 0 ? (
+              <div className="p-4 text-center space-y-1">
+                <MessageSquare className="h-5 w-5 mx-auto text-muted-foreground" />
+                <p className="text-xs text-muted-foreground">暂无会话</p>
+                <p className="text-[10px] text-muted-foreground">点击上方按钮新建</p>
+              </div>
+            ) : (
+              <div className="p-2 space-y-1">
+                {conversations.map((conv) => {
+                  const active = conv.id === selectedConversationId
+                  return (
+                    <div
+                      key={conv.id}
+                      onClick={() => setSelectedConversationId(conv.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setSelectedConversationId(conv.id)
+                        }
+                      }}
+                      className={cn(
+                        'group relative w-full rounded-lg border p-2.5 text-left cursor-pointer transition-all',
+                        active
+                          ? 'border-emerald-500/50 bg-emerald-500/10'
+                          : 'border-transparent hover:border-border hover:bg-accent/50'
+                      )}
+                    >
+                      <div className="flex items-start gap-2">
+                        <div
+                          className={cn(
+                            'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded bg-gradient-to-br text-white',
+                            agentInfo.gradient
+                          )}
+                        >
+                          <AgentIcon className="h-3 w-3" />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="text-xs font-medium truncate">{conv.title}</p>
+                          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                            <span className="inline-flex items-center gap-0.5">
+                              <Hash className="h-2.5 w-2.5" />
+                              {conv._count?.messages ?? 0}
+                            </span>
+                            <span className="inline-flex items-center gap-0.5">
+                              <Clock className="h-2.5 w-2.5" />
+                              {formatTime(conv.updatedAt)}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setDeleteConvId(conv.id)
+                          }}
+                          className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
+                          aria-label="删除会话"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </ScrollArea>
+        </div>
+      </aside>
+
+      {/* ============ 右侧主区 ============ */}
+      <section className="flex flex-col rounded-xl border border-border bg-card/30 overflow-hidden">
+        {/* 顶部：会话标题 + 智能体信息 */}
+        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 bg-card/60">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={cn(
+                'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow-sm',
+                agentInfo.gradient
+              )}
+            >
+              <AgentIcon className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-semibold truncate">
+                  {currentConv?.title ?? `与 ${currentAgent.name} 对话`}
+                </h3>
+                {currentConv && (
+                  <Badge variant="outline" className="h-4 text-[10px] px-1.5 font-normal">
+                    {agentInfo.label}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground truncate">
+                {currentAgent.description}
+                <span className="ml-2 text-muted-foreground/70">
+                  · 温度 {currentAgent.temperature.toFixed(2)}
+                </span>
+              </p>
+            </div>
+          </div>
+          {currentConv && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 text-destructive hover:bg-destructive hover:text-destructive-foreground"
+              onClick={() => setDeleteConvId(currentConv.id)}
+            >
+              <Trash2 className="h-3.5 w-3.5 mr-1" />
+              删除
+            </Button>
+          )}
+        </header>
+
+        {/* 消息列表 */}
+        <div className="flex-1 min-h-0">
+          {!currentConv ? (
+            <EmptyChat
+              agentName={currentAgent.name}
+              agentType={currentAgent.type}
+              onPick={(text) => {
+                // 没有会话时，先新建再发送
+                handleNewConversation().then(() => {
+                  // 等下一次渲染 selectedConversationId 就绪后发送
+                  setTimeout(() => handleSend(text), 100)
+                })
+              }}
+            />
+          ) : loadingMsgs ? (
+            <div className="space-y-3 p-4">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="flex gap-2">
+                  <Skeleton className="h-7 w-7 rounded-full" />
+                  <div className="space-y-1.5 flex-1">
+                    <Skeleton className="h-3 w-20" />
+                    <Skeleton className="h-12 w-full" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <ScrollArea className="h-full">
+              <div className="space-y-4 p-4 pb-6">
+                {messages.length === 0 ? (
+                  <EmptyMessages
+                    agentName={currentAgent.name}
+                    agentType={currentAgent.type}
+                    onPick={(text) => handleSend(text)}
+                  />
+                ) : (
+                  messages.map((msg) => (
+                    <MessageBubble key={msg.id} message={msg} agentName={currentAgent.name} agentType={currentAgent.type} />
+                  ))
+                )}
+                {sending && <TypingIndicator agentName={currentAgent.name} agentType={currentAgent.type} />}
+                <div ref={messagesEndRef} />
+              </div>
+            </ScrollArea>
+          )}
+        </div>
+
+        {/* 底部输入区 */}
+        {currentConv && (
+          <footer className="border-t border-border p-3 bg-card/60">
+            <div className="relative">
+              <Textarea
+                ref={textareaRef}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={`向 ${currentAgent.name} 发送消息…  (Enter 发送 / Shift+Enter 换行)`}
+                rows={2}
+                disabled={sending}
+                className="min-h-[56px] max-h-32 resize-none pr-24 text-sm"
+              />
+              <div className="absolute right-2 bottom-2 flex items-center gap-1">
+                {input && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 w-7 p-0 text-muted-foreground"
+                    onClick={handleClearInput}
+                    disabled={sending}
+                    aria-label="清空输入"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  onClick={() => handleSend()}
+                  disabled={!input.trim() || sending}
+                  className="h-7 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
+                >
+                  <Send className="h-3.5 w-3.5 mr-1" />
+                  发送
+                </Button>
+              </div>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted-foreground">
+              <span>Enter 发送 · Shift+Enter 换行</span>
+              <span className="tabular-nums">{input.length} 字</span>
+            </div>
+          </footer>
+        )}
+      </section>
+
+      {/* 删除会话确认 */}
+      <AlertDialog open={!!deleteConvId} onOpenChange={(o) => !o && setDeleteConvId(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>确认删除该会话？</AlertDialogTitle>
+            <AlertDialogDescription>
+              会话中的全部消息将被永久删除，操作不可恢复。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleConfirmDelete}
+              disabled={deleting}
+              className="bg-destructive text-white hover:bg-destructive/90"
+            >
+              {deleting ? '删除中…' : '确认删除'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
+// ====================================================
+// 单条消息气泡
+// ====================================================
+function MessageBubble({
+  message,
+  agentName,
+  agentType,
+}: {
+  message: Message
+  agentName: string
+  agentType: string
+}) {
+  const isUser = message.role === 'user'
+  const info = getAgentTypeInfo(agentType)
+  const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
+
+  return (
+    <div className={cn('flex gap-2.5', isUser ? 'flex-row-reverse' : 'flex-row')}>
+      {/* 头像 */}
+      <Avatar className="h-7 w-7 shrink-0 shadow-sm">
+        {isUser ? (
+          <AvatarFallback className="bg-muted text-muted-foreground text-[10px]">
+            你
+          </AvatarFallback>
+        ) : (
+          <AvatarFallback
+            className={cn(
+              'bg-gradient-to-br text-white text-[10px]',
+              info.gradient
+            )}
+          >
+            <Icon className="h-3.5 w-3.5" />
+          </AvatarFallback>
+        )}
+      </Avatar>
+
+      {/* 气泡 */}
+      <div className={cn('max-w-[78%] space-y-1', isUser && 'items-end')}>
+        <div
+          className={cn(
+            'text-[10px] text-muted-foreground px-1',
+            isUser ? 'text-right' : 'text-left'
+          )}
+        >
+          {isUser ? '你' : agentName}
+          {message.createdAt && (
+            <span className="ml-1.5">· {formatTime(message.createdAt)}</span>
+          )}
+        </div>
+        <div
+          className={cn(
+            'rounded-xl px-3 py-2 text-sm whitespace-pre-wrap break-words',
+            isUser
+              ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white rounded-tr-sm'
+              : 'bg-muted text-foreground rounded-tl-sm border border-border/50'
+          )}
+        >
+          {message.content}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ====================================================
+// 打字指示器
+// ====================================================
+function TypingIndicator({
+  agentName,
+  agentType,
+}: {
+  agentName: string
+  agentType: string
+}) {
+  const info = getAgentTypeInfo(agentType)
+  const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
+  return (
+    <div className="flex gap-2.5">
+      <Avatar className="h-7 w-7 shrink-0 shadow-sm">
+        <AvatarFallback
+          className={cn('bg-gradient-to-br text-white', info.gradient)}
+        >
+          <Icon className="h-3.5 w-3.5" />
+        </AvatarFallback>
+      </Avatar>
+      <div className="space-y-1">
+        <div className="text-[10px] text-muted-foreground px-1">{agentName} 正在思考…</div>
+        <div className="rounded-xl rounded-tl-sm border border-border/50 bg-muted px-3 py-2.5 flex items-center gap-1">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.3s]" />
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.15s]" />
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce" />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ====================================================
+// 未选会话时的欢迎区
+// ====================================================
+function EmptyChat({
+  agentName,
+  agentType,
+  onPick,
+}: {
+  agentName: string
+  agentType: string
+  onPick: (text: string) => void
+}) {
+  const info = getAgentTypeInfo(agentType)
+  const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
+  const suggestions = SUGGESTIONS[agentType as AgentType] ?? SUGGESTIONS.assistant
+
+  return (
+    <div className="flex h-full items-center justify-center p-6">
+      <div className="w-full max-w-md space-y-6 text-center">
+        <div className="space-y-3">
+          <div
+            className={cn(
+              'mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br text-white shadow-lg',
+              info.gradient
+            )}
+          >
+            <Icon className="h-8 w-8" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-lg font-semibold">与 {agentName} 开始对话</h3>
+            <p className="text-xs text-muted-foreground">{info.description}</p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-[11px] uppercase tracking-wide text-muted-foreground">建议提示词</p>
+          <div className="grid gap-2">
+            {suggestions.map((s, i) => (
+              <button
+                key={i}
+                onClick={() => onPick(s)}
+                className="group flex items-center gap-2 rounded-lg border border-border bg-card/50 p-2.5 text-left text-xs transition-all hover:border-emerald-500/40 hover:bg-emerald-500/5"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                <span className="flex-1">{s}</span>
+                <ArrowRight className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ====================================================
+// 会话已选但无消息时的快捷提示
+// ====================================================
+function EmptyMessages({
+  agentName,
+  agentType,
+  onPick,
+}: {
+  agentName: string
+  agentType: string
+  onPick: (text: string) => void
+}) {
+  const suggestions = SUGGESTIONS[agentType as AgentType] ?? SUGGESTIONS.assistant
+  return (
+    <div className="space-y-3 py-4">
+      <p className="text-center text-xs text-muted-foreground">
+        欢迎和 {agentName} 开始全新对话，试试这些：
+      </p>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {suggestions.map((s, i) => (
+          <button
+            key={i}
+            onClick={() => onPick(s)}
+            className="group rounded-lg border border-border bg-card/40 p-3 text-left text-xs transition-all hover:border-emerald-500/40 hover:bg-emerald-500/5"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-emerald-500 mb-1.5" />
+            <p className="leading-snug">{s}</p>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}

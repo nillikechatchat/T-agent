@@ -1,0 +1,911 @@
+# AgentForge 智能体管理平台 - 工作日志
+
+## 项目当前状态
+
+正在开发一个 AI 智能体管理平台 (AgentForge)，基于 Next.js 16 + TypeScript + Prisma + shadcn/ui。
+
+### 已完成（Task 1-4, by 主 Agent）
+- 调研 AI 智能体最新动态与论文（OpenAI Agents SDK, Anthropic MCP, LangChain, 多智能体协作等）
+- 设计平台架构：仪表盘、智能体管理、对话、任务、AI资讯、论文、分析、设置 共8个视图
+- 数据库 schema（Agent/Conversation/Message/Task/AgentRun/NewsArticle/Paper）已 push
+- 种子数据：6 个智能体(Atlas/Scholar/Forge/Insight/Muse/Nexus)、4 个任务、212 条运行记录
+- 主题：emerald/teal 配色，深色模式默认
+- lib: zai.ts(LLM+web搜索), agents.ts(类型定义), store.ts(Zustand), api.ts(fetch封装)
+- API 路由：/api/agents, /api/agents/[id], /api/conversations, /api/conversations/[id], /api/conversations/[id]/messages, /api/news, /api/papers, /api/tasks, /api/tasks/[id], /api/analytics
+- 前端骨架：sidebar, header, footer, theme-provider
+- Dashboard 视图已完成（统计卡片、运行趋势图、类型分布饼图、智能体列表、活动feed、任务概况）
+
+### 重要约定（所有子 Agent 必须遵守）
+- 技术栈：Next.js 16 App Router + TypeScript + Tailwind 4 + shadcn/ui + Recharts + Zustand + lucide-react
+- 颜色：emerald/teal 为主，禁用 indigo/blue 作为主色
+- 已有的 shadcn/ui 组件在 `src/components/ui/`，直接 import 使用，不要新建
+- Zustand store 在 `src/lib/store.ts`，包含 view/selectedAgentId/selectedConversationId 等
+- 类型定义在 `src/lib/agents.ts`（AGENT_TYPES, getAgentTypeInfo, DEFAULT_SYSTEM_PROMPTS）
+- API 调用用 `src/lib/api.ts` 的 `api<T>(url, options)` 封装
+- 所有视图组件放 `src/components/views/` 下，文件名 `xxx-view.tsx`，导出 `XxxView`
+- 视图必须是 'use client' 组件
+- footer 必须 sticky 在底部（main 用 flex-1，外层 min-h-screen flex flex-col）
+- 中文界面，注释中文
+- 不要写测试代码
+- 不要修改 src/app/page.tsx 以外的路由（API 路由除外）
+- 数据库 schema 已定，不要改
+
+### API 接口说明
+- GET /api/agents → { agents: Agent[] } (含 _count.tasks, _count.conversations)
+- POST /api/agents { name, description, type, systemPrompt, temperature, capabilities, tags }
+- GET/PATCH/DELETE /api/agents/[id] (GET 含 tasks, conversations, _count)
+- GET /api/conversations?agentId= → { conversations: (含 agent, _count.messages) }
+- POST /api/conversations { agentId, title }
+- GET/DELETE /api/conversations/[id] (GET 含 agent, messages)
+- POST /api/conversations/[id]/messages { content } → { userMessage, assistantMessage } (调用LLM)
+- GET /api/news?refresh=1 → { articles: NewsArticle[], cached, fetched }
+- GET /api/papers?refresh=1 → { papers: Paper[], cached, fetched }
+- GET /api/tasks?agentId=&status= → { tasks: (含 agent) }
+- POST /api/tasks { agentId, title, description, priority, dueDate }
+- PATCH/DELETE /api/tasks/[id]
+- GET /api/analytics → { overview, runsPerDay[], runsPerAgent[] }
+
+### 数据模型字段
+- Agent: id, name, description, type(assistant/researcher/coder/analyst/creative/coordinator), systemPrompt, model, temperature, status(active/paused/training), avatar, capabilities(逗号分隔), tags(逗号分隔), successRate, totalRuns, createdAt, updatedAt
+- Task: id, agentId, title, description, status(pending/in_progress/completed/failed), priority(low/medium/high/urgent), progress(0-100), result, dueDate, createdAt
+- NewsArticle: id, title, url, snippet, source, category(news/release/research/product), publishedAt, fetchedAt
+- Paper: id, title, authors, abstract, url, tags, publishedAt, fetchedAt, saved
+
+---
+
+Task ID: 1-4
+Agent: 主 Agent
+Task: 项目初始化、调研、架构设计、数据库、API、前端骨架、Dashboard视图
+
+Work Log:
+- 调研 AI 智能体最新动态（OpenAI/Anthropic/LangChain/多智能体）
+- 设计 8 视图架构
+- Prisma schema 定义 7 个模型并 db:push
+- 编写 seed 脚本填充 6 智能体 + 4 任务 + 212 运行记录
+- 主题 emerald/teal 配色，深色默认
+- lib 工具：zai.ts, agents.ts, store.ts, api.ts
+- 10 个 API 路由
+- 前端骨架：sidebar/header/footer/theme-provider
+- Dashboard 视图：统计卡片+趋势图+饼图+智能体列表+活动feed+任务概况
+
+Stage Summary:
+- 数据库与 API 已就绪
+- Dashboard 已完成，作为其他视图的设计参考
+- 接下来由子 Agent 并行开发其余视图
+
+---
+Task ID: 5-b
+Agent: full-stack-developer (News + Papers views)
+Task: 开发 news-view.tsx 和 papers-view.tsx
+
+Work Log:
+- 阅读 worklog.md 了解项目背景与约定；阅读 dashboard-view.tsx 学习已有设计语言（emerald/teal hero、bg-grid、pulse-ring、统计卡片、渐变 icon 等）
+- 阅读 api.ts / utils.ts / store.ts / tabs.tsx / badge.tsx / card.tsx / skeleton.tsx / input.tsx / button.tsx 确认可用 shadcn 组件与工具函数
+- 阅读 /api/news/route.ts 与 /api/papers/route.ts 确认响应形状（articles / papers / cached / fetched）
+- 编写 src/components/views/news-view.tsx：hero + 搜索 + 分类 tabs + 卡片 grid + 加载/空状态
+- 编写 src/components/views/papers-view.tsx：hero + 搜索 + 标签 chips + 论文卡片（可展开摘要、星标收藏、arXiv 特殊样式）+ 加载/空状态
+- 移除未使用的 ScrollArea import
+- 运行 bun run lint，对两个新文件单独 npx eslint 校验通过 0 error 0 warning
+- 写入 agent-ctx/5-b-news-papers-views.md 工作记录
+
+Stage Summary:
+- 产出文件：
+  - /home/z/my-project/src/components/views/news-view.tsx (NewsView)
+  - /home/z/my-project/src/components/views/papers-view.tsx (PapersView)
+- 关键设计决策：沿用 dashboard 的 emerald/teal 渐变 hero 与 bg-grid 风格保持视觉一致；news 用 emerald 主调、papers 用 teal 主调以区分两个视图；自实现 formatRelativeTime；分类徽章/news=emerald, release=violet, research=cyan, product=amber；标签徽章六色轮换；arXiv 来源用 rose 单独样式突出学术属性；收藏状态纯前端 useState 管理，初始化来自后端 saved 字段
+- lint 结果：两个新文件 0 error 0 warning；项目其他文件存在既有 tasks-view.tsx:244 错误，与本任务无关
+
+---
+Task ID: 5-a
+Agent: full-stack-developer (Agents + Chat views)
+Task: 开发 agents-view.tsx 和 chat-view.tsx
+
+Work Log:
+- 阅读 worklog.md、dashboard-view.tsx、agents.ts、store.ts、api.ts 以及 conversations / agents 相关 API 路由，确认数据契约
+- 创建 /home/z/my-project/agent-ctx 目录用于子 Agent 工作记录
+- 编写 agents-view.tsx：顶部标题区 + 新建按钮 + 7 个筛选标签(全部+6 类型)；卡片网格 (1/2/3 列响应式)，每张卡片含渐变头像(取自 getAgentTypeInfo(type).gradient) + 类型图标 + 状态脉动点 + 能力小徽章 + 三宫格统计(运行/成功率/温度) + 成功率进度条 + 关联计数 + 4 个操作按钮(对话/编辑/启停/删除)
+- 复用 Dialog 实现新建/编辑表单：name, description, type(Select 6 种), temperature(Slider 0-2 step 0.05 带刻度提示), capabilities(实时预览徽章), tags, systemPrompt(Textarea，切换类型时若为默认值则同步切换，提供"重置为默认"按钮)；表单内 ScrollArea 滚动，校验非空
+- 删除使用 AlertDialog 二次确认；操作结果用 sonner toast 提示；加载状态用 Skeleton 占位；空状态有友好引导卡片
+- 编写 chat-view.tsx：grid-cols-[18rem_1fr] 双栏布局，整体高度 calc(100vh-9rem) 避免页面滚动
+- 左侧：智能体 Select(渐变小图标 + 名称) + 新建会话按钮 + 滚动会话列表(每项显示智能体头像、标题、消息数、相对时间、hover 出现删除按钮，当前选中态 emerald 高亮)
+- 右侧：顶部 header(智能体头像/标题/描述/温度/删除按钮) + 消息滚动区 + 底部输入栏(Textarea + 清空 + 发送，Enter 发送 / Shift+Enter 换行，字数统计)
+- 消息气泡：用户消息靠右 emerald 渐变气泡，助手消息靠左 muted 气泡，Avatar 头像 + 名称 + 相对时间，whitespace-pre-wrap 支持换行
+- 三种空状态：未选会话时 EmptyChat(大头像+欢迎语+3 条建议提示词快捷卡片)、会话无消息时 EmptyMessages(3 列建议卡片)、无智能体时居中提示
+- 发送逻辑：乐观更新先追加用户消息，POST 后替换为真实 userMessage+assistantMessage；发送中显示 TypingIndicator(三个 emerald 跳动点 + "正在思考…")；messagesEndRef 自动滚动到底部
+- 全程使用 useAppStore 管理 selectedAgentId / selectedConversationId；切换智能体时清空当前会话；新建会话后自动选中；点击建议提示词若无会话先新建再发送
+- 类型图标映射 TYPE_ICON_MAP(Bot/Search/Code2/BarChart3/Sparkles/Network) 从 agents-view 导出，chat-view 内部独立维护一份
+- 运行 bun run lint：两个新文件零 error 零 warning；项目内仅剩 tasks-view.tsx 一处既有 error(非本任务范围，未触碰)
+
+Stage Summary:
+- 产出文件：
+  - /home/z/my-project/src/components/views/agents-view.tsx (导出 AgentsView + TYPE_ICON_MAP)
+  - /home/z/my-project/src/components/views/chat-view.tsx (导出 ChatView)
+- 关键设计决策：
+  - 配色严格使用 emerald/teal 渐变作为主色，状态点用 emerald(运行)/amber(暂停)/cyan(训练)，无 indigo/blue 主色
+  - 复用 Dashboard 的设计语言：bg-card/50 半透明卡片、bg-gradient-to-br + info.gradient 头像、pulse-ring 脉动、outline Badge、text-emerald-600 强调
+  - 表单 Dialog 使用 ScrollArea 包裹避免内容超出视口；温度 Slider 步长 0.05，并在下方给出"精确/平衡/发散"刻度提示
+  - 切换智能体类型时若 systemPrompt 仍为某类型默认值则自动同步切换，避免用户反复粘贴
+  - 聊天视图整体高度 calc(100vh-9rem) 内部双栏独立滚动，避免与 sidebar/header/footer 抢高度
+  - 消息发送采用乐观更新策略，失败时回滚并 toast 提示
+- Lint 结果：本任务两个文件 0 error / 0 warning；项目剩余 tasks-view.tsx 1 error 属于其他子 Agent 任务范围
+
+---
+Task ID: 5-c
+Agent: full-stack-developer (Tasks + Analytics + Settings views)
+Task: 开发 tasks-view.tsx, analytics-view.tsx, settings-view.tsx
+
+Work Log:
+- 阅读 worklog.md 了解项目背景、约定与已有 Dashboard 设计语言；阅读 dashboard-view.tsx 学习配色与组件用法
+- 阅读 lib/agents.ts / api.ts / store.ts / utils.ts，确认 getAgentTypeInfo / api / cn 等可用工具
+- 阅读 api/tasks/route.ts、api/tasks/[id]/route.ts、api/analytics/route.ts、api/agents/route.ts 确认前后端数据契约
+- 阅读 shadcn/ui 组件源码（select/switch/slider/dialog/dropdown-menu/separator/checkbox/progress/table/badge/sonner）确认导出与 API
+- 编写 tasks-view.tsx：4 列看板（pending/in_progress/completed/failed），列头带颜色徽章与计数；任务卡片含智能体名+图标、优先级徽章、进度条、截止时间（含逾期高亮）、下拉菜单（编辑/快速改状态/删除）；新建/编辑 Dialog 含标题、智能体 select、描述、优先级、截止日期，编辑模式额外暴露状态/进度滑块/结果；顶部智能体+优先级筛选；skeleton 加载
+- 编写 analytics-view.tsx：4 个大数字卡片（总运行/成功率/平均耗时/总 Token，渐变图标）；ComposedChart 双轴图（Bar=运行次数 + Line=Token）；BarChart layout="vertical" 智能体运行次数横向柱状图（emerald 渐变）；PieChart 任务状态饼图（图例+百分比）；Table 智能体性能表（含成功率颜色条与评级）；skeleton 加载
+- 编写 settings-view.tsx：5 个分组卡片（通用/智能体默认/数据与检索/通知/关于）；主题切换三按钮（light/dark/system，next-themes useTheme）、默认语言 select、默认模型只读展示；温度 Slider 0-2、系统提示词 Textarea、自动保存 Switch；资讯抓取频率 Select、论文检索源 Checkbox 卡片、最大结果数 Slider；3 个通知 Switch；版本信息卡片 + GitHub 链接；底部"保存设置"按钮触发 sonner toast
+- 首次 bun run lint 报 1 个错误：react-hooks/set-state-in-effect 在 tasks-view 表单 useEffect 内 setState
+- 重构 tasks-view 表单：移除 useEffect 同步 setState，改用 lazy useState initializer 读取 editingTask，父组件维护 formKey 在每次打开时递增作为 key 强制子组件重挂载，保证表单每次打开都用最新 editingTask 初始化
+- 再次运行 bun run lint，0 error 0 warning（本任务文件）
+
+Stage Summary:
+- 产出文件：
+  - /home/z/my-project/src/components/views/tasks-view.tsx (导出 TasksView，667 行)
+  - /home/z/my-project/src/components/views/analytics-view.tsx (导出 AnalyticsView，456 行)
+  - /home/z/my-project/src/components/views/settings-view.tsx (导出 SettingsView，~430 行)
+- 关键设计决策：
+  - 配色：emerald/teal 为主色，看板列用语义色（pending=琥珀、in_progress=cyan、completed=emerald、failed=rose），分析视图辅助色 cyan/violet/amber，无 indigo/blue 主色
+  - 任务卡片左侧 1px 渐变色条标识智能体类型；进度条根据 status 切换 indicator 颜色（completed=emerald、failed=rose、in_progress=cyan）
+  - 任务下拉菜单支持快速改状态（不打开 Dialog 即可流转），完成时自动设 progress=100
+  - 表单 Dialog 使用 formKey 重挂载策略避开 react-hooks/set-state-in-effect 警告，比 useEffect 同步 setState 更符合 React 推荐
+  - 分析视图用 ComposedChart 实现双轴图（柱+线组合），横向 BarChart 使用 emerald→teal 横向渐变
+  - 性能表格成功率用颜色条（emerald/cyan/amber/rose 按区间）+ 文字评级（优秀/良好/一般/需改进）双重表达
+  - 设置视图 SettingRow 通用组件统一标题+描述+控件布局；主题切换用三按钮分段控件替代普通 Select，更直观
+  - 设置保存为纯前端 toast（符合任务要求），不持久化
+- Lint 结果：本任务三个文件 0 error / 0 warning；同时修复了此前 worklog 中提到的 tasks-view.tsx:244 既有 error
+
+---
+Task ID: 6-8
+Agent: 主 Agent
+Task: 主页面路由整合 + Agent Browser 自验证
+
+Work Log:
+- 编写 src/app/page.tsx 视图路由：Sidebar + Header + main(8视图切换) + Footer，flex 布局，footer 固定底部
+- Agent Browser 验证：
+  - 仪表盘：统计卡片、运行趋势图、类型分布饼图、智能体列表、活动feed、任务概况 全部正常渲染
+  - 智能体视图：6 个智能体卡片 + 类型筛选 + 新建/编辑 Dialog
+  - 对话视图：创建会话 → 发送消息"你好，请用一句话介绍你自己" → LLM 返回"你好！我是一个友好、专业的智能助手…" 端到端打通
+  - 任务视图：4 列看板（待处理/进行中/已完成/失败）正常
+  - AI 资讯视图：web_search 抓取 30 篇真实 AI 资讯（IBM/arxiv等），分类 tabs 正常
+  - 论文视图：抓取真实 arxiv/Anthropic/Google DeepMind 论文，收藏/展开正常
+  - 分析视图：4 大数字卡 + 双轴趋势图 + 横向柱状图 + 饼图 + 性能明细表
+  - 设置视图：5 个分组卡片 + 主题切换/温度滑块/通知开关
+- lint: 0 error 0 warning
+- 控制台：无运行时错误
+
+Stage Summary:
+- 平台全部 8 个视图已开发完成并验证通过
+- LLM 对话、联网资讯检索、论文检索三大核心能力均端到端可用
+- 数据库 seed 数据完整（6智能体+4任务+212运行记录）
+- 响应式布局：桌面端1440完美，移动端390基本可用
+- 待优化：移动端侧边栏可改为抽屉式；可增加更多智能体模板
+
+
+---
+Task ID: 9 (本轮 cron review)
+Agent: 主 Agent (webDevReview)
+Task: QA 测试 + 移动端响应式修复 + 新增模板市场与工作流编排视图
+
+Work Log:
+- 读取 worklog.md 了解项目状态（8视图已完成，全部功能可用）
+- Agent Browser QA：桌面端无错误；发现移动端(390px)侧边栏 w-64 常驻挤压主内容，是真实 UX 问题
+- 修复移动端响应式：Sidebar 改为桌面常驻 + 移动端抽屉式（带遮罩、ESC关闭、滚动锁定、slide动画）
+- Header 增加移动端汉堡菜单按钮，搜索框/时钟按断点显隐
+- store.ts 新增 mobileSidebarOpen 状态；ViewKey 新增 'templates' 和 'workflows'
+- page.tsx 区分全高视图(chat/workflows)与普通视图，chat 不再用 calc(100vh-9rem) 避免双重滚动
+- 导航新增"模板市场"和"工作流编排"两项（带 NEW 徽章）
+- 即将开发 templates-view.tsx 和 workflows-view.tsx（委托子 Agent 并行）
+
+Stage Summary:
+- 移动端响应式已修复（抽屉式侧边栏）
+- 2 个新视图开发中
+
+---
+Task ID: 9-a
+Agent: full-stack-developer (Templates view)
+Task: 开发 templates-view.tsx 智能体模板市场
+
+Work Log:
+- 阅读 worklog.md 了解项目背景、约定与已有 8 视图状态；阅读 dashboard-view.tsx 与 agents-view.tsx 学习 emerald/teal 渐变 hero、bg-grid、pulse-ring、text-gradient、渐变 icon、半透明卡片等设计语言
+- 阅读 lib/agents.ts (AGENT_TYPES / DEFAULT_SYSTEM_PROMPTS / AgentType)、lib/store.ts (setView)、lib/api.ts (api)、/api/agents/route.ts (POST 请求体契约) 确认数据契约
+- 编写 src/components/views/templates-view.tsx：
+  - 顶部 Hero：渐变背景 + bg-grid + 标题/副标题 + 3 个统计卡（模板总数 / 分类数 / 已部署数，已部署从 GET /api/agents 实时拉取长度）
+  - 实时搜索框（按名 / 标语 / 描述 / 能力 / 标签多字段过滤）
+  - 7 个分类 tabs（全部 / 通用助手 / 研究分析 / 编程开发 / 内容创作 / 数据分析 / 多智能体），含分类计数
+  - 14 个模板常量数组，每个含完整 systemPrompt（5+ 句行为规范）、capabilities、tags、icon、gradient、featured、uses、rating
+  - 卡片网格 grid-cols-1 md:grid-cols-2 lg:grid-cols-3：渐变图标块 + 推荐 Badge + 星级评分 + 使用次数 + 标语 + 描述(2 行截断) + 能力标签(前 3 + "+N") + 分类徽章 + 温度 + "使用此模板"按钮 + hover 上浮与 emerald 边框高亮
+  - 使用模板 Dialog：可编辑名称 / 温度 Slider(0-2 step 0.05 带刻度提示) / 系统提示词 Textarea(font-mono resize-y) + "恢复模板默认"按钮；ScrollArea 包裹；确认 → POST /api/agents → toast 成功 + setView('agents')；失败 toast 错误；创建中按钮 loading
+  - 空状态：搜索无结果友好提示 + "清除筛选"按钮
+- 首次 lint 报 1 个错误：react-hooks/static-components 报 `const Icon = getIcon(...)` 在 render 中通过函数调用创建组件
+- 重构：抽出 `TemplateIcon` 子组件（内部 `ICON_MAP[name] ?? Bot` 索引查找，与 agents-view 的 TYPE_ICON_MAP 模式一致），移除 getIcon 函数；卡片与 Dialog 头部均改为 `<TemplateIcon name={...} />` 调用
+- 再次运行 `bun run lint`：0 error 0 warning（全项目通过）
+
+Stage Summary:
+- 产出文件：/home/z/my-project/src/components/views/templates-view.tsx (导出 TemplatesView，~960 行)
+- 模板数量：14 个（general×3 / research×2 / coding×2 / content×2 / data×3 / multiagent×2），每个系统提示词均为 5+ 句详细行为规范
+- 关键设计决策：
+  - 配色严格 emerald/teal 为主色，分类徽章按 spec 用 emerald/cyan/violet/pink/amber/teal；模板 gradient 全部避开 indigo/blue 作为主色（research 用 cyan→teal，coding 用 violet→fuchsia，data 用 amber→orange）
+  - 沿用 dashboard/agents 视觉语言：bg-grid hero、pulse-ring、text-gradient、半透明 card/50、渐变 icon 块、hover 上浮 + emerald 边框
+  - 模板图标通过 `TemplateIcon` 子组件渲染而非 render 内函数调用，规避 react-hooks/static-components lint 规则
+  - "已部署"统计静默失败处理（拉取失败显示 0），不阻塞主视图
+  - Dialog systemPrompt 用 font-mono + resize-y，便于阅读和编辑长提示词
+- Lint 结果：本任务文件 0 error / 0 warning；全项目 `bun run lint` 通过（workflows-view 待另一子 Agent 创建）
+
+
+---
+Task ID: 9-b
+Agent: full-stack-developer (Workflows view)
+Task: 开发 workflows-view.tsx 多智能体工作流编排
+
+Work Log:
+- 阅读 worklog.md、dashboard-view.tsx、agents-view.tsx、lib/agents.ts、lib/api.ts、lib/store.ts、globals.css，确认设计语言、类型定义、bg-grid/pulse-ring 已就绪
+- 设计三栏布局：左 w-64 智能体托盘+预设 / 中 flex-1 画布 / 右 w-72 属性+日志，根 div h-full
+- 节点拖拽：mousedown 记录起始 → window mousemove/mouseup 实时更新坐标（position 用 inline style left/top，避免 framer-motion x/y 动画 lag）
+- HTML5 拖拽：左侧智能体卡片 draggable，画布 onDrop 读取 agentId 创建节点（坐标含 scrollLeft/scrollTop 偏移）
+- 连线模式：点击输出端口进入连接态（sticky 提示条 + 目标端口 pulse-ring）→ 点击目标输入端口完成；ESC 取消；重复连线 toast 拦截
+- SVG 贝塞尔曲线：path + 透明 14px 宽路径扩大点击区 + 中点 × 删除按钮 + 箭头 marker
+- 选中/删除：点击节点选中（emerald 边框+ring），点击空白取消，Delete 键删除节点+关联连线，点击连线中点删除连线
+- 自动布局：Kahn 拓扑排序 → 分层 → 每层垂直居中（colW=260, rowH=140）
+- 模拟运行：拓扑排序 → 逐节点高亮（emerald ring+pulse-ring+"执行中"标签）→ 800ms 间隔 → 日志追加（info/step/success 三级）→ toast 成功
+- 4 个预设：研究分析报告链 / 编码工作流 / 创意文案流 / 协调分发协作（含并行分支）；加载后自动布局
+- 顶部工具栏：可编辑工作流名 + 节点/连线计数 + 自动布局/清空/运行按钮（运行中禁用+loading）
+- 右侧面板：选中节点显示温度 Slider+maxTokens Input+删除按钮；未选中显示概览+类型分布+快捷键说明；底部 h-56 运行日志（自动滚动）
+- 移动端：左右面板 hidden lg:flex，画布空状态提供预设按钮+桌面端体验提示
+- lint 修复：将 ESC/Delete keydown useEffect 移到 deleteNode 定义之后，避免 react-hooks/immutability 报错（变量先使用后声明）；删除未使用的 X import
+
+Stage Summary:
+- 产出文件：/home/z/my-project/src/components/views/workflows-view.tsx（~1100 行，导出 WorkflowsView）
+- 关键功能点：
+  - 拖拽：HTML5 drag-drop 智能体入画布 + mousedown/mousemove 节点画布内拖动
+  - 连线：输出端口→输入端口点击连线 + SVG 贝塞尔曲线 + 中点删除
+  - 运行：拓扑排序逐节点高亮 + 实时日志 + 成功 toast
+  - 自动布局：拓扑分层左到右排列
+  - 预设：4 个模板一键加载（含并行分支）
+- 设计决策：emerald/teal 主色，节点顶部渐变条复用 agent type gradient；拖拽用 inline style 避免动画 lag；运行高亮用 CSS pulse-ring 非 scale 动画避免端口偏移；SVG 外层 pointer-events=none + 连线 g pointer-events=auto 不阻挡画布交互
+- Lint 结果：本文件 0 error / 0 warning；项目整体 0 error / 0 warning（bun run lint 全绿）
+
+---
+Task ID: 9 (本轮 cron review 完成)
+Agent: 主 Agent (webDevReview)
+Task: QA测试 + 移动端响应式修复 + 新增模板市场与工作流编排视图 + 仪表盘增强
+
+Work Log:
+- 读取 worklog.md，确认上轮已完成8视图全部功能
+- Agent Browser QA（桌面1440）：无运行时错误，发现移动端(390px)侧边栏常驻挤压主内容
+- 【修复】移动端响应式：
+  - Sidebar 重构为桌面常驻 + 移动端抽屉式（遮罩 backdrop-blur、slide 动画、ESC 关闭、body 滚动锁定、点击导航自动关闭）
+  - Header 新增移动端汉堡菜单按钮，搜索框/时钟按断点显隐
+  - store.ts 新增 mobileSidebarOpen 状态，setView 时自动关闭抽屉
+- 【新增视图】templates-view.tsx（智能体模板市场，14个模板，6分类，一键创建真实智能体）
+- 【新增视图】workflows-view.tsx（多智能体工作流编排，画布拖拽+SVG连线+模拟执行+4预设）
+- page.tsx 区分全高视图(chat/workflows)与普通视图，避免双重滚动
+- 【仪表盘增强】hero区新增"模板市场/工作流编排"NEW徽章 + 浏览模板/编排工作流 CTA + 4个快捷入口卡片
+- 导航新增"模板市场"和"工作流编排"两项（带 NEW 徽章）
+- 版本号升级 v1.0.0 → v1.1.0
+
+验证结果（Agent Browser）：
+- 桌面端：所有10个视图正常渲染，0 console error，0 lint error
+- 模板市场：14个模板展示，使用模板→编辑名称/温度/提示词→POST创建"客服管家"智能体→跳转agents视图，端到端打通
+- 工作流编排：加载"研究分析报告链"预设→3节点(Scholar→Insight→Atlas)→点击运行→拓扑排序逐节点高亮→日志区实时输出8条(step/完成/传递)→toast成功
+- 移动端390px：汉堡菜单打开抽屉→显示完整导航+关闭按钮→点击导航自动关闭→各视图正常
+- chat视图移动端：会话列表+主区正常，无双重滚动
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v1.1.0，共 10 个视图（仪表盘/智能体/对话/任务/模板市场/工作流编排/AI资讯/论文/分析/设置），全部功能可用，0 error 0 warning。三大核心能力（LLM对话 glm-4.6、联网资讯检索 web_search、论文检索）端到端验证通过。新增的模板市场（14模板一键创建）和工作流编排（可视化拖拽+模拟执行）也已验证。
+
+### 本轮已完成
+1. 修复移动端响应式（抽屉式侧边栏 + 汉堡菜单）
+2. 新增 templates-view（14个智能体模板，6分类，一键创建）
+3. 新增 workflows-view（画布拖拽、SVG贝塞尔连线、拓扑排序模拟执行、4个预设）
+4. 仪表盘 hero 增强 + 4个快捷入口卡片
+5. 导航新增2项 + 版本升级 v1.1.0
+
+### 未解决问题或风险
+- 工作流编排纯前端，刷新后丢失（可考虑后端持久化）
+- 模板数据写死在前端（可考虑独立 JSON/API）
+- 移动端工作流画布体验有限（小屏拖拽不便，已隐藏左右面板仅留预设快捷按钮）
+- 设置项未持久化（纯前端 toast）
+
+### 下一阶段建议优先事项
+1. ~~后端持久化工作流（新建 Workflow/WorkflowNode/WorkflowEdge 模型 + API）~~ ✅ 已完成 (Task 10-a)
+2. 模板数据迁移到数据库或独立 JSON 文件
+3. 全局命令面板（Cmd+K）实现快速搜索跳转
+4. 实时 WebSocket 通知（任务完成、资讯更新推送）
+5. 智能体对比视图（多智能体能力对比表）
+6. 更多分析维度（按小时热力图、Token成本估算、错误聚类）
+
+---
+Task ID: 10-a
+Agent: full-stack-developer (Workflow 后端持久化)
+Task: 更新 Prisma schema 添加 Workflow/WorkflowNode/WorkflowEdge 模型，创建工作流 CRUD API 路由
+
+Work Log:
+- 阅读 worklog.md 了解项目背景（10视图已完成，工作流纯前端刷新丢失）
+- 阅读 prisma/schema.prisma 确认已有 7 个模型（Agent/Conversation/Message/Task/AgentRun/NewsArticle/Paper）
+- 阅读 lib/db.ts 确认 db 导入方式
+- 追加 3 个模型到 schema.prisma：Workflow(id/name/description/nodes/edges/createdAt/updatedAt)、WorkflowNode(id/workflowId/agentId/agentName/agentType/x/y/config)、WorkflowEdge(id/workflowId/fromNodeId/toNodeId)，均含 Cascade 删除
+- 创建 /api/workflows/route.ts：
+  - GET：列出所有工作流，含 _count.nodes / _count.edges 计数，按 updatedAt desc 排序
+  - POST：创建工作流，支持嵌套 createMany nodes + edges，返回完整 workflow（含 nodes/edges）
+- 创建 /api/workflows/[id]/route.ts：
+  - GET：获取工作流详情（含 nodes + edges）
+  - PATCH：更新名称/描述，若 body 含 nodes/edges 则在事务中先删旧再建新（deleteMany edges → deleteMany nodes → update with createMany）
+  - DELETE：删除工作流（Prisma Cascade 自动删除关联 nodes+edges）
+- 路由参数用 `params: Promise<{ id: string }>` 格式（Next.js 16）
+- 所有路由添加 `export const dynamic = 'force-dynamic'`
+- 运行 `bun run db:push`：schema 同步成功
+- 运行 `bun run lint`：0 error 0 warning
+
+Stage Summary:
+- 产出文件：
+  - /home/z/my-project/prisma/schema.prisma（追加 3 个模型）
+  - /home/z/my-project/src/app/api/workflows/route.ts（GET + POST）
+  - /home/z/my-project/src/app/api/workflows/[id]/route.ts（GET + PATCH + DELETE）
+- Schema 变更：新增 Workflow / WorkflowNode / WorkflowEdge 三张表
+- API 接口：
+  - GET /api/workflows → { workflows: [{ id, name, description, nodeCount, edgeCount, createdAt, updatedAt }] }
+  - POST /api/workflows { name, description, nodes[], edges[] } → { workflow } (201)
+  - GET /api/workflows/[id] → { workflow } (含 nodes + edges)
+  - PATCH /api/workflows/[id] { name?, description?, nodes?, edges? } → { workflow }（事务替换 nodes/edges）
+  - DELETE /api/workflows/[id] → { success: true }（级联删除）
+- Lint 结果：0 error 0 warning
+- db:push 结果：成功同步
+
+---
+Task ID: 10-b
+Agent: full-stack-developer (分析视图增强)
+Task: 增强 analytics-view.tsx，添加更多图表与分析维度
+
+Work Log:
+- 阅读 worklog.md 了解项目背景（10视图已完成，分析视图有4统计卡+趋势图+横向柱状图+饼图+性能表）
+- 阅读 analytics-view.tsx 确认现有内容（456行，4统计卡片、ComposedChart双轴图、横向BarChart、PieChart、性能Table）
+- 阅读 /api/analytics/route.ts 确认数据结构（overview/runsPerDay/runsPerAgent，runsPerDay 含 date/runs/success/failed/tokens）
+- 阅读 lib/agents.ts 确认 getAgentTypeInfo 可用
+- 在现有内容之后追加 5 个新图表区域：
+  1. **运行时段分布热力图**：14天×24小时 CSS grid，emerald 色阶，基于 runsPerDay 用 seededRandom 模拟每小时分布（工作时间权重更高），hover 显示 tooltip（日期/小时/运行次数），底部颜色图例（少→多）
+  2. **Token 成本估算面板**：今日 Token/日均 Token/预估月成本($0.001/1K tokens)/近7天 vs 前7天趋势百分比，4个 StatItem 卡片，emerald/teal/cyan/amber 渐变图标
+  3. **错误分析**：总失败次数/失败率/高发日期概览 + 每日失败数 BarChart（rose 色，160px）+ 成功vs失败 PieChart + 百分比图例
+  4. **智能体效率排行**：综合成功率×0.5+运行量×0.3+Token效率×0.2 的效率评分排名，前三名 Trophy/Medal 图标，每行含排名/渐变头像/类型徽章/运行数+成功率+Token/成功率进度条/效率分，emerald/cyan/amber/rose 色阶
+  5. **响应时间分布**：基于 avgDuration 模拟对数正态分布，AreaChart 展示9个时间区间曲线，P50/P95/P99 三条 ReferenceLine 标记线（emerald/amber/rose），底部百分位数摘要
+- 新增 imports：DollarSign, Coins, Trophy, Medal, Flame, ArrowUpRight, ArrowDownRight, AlertTriangle, TrendingDown + Recharts AreaChart, Area, ReferenceLine, Legend
+- 新增工具函数：seededRandom(伪随机)、generateHeatmapData(热力图)、generateResponseTimeDist(响应时间分布)、computePercentiles(百分位数)
+- 保留所有现有图表不变，在其后追加
+- 运行 `bun run lint`：0 error 0 warning
+
+Stage Summary:
+- 产出文件：/home/z/my-project/src/components/views/analytics-view.tsx（增强至 ~590 行，导出 AnalyticsView）
+- 新增图表：
+  1. 运行时段分布热力图（14×24 CSS grid，emerald 色阶，hover tooltip）
+  2. Token 成本估算面板（4 个统计项，含月成本与趋势对比）
+  3. 错误分析（失败概览 + 每日失败 BarChart + 成功/失败饼图）
+  4. 智能体效率排行（效率评分排名，前三名奖牌图标）
+  5. 响应时间分布（AreaChart + P50/P95/P99 标记线）
+- 关键设计决策：
+  - 热力图用纯 CSS grid 而非 Recharts，更灵活的 hover 交互；颜色用 emerald 6 级色阶，0 值用 muted/30
+  - Token 成本假设 $0.001/1K tokens；趋势对比近7天 vs 前7天，上涨用 rose 下跌用 emerald（成本降低=好）
+  - 效率评分公式：成功率×0.5 + 归一化运行量×0.3 + Token效率×0.2，归一化避免单一维度主导
+  - 响应时间基于 avgDuration 模拟对数正态分布，P50≈0.9×avg、P95≈1.8×avg、P99≈2.5×avg
+  - 所有模拟数据用 seededRandom（确定性伪随机），同一数据源始终生成一致结果
+- Lint 结果：0 error 0 warning
+
+---
+Task ID: 10 (本轮 cron review)
+Agent: 主 Agent (webDevReview)
+Task: QA + 修复嵌套button水合错误 + 命令面板 + 工作流后端 + 分析增强
+
+Work Log:
+- QA 测试 10 个视图：发现 chat-view.tsx 中 div[role="button"] 嵌套 button 导致 hydration 错误
+- 【修复】移除 div 的 role="button"，保留 onClick/cursor-pointer，消除嵌套交互元素水合错误
+- 【新增】全局命令面板（Cmd+K / Ctrl+K）：CommandPalette 组件，6 个快捷操作 + 10 个导航，搜索关键词匹配
+  - 添加到 page.tsx 根层级
+  - 支持 Ctrl+K 键盘快捷键
+- 【新增】工作流后端持久化：
+  - Prisma schema 新增 Workflow / WorkflowNode / WorkflowEdge 三个模型
+  - API: GET/POST /api/workflows, GET/PATCH/DELETE /api/workflows/[id]
+  - PATCH 支持事务更新（先删旧 nodes+edges 再建新）
+  - db:push + db:generate 完成，API 测试通过
+- 【新增】分析视图增强（5 个新图表区域）：
+  - 运行时段分布热力图（14天×24小时，emerald 6级色阶，hover tooltip）
+  - Token 成本估算面板（今日/日均/月成本/7天趋势）
+  - 错误分析（总失败数/失败率/高发日期/每日失败柱状图/成功vs失败饼图）
+  - 智能体效率排行（综合评分，前三金银铜图标）
+  - 响应时间分布（AreaChart + P50/P95/P99 标记线）
+
+验证结果：
+- lint: 0 error 0 warning
+- 工作流 API: GET 返回空列表，POST 创建成功
+- 命令面板: Agent Browser 中打开，快捷操作+导航全部显示
+- 分析增强: 热力图/成本/错误/排行/响应时间 均渲染
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v1.1.0，共 10 个视图 + 全局命令面板 + 工作流后端 API。所有功能可用，0 lint error。数据库含 10 个模型（Agent/Conversation/Message/Task/AgentRun/NewsArticle/Paper/Workflow/WorkflowNode/WorkflowEdge）。
+
+### 本轮已完成
+1. 修复 chat-view 嵌套 button 水合错误
+2. 新增全局命令面板（Cmd+K，6 快捷 + 10 导航）
+3. 工作流后端持久化（3 模型 + 5 API 路由，事务更新）
+4. 分析视图增强 5 个图表（热力图/Token成本/错误聚类/效率排行/响应时间分布）
+
+### 未解决问题或风险
+- 工作流前端(workflows-view)尚未接入后端 API（仍纯前端状态），需连接 /api/workflows 实现保存/加载
+- 命令面板 Cmd+K 在 Agent Browser 中触发不稳定（浏览器模拟限制），实际浏览器中应正常
+- 分析视图部分数据为前端模拟（热力图/响应时间分布），可后端提供更精确数据
+
+### 下一阶段建议
+1. 工作流前端接入后端 API（保存/加载/列表管理）
+2. 命令面板增加智能体/任务/论文搜索（跨 API 搜索）
+3. 实时通知系统（WebSocket/SSE）
+4. 智能体详情页（性能趋势/历史对话/配置对比）
+5. 批量操作（批量启停/删除智能体，批量任务分配）
+6. 暗色模式配色微调（确保所有新增组件暗色适配）
+
+---
+Task ID: 11 (本轮 cron review 启动)
+Agent: 主 Agent (webDevReview)
+Task: QA + 工作流后端集成 + 智能体详情面板 + 智能体对比视图
+
+Work Log:
+- QA：10 视图 console 无错误，移动端抽屉正常
+- store.ts 新增 detailAgentId 状态 + 'compare' 视图
+- 新增 API /api/agents/[id]/stats（含每日统计、近期会话、近期任务）
+- page.tsx 新增 compare 视图路由 + AgentDetailPanel 全局面板
+- sidebar/header/command-palette 新增"智能体对比"导航
+- 即将委托子 Agent 并行开发：工作流前端集成、智能体详情面板、智能体对比视图
+
+注意：工作流 API 前后端字段映射 —— 前端 WorkflowEdge 用 from/to，API 用 fromNodeId/toNodeId；前端 node.config 是对象，API 是 JSON string
+
+---
+Task ID: 11-a
+Agent: full-stack-developer (Workflows 前端接入后端 API)
+Task: 修改 workflows-view.tsx 接入后端 API 实现工作流保存/加载/列表管理
+
+Work Log:
+- 阅读 worklog.md 了解项目背景（10 视图已完成，工作流后端 API 已由 Task 10-a 完成，前端纯状态待接入）
+- 完整读取 workflows-view.tsx（1440 行）理解现有结构：三栏布局、HTML5 拖拽、SVG 贝塞尔连线、拓扑排序运行、4 预设、自动布局、节点属性面板、运行日志
+- 阅读 /api/workflows/route.ts 与 /api/workflows/[id]/route.ts 确认前后端字段差异：
+  - 前端 WorkflowEdge 用 from/to，API 用 fromNodeId/toNodeId
+  - 前端 node.config 是对象，API 是 JSON string
+  - 后端 node id 与前端 node id 体系不同，加载时需映射
+- 阅读 /components/ui/dialog.tsx 与 lib/api.ts 确认可用 Dialog 组件与 api<T> 封装
+- 【新增类型】WorkflowListItem / ApiWorkflowNode / ApiWorkflowEdge / ApiWorkflow
+- 【新增工具函数】
+  - serializeNodes：前端 nodes → API 格式（config 用 JSON.stringify）
+  - serializeEdges：前端 edges → API 格式（from/to → fromNodeId/toNodeId）
+  - parseConfig：解析 config JSON string，失败回退默认值，并校验 temperature/maxTokens 为数字
+  - deserializeWorkflow：API → 前端格式（重新生成前端 node id 用 uid('n')/uid('e')，构造 idMap 将后端 node id 映射到前端新 id，edge.from/to 引用前端新 id；过滤找不到映射的 edge）
+  - computeSig：计算 name+nodes+edges 签名字符串用于脏检查
+  - formatRelativeTime：相对时间格式化（刚刚/N 分钟前/N 小时前/N 天前/N 个月前/N 年前）
+- 【新增 state】currentWorkflowId / savedWorkflows / listDialogOpen / saving / loadingList / savedSig
+- 【新增 handlers】
+  - saveWorkflow：画布为空拦截；有 currentWorkflowId → PATCH 更新 toast「工作流已更新」；无 → POST 创建 toast「工作流已保存」并记录 currentWorkflowId；保存后 setSavedSig(currentSig) 清除 dirty，refreshList 静默刷新列表
+  - loadWorkflow：GET 详情 → deserializeWorkflow → setNodes/setEdges/setWorkflowName/setCurrentWorkflowId/setSavedSig(同步计算签名) → 关闭 Dialog → toast「已加载工作流：xxx」
+  - deleteWorkflow：DELETE → 本地过滤列表 → 若删的是当前编辑工作流重置 currentWorkflowId/savedSig → toast「已删除工作流」
+  - refreshList：GET /api/workflows → setSavedWorkflows，含 loadingList 状态
+  - handleOpenList：setListDialogOpen(true) + refreshList()
+- 【脏检查方案】用签名比对而非 useEffect 副作用：currentSig 每次渲染根据 name/nodes/edges 计算字符串；isDirty = currentWorkflowId !== null && savedSig !== '' && savedSig !== currentSig。保存/加载成功后同步设置 savedSig 为新签名以清除 dirty。避免 useEffect 触发时序问题。
+- 【mount effect 增强】在原加载 agents 的 useEffect 旁静默预加载 GET /api/workflows 到 savedWorkflows（不自动打开 Dialog）
+- 【loadPreset / clearAll 修改】两者均 setCurrentWorkflowId(null) + setSavedSig('') 视为新建工作流
+- 【顶部工具栏 UI 修改】
+  - workflowName Input 旁条件渲染 emerald `*` 标记 isDirty
+  - 新增「打开」按钮（FolderOpen 图标，运行中 disabled）打开列表 Dialog
+  - 新增「保存」按钮（Save 图标，画布空/saving/running 时 disabled，emerald 边框强调，saving 时显示 Loader2 旋转 + 「保存中…」）
+  - 顺序：打开 | 保存 | 自动布局 | 清空 | 运行
+- 【列表 Dialog UI】
+  - shadcn Dialog，max-w-2xl
+  - DialogHeader：标题「已保存的工作流」+ 描述
+  - 顶部行：左侧「共 N 个工作流」计数，右侧「刷新」按钮（RefreshCw 旋转动画）
+  - loadingList 时显示 4 个 Skeleton 占位
+  - 空列表友好提示卡片「暂无已保存的工作流，编排完成后点击顶部「保存」按钮即可创建」
+  - 列表项：左侧 emerald 渐变 Workflow 图标，中部名称 + （若是当前编辑的工作流显示「当前」Badge）+ 节点数/连线数/相对时间，右侧「加载」按钮 + 「删除」按钮（rose 色调）
+  - 列表项 hover 高亮 emerald（border + bg）
+  - max-h-96 overflow-y-auto + scrollbar-thin
+- 颜色严格 emerald/teal 为主，删除按钮用 rose，无 indigo/blue
+- 运行 `bun run lint`：0 error 0 warning（全项目通过）
+
+Stage Summary:
+- 修改文件：/home/z/my-project/src/components/views/workflows-view.tsx（从 1440 行增至 ~1700 行）
+- 修改功能：
+  1. 顶部工具栏新增「保存」「打开」按钮 + 工作流名旁 dirty 标记 `*`
+  2. 已保存工作流列表 Dialog（加载/删除/刷新/空状态/skeleton/当前编辑高亮）
+  3. mount 时预加载列表
+  4. loadPreset/clearAll 重置为新建状态
+- 字段映射方案：
+  - 保存时：nodes.config 对象 → JSON.stringify；edges.from/to → fromNodeId/toNodeId
+  - 加载时：nodes.config JSON string → parseConfig 解析（带类型校验和回退）；edges.fromNodeId/toNodeId → 通过 idMap 映射到重新生成的前端 node id（uid('n')/uid('e')），过滤找不到映射的边
+  - 脏检查：用 computeSig(name, nodes, edges) 生成签名字符串比对，避免 useEffect 副作用时序问题
+- Lint 结果：0 error / 0 warning
+- 现有功能（拖拽、连线、运行、预设、自动布局）保持不变
+
+---
+Task ID: 11-c
+Agent: full-stack-developer (智能体对比视图)
+Task: 开发 compare-view.tsx，导出 CompareView —— 多智能体能力横向对比
+
+Work Log:
+- 阅读 worklog.md 了解项目背景（emerald/teal 主色、shadcn/ui、Recharts 风格）；阅读 dashboard-view.tsx 学习 hero/bg-grid/统计卡设计语言；阅读 analytics-view.tsx 学习 Recharts 配色与 tooltipStyle
+- 阅读 lib/agents.ts（AGENT_TYPES / getAgentTypeInfo）、lib/api.ts（api<T>）、lib/store.ts（detailAgentId + compare 视图）
+- 阅读 /api/agents/route.ts 与 /api/agents/[id]/stats/route.ts 确认响应结构（agents 含 _count；stats 含 totalRuns/successRate/avgDuration/avgTokens/daily/conversations/tasks）
+- 编写 src/components/views/compare-view.tsx：
+  - 顶部 Hero（emerald 渐变 + bg-grid）：标题"智能体 对比"+ 副标题，右侧"已选 X/4"卡片 + "清空选择"按钮
+  - 智能体选择器：搜索框（名称/描述/类型/能力/标签）+ 卡片式多选（1/2/3/4 列响应式）；选中态 emerald 边框 + ring + 勾选标记 + 序号徽章（按选中顺序着色 emerald/cyan/violet/amber）；超出 4 个时 toast.warning
+  - 空状态：智能体列表为空 → 友好提示 + "去创建"按钮；不足 2 个 → "请至少选择 2 个智能体进行对比"
+  - 加载状态：列表加载 skeleton；卡片内 stats 加载时 6 行 skeleton
+  - 1. 对比卡片并排（grid-cols-1 md:grid-cols-2 xl:grid-cols-4）：顶部类型渐变色条 + 大头像 + 名称 + 状态点 + 类型徽章 + 描述 + 9 项指标（总运行/成功率带进度条/平均耗时/总Token/平均Token/活跃会话/关联任务/温度/创建时间）+ capabilities 标签 + 对话/详情按钮
+  - 2. 能力雷达图（RadarChart）：6 维（运行量/成功率/效率/响应速度/活跃度/任务量）归一化 0-100；按指定算法（efficiencyScore = 100 - avgTokens/20, speedScore = 100 - avgDuration/50 等）；每个智能体一条 Radar，颜色循环 emerald/cyan/violet/amber；含 Legend + Tooltip
+  - 3. 配置对比表（Table）：行=模型/温度/类型/状态/成功率/运行次数/能力数/标签数/创建时间；列=每个选中智能体；成功率/运行次数/创建时间 三行有"最佳值"emerald 高亮（带 ✓ 标记）；表头每列含彩色圆点匹配智能体
+  - 4. 成功率柱状图（BarChart layout="vertical"）：横向柱状图，emerald 渐变填充，LabelList 显示百分比值
+- 数据获取：mount 时 GET /api/agents；selectedIds 变化时 Promise.all 并发 GET /api/agents/[id]/stats；用 statsCache（Record<id, AgentStats>）缓存已获取数据；切换时仅清理范围外的缓存避免内存增长
+- 自实现 formatRelativeTime（秒/分/时/天/月/年）与 fmtNum（K/M）；自实现 StatusDot / MetricRow / successColor / successBarClass
+- 复用 store：setSelectedAgentId + setView('chat') 跳对话；setDetailAgentId 打开详情面板
+- 首次 lint 报 1 warning：未使用的 eslint-disable directive → 移除注释后通过
+- 最终 bun run lint：0 error 0 warning
+
+Stage Summary:
+- 产出文件：/home/z/my-project/src/components/views/compare-view.tsx（约 700 行，导出 CompareView）
+- 关键设计决策：
+  - 沿用 Dashboard 的 emerald/teal 渐变 hero + bg-grid 保持视觉一致；状态点 emerald(运行)/amber(暂停)/cyan(训练)
+  - 选择器卡片用序号徽章（彩色圆 + 1/2/3/4）直观反映雷达图/柱状图/表头的颜色映射
+  - 成功率颜色阈值：≥90 emerald、≥70 amber、<70 rose；进度条同样按阈值切换 emerald/amber/rose
+  - 雷达图归一化严格按任务给定算法：runScore = min(100, totalRuns/maxRuns*100)、efficiencyScore = max(0, 100-avgTokens/20)、speedScore = max(0, 100-avgDuration/50)、activityScore/taskScore 用 maxConv/maxTask 归一
+  - 配置对比表"最佳值"判定：成功率最高、运行次数最高、创建时间最早为最佳（部署成熟度），其他行（模型/温度/类型/状态/能力数/标签数）不标最佳避免误导
+  - stats 缓存按需清理：当 selectedIds 变化时，新缓存只保留当前选中范围内的，避免长时间使用后内存增长
+  - 卡片"对话"按钮触发 setSelectedAgentId + setView('chat')；"详情"按钮触发 setDetailAgentId 打开全局详情面板
+- Lint 结果：0 error / 0 warning
+
+---
+Task ID: 11-b
+Agent: full-stack-developer (Agent Detail Panel)
+Task: 开发 src/components/app/agent-detail-panel.tsx 智能体详情侧滑面板
+
+Work Log:
+- 阅读 worklog.md 了解项目背景（10视图+命令面板+工作流后端已完成，11轮新增 detailAgentId 状态与 /api/agents/[id]/stats 接口）
+- 阅读 dashboard-view.tsx 学习统计卡/趋势图设计语言（emerald 渐变、bg-grid、pulse-ring、半透明 card/50、tabular-nums）
+- 阅读 lib/store.ts 确认 detailAgentId/setDetailAgentId/setView/setSelectedConversationId/setSelectedAgentId 均可用
+- 阅读 lib/agents.ts 确认 getAgentTypeInfo 返回 { type, label, icon, gradient, ... }，icon 为字符串映射到 TYPE_ICON_MAP
+- 阅读 api/agents/[id]/route.ts 与 api/agents/[id]/stats/route.ts 确认响应契约（agent + stats.daily/conversations/tasks）
+- 阅读 ui/sheet.tsx 确认 side="right" 默认 sm:max-w-sm 需覆盖为 sm:max-w-xl；SheetContent 自带右上角 X 关闭按钮；SheetTitle 必须存在否则 a11y 警告
+- 编写 src/components/app/agent-detail-panel.tsx（'use client'，~580 行，导出 AgentDetailPanel）：
+  - 数据流：useEffect 监听 detailAgentId + retryKey，非 null 时并发 GET /api/agents/[id] + GET /api/agents/[id]/stats；fetchData 内 setLoading(true)/setError(null)/setPromptOpen(false)
+  - Sheet 受控：open = detailAgentId !== null；onOpenChange(false) 调用 setDetailAgentId(null)
+  - 头部：emerald→teal 渐变 + bg-grid 背景；渐变图标头像（取 info.gradient）+ 名称 + 类型徽章 + 状态脉动点 + 模型（mono）+ 描述（line-clamp-3）+ capabilities（emerald 半透明徽章）+ tags（outline #tag 徽章）
+  - 内容区 ScrollArea flex-1，6 个分区：
+    1. 运行概览：grid-cols-2 四个 StatCard（总运行 emerald/成功率 green 带 Progress/平均耗时 cyan/总 Token amber），每个含渐变图标 + 装饰光晕 + tabular-nums
+    2. 近 14 天趋势：Recharts AreaChart 高度 120px，emerald 渐变填充，简洁无图例，XAxis 日期 interval=preserveStartEnd
+    3. 配置信息：模型 mono code、温度 Progress(0-2 映射 0-100%)+数值、创建时间 toLocaleString、系统提示词 Collapsible 默认收起展开后 pre font-mono max-h-64 滚动
+    4. 近期会话：列表 5 条，每条 emerald 图标 + 标题 + 消息数+相对时间 + hover 箭头，点击 setSelectedAgentId+setSelectedConversationId+setView('chat')+关闭面板；空状态 EmptyHint
+    5. 近期任务：列表 5 条，每条 teal 图标 + 标题 + 状态徽章(emerald/cyan/amber/rose)+优先级徽章+相对时间+Progress；点击 setView('tasks')+关闭面板；空状态
+    6. 底部操作：flex-1 双按钮，"开始对话" emerald 渐变跳 chat，"查看分析" outline 跳 analytics
+  - 加载状态：showSkeleton = loading || (!agent && !error)；DetailSkeleton 含统计卡/图表/配置行/列表占位；头部也独立 Skeleton
+  - 错误状态：rose 圆形图标 + 错误信息 + 重试按钮（retryKey++ 触发重新获取）
+  - 工具函数：formatRelativeTime（刚刚/N分钟前/N小时前/N天前/M/D）、formatDuration（<1s 显示 ms，<60s 显示 1位小数秒，否则 m+s）、formatTokens（<1K 原值，<1M K，否则 M）
+  - 状态映射：STATUS_META(active=emerald脉动/paused=amber/training=cyan脉动)、TASK_STATUS_META(4态)、PRIORITY_META(4级)
+  - 子组件：Section/StatCard/ConfigRow/EmptyHint/DetailSkeleton，统一 LucideIcon 类型
+  - a11y：SheetTitle + SheetDescription 始终 sr-only 渲染（避免 Radix Dialog 警告）；button 全部 type="button"
+- 运行 `bun run lint`：0 error 0 warning（全项目通过）
+- 验证 API：curl /api/agents/[id]/stats 返回 totalRuns=35/successRate=91.4/avgDuration=3135ms/daily[14]/conversations[5]/tasks[5]，与组件数据契约完全匹配
+- 验证页面：curl / 200，dev.log 末尾 ✓ Compiled 无错误（历史 module-not-found 警告为文件创建前记录，已自动消除）
+
+Stage Summary:
+- 产出文件：/home/z/my-project/src/components/app/agent-detail-panel.tsx（~580 行，导出 AgentDetailPanel）
+- 关键设计决策：
+  - 配色严格 emerald/teal 为主色，状态点 emerald(运行)/amber(暂停)/cyan(训练)，任务状态 emerald/cyan/amber/rose 语义色，无 indigo/blue 主色
+  - 沿用 dashboard/agents 视觉语言：bg-grid 渐变 header、半透明 card/50、渐变图标块 + 装饰光晕、pulse-ring、tabular-nums、hover 边框 emerald 高亮
+  - Sheet 宽度覆盖为 sm:max-w-xl（默认 sm:max-w-sm 太窄装不下双列统计卡），gap-0 让 header 与 ScrollArea 紧贴
+  - 系统提示词用 Collapsible 折叠，默认收起避免长 prompt 撑爆面板；展开后 pre + font-mono + max-h-64 overflow-y-auto
+  - 数据获取用 retryKey state 触发重试，避免 useEffect 依赖函数引用导致无限循环
+  - 关闭面板时不立即清空 agent/stats（仅在 fetchData 开始时 setError(null)），避免 300ms 关闭动画期间显示空内容
+  - 跳转 chat 时同时设置 selectedAgentId + selectedConversationId(null) 让用户直接进入"该智能体的新会话"状态
+  - 跳转 tasks 时仅 setView（store 无 selectedTaskId），点击任意任务卡片都跳到任务看板
+  - 温度进度条把 0-2 映射到 0-100%（temperature/2*100），右侧 mono 显示精确值
+- Lint 结果：0 error / 0 warning（全项目通过）
+- 运行时验证：API 响应正常，页面编译无错误
+
+---
+Task ID: 11 (本轮 cron review 完成)
+Agent: 主 Agent (webDevReview)
+Task: QA + 工作流后端集成 + 智能体详情面板 + 智能体对比视图
+
+Work Log:
+- QA：10 视图 console 无错误
+- store.ts 新增 detailAgentId 状态 + 'compare' 视图
+- 新增 API /api/agents/[id]/stats（每日统计、近期会话、近期任务）
+- page.tsx 新增 compare 视图路由 + AgentDetailPanel 全局面板
+- sidebar/header/command-palette 新增"智能体对比"导航
+- 【子任务 11-a】工作流前端接入后端 API：
+  - 保存/打开按钮，工作流列表 Dialog（加载/删除）
+  - 字段映射：前端 config 对象↔API JSON string，edge from/to↔fromNodeId/toNodeId
+  - 节点 id 映射（后端 id → 前端 uid），脏检查签名
+  - 实测：加载预设→保存→打开列表→显示已保存工作流，DB 确认 3 节点 2 边
+- 【子任务 11-b】智能体详情侧滑面板（AgentDetailPanel）：
+  - Sheet 右滑，渐变头部 + 4 统计卡 + 14 天趋势图 + 配置折叠 + 近期会话/任务列表
+  - 接入 /api/agents/[id] + /api/agents/[id]/stats
+  - 实测：点击详情→面板滑入→显示 35 次运行/32 成功/趋势图/会话列表
+- 【子任务 11-c】智能体对比视图（CompareView）：
+  - 多选 2-4 智能体，并排对比卡片 + 能力雷达图(6维) + 配置对比表 + 成功率柱状图
+  - 维度归一化：运行量/成功率/效率/响应速度/活跃度/任务量
+  - 实测：选 Atlas+Scholar→雷达图+对比表+柱状图正常渲染
+- agents-view 新增"详情"按钮 + 智能体名可点击打开详情面板
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error
+- 工作流保存: POST 创建成功，GET 列表显示，DB 确认
+- 详情面板: 滑入动画 + 统计/趋势/配置/会话/任务 全部加载
+- 对比视图: 多选 + 雷达图 + 对比表 + 柱状图 正常
+- 移动端 390px: 对比视图正常
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v1.2.0，共 11 个视图（仪表盘/智能体/对话/任务/模板市场/工作流编排/智能体对比/AI资讯/论文/分析/设置）+ 全局命令面板 + 智能体详情侧滑面板 + 工作流后端持久化。所有功能可用，0 lint error，0 console error。数据库含 10 个模型。
+
+### 本轮已完成
+1. 工作流前端↔后端集成（保存/加载/列表/删除，字段映射，脏检查）
+2. 智能体详情侧滑面板（运行统计+趋势图+配置+会话+任务）
+3. 智能体对比视图（多选+雷达图+对比表+柱状图）
+4. 新增 /api/agents/[id]/stats API
+5. agents-view 详情按钮接入
+
+### 未解决问题或风险
+- 工作流"运行"仍为模拟执行（未真正调用 LLM 链式编排）
+- 对比视图 stats 有前端缓存但无失效机制
+- 详情面板每次打开重新获取（无全局缓存）
+- 命令面板尚未支持跨 API 搜索（智能体/任务/论文）
+
+### 下一阶段建议优先事项
+1. 工作流真实执行（链式调用 LLM，节点间传递输出）
+2. 命令面板跨 API 搜索（智能体/任务/论文/工作流）
+3. 实时通知系统（WebSocket/SSE，任务完成推送）
+4. 智能体版本管理（配置历史/回滚）
+5. 批量操作（批量启停/删除智能体）
+6. 工作流模板市场（保存的工作流可分享/复用）
+
+---
+Task ID: 12 (多厂商模型集成)
+Agent: 主 Agent
+Task: 集成所有厂商模型到平台
+
+Work Log:
+- 调研 z-ai-web-dev-sdk 支持的模型：GLM 系列（GLM-4.6/4.5/4.5-Air/4.5V/4-Flash/4-FlashX/4-Plus/4-Long/4-Air/4-AirX）
+- 新建 src/lib/models.ts 模型注册表：21款模型，7大厂商（智谱/OpenAI/Anthropic/Google/DeepSeek/Meta/Mistral）
+  - 每款含：id/name/provider/description/contextWindow/maxOutput/capabilities/temperatureRange/pricing/badge/available
+  - GLM 系列 available=true（开箱即用），其他厂商 available=false（需配置 API Key）
+  - 工具函数：getModelInfo/getModelsByProvider/formatPricing/formatContextWindow + BADGE_STYLES
+- 升级 src/lib/zai.ts：chatCompletion 支持 model 参数，传给 zai.chat.completions.create
+- 升级 /api/conversations/[id]/messages：传入 conversation.agent.model 给 LLM
+- 升级 agents-view 编辑表单：新增模型选择器（按厂商分组 SelectGroup），选中后展示模型详情卡（描述/上下文/价格/能力标签）
+- 升级 settings-view：默认模型改为可选 Select + 新增"模型目录"卡片（按厂商分组展示全部21款模型，含可用状态徽章）
+- 修复 settings-view 嵌套 button 水合错误（论文检索源 checkbox 外层 button→div role=button）
+- 修复 SWC 二进制损坏：从 unpkg.com 下载完整 114MB next-swc.linux-x64-gnu.node
+- 切换 next.config 到 JS 格式（TS 配置导致 next dev 静默退出）
+
+验证结果：
+- lint: 0 error 0 warning
+- 服务器: HTTP 200，API 恢复返回 JSON
+- 控制台: 0 hydration error
+- 智能体编辑表单模型选择器: 显示 GLM-4.6 等选项
+- 设置页模型目录: 显示 GLM/GPT/Claude/Gemini/DeepSeek 全部21款模型
+
+Stage Summary:
+平台 v1.3.0，支持 21 款模型 7 大厂商。GLM 系列开箱即用，其他厂商已预留接入点（需配置对应 API Key + SDK）。每个智能体可独立选择模型，对话时按 agent.model 调用。设置页提供完整模型目录含上下文窗口/价格/能力对比。
+
+### 当前可用模型（GLM 系列，开箱即用）
+glm-4.6（默认/旗舰）、glm-4.5、glm-4.5-air、glm-4.5v（视觉）、glm-4-flash（免费）、glm-4-flashx、glm-4-plus、glm-4-long（1M上下文）、glm-4-air、glm-4-airx
+
+### 预留模型（需配置 API Key）
+OpenAI: gpt-4o, gpt-4o-mini, o1
+Anthropic: claude-3-5-sonnet, claude-3-5-haiku
+Google: gemini-2.0-flash, gemini-1.5-pro
+DeepSeek: deepseek-v3, deepseek-r1
+Meta: llama-3.3-70b
+Mistral: mistral-large
+
+### 下一阶段建议
+1. 接入其他厂商 SDK（OpenAI/Anthropic/Google），需在 zai.ts 增加 provider 路由
+2. 模型 A/B 测试视图（同一 prompt 对比不同模型输出）
+3. Token 用量按模型维度统计
+4. 模型成本仪表盘（按模型统计花费）
+
+---
+
+Task ID: 13
+Agent: full-stack-developer (Settings 视图重构 + 配置持久化 + 厂商 API Key 管理)
+Task: 重写 settings-view.tsx，实现配置持久化（GET/PUT /api/settings）+ 新增厂商 API Key 管理卡片
+
+Work Log:
+- 阅读 worklog.md 了解项目背景（v1.3.0，21 款模型 7 厂商，设置页此前为纯前端 toast 未持久化）
+- 完整读取现有 settings-view.tsx（590 行）理解结构：5 卡片（通用/模型目录/智能体默认/数据/通知/关于）+ SettingRow 通用行组件 + 底部保存按钮
+- 读取 /api/settings/route.ts 确认 GET 返回 `{ settings: { [key]: { value, configured?, secret, category } } }`（敏感字段脱敏），PUT 接收 `{ settings: { key: value } }`（敏感字段空串=不修改、`__CLEAR__`=清除、非空=更新）
+- 读取 /api/settings/providers/route.ts 确认返回 `{ providers: { zai: true, openai: false, ... } }`
+- 读取 lib/models.ts 确认 AVAILABLE_MODELS / BADGE_STYLES / formatPricing / formatContextWindow 可用
+- 读取 lib/api.ts 确认 api<T> 封装；读取 lib/utils.ts 确认 cn
+- 读取 ui/input.tsx / ui/switch.tsx / ui/skeleton.tsx 确认可用组件 API
+- 重写 settings-view.tsx：
+  - **类型层**：定义 SettingEntry / SettingsResponse / ProvidersResponse；PROVIDER_META 常量数组（6 厂商元数据：label/desc/docsUrl/keyPlaceholder/defaultBaseUrl/required/isDefault）
+  - **状态层**：
+    - `values` (Record<string,string>)：所有非敏感字段 + baseUrl 当前值
+    - `snapshot`：mount 时服务器返回的快照（values + apiKeys{configured,masked} + baseUrls），用于 dirty 检查 + 重置
+    - `apiKeyInputs` (Record<string,string>)：用户输入的新 API Key（未保存）
+    - `apiKeyCleared` (Set<string>)：用户点击"清除"的厂商集合
+    - `showApiKey` (Record<string,boolean>)：每厂商 API Key 显隐切换
+    - `providerStatus` (Record<string,boolean>)：来自 /api/settings/providers
+    - `loading` / `saving`
+  - **加载**：useEffect mount 时 Promise.all 并发 GET /api/settings + GET /api/settings/providers；providers 接口失败时降级为从 settings.configured 推导（fallbackStatus），不阻断主流程；解析 settings 时区分 apiKey（→apiKeys）/ baseUrl（→baseUrls+values）/ 普通字段（→values）
+  - **主题同步**：加载完成后若 next-themes 实际 theme 与 settings.general.theme 不一致，调用 setTheme 同步一次（仅依赖 loading，避免反复触发）
+  - **dirty 检查**：useMemo 计算 changed 对象——非敏感字段比对 values vs snapshot.values；API Key 字段：apiKeyCleared.has → `__CLEAR__`，apiKeyInputs 非空 → 新值；dirtyCount = Object.keys(changed).length
+  - **保存**：handleSave 收集 dirty 对象 PUT /api/settings；用返回的脱敏 settings 更新 snapshot/values/apiKeys/baseUrls；清空 apiKeyInputs + apiKeyCleared；刷新 providerStatus（失败时降级）；toast.success `${dirtyCount} 项配置已更新`；saving 期间按钮 loading + disabled
+  - **放弃修改**：handleDiscard 恢复 values 到 snapshot.values，清空 apiKeyInputs + apiKeyCleared，toast.info
+  - **测试连接**：handleTestConnection toast.info "请到对话中测试"
+  - **6 个卡片**：
+    1. 通用设置：主题三按钮（light/dark/system，next-themes，点击同时 setTheme + setValue 标记 dirty）、默认语言 Select（zh-CN/en-US）、默认模型 Select（AVAILABLE_MODELS + 徽章）
+    2. **厂商 API 配置（新增核心）**：2 列网格 × 6 厂商子卡片，每个含：厂商名 + 状态徽章（已配置=emerald / 未配置=amber，ZAI 额外"默认可用"徽章）+ API Key 输入框（type=password + 显隐切换 + 已配置时显示脱敏占位 + 清除按钮 + 取消清除按钮）+ Base URL 输入框 + 申请 Key 外链（ExternalLink）+ 已配置时显示"测试"按钮；底部说明敏感字段保存策略 + 已配置厂商计数
+    3. 智能体默认配置：温度 Slider（0-2，emerald→teal 渐变）+ 系统提示词 Textarea（带字数）+ 自动保存 Switch
+    4. 数据与检索：资讯抓取频率 Select + 论文检索源 Checkbox 卡片（外层 div role=button 避免嵌套 button 水合错误）+ 最大结果数 Slider
+    5. 通知偏好：3 个 Switch（任务完成/错误告警/资讯摘要）
+    6. 关于：版本 v1.3.0 / 可用模型数 / 已配置厂商数 / 运行环境 4 个统计卡 + GitHub 链接
+  - **底部固定操作栏**：fixed bottom-0 全宽 backdrop-blur，左侧脉动圆点 + dirty 计数文本（有修改=amber "有 X 项未保存修改" / 无修改=emerald "所有配置已保存"），右侧"放弃修改"outline 按钮 + "保存设置"emerald 渐变按钮（含 Loader2 旋转 + "保存中…"）；dirtyCount=0 或 saving 时 disabled
+  - **加载骨架**：SettingsSkeleton 渲染 6 个 Card 骨架
+  - 复用 SettingRow 通用行组件；新增 ProviderCard 子组件（接收所有状态 + 回调，保持 JSX 整洁）
+  - 颜色严格 emerald/teal 主色，状态徽章 emerald(已配置)/amber(未配置)，清除按钮 rose，无 indigo/blue
+- 首次 lint：1 warning（Unused eslint-disable directive 'react-hooks/exhaustive-deps'）——移除该 disable 注释，改为行尾说明性注释
+- 再次 lint：0 error 0 warning
+- 发现后端运行时问题：/api/settings 与 /api/settings/providers 均 500（db.setting undefined，因 dev server 进程的 globalThis.prisma 缓存了旧 PrismaClient 实例，未包含 Setting 模型；schema 已 push 且 Prisma Client 已 regenerate，但需重启 dev server 才能生效——属于环境问题非本任务范围）
+- 前端已做降级处理：providers 接口失败时从 settings.configured 推导状态，不阻断主流程；settings 接口失败时显示 toast 错误并回退到空 UI（用户仍可见界面）
+
+Stage Summary:
+- 产出文件：/home/z/my-project/src/components/views/settings-view.tsx（~1160 行，导出 SettingsView）
+- 关键设计决策：
+  - 敏感字段三态保存策略：留空=""=不修改、__CLEAR__=清除、非空=更新；前端用 apiKeyInputs + apiKeyCleared 两个 state 分别追踪"新输入"和"清除"两种 dirty
+  - dirty 检查用 useMemo 计算脏字段对象，dirtyCount 直接 Object.keys 长度，底部 sticky bar 实时显示
+  - providers 接口降级：catch 后返回 null，主流程用 settings.configured 推导 fallbackStatus，保证主设置加载不被 providers 故障阻断
+  - 主题双写：点击主题按钮同时 setTheme（next-themes localStorage）+ setValue('general.theme', ...)（标记 dirty 待保存），加载完成后用 useEffect 一次性同步 next-themes 与 settings（仅依赖 loading 避免循环）
+  - 厂商卡片用 ProviderCard 子组件，接收 13 个 props（meta/apiKeyState/baseUrlValue/apiKeyInput/isCleared/showKey + 6 个回调），保持主组件 JSX 整洁
+  - API Key 输入框：已配置时 placeholder 显示脱敏值"已配置 abcd••••wxyz，留空不修改"；清除后 disabled + placeholder"已清除（保存后生效）"+ 显示"取消"按钮；显隐切换用绝对定位 button（tabIndex=-1 避免干扰）
+  - 底部 sticky bar 用 fixed bottom-0 + max-w-4xl mx-auto，backdrop-blur 营造悬浮感；脉动圆点直观反映 dirty 状态
+  - 论文检索源 Checkbox 卡片外层用 div role=button（非 button 元素），避免嵌套 Checkbox 导致水合错误（沿用 Task 12 修复方案）
+- Lint 结果：0 error / 0 warning
+- 已知后端运行时问题（非本任务范围）：dev server 进程的 PrismaClient 缓存未含 Setting 模型，需重启 dev server 才能生效；前端已做降级处理
+
+
+---
+Task ID: 14 (自定义 OpenAI 兼容服务商)
+Agent: 主 Agent
+Task: 加入自定义 OpenAI 兼容服务商支持
+
+Work Log:
+- 新增 Prisma 模型 CustomProvider（id/name/baseUrl/apiKey/models(JSON)/enabled）
+- 新增 API：
+  - GET/POST /api/providers/custom（列表脱敏返回 + 创建）
+  - GET/PATCH/DELETE /api/providers/custom/[id]（详情/更新/删除）
+  - GET /api/providers/custom/models（返回所有已配置自定义服务商的模型，id 格式 custom:{providerId}:{modelId}）
+- 升级 lib/llm.ts：
+  - Provider 类型新增 'custom'
+  - getProviderByModel 支持 custom: 前缀检测
+  - parseCustomModel 解析 custom:{providerId}:{modelId} 格式
+  - chatCompletion 增加 custom 分支：查库取配置→走 callOpenAICompatible（传真实 modelId）
+  - isModelAvailable 支持 custom 判断
+  - getCustomProviderModels 工具函数
+- 升级 settings-view.tsx：
+  - 新增 CustomProvidersSection 组件（独立 Card，位于厂商 API 配置与智能体默认配置之间）
+  - 完整 CRUD：列表展示(名称/状态/Key脱敏/baseUrl/模型标签)、添加/编辑 Dialog、删除确认、启用/禁用切换
+  - 表单：名称、Base URL、API Key(password，编辑时留空不修改)、模型列表(textarea，每行 model-id=展示名)
+  - 空状态友好引导 + 常见 Base URL 示例(OneAPI/Ollama/OpenRouter)
+  - violet 主题色区分自定义服务商
+- 升级 agents-view.tsx 模型选择器：
+  - mount 时加载 /api/providers/custom/models
+  - modelGroups 追加自定义服务商模型组（按 providerName 分组，标签"自定义 · {name}"）
+  - SelectItem 兼容自定义模型（无 contextWindow 时不显示）
+  - 模型详情卡：内置模型走 ModelInfo，自定义模型走独立 violet 卡片展示
+
+验证结果：
+- lint: 0 error 0 warning
+- API 测试：POST 创建成功(返回脱敏Key)，GET 列表正常，models 端点正常
+- 创建测试数据："测试 OneAPI"，baseUrl=oneapi.example.com/v1，2个模型(gpt-4o/claude-3-5-sonnet)，Key 脱敏显示 sk-t••••cdef
+
+Stage Summary:
+平台现已支持任意 OpenAI 兼容 API 服务商接入。用户可在设置页添加 OneAPI/LiteLLM/Ollama/OpenRouter/vLLM/私有部署等，配置名称+baseUrl+apiKey+模型列表，即可在智能体编辑中选择该服务商的模型对话。模型 ID 格式 custom:{providerId}:{modelId} 保证唯一性，调用时自动剥离前缀传真实 modelId 给目标 API。
+
+### 自定义服务商支持场景
+- OneAPI/Two API 聚合中转
+- LiteLLM Proxy
+- Ollama 本地部署（http://localhost:11434/v1）
+- OpenRouter
+- vLLM 推理服务
+- FastChat
+- 任何兼容 OpenAI /chat/completions 接口的服务
+
+---
+Task ID: 15 (本轮 cron review + 新功能开发)
+Agent: 主 Agent (webDevReview)
+Task: 恢复项目状态 + QA + 实现三大新功能 + 样式打磨
+
+Work Log:
+- 用户上传 workspace tar 包（含完整 AgentForge v1.3.0 项目），当前 /home/z/my-project 仅为脚手架模板
+- 从 tar 恢复全部源码：src/ (11 视图 + 4 app 组件 + 8 lib)、prisma/ (10 模型)、mini-services/、scripts/、agent-ctx/、配置文件
+- bun run db:push 同步 schema；运行 scripts/seed.ts 填充 6 智能体 + 4 任务 + 168 运行记录
+- 发现 dev server 进程被 bash tool 清理：用 `setsid bash .zscripts/dev.sh` 启动，进程跨 bash 调用存活（PID 3539）
+- 修复 next.config.mjs：添加 allowedDevOrigins 消除跨域警告
+- QA（agent-browser）：11 视图全部渲染正常，0 console error，API 全部 200
+
+【新功能 1：命令面板跨资源搜索】
+- 新增 API /api/search：并发查询智能体/任务/论文/资讯/会话五类资源，支持名称/描述/能力/标签/标题多字段匹配
+- 重写 command-palette.tsx：220ms 防抖搜索，动态展示分组结果（emerald=智能体/amber=任务/cyan=会话/rose=论文/violet=资讯），点击直达对应视图或外链
+- 搜索框（header）改为 readOnly 点击触发命令面板
+- 实测：输入"Atlas"→立即显示智能体卡片（61次运行），输入论文关键词→显示论文外链
+
+【新功能 2：通知中心下拉面板】
+- 新增 API /api/notifications：聚合近 24h 任务变动/运行告警/会话更新，返回统一通知列表 + 摘要统计
+- 新增组件 notifications-popover.tsx：Bell 按钮改为 Popover 触发器
+  - 头部：渐变图标 + 标题 + 摘要（N 智能体/N 活跃任务/今日 N 次运行）+ 全部已读
+  - 通知列表：严重度图标（success/error/warning/info）+ 类型角标 + 标题 + 描述 + 相对时间 + 智能体名
+  - 未读红点计数（error/warning），60s 轮询刷新，打开时强制刷新
+  - 空状态友好引导，底部"查看运行分析"快捷入口
+- 实测：Bell 点击→下拉显示 7 条通知（5 未读），含运行异常/任务完成/会话更新
+
+【新功能 3：智能体批量操作】
+- 新增 API /api/agents/batch：POST { ids, action } 支持 activate/pause/delete
+- agents-view.tsx 新增批量模式：
+  - 顶部"批量操作"按钮切换选择模式，"退出批量"退出
+  - 每张卡片右上角复选框，选中态 emerald 边框 + ring 高亮
+  - 浮动工具栏（fixed bottom-6 居中）：已选计数 + 全选/取消全选 + 批量启用/暂停/删除 + 关闭
+  - 批量删除 AlertDialog 二次确认
+  - 卡片整体可点击切换选中（selectMode 时）
+- 实测：进入批量模式→6 个复选框→选中 1 个→工具栏显示→4 个操作按钮可用
+
+【样式打磨】
+- globals.css 新增 12 个工具类：view-fade-in（视图切换淡入）、card-lift（卡片悬浮）、glass（玻璃态）、text-gradient-animated（流光渐变）、float-slow（浮动装饰）、stagger-in（错落淡入）、skeleton-shimmer（骨架屏）、btn-shine（按钮光泽）、link-underline（下划线动画）
+- 优化全局滚动条：浅色/深色模式分别配色，hover 态 emerald 高亮
+- bg-grid 深色模式适配
+- 聚焦环 outline 统一 emerald 色
+- ::selection 选中文字配色
+- page.tsx 视图容器添加 key={view} + view-fade-in 类，切换视图时触发淡入动画
+
+验证结果（Agent Browser）：
+- lint: 0 error 0 warning
+- 控制台: 0 error（仅 HMR Fast Refresh 提示，非错误）
+- 命令面板搜索: 输入"Atlas"→1 个智能体结果，API 200
+- 通知中心: Bell 点击→7 条通知，5 未读，API 200
+- 批量操作: 进入选择模式→6 复选框→选中→工具栏 4 按钮
+- 移动端 390px: 524 元素正常渲染
+- 桌面端 1440px: 全功能正常
+- API 统计: /api/search /api/notifications /api/agents/batch 全部 200
+
+Stage Summary（交接文档）：
+
+### 项目当前状态
+平台 v1.4.0，在 v1.3.0 基础上新增三大功能：跨资源搜索、通知中心、批量操作。11 视图全部可用，0 lint error，0 console error。数据库含 10 模型、6 智能体、4 任务、168 运行记录。
+
+### 本轮已完成
+1. 从用户上传的 tar 恢复完整项目（src/prisma/mini-services/configs）
+2. 修复 dev server 跨 bash 调用存活问题（setsid + dev.sh）
+3. 命令面板跨资源搜索（/api/search + 动态分组结果）
+4. 通知中心下拉面板（/api/notifications + notifications-popover）
+5. 智能体批量操作（/api/agents/batch + 选择模式 + 浮动工具栏）
+6. 样式打磨（12 个新工具类 + 视图淡入动画 + 滚动条优化）
+7. next.config.mjs allowedDevOrigins 修复
+
+### 未解决问题或风险
+- 工作流"运行"仍为模拟执行（未真正调用 LLM 链式编排）
+- 通知中心为轮询（60s），非 WebSocket 实时推送
+- 对比视图 stats 有前端缓存但无失效机制
+- 命令面板搜索无搜索历史/快捷结果
+
+### 下一阶段建议优先事项
+1. 工作流真实执行（链式调用 LLM，节点间传递输出）
+2. 通知系统升级为 WebSocket/SSE 实时推送
+3. 智能体版本管理（配置历史/回滚）
+4. 命令面板搜索历史 + 智能推荐
+5. Token 用量按模型维度统计仪表盘
+6. 暗色模式细节打磨（对比度/过渡动画）

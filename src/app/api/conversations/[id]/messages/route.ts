@@ -1,0 +1,90 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+import { chatCompletion } from '@/lib/llm'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  const messages = await db.message.findMany({
+    where: { conversationId: id },
+    orderBy: { createdAt: 'asc' },
+  })
+  return NextResponse.json({ messages })
+}
+
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
+  const body = await req.json()
+  const { content } = body
+  if (!content) return NextResponse.json({ error: 'content 必填' }, { status: 400 })
+
+  const conversation = await db.conversation.findUnique({
+    where: { id },
+    include: { agent: true },
+  })
+  if (!conversation) return NextResponse.json({ error: '会话不存在' }, { status: 404 })
+
+  // Save user message
+  const userMsg = await db.message.create({
+    data: { conversationId: id, role: 'user', content, tokens: Math.ceil(content.length / 3) },
+  })
+
+  // Build message history for LLM
+  const history = await db.message.findMany({
+    where: { conversationId: id },
+    orderBy: { createdAt: 'asc' },
+    take: 20,
+  })
+
+  const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: conversation.agent.systemPrompt },
+    ...history.map((m) => ({
+      role: m.role as 'user' | 'assistant',
+      content: m.content,
+    })),
+  ]
+
+  const start = Date.now()
+  let reply = ''
+  let failed = false
+  try {
+    reply = await chatCompletion(llmMessages, {
+      temperature: conversation.agent.temperature,
+      model: conversation.agent.model || 'glm-4.6',
+    })
+  } catch (e) {
+    failed = true
+    reply = `抱歉，调用模型时出错：${(e as Error).message}`
+  }
+  const duration = Date.now() - start
+
+  const assistantMsg = await db.message.create({
+    data: {
+      conversationId: id,
+      role: 'assistant',
+      content: reply,
+      tokens: Math.ceil(reply.length / 3),
+    },
+  })
+
+  // Record run
+  await db.agentRun.create({
+    data: {
+      agentId: conversation.agentId,
+      status: failed ? 'failed' : 'success',
+      tokensUsed: userMsg.tokens + assistantMsg.tokens,
+      duration,
+    },
+  })
+
+  await db.agent.update({
+    where: { id: conversation.agentId },
+    data: { totalRuns: { increment: 1 } },
+  })
+
+  await db.conversation.update({ where: { id }, data: { updatedAt: new Date() } })
+
+  return NextResponse.json({ userMessage: userMsg, assistantMessage: assistantMsg })
+}

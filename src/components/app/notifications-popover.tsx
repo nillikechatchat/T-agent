@@ -1,0 +1,257 @@
+'use client'
+
+import { useEffect, useState, useCallback } from 'react'
+import { useAppStore, ViewKey } from '@/lib/store'
+import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Separator } from '@/components/ui/separator'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import {
+  Bell,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  MessageSquare,
+  CheckSquare,
+  BarChart3,
+  Bot,
+  Clock,
+  Check,
+  Inbox,
+} from 'lucide-react'
+
+interface Notification {
+  id: string
+  type: 'task' | 'alert' | 'chat' | 'system'
+  title: string
+  desc: string
+  time: string
+  agentName?: string
+  agentType?: string
+  severity: 'info' | 'success' | 'warning' | 'error'
+  actionView?: ViewKey
+  actionId?: string
+}
+
+interface NotifData {
+  notifications: Notification[]
+  summary: {
+    total: number
+    unread: number
+    agentCount: number
+    activeTaskCount: number
+    runsToday: number
+  }
+}
+
+const SEVERITY_META = {
+  success: { icon: CheckCircle2, color: 'text-emerald-500', bg: 'bg-emerald-500/10', ring: 'ring-emerald-500/20' },
+  error: { icon: XCircle, color: 'text-rose-500', bg: 'bg-rose-500/10', ring: 'ring-rose-500/20' },
+  warning: { icon: AlertTriangle, color: 'text-amber-500', bg: 'bg-amber-500/10', ring: 'ring-amber-500/20' },
+  info: { icon: Bell, color: 'text-cyan-500', bg: 'bg-cyan-500/10', ring: 'ring-cyan-500/20' },
+} as const
+
+const TYPE_ICON = {
+  task: CheckSquare,
+  alert: AlertTriangle,
+  chat: MessageSquare,
+  system: Bell,
+} as const
+
+function formatRelativeTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime()
+  const s = Math.floor(diff / 1000)
+  if (s < 60) return '刚刚'
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m} 分钟前`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h} 小时前`
+  const d = Math.floor(h / 24)
+  return `${d} 天前`
+}
+
+export function NotificationsPopover() {
+  const { setView, setSelectedAgentId, setSelectedConversationId } = useAppStore()
+  const [open, setOpen] = useState(false)
+  const [data, setData] = useState<NotifData | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [readIds, setReadIds] = useState<Set<string>>(new Set())
+
+  const fetchData = useCallback(async () => {
+    setLoading(true)
+    try {
+      const d = await api<NotifData>('/api/notifications')
+      setData(d)
+    } catch {
+      setData(null)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  // 初次加载 + 每 60s 轮询
+  useEffect(() => {
+    fetchData()
+    const t = setInterval(fetchData, 60000)
+    return () => clearInterval(t)
+  }, [fetchData])
+
+  // 打开时刷新
+  useEffect(() => {
+    if (open) fetchData()
+  }, [open, fetchData])
+
+  const handleClick = useCallback((n: Notification) => {
+    setReadIds((prev) => new Set(prev).add(n.id))
+    setOpen(false)
+    if (n.actionView === 'chat' && n.type === 'chat' && n.actionId) {
+      // 会话通知：跳转到对应会话（需要 agentId，从 desc 无法获取，这里仅跳转视图）
+      setView('chat')
+    } else if (n.actionView) {
+      setView(n.actionView)
+    }
+  }, [setView])
+
+  const markAllRead = useCallback(() => {
+    if (!data) return
+    setReadIds(new Set(data.notifications.map((n) => n.id)))
+  }, [data])
+
+  const unreadCount = data?.notifications.filter((n) => !readIds.has(n.id) && (n.severity === 'error' || n.severity === 'warning')).length ?? 0
+  const hasUnread = unreadCount > 0
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="icon" className="h-9 w-9 relative shrink-0">
+          <Bell className="h-4 w-4" />
+          {hasUnread && (
+            <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white pulse-ring">
+              {unreadCount > 9 ? '9+' : unreadCount}
+            </span>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[380px] p-0" align="end" sideOffset={8}>
+        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+          <div className="flex items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
+              <Bell className="h-3.5 w-3.5" />
+            </div>
+            <div>
+              <div className="text-sm font-semibold">通知中心</div>
+              <div className="text-[10px] text-muted-foreground">
+                {data ? `${data.summary.agentCount} 智能体 · ${data.summary.activeTaskCount} 活跃任务 · 今日 ${data.summary.runsToday} 次运行` : '加载中…'}
+              </div>
+            </div>
+          </div>
+          {hasUnread && (
+            <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs text-muted-foreground" onClick={markAllRead}>
+              <Check className="h-3 w-3" />
+              全部已读
+            </Button>
+          )}
+        </div>
+
+        <ScrollArea className="max-h-[420px]">
+          {loading && !data ? (
+            <div className="space-y-2 p-3">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="flex gap-3 p-2">
+                  <div className="h-8 w-8 shrink-0 animate-pulse rounded-lg bg-muted" />
+                  <div className="flex-1 space-y-1.5">
+                    <div className="h-3 w-3/4 animate-pulse rounded bg-muted" />
+                    <div className="h-2.5 w-1/2 animate-pulse rounded bg-muted" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : !data || data.notifications.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+                <Inbox className="h-6 w-6 text-muted-foreground" />
+              </div>
+              <div className="text-sm font-medium">暂无通知</div>
+              <div className="text-xs text-muted-foreground">最近 24 小时没有新动态</div>
+            </div>
+          ) : (
+            <div className="py-1">
+              {data.notifications.map((n, idx) => {
+                const sev = SEVERITY_META[n.severity]
+                const SevIcon = sev.icon
+                const TypeIcon = TYPE_ICON[n.type]
+                const isRead = readIds.has(n.id)
+                return (
+                  <div key={n.id}>
+                    {idx > 0 && <Separator className="my-0" />}
+                    <button
+                      type="button"
+                      onClick={() => handleClick(n)}
+                      className={cn(
+                        'flex w-full items-start gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted/60',
+                        !isRead && (n.severity === 'error' || n.severity === 'warning') && 'bg-rose-500/[0.04]'
+                      )}
+                    >
+                      <div className={cn('relative mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1', sev.bg, sev.color, sev.ring)}>
+                        <SevIcon className="h-4 w-4" />
+                        {n.type !== 'system' && n.type !== 'alert' && (
+                          <span className="absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-background">
+                            <TypeIcon className="h-2.5 w-2.5 text-muted-foreground" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="text-xs font-medium leading-snug line-clamp-2">{n.title}</div>
+                          {!isRead && (n.severity === 'error' || n.severity === 'warning') && (
+                            <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500" />
+                          )}
+                        </div>
+                        {n.desc && (
+                          <div className="mt-0.5 text-[11px] text-muted-foreground truncate">{n.desc}</div>
+                        )}
+                        <div className="mt-1 flex items-center gap-2">
+                          <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                            <Clock className="h-2.5 w-2.5" />
+                            {formatRelativeTime(n.time)}
+                          </span>
+                          {n.agentName && (
+                            <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                              <Bot className="h-2.5 w-2.5" />
+                              {n.agentName}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </ScrollArea>
+
+        {data && data.notifications.length > 0 && (
+          <div className="border-t border-border p-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-full justify-center text-xs text-muted-foreground"
+              onClick={() => { setOpen(false); setView('analytics') }}
+            >
+              <BarChart3 className="h-3 w-3" />
+              查看运行分析
+            </Button>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+}
