@@ -52,6 +52,7 @@ import {
   Globe,
   FileText,
   X,
+  CheckSquare,
 } from 'lucide-react'
 
 // ---------- 类型定义 ----------
@@ -439,6 +440,12 @@ export function ChatView() {
   // 快捷指令
   const handleQuickCommand = async (cmd: string) => {
     const text = input.trim()
+    // /建任务 直接创建任务
+    if (cmd === 'task') {
+      if (!text) { toast.info('请先输入任务标题'); return }
+      await handleCreateTask()
+      return
+    }
     if (!text && cmd !== 'summarize') {
       toast.info('请先输入内容再使用快捷指令')
       return
@@ -462,6 +469,28 @@ export function ChatView() {
       setInput('')
     } catch (e) {
       toast.error('指令执行失败', { description: (e as Error).message })
+    }
+  }
+
+  // 从对话创建任务
+  const handleCreateTask = async () => {
+    if (!currentAgent || !currentConv) return
+    // 取最后几条消息作为上下文
+    const recentMsgs = messages.slice(-4).map(m => `${m.role}: ${m.content.slice(0, 200)}`).join('\n')
+    try {
+      const res = await api<{ task: { id: string; title: string } }>('/api/tasks', {
+        method: 'POST',
+        body: JSON.stringify({
+          agentId: currentAgent.id,
+          title: input.trim() || `基于对话：${currentConv.title}`,
+          description: `从对话「${currentConv.title}」创建\n\n对话上下文：\n${recentMsgs}`,
+          priority: 'medium',
+        }),
+      })
+      toast.success('任务已创建', { description: res.task.title })
+      setInput('')
+    } catch (e) {
+      toast.error('创建任务失败', { description: (e as Error).message })
     }
   }
 
@@ -659,6 +688,18 @@ export function ChatView() {
               删除
             </Button>
           )}
+          {currentConv && currentAgent && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1 border-violet-500/30 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10"
+              onClick={() => handleCreateTask()}
+              title="从对话内容创建任务"
+            >
+              <CheckSquare className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">创建任务</span>
+            </Button>
+          )}
         </header>
 
         {/* 消息列表 */}
@@ -731,6 +772,7 @@ export function ChatView() {
                 { cmd: 'code', label: '/代码', icon: Hash },
                 { cmd: 'analyze', label: '/分析', icon: Hash },
                 { cmd: 'brainstorm', label: '/头脑风暴', icon: Hash },
+                { cmd: 'task', label: '/建任务', icon: CheckSquare },
               ].map(({ cmd, label, icon: Icon }) => (
                 <button
                   key={cmd}
@@ -854,7 +896,8 @@ export function ChatView() {
               <span className="flex items-center gap-2">
                 <span>Enter 发送 · Shift+Enter 换行</span>
                 <span className="text-emerald-600 dark:text-emerald-400">· @工作流</span>
-                <span className="text-cyan-600 dark:text-cyan-400">· /快捷指令</span>
+                <span className="text-cyan-600 dark:text-cyan-400">· /指令</span>
+                <span className="text-violet-600 dark:text-violet-400">· 创建任务</span>
                 <span className="text-amber-600 dark:text-amber-400">· 📎文件上传</span>
                 {webSearchEnabled && <span className="text-violet-600 dark:text-violet-400">· 🌐联网检索</span>}
               </span>
