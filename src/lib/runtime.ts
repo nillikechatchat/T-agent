@@ -32,11 +32,31 @@ async function detectCLI(command: string): Promise<boolean> {
   }
 }
 
-// 通用 CLI 执行：统一的 prompt 传递方式
+// 通用 CLI 执行：安全传递 prompt（防止命令注入）
 async function execCLI(command: string, args: string[], prompt: string, timeout = 120000): Promise<string> {
-  const escapedPrompt = prompt.replace(/"/g, '\\"').replace(/\$/g, '\\$').slice(0, 8000)
-  const fullCmd = `${command} ${args.join(' ')} "${escapedPrompt}"`
-  const { stdout } = await execAsync(fullCmd, { timeout, env: { ...process.env } })
+  // 安全环境变量：只保留 PATH/HOME 等，移除 API Key
+  const safeEnv: Record<string, string> = {}
+  for (const key of ['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TERM']) {
+    if (process.env[key]) safeEnv[key] = process.env[key]!
+  }
+  // 通过 stdin 传递 prompt，避免命令注入
+  const { execFile } = await import('child_process')
+  const { stdout } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+    const fullArgs = [...args]
+    const proc = execFile(command, fullArgs, {
+      timeout,
+      env: safeEnv,
+      maxBuffer: 1024 * 1024, // 1MB 输出限制
+    }, (err, stdout, stderr) => {
+      if (err) reject(err)
+      else resolve({ stdout: stdout.toString(), stderr: stderr.toString() })
+    })
+    // 通过 stdin 传递 prompt
+    if (proc.stdin) {
+      proc.stdin.write(prompt.slice(0, 8000))
+      proc.stdin.end()
+    }
+  })
   return stdout.trim()
 }
 

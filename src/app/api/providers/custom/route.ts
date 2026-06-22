@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { invalidateProviderConfigCache } from '@/lib/llm'
+import { isSSRFSafe, encryptApiKey } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,11 +32,15 @@ export async function POST(req: NextRequest) {
     if (!name || !baseUrl) {
       return NextResponse.json({ error: 'name 和 baseUrl 必填' }, { status: 400 })
     }
+    // SSRF 防护：验证 baseUrl 不指向内网
+    if (!isSSRFSafe(String(baseUrl))) {
+      return NextResponse.json({ error: 'baseUrl 不安全：不允许指向内网或元数据服务' }, { status: 400 })
+    }
     const provider = await db.customProvider.create({
       data: {
         name: String(name),
         baseUrl: String(baseUrl),
-        apiKey: String(apiKey || ''),
+        apiKey: apiKey ? encryptApiKey(String(apiKey)) : '',
         models: JSON.stringify(Array.isArray(models) ? models : []),
         enabled: true,
       },

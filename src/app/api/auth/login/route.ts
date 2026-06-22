@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { verifyPassword, createSession, ensureDefaultAdmin } from '@/lib/auth'
+import { verifyPassword, createSession, ensureDefaultAdmin, checkRateLimit, recordLoginAttempt } from '@/lib/auth'
 
 export const dynamic = 'force-dynamic'
 
-// POST /api/auth/login — 登录（第一步：用户名+密码）
 export async function POST(req: NextRequest) {
   await ensureDefaultAdmin()
   const { username, password } = await req.json()
@@ -13,12 +12,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '用户名和密码必填' }, { status: 400 })
   }
 
-  const user = await db.user.findUnique({ where: { username } })
-  if (!user || !verifyPassword(password, user.passwordHash)) {
-    return NextResponse.json({ error: '用户名或密码错误' }, { status: 401 })
+  // 限流检查
+  const clientIP = req.headers.get('x-forwarded-for')?.split(',')[0] || 'unknown'
+  const rateCheck = checkRateLimit(clientIP)
+  if (!rateCheck.allowed) {
+    return NextResponse.json({ error: '登录尝试过多，请 15 分钟后再试' }, { status: 429 })
   }
 
-  // 如果启用了 OTP，返回需要 OTP 验证
+  const user = await db.user.findUnique({ where: { username } })
+  if (!user || !await verifyPassword(password, user.passwordHash)) {
+    recordLoginAttempt(clientIP, false)
+    return NextResponse.json({ error: `用户名或密码错误（剩余 ${rateCheck.remaining - 1} 次尝试）` }, { status: 401 })
+  }
+
+  recordLoginAttempt(clientIP, true)
+
   if (user.otpEnabled && user.otpSecret) {
     return NextResponse.json({
       requireOTP: true,
@@ -27,16 +35,16 @@ export async function POST(req: NextRequest) {
     })
   }
 
-  // 未启用 OTP，直接创建 session
-  const token = createSession(user.id, user.username)
+  const token = createSession(user.id, user.username, user.role)
   const res = NextResponse.json({
     ok: true,
     user: { id: user.id, username: user.username, role: user.role },
   })
   res.cookies.set('t-agent-session', token, {
     httpOnly: true,
-    sameSite: 'lax',
-    maxAge: 86400,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    maxAge: 8 * 3600,
     path: '/',
   })
   return res
