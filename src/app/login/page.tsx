@@ -1,0 +1,170 @@
+'use client'
+
+import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Sparkles, Lock, User, ShieldCheck, Loader2 } from 'lucide-react'
+
+export default function LoginPage() {
+  const router = useRouter()
+  const [step, setStep] = useState<'login' | 'otp'>('login')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [otpToken, setOtpToken] = useState('')
+  const [userId, setUserId] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  const handleLogin = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || '登录失败')
+        return
+      }
+      if (data.requireOTP) {
+        setUserId(data.userId)
+        setStep('otp')
+      } else {
+        router.push('/')
+        router.refresh()
+      }
+    } catch (e) {
+      setError('网络错误')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleOTP = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const res = await fetch('/api/auth/otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, otpToken }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || '验证失败')
+        return
+      }
+      router.push('/')
+      router.refresh()
+    } catch (e) {
+      setError('网络错误')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-emerald-500/5 via-teal-500/5 to-violet-500/5 p-4">
+      <div className="w-full max-w-md">
+        <div className="text-center mb-8">
+          <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/20 mb-3">
+            <Sparkles className="h-7 w-7" />
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight">T-agent</h1>
+          <p className="text-sm text-muted-foreground mt-1">智能体管理平台 · v3.3.0</p>
+        </div>
+
+        <Card className="shadow-xl">
+          <CardHeader>
+            <CardTitle className="text-lg flex items-center gap-2">
+              {step === 'login' ? <><Lock className="h-4 w-4" /> 登录</> : <><ShieldCheck className="h-4 w-4" /> 二次验证</>}
+            </CardTitle>
+            <CardDescription className="text-xs">
+              {step === 'login' ? '请输入用户名和密码' : '请输入验证器 App 中的 6 位验证码'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {step === 'login' ? (
+              <>
+                <div className="space-y-1.5">
+                  <Label className="text-xs flex items-center gap-1"><User className="h-3 w-3" /> 用户名</Label>
+                  <Input
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
+                    placeholder="admin"
+                    className="h-10"
+                    autoFocus
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs flex items-center gap-1"><Lock className="h-3 w-3" /> 密码</Label>
+                  <Input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
+                    placeholder="••••••••"
+                    className="h-10"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="space-y-1.5">
+                <Label className="text-xs flex items-center gap-1"><ShieldCheck className="h-3 w-3" /> 验证码</Label>
+                <Input
+                  value={otpToken}
+                  onChange={(e) => setOtpToken(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  onKeyDown={(e) => e.key === 'Enter' && handleOTP()}
+                  placeholder="000000"
+                  className="h-12 text-center text-xl tracking-[0.5em] font-mono"
+                  maxLength={6}
+                  autoFocus
+                />
+                <p className="text-[10px] text-muted-foreground">打开验证器 App（如 Google Authenticator）获取 6 位验证码</p>
+              </div>
+            )}
+
+            {error && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
+                {error}
+              </div>
+            )}
+
+            <Button
+              onClick={step === 'login' ? handleLogin : handleOTP}
+              disabled={loading || (step === 'login' ? (!username || !password) : otpToken.length !== 6)}
+              className="w-full h-10 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
+            >
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : step === 'login' ? '登录' : '验证'}
+            </Button>
+
+            {step === 'login' && (
+              <p className="text-center text-[10px] text-muted-foreground">
+                默认账户：admin / admin123（首次登录后请修改密码）
+              </p>
+            )}
+            {step === 'otp' && (
+              <button
+                onClick={() => { setStep('login'); setOtpToken(''); setError('') }}
+                className="w-full text-center text-[10px] text-muted-foreground hover:text-foreground"
+              >
+                ← 返回登录
+              </button>
+            )}
+          </CardContent>
+        </Card>
+
+        <p className="text-center text-[10px] text-muted-foreground mt-4">
+          T-agent © 2025 · 多运行时智能体管理平台
+        </p>
+      </div>
+    </div>
+  )
+}

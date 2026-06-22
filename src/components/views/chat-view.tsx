@@ -53,6 +53,9 @@ import {
   FileText,
   X,
   CheckSquare,
+  Users,
+  CheckCircle2,
+  Loader2,
 } from 'lucide-react'
 
 // ---------- 类型定义 ----------
@@ -151,6 +154,11 @@ export function ChatView() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [uploadedFile, setUploadedFile] = useState<{ name: string; size: number; content: string } | null>(null)
   const [webSearchEnabled, setWebSearchEnabled] = useState(false)
+
+  // 群聊模式
+  const [groupMode, setGroupMode] = useState(false)
+  const [groupAgentIds, setGroupAgentIds] = useState<Set<string>>(new Set())
+  const [groupMessages, setGroupMessages] = useState<Array<{ id: string; role: 'user' | 'assistant'; content: string; agentName?: string; agentType?: string }>>([])
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -472,6 +480,53 @@ export function ChatView() {
     }
   }
 
+  // 群聊发送
+  const handleGroupSend = async () => {
+    const content = input.trim()
+    if (!content || groupAgentIds.size < 1 || sending) return
+    setInput('')
+    setSending(true)
+
+    // 添加用户消息
+    const userMsg = { id: `g-user-${Date.now()}`, role: 'user' as const, content }
+    setGroupMessages(prev => [...prev, userMsg])
+
+    try {
+      const res = await api<{
+        replies: Array<{ agentId: string; agentName: string; agentType: string; reply: string; status: string }>
+        totalAgents: number
+      }>('/api/group-chat', {
+        method: 'POST',
+        body: JSON.stringify({ agentIds: Array.from(groupAgentIds), message: content }),
+      })
+
+      // 依次添加每个智能体的回复
+      for (const r of res.replies) {
+        setGroupMessages(prev => [...prev, {
+          id: `g-${r.agentId}-${Date.now()}`,
+          role: 'assistant',
+          content: r.reply,
+          agentName: r.agentName,
+          agentType: r.agentType,
+        }])
+      }
+    } catch (e) {
+      toast.error('群聊失败', { description: (e as Error).message })
+    } finally {
+      setSending(false)
+    }
+  }
+
+  // 切换群聊智能体选择
+  const toggleGroupAgent = (id: string) => {
+    setGroupAgentIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   // 从对话创建任务
   const handleCreateTask = async () => {
     if (!currentAgent || !currentConv) return
@@ -565,6 +620,42 @@ export function ChatView() {
             <Plus className="h-3.5 w-3.5 mr-1" />
             新建会话
           </Button>
+
+          {/* 群聊模式切换 */}
+          <Button
+            onClick={() => { setGroupMode(!groupMode); setGroupMessages([]) }}
+            variant="outline"
+            size="sm"
+            className={cn('w-full h-8', groupMode && 'border-violet-500 text-violet-600 dark:text-violet-400 bg-violet-500/10')}
+          >
+            <Users className="h-3.5 w-3.5 mr-1" />
+            {groupMode ? `群聊模式（${groupAgentIds.size}个）` : '群聊模式'}
+          </Button>
+
+          {/* 群聊智能体选择 */}
+          {groupMode && (
+            <div className="space-y-1 max-h-40 overflow-y-auto scrollbar-thin">
+              <p className="text-[10px] text-muted-foreground">选择参与群聊的智能体：</p>
+              {agents.map(a => {
+                const info = getAgentTypeInfo(a.type)
+                const selected = groupAgentIds.has(a.id)
+                return (
+                  <button
+                    key={a.id}
+                    onClick={() => toggleGroupAgent(a.id)}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-lg border px-2 py-1 text-xs transition-colors',
+                      selected ? 'border-violet-500 bg-violet-500/10 text-violet-600 dark:text-violet-400' : 'border-border hover:bg-muted/60'
+                    )}
+                  >
+                    <span className={cn('h-1.5 w-1.5 rounded-full bg-gradient-to-br', info.gradient)} />
+                    <span className="truncate flex-1 text-left">{a.name}</span>
+                    {selected && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
 
         {/* 会话列表 */}
@@ -704,7 +795,59 @@ export function ChatView() {
 
         {/* 消息列表 */}
         <div className="flex-1 min-h-0">
-          {!currentConv ? (
+          {groupMode ? (
+            /* 群聊消息区 */
+            <ScrollArea className="h-full">
+              <div className="p-4 space-y-4">
+                {groupMessages.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-full py-20 text-center">
+                    <Users className="h-12 w-12 text-muted-foreground/30 mb-3" />
+                    <p className="text-sm font-medium">多智能体群聊</p>
+                    <p className="text-xs text-muted-foreground mt-1">从左侧选择智能体，输入消息后各智能体将依次回复</p>
+                    {groupAgentIds.size > 0 && (
+                      <p className="text-[10px] text-violet-600 dark:text-violet-400 mt-2">已选 {groupAgentIds.size} 个智能体</p>
+                    )}
+                  </div>
+                ) : (
+                  groupMessages.map((msg) => (
+                    <div key={msg.id} className={cn('flex gap-2.5 stagger-in', msg.role === 'user' ? 'flex-row-reverse' : 'flex-row')}>
+                      <Avatar className="h-7 w-7 shrink-0 shadow-sm">
+                        {msg.role === 'user' ? (
+                          <AvatarFallback className="bg-muted text-muted-foreground text-[10px]">你</AvatarFallback>
+                        ) : (
+                          <AvatarFallback className={cn('bg-gradient-to-br text-white text-[10px]', getAgentTypeInfo(msg.agentType || '').gradient)}>
+                            <Bot className="h-3.5 w-3.5" />
+                          </AvatarFallback>
+                        )}
+                      </Avatar>
+                      <div className="max-w-[78%] space-y-1">
+                        <div className="text-[10px] text-muted-foreground px-1">
+                          {msg.role === 'user' ? '你' : msg.agentName}
+                        </div>
+                        <div className={cn(
+                          'rounded-xl px-3 py-2 text-sm break-words',
+                          msg.role === 'user'
+                            ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white rounded-tr-sm whitespace-pre-wrap'
+                            : 'bg-muted text-foreground rounded-tl-sm border border-border/50'
+                        )}>
+                          {msg.role === 'user' ? msg.content : <MessageContent content={msg.content} />}
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+                {sending && (
+                  <div className="flex gap-2.5">
+                    <Avatar className="h-7 w-7 shrink-0"><AvatarFallback className="bg-muted"><Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" /></AvatarFallback></Avatar>
+                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                      <span className="animate-pulse">智能体正在思考…</span>
+                    </div>
+                  </div>
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+            </ScrollArea>
+          ) : !currentConv ? (
             <EmptyChat
               agentName={currentAgent.name}
               agentType={currentAgent.type}
@@ -883,8 +1026,8 @@ export function ChatView() {
                 )}
                 <Button
                   size="sm"
-                  onClick={() => handleSend()}
-                  disabled={!input.trim() || sending}
+                  onClick={() => groupMode ? handleGroupSend() : handleSend()}
+                  disabled={!input.trim() || sending || (groupMode && groupAgentIds.size === 0)}
                   className="h-7 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
                 >
                   <Send className="h-3.5 w-3.5 mr-1" />
