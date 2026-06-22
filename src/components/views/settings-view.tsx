@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { toast } from 'sonner'
 import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
+import { RuntimesSection } from '@/components/views/runtimes-section'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -1289,6 +1290,9 @@ export function SettingsView() {
 
       {/* 2.5 自定义 OpenAI 兼容服务商 */}
       <CustomProvidersSection />
+
+      {/* 2.6 运行时管理（CLI 健康检查 + 测试调用） */}
+      <RuntimesSection />
 
       {/* 3. 智能体默认配置 */}
       <Card>

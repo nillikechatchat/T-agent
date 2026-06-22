@@ -4,6 +4,44 @@
 
 ---
 
+## [v3.5.1] - 2025-06-22
+
+### 运行时调用深入修复
+
+#### AtomCode CLI 修复（核心）
+- **问题**：`atomcode --prompt` 报错 `a value is required for '--prompt <PROMPT>' but none was supplied`
+- **根因**：旧实现通过 stdin 传 prompt，但 AtomCode 不读 stdin，导致 `--prompt` 无值
+- **修复**：改用官方推荐的 `--prompt-file PATH` + 临时文件传递长 prompt（与 `-p` 互斥，参考 [basic-usage.html](https://atomcode.atomgit.com/docs/basic-usage.html)）
+- **新增参数透传**：`--max-turns` / `--provider` / `--model` / `--dir` / `--disable-tools` / `--verbose`
+- **工具调用提取**：从 verbose stderr 解析实际使用的工具名（read_file/bash/write_file 等）
+
+#### 运行时适配层重构（src/lib/runtime.ts）
+- **命令注入彻底修复**：Hermes/OpenClaw 从 `execAsync`（shell 拼接）改为 `execFile`（数组参数），OS 级安全
+- **`options.timeout` 类型修复**：RuntimeOptions 接口新增 `timeout` / `workingDir` / `provider` / `disableTools` / `extraArgs` 字段
+- **临时文件隔离**：所有 prompt 临时文件统一写入 `$TMPDIR/t-agent-runtime/`，用完即删
+- **健康检查缓存**：30s 内复用结果，避免每次列表请求都 exec `which`
+- **CLI 版本探测**：healthCheck 时获取 `--version`，展示在运行时管理面板
+- **友好错误信息**：区分 ENOENT（未安装）/ SIGTERM（超时）/ 退出码，附安装命令 + stderr 摘要
+
+#### 新增运行时管理面板（设置页）
+- 展示 7 个运行时的：安装状态、CLI 版本、命令名、能力标签、安装命令、文档链接
+- 一键复制安装命令（`curl -fsSL ... | bash`）
+- 一键测试调用（POST /api/runtimes 执行 ping，返回 stdout/stderr/耗时）
+- 显示测试结果详情（成功/失败 + 输出 + stderr 折叠）
+- 强制刷新按钮（`?force=1` 跳过缓存重新检测）
+- 排查思路提示（含 AtomCode CLI 文档链接）
+
+#### 运行时 API 增强
+- `GET /api/runtimes?force=1` 强制刷新健康检查
+- `POST /api/runtimes { type }` 测试指定运行时
+- 响应附带 `help` 字段（CLI 调用示例）
+
+### 文档与脚本
+- 新增 `scripts/install-runtimes.sh` 一键安装所有 CLI 运行时（Hermes/OpenClaw/Kimi/MiniMax/MiMo/AtomCode）
+- 更新 README 运行时章节，附 AtomCode 官方文档链接
+
+---
+
 ## [v3.5.0] - 2025-06-22
 
 ### 安全加固（14 项安全建议全部处理）

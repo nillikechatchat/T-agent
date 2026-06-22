@@ -1,30 +1,60 @@
 // ====================================================
 // Runtime Adapter 抽象层
 // 统一接口，支持多种 agent runtime 后端：
-// 1. built-in：内置 LLM 运行时（现有 chatCompletion）
+// 1. built-in：内置 LLM 运行时（chatCompletion 通用 OpenAI 兼容）
 // 2. hermes：Hermes Agent CLI 运行时（技能/记忆/工具）
 // 3. openclaw：OpenClaw CLI 运行时（TaskFlows/多模型）
-// 4. mcp：MCP 协议运行时（未来扩展）
+// 4. kimi-code：月之暗面 Kimi Code CLI
+// 5. minimax-code：MiniMax MMX-CLI
+// 6. mimo-code：小米 MiMo Code
+// 7. atom-code：AtomCode CLI（atomcode.atomgit.com）
 //
-// 每个 runtime 拥有一个 prepared model loop：
-// 接收 prompt → 驱动模型输出 → 处理工具调用 → 返回完成的 turn
+// 安全设计：
+// - 全部使用 execFile（数组参数）而非 exec（shell 拼接），杜绝命令注入
+// - 长 prompt 通过临时文件 + --prompt-file 传递（仅 AtomCode 支持）
+// - 短 prompt 直接作为 --prompt 的值，OS 自动处理特殊字符
+// - 敏感环境变量过滤，仅保留 PATH/HOME/USER 等
+// - 临时文件用完即删，目录隔离 t-agent-runtime
 // ====================================================
 
-import { exec } from 'child_process'
+import { execFile } from 'child_process'
 import { promisify } from 'util'
+import { writeFile, unlink, mkdir, readFile } from 'fs/promises'
+import { join } from 'path'
+import { tmpdir } from 'os'
+import { randomUUID } from 'crypto'
 import { chatCompletion } from '@/lib/llm'
 
-const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
+
+// ====================================================
+// 通用工具函数
+// ====================================================
+
+const TEMP_DIR = join(tmpdir(), 't-agent-runtime')
+
+// 写入临时 prompt 文件（用于支持 --prompt-file 的 CLI）
+async function writeTempPromptFile(content: string): Promise<string> {
+  await mkdir(TEMP_DIR, { recursive: true })
+  const path = join(TEMP_DIR, `prompt-${randomUUID()}.txt`)
+  await writeFile(path, content, 'utf8')
+  return path
+}
+
+// 清理临时文件
+async function cleanupTempFile(path: string): Promise<void> {
+  await unlink(path).catch(() => {})
+}
 
 // 通用 CLI 检测：检查命令是否存在于 PATH
 async function detectCLI(command: string): Promise<boolean> {
   try {
-    await execAsync(`which ${command} 2>/dev/null || command -v ${command} 2>/dev/null`, { timeout: 5000 })
+    await execFileAsync('which', [command], { timeout: 5000 })
     return true
   } catch {
-    // 尝试 npm global bin
+    // Windows 兼容：尝试 where
     try {
-      await execAsync(`npm list -g ${command} 2>/dev/null`, { timeout: 5000 })
+      await execFileAsync('where', [command], { timeout: 5000 })
       return true
     } catch {
       return false
@@ -32,35 +62,102 @@ async function detectCLI(command: string): Promise<boolean> {
   }
 }
 
-// 通用 CLI 执行：安全传递 prompt（防止命令注入）
-async function execCLI(command: string, args: string[], prompt: string, timeout = 120000): Promise<string> {
-  // 安全环境变量：只保留 PATH/HOME 等，移除 API Key
-  const safeEnv: Record<string, string> = {}
-  for (const key of ['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TERM']) {
-    if (process.env[key]) safeEnv[key] = process.env[key]!
-  }
-  // 通过 stdin 传递 prompt，避免命令注入
-  const { execFile } = await import('child_process')
-  const { stdout } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-    const fullArgs = [...args]
-    const proc = execFile(command, fullArgs, {
-      timeout,
+// 获取 CLI 版本（用于健康检查展示）
+async function getCLIVersion(command: string, versionArgs: string[] = ['--version']): Promise<string | null> {
+  try {
+    const safeEnv = buildSafeEnv()
+    const { stdout } = await execFileAsync(command, versionArgs, {
+      timeout: 5000,
       env: safeEnv,
-      maxBuffer: 1024 * 1024, // 1MB 输出限制
-    }, (err, stdout, stderr) => {
-      if (err) reject(err)
-      else resolve({ stdout: stdout.toString(), stderr: stderr.toString() })
+      maxBuffer: 64 * 1024,
     })
-    // 通过 stdin 传递 prompt
-    if (proc.stdin) {
-      proc.stdin.write(prompt.slice(0, 8000))
-      proc.stdin.end()
-    }
-  })
-  return stdout.trim()
+    return stdout.trim().split('\n')[0].slice(0, 120)
+  } catch {
+    return null
+  }
 }
 
-export type RuntimeType = 'built-in' | 'hermes' | 'openclaw' | 'kimi-code' | 'minimax-code' | 'mimo-code' | 'atom-code' | 'mcp'
+// 构建安全环境变量（过滤敏感 API Key）
+function buildSafeEnv(extra?: Record<string, string>): Record<string, string> {
+  const safeEnv: Record<string, string> = {}
+  for (const key of ['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'SYSTEMROOT', 'TEMP', 'TMP']) {
+    if (process.env[key]) safeEnv[key] = process.env[key]!
+  }
+  if (extra) Object.assign(safeEnv, extra)
+  return safeEnv
+}
+
+// 通用 CLI 执行（execFile + 安全环境 + 数组参数，杜绝注入）
+interface CLIExecOptions {
+  timeout?: number
+  cwd?: string
+  env?: Record<string, string>
+  maxBuffer?: number
+}
+
+async function runCLI(
+  command: string,
+  args: string[],
+  options: CLIExecOptions = {}
+): Promise<{ stdout: string; stderr: string }> {
+  const { timeout = 120000, cwd, env, maxBuffer = 5 * 1024 * 1024 } = options
+  const safeEnv = buildSafeEnv(env)
+  const { stdout, stderr } = await execFileAsync(command, args, {
+    timeout,
+    env: safeEnv,
+    maxBuffer,
+    cwd,
+  })
+  return { stdout: stdout.toString(), stderr: stderr.toString() }
+}
+
+// 带 prompt 的 CLI 执行：
+// - mode='inline': prompt 作为 --prompt 的值（execFile 数组参数安全，OS 处理特殊字符）
+// - mode='file': prompt 写入临时文件，用 fileArgName（如 --prompt-file）传递，适合长 prompt
+async function runCLIWithPrompt(
+  command: string,
+  baseArgs: string[],
+  prompt: string,
+  mode: 'inline' | 'file',
+  fileArgName: string,
+  options: CLIExecOptions = {}
+): Promise<{ stdout: string; stderr: string }> {
+  if (mode === 'file') {
+    const tmpFile = await writeTempPromptFile(prompt)
+    try {
+      return await runCLI(command, [...baseArgs, fileArgName, tmpFile], options)
+    } finally {
+      await cleanupTempFile(tmpFile)
+    }
+  } else {
+    // inline: prompt 作为 --prompt 的值
+    return await runCLI(command, [...baseArgs, '--prompt', prompt], options)
+  }
+}
+
+// 友好的错误格式化
+function formatCLIError(command: string, err: unknown, installHint?: string): string {
+  const e = err as NodeJS.ErrnoException & { stderr?: string; code?: string | number; signal?: string }
+  const lines: string[] = []
+  lines.push(`${command} 运行时调用失败`)
+  if (e.code === 'ENOENT') {
+    lines.push(`未找到命令 "${command}"，请先安装。`)
+  } else if (e.signal === 'SIGTERM' || e.message?.includes('TIMEDOUT')) {
+    lines.push(`执行超时被终止。`)
+  } else if (e.code !== undefined) {
+    lines.push(`退出码: ${e.code}`)
+  }
+  if (e.message) lines.push(`错误: ${e.message}`)
+  if (e.stderr) lines.push(`stderr: ${e.stderr.trim().slice(0, 800)}`)
+  if (installHint) lines.push(`\n安装：${installHint}`)
+  return lines.join('\n')
+}
+
+// ====================================================
+// 类型定义
+// ====================================================
+
+export type RuntimeType = 'built-in' | 'hermes' | 'openclaw' | 'kimi-code' | 'minimax-code' | 'mimo-code' | 'atom-code'
 
 export interface RuntimeInfo {
   id: RuntimeType
@@ -68,8 +165,13 @@ export interface RuntimeInfo {
   description: string
   icon: string
   available: boolean // 是否已安装可用
+  version?: string // CLI 版本号
   installHint?: string // 安装提示
+  docsUrl?: string // 文档地址
+  cliCommand?: string // 实际 CLI 命令名
+  cliArgs?: string[] // 示例调用参数
   capabilities: string[]
+  lastCheckedAt?: number // 上次健康检查时间戳
 }
 
 export interface RuntimeMessage {
@@ -82,10 +184,15 @@ export interface RuntimeOptions {
   temperature?: number
   maxTurns?: number // agent 循环最大轮次
   systemPrompt?: string
+  timeout?: number // 执行超时（毫秒），默认 120000
+  workingDir?: string // 工作目录
   // 运行时特有配置
   hermesProfile?: string // Hermes profile 名称
   openclawAgent?: string // OpenClaw agent 名称
+  provider?: string // 模型服务商覆盖
   tools?: string[] // 可用工具列表
+  disableTools?: string[] // 禁用的工具列表
+  extraArgs?: string[] // 额外 CLI 参数（高级用法）
 }
 
 export interface RuntimeResult {
@@ -94,15 +201,16 @@ export interface RuntimeResult {
   stoppedReason?: string // 停止原因
   toolsUsed?: string[] // 使用的工具
   raw?: unknown // 原始输出（调试用）
+  durationMs?: number // 执行耗时
+  stderr?: string // stderr 输出（verbose 模式下可能有信息）
 }
 
 export interface RuntimeAdapter {
   info: RuntimeInfo
-  execute(
-    messages: RuntimeMessage[],
-    options: RuntimeOptions
-  ): Promise<RuntimeResult>
-  healthCheck(): Promise<boolean>
+  execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult>
+  healthCheck(force?: boolean): Promise<boolean>
+  // 调试用：返回该运行时的 CLI 调用示例
+  help?(): { command: string; args: string[]; description: string }
 }
 
 // ====================================================
@@ -119,6 +227,7 @@ class BuiltinRuntime implements RuntimeAdapter {
   }
 
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
+    const start = Date.now()
     const content = await chatCompletion(
       messages.map((m) => ({ role: m.role, content: m.content })),
       { model: options.model, temperature: options.temperature }
@@ -127,11 +236,22 @@ class BuiltinRuntime implements RuntimeAdapter {
       content,
       turns: 1,
       stoppedReason: 'completed',
+      durationMs: Date.now() - start,
     }
   }
 
   async healthCheck(): Promise<boolean> {
+    this.info.available = true
+    this.info.lastCheckedAt = Date.now()
     return true
+  }
+
+  help() {
+    return {
+      command: '(内置)',
+      args: ['POST /api/agents/[id]/messages'],
+      description: '通过 HTTP API 调用 chatCompletion，无需 CLI',
+    }
   }
 }
 
@@ -146,63 +266,67 @@ class HermesRuntime implements RuntimeAdapter {
     icon: 'Crown',
     available: false,
     installHint: 'curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash',
+    docsUrl: 'https://github.com/NousResearch/hermes-agent',
+    cliCommand: 'hermes',
     capabilities: ['chat', 'skills', 'memory', 'tools', 'self-improving', 'mcp-client', 'multi-platform'],
   }
 
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
-    // 构建 hermes CLI 调用
-    const systemMsg = messages.find((m) => m.role === 'system')
-    const userMsgs = messages.filter((m) => m.role !== 'system')
-    const lastUser = userMsgs[userMsgs.length - 1]
-
-    if (!lastUser) {
-      return { content: '无用户消息', turns: 0, stoppedReason: 'no_input' }
-    }
-
-    // 构建 prompt（合并 system + 历史 + 最后用户消息）
-    const promptParts: string[] = []
-    if (systemMsg) promptParts.push(`[System]\n${systemMsg.content}`)
-    const history = userMsgs.slice(0, -1)
-    for (const m of history) {
-      promptParts.push(`[${m.role === 'user' ? 'User' : 'Assistant'}]\n${m.content}`)
-    }
-    promptParts.push(`[User]\n${lastUser.content}`)
-    const prompt = promptParts.join('\n\n')
-
-    // 调用 hermes CLI
-    const args = [
-      'hermes',
-      options.hermesProfile ? `--profile ${options.hermesProfile}` : '',
+    const start = Date.now()
+    const prompt = buildPrompt(messages)
+    const args: string[] = [
       '--no-tui',
       '--max-turns', String(options.maxTurns || 8),
-      `"${prompt.replace(/"/g, '\\"')}"`,
-    ].filter(Boolean)
+    ]
+    if (options.hermesProfile) args.push('--profile', options.hermesProfile)
+    if (options.model) args.push('--model', options.model)
+    if (options.extraArgs) args.push(...options.extraArgs)
 
     try {
-      const { stdout } = await execAsync(args.join(' '), {
-        timeout: 120000,
-        env: { ...process.env },
-      })
+      const { stdout, stderr } = await runCLIWithPrompt(
+        'hermes',
+        args,
+        prompt,
+        'inline',
+        '--prompt-file',
+        { timeout: options.timeout ?? 180000, cwd: options.workingDir }
+      )
       return {
         content: stdout.trim(),
         turns: options.maxTurns || 8,
         stoppedReason: 'completed',
-        toolsUsed: [],
+        durationMs: Date.now() - start,
+        stderr: stderr.trim() || undefined,
       }
     } catch (e) {
-      const err = e as Error & { stderr?: string }
       return {
-        content: `Hermes 运行时调用失败：${err.message}\n${err.stderr || ''}\n\n请确保已安装 Hermes Agent：${this.info.installHint}`,
+        content: formatCLIError('hermes', e, this.info.installHint),
         turns: 0,
         stoppedReason: 'error',
+        durationMs: Date.now() - start,
       }
     }
   }
 
-  async healthCheck(): Promise<boolean> {
+  async healthCheck(force = false): Promise<boolean> {
+    if (!force && this.info.lastCheckedAt && Date.now() - this.info.lastCheckedAt < 30000) {
+      return this.info.available
+    }
     const available = await detectCLI('hermes')
     this.info.available = available
+    this.info.lastCheckedAt = Date.now()
+    if (available) {
+      this.info.version = await getCLIVersion('hermes') ?? undefined
+    }
     return available
+  }
+
+  help() {
+    return {
+      command: 'hermes',
+      args: ['--no-tui', '--max-turns', '8', '--prompt', '"你的任务"'],
+      description: 'Hermes Agent CLI，自改进运行时',
+    }
   }
 }
 
@@ -217,60 +341,67 @@ class OpenClawRuntime implements RuntimeAdapter {
     icon: 'Network',
     available: false,
     installHint: 'npm install -g openclaw 或参考 https://docs.openclaw.ai',
+    docsUrl: 'https://docs.openclaw.ai',
+    cliCommand: 'openclaw',
     capabilities: ['chat', 'memory', 'tools', 'taskflows', 'multi-model', 'plugins', 'channels'],
   }
 
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
-    const systemMsg = messages.find((m) => m.role === 'system')
-    const userMsgs = messages.filter((m) => m.role !== 'system')
-    const lastUser = userMsgs[userMsgs.length - 1]
-
-    if (!lastUser) {
-      return { content: '无用户消息', turns: 0, stoppedReason: 'no_input' }
-    }
-
-    const promptParts: string[] = []
-    if (systemMsg) promptParts.push(`[System]\n${systemMsg.content}`)
-    const history = userMsgs.slice(0, -1)
-    for (const m of history) {
-      promptParts.push(`[${m.role === 'user' ? 'User' : 'Assistant'}]\n${m.content}`)
-    }
-    promptParts.push(`[User]\n${lastUser.content}`)
-    const prompt = promptParts.join('\n\n')
-
-    const args = [
-      'openclaw',
-      options.openclawAgent ? `--agent ${options.openclawAgent}` : '',
+    const start = Date.now()
+    const prompt = buildPrompt(messages)
+    const args: string[] = [
       '--no-tui',
       '--max-turns', String(options.maxTurns || 8),
-      `"${prompt.replace(/"/g, '\\"')}"`,
-    ].filter(Boolean)
+    ]
+    if (options.openclawAgent) args.push('--agent', options.openclawAgent)
+    if (options.model) args.push('--model', options.model)
+    if (options.extraArgs) args.push(...options.extraArgs)
 
     try {
-      const { stdout } = await execAsync(args.join(' '), {
-        timeout: 120000,
-        env: { ...process.env },
-      })
+      const { stdout, stderr } = await runCLIWithPrompt(
+        'openclaw',
+        args,
+        prompt,
+        'inline',
+        '--prompt-file',
+        { timeout: options.timeout ?? 180000, cwd: options.workingDir }
+      )
       return {
         content: stdout.trim(),
         turns: options.maxTurns || 8,
         stoppedReason: 'completed',
-        toolsUsed: [],
+        durationMs: Date.now() - start,
+        stderr: stderr.trim() || undefined,
       }
     } catch (e) {
-      const err = e as Error & { stderr?: string }
       return {
-        content: `OpenClaw 运行时调用失败：${err.message}\n${err.stderr || ''}\n\n请确保已安装 OpenClaw：${this.info.installHint}`,
+        content: formatCLIError('openclaw', e, this.info.installHint),
         turns: 0,
         stoppedReason: 'error',
+        durationMs: Date.now() - start,
       }
     }
   }
 
-  async healthCheck(): Promise<boolean> {
+  async healthCheck(force = false): Promise<boolean> {
+    if (!force && this.info.lastCheckedAt && Date.now() - this.info.lastCheckedAt < 30000) {
+      return this.info.available
+    }
     const available = await detectCLI('openclaw')
     this.info.available = available
+    this.info.lastCheckedAt = Date.now()
+    if (available) {
+      this.info.version = await getCLIVersion('openclaw') ?? undefined
+    }
     return available
+  }
+
+  help() {
+    return {
+      command: 'openclaw',
+      args: ['--no-tui', '--max-turns', '8', '--prompt', '"你的任务"'],
+      description: 'OpenClaw CLI，多模型 + TaskFlows',
+    }
   }
 }
 
@@ -282,22 +413,38 @@ class KimiCodeRuntime implements RuntimeAdapter {
     id: 'kimi-code', label: 'Kimi Code',
     description: '月之暗面 Kimi Code CLI，终端 AI Agent，支持代码理解/修改/Shell 执行/搜索',
     icon: 'Search', available: false,
-    installHint: 'npm install -g @anthropic-ai/kimi-cli 或参考 https://moonshotai.github.io/kimi-code/',
+    installHint: '参考 https://moonshotai.github.io/kimi-code/ 安装 Kimi Code',
+    docsUrl: 'https://moonshotai.github.io/kimi-code/',
+    cliCommand: 'kimi',
     capabilities: ['chat', 'coding', 'shell', 'search', 'agent', 'multi-model'],
   }
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
+    const start = Date.now()
     const prompt = buildPrompt(messages)
+    const args: string[] = []
+    if (options.model) args.push('--model', options.model)
+    if (options.maxTurns) args.push('--max-turns', String(options.maxTurns))
+    if (options.extraArgs) args.push(...options.extraArgs)
     try {
-      const content = await execCLI('kimi', ['--prompt'], prompt, options.timeout)
-      return { content, turns: 1, stoppedReason: 'completed' }
+      const { stdout, stderr } = await runCLIWithPrompt(
+        'kimi', args, prompt, 'inline', '--prompt-file',
+        { timeout: options.timeout ?? 180000, cwd: options.workingDir }
+      )
+      return { content: stdout.trim(), turns: 1, stoppedReason: 'completed', durationMs: Date.now() - start, stderr: stderr.trim() || undefined }
     } catch (e) {
-      return { content: `Kimi Code 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
+      return { content: formatCLIError('kimi', e, this.info.installHint), turns: 0, stoppedReason: 'error', durationMs: Date.now() - start }
     }
   }
-  async healthCheck(): Promise<boolean> {
+  async healthCheck(force = false): Promise<boolean> {
+    if (!force && this.info.lastCheckedAt && Date.now() - this.info.lastCheckedAt < 30000) return this.info.available
     const available = await detectCLI('kimi')
     this.info.available = available
+    this.info.lastCheckedAt = Date.now()
+    if (available) this.info.version = await getCLIVersion('kimi') ?? undefined
     return available
+  }
+  help() {
+    return { command: 'kimi', args: ['--prompt', '"你的任务"'], description: 'Kimi Code CLI（月之暗面）' }
   }
 }
 
@@ -310,21 +457,37 @@ class MiniMaxCodeRuntime implements RuntimeAdapter {
     description: 'MiniMax MMX-CLI 命令行 Agent 工具，支持视频生成/语音合成/音乐创作/编程',
     icon: 'Sparkles', available: false,
     installHint: 'npm install -g mmx-cli 或参考 https://platform.minimaxi.com/docs/token-plan/minimax-cli',
+    docsUrl: 'https://platform.minimaxi.com/docs/token-plan/minimax-cli',
+    cliCommand: 'mmx',
     capabilities: ['chat', 'coding', 'multimodal', 'video', 'audio', 'music', 'agent-team'],
   }
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
+    const start = Date.now()
     const prompt = buildPrompt(messages)
+    const args: string[] = []
+    if (options.model) args.push('--model', options.model)
+    if (options.maxTurns) args.push('--max-turns', String(options.maxTurns))
+    if (options.extraArgs) args.push(...options.extraArgs)
     try {
-      const content = await execCLI('mmx', ['--prompt'], prompt, options.timeout)
-      return { content, turns: 1, stoppedReason: 'completed' }
+      const { stdout, stderr } = await runCLIWithPrompt(
+        'mmx', args, prompt, 'inline', '--prompt-file',
+        { timeout: options.timeout ?? 180000, cwd: options.workingDir }
+      )
+      return { content: stdout.trim(), turns: 1, stoppedReason: 'completed', durationMs: Date.now() - start, stderr: stderr.trim() || undefined }
     } catch (e) {
-      return { content: `MiniMax Code 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
+      return { content: formatCLIError('mmx', e, this.info.installHint), turns: 0, stoppedReason: 'error', durationMs: Date.now() - start }
     }
   }
-  async healthCheck(): Promise<boolean> {
+  async healthCheck(force = false): Promise<boolean> {
+    if (!force && this.info.lastCheckedAt && Date.now() - this.info.lastCheckedAt < 30000) return this.info.available
     const available = await detectCLI('mmx')
     this.info.available = available
+    this.info.lastCheckedAt = Date.now()
+    if (available) this.info.version = await getCLIVersion('mmx') ?? undefined
     return available
+  }
+  help() {
+    return { command: 'mmx', args: ['--prompt', '"你的任务"'], description: 'MiniMax MMX-CLI' }
   }
 }
 
@@ -337,49 +500,147 @@ class MiMoCodeRuntime implements RuntimeAdapter {
     description: '小米 MiMo Code 终端编程 Agent，MIT 开源，持久记忆/无限上下文/Agent 协同优化',
     icon: 'Cpu', available: false,
     installHint: '参考 https://mimo.xiaomi.com/mimocode/start 安装 MiMo Code',
+    docsUrl: 'https://mimo.xiaomi.com/mimocode/start',
+    cliCommand: 'mimo',
     capabilities: ['chat', 'coding', 'memory', 'infinite-context', 'agent-collaboration', 'compose-mode', 'multi-model'],
   }
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
+    const start = Date.now()
     const prompt = buildPrompt(messages)
+    const args: string[] = []
+    if (options.model) args.push('--model', options.model)
+    if (options.maxTurns) args.push('--max-turns', String(options.maxTurns))
+    if (options.extraArgs) args.push(...options.extraArgs)
     try {
-      const content = await execCLI('mimo', ['--prompt'], prompt, options.timeout)
-      return { content, turns: 1, stoppedReason: 'completed' }
+      const { stdout, stderr } = await runCLIWithPrompt(
+        'mimo', args, prompt, 'inline', '--prompt-file',
+        { timeout: options.timeout ?? 180000, cwd: options.workingDir }
+      )
+      return { content: stdout.trim(), turns: 1, stoppedReason: 'completed', durationMs: Date.now() - start, stderr: stderr.trim() || undefined }
     } catch (e) {
-      return { content: `MiMo Code 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
+      return { content: formatCLIError('mimo', e, this.info.installHint), turns: 0, stoppedReason: 'error', durationMs: Date.now() - start }
     }
   }
-  async healthCheck(): Promise<boolean> {
+  async healthCheck(force = false): Promise<boolean> {
+    if (!force && this.info.lastCheckedAt && Date.now() - this.info.lastCheckedAt < 30000) return this.info.available
     const available = await detectCLI('mimo')
     this.info.available = available
+    this.info.lastCheckedAt = Date.now()
+    if (available) this.info.version = await getCLIVersion('mimo') ?? undefined
     return available
+  }
+  help() {
+    return { command: 'mimo', args: ['--prompt', '"你的任务"'], description: 'MiMo Code CLI（小米）' }
   }
 }
 
 // ====================================================
 // 7. AtomCode CLI 运行时（开源终端 AI 编码 Agent）
+// 参考: https://atomcode.atomgit.com/docs/basic-usage.html
+// CLI 参数:
+//   --prompt TEXT / -p        Headless 模式，单次执行，回复写到 stdout
+//   --prompt-file PATH        从文件读取 prompt（与 -p 互斥，适合长文本）
+//   --max-turns N             Agent 循环最大轮数
+//   --provider NAME           覆盖默认 provider
+//   --model NAME              覆盖当前 provider 的 model
+//   --config PATH             使用指定的配置文件
+//   --dir PATH / -C           工作目录
+//   --verbose / -v            工具调用信息打到 stderr
+//   --disable-tools LIST      逗号分隔，禁用某些工具
 // ====================================================
 class AtomCodeRuntime implements RuntimeAdapter {
   info: RuntimeInfo = {
     id: 'atom-code', label: 'AtomCode',
-    description: '开源终端 AI 编码 Agent，Claude Code 替代品，支持任意 OpenAI 兼容 LLM',
+    description: '开源终端 AI 编码 Agent（Rust），Claude Code 替代品，支持任意 OpenAI 兼容 LLM，21 个内置工具',
     icon: 'Code2', available: false,
-    installHint: '参考 https://atomcode.atomgit.com 安装 AtomCode',
-    capabilities: ['chat', 'coding', 'self-verify', 'multi-model', 'openai-compatible', 'autonomous'],
+    installHint: 'curl -fsSL https://atomcode.atomgit.com/install.sh | bash',
+    docsUrl: 'https://atomcode.atomgit.com/docs/index.html',
+    cliCommand: 'atomcode',
+    cliArgs: ['--prompt-file', '/tmp/prompt.txt', '--max-turns', '8', '--verbose'],
+    capabilities: ['chat', 'coding', 'self-verify', 'multi-model', 'openai-compatible', 'autonomous', 'mcp', 'skills', 'plugins'],
   }
+
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
+    const start = Date.now()
     const prompt = buildPrompt(messages)
+    // AtomCode 官方推荐 --prompt-file 传递长 prompt（与 -p 互斥）
+    const args: string[] = [
+      '--verbose', // 工具调用打到 stderr，stdout 保持纯净回复
+      '--max-turns', String(options.maxTurns || 8),
+    ]
+    if (options.model) args.push('--model', options.model)
+    if (options.provider) args.push('--provider', options.provider)
+    if (options.workingDir) args.push('--dir', options.workingDir)
+    if (options.disableTools && options.disableTools.length > 0) {
+      args.push('--disable-tools', options.disableTools.join(','))
+    }
+    if (options.extraArgs) args.push(...options.extraArgs)
+
     try {
-      const content = await execCLI('atomcode', ['--prompt'], prompt, options.timeout)
-      return { content, turns: 1, stoppedReason: 'completed' }
+      const { stdout, stderr } = await runCLIWithPrompt(
+        'atomcode',
+        args,
+        prompt,
+        'file', // 使用 --prompt-file 临时文件，支持长 prompt
+        '--prompt-file',
+        { timeout: options.timeout ?? 300000, cwd: options.workingDir } // AtomCode agent 循环较长，给 5 分钟
+      )
+      return {
+        content: stdout.trim(),
+        turns: options.maxTurns || 8,
+        stoppedReason: 'completed',
+        durationMs: Date.now() - start,
+        stderr: stderr.trim() || undefined,
+        toolsUsed: extractToolsFromStderr(stderr),
+      }
     } catch (e) {
-      return { content: `AtomCode 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
+      return {
+        content: formatCLIError('atomcode', e, this.info.installHint),
+        turns: 0,
+        stoppedReason: 'error',
+        durationMs: Date.now() - start,
+      }
     }
   }
-  async healthCheck(): Promise<boolean> {
+
+  async healthCheck(force = false): Promise<boolean> {
+    if (!force && this.info.lastCheckedAt && Date.now() - this.info.lastCheckedAt < 30000) {
+      return this.info.available
+    }
     const available = await detectCLI('atomcode')
     this.info.available = available
+    this.info.lastCheckedAt = Date.now()
+    if (available) {
+      this.info.version = await getCLIVersion('atomcode', ['--version']) ?? undefined
+    }
     return available
   }
+
+  help() {
+    return {
+      command: 'atomcode',
+      args: ['--prompt-file', '/tmp/prompt.txt', '--max-turns', '8', '--verbose'],
+      description: 'AtomCode CLI（atomcode.atomgit.com），--prompt-file 支持长 prompt',
+    }
+  }
+}
+
+// 从 AtomCode verbose stderr 中提取使用的工具名
+function extractToolsFromStderr(stderr: string): string[] {
+  const tools = new Set<string>()
+  // 匹配类似 "tool_call: read_file" / "calling tool: bash" 等模式
+  const patterns = [
+    /tool_call[:\s]+([a-z_]+)/gi,
+    /calling tool[:\s]+([a-z_]+)/gi,
+    /\[tool:([a-z_]+)\]/gi,
+  ]
+  for (const p of patterns) {
+    let m: RegExpExecArray | null
+    while ((m = p.exec(stderr)) !== null) {
+      tools.add(m[1].toLowerCase())
+    }
+  }
+  return Array.from(tools)
 }
 
 // 辅助：从消息数组构建 prompt
@@ -409,9 +670,9 @@ export function listRuntimes(): RuntimeInfo[] {
   return Array.from(runtimes.values()).map((r) => r.info)
 }
 
-export async function checkAllRuntimes(): Promise<RuntimeInfo[]> {
+export async function checkAllRuntimes(force = false): Promise<RuntimeInfo[]> {
   const adapters = Array.from(runtimes.values())
-  await Promise.all(adapters.map((a) => a.healthCheck().catch(() => false)))
+  await Promise.all(adapters.map((a) => a.healthCheck(force).catch(() => false)))
   return adapters.map((a) => a.info)
 }
 
@@ -430,6 +691,40 @@ export async function executeWithRuntime(
     }
   }
   return adapter.execute(messages, options)
+}
+
+// 调试用：测试某个运行时是否可用（执行一个最简单的 ping）
+export async function testRuntime(type: RuntimeType): Promise<{ ok: boolean; content: string; durationMs: number; stderr?: string }> {
+  const adapter = runtimes.get(type)
+  if (!adapter) {
+    return { ok: false, content: `运行时「${type}」未注册`, durationMs: 0 }
+  }
+  const start = Date.now()
+  try {
+    const result = await adapter.execute(
+      [{ role: 'user', content: '请回复"pong"两个字，不要多说。' }],
+      { maxTurns: 2, timeout: 60000 }
+    )
+    return {
+      ok: result.stoppedReason !== 'error',
+      content: result.content,
+      durationMs: Date.now() - start,
+      stderr: result.stderr,
+    }
+  } catch (e) {
+    return {
+      ok: false,
+      content: formatCLIError(adapter.info.cliCommand || type, e, adapter.info.installHint),
+      durationMs: Date.now() - start,
+    }
+  }
+}
+
+// 获取运行时的帮助信息（CLI 调用示例）
+export function getRuntimeHelp(type: RuntimeType): { command: string; args: string[]; description: string } | null {
+  const adapter = runtimes.get(type)
+  if (!adapter?.help) return null
+  return adapter.help()
 }
 
 // 注册默认运行时

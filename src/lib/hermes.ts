@@ -344,14 +344,19 @@ export async function hermesChat(
     ...messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content })),
   ]
 
-  // 5. 通过运行时注册表执行（支持 built-in / hermes / openclaw）
+  // 5. 通过运行时注册表执行（支持 built-in / hermes / openclaw / kimi / minimax / mimo / atomcode）
   const runtimeOptions: RuntimeOptions = {
     model,
     temperature,
     maxTurns: 8,
     systemPrompt: fullSystemPrompt,
+    timeout: runtimeConfig.timeout as number | undefined,
+    workingDir: runtimeConfig.workingDir as string | undefined,
+    provider: runtimeConfig.provider as string | undefined,
     hermesProfile: runtimeConfig.hermesProfile as string | undefined,
     openclawAgent: runtimeConfig.openclawAgent as string | undefined,
+    disableTools: Array.isArray(runtimeConfig.disableTools) ? (runtimeConfig.disableTools as string[]) : undefined,
+    extraArgs: Array.isArray(runtimeConfig.extraArgs) ? (runtimeConfig.extraArgs as string[]) : undefined,
   }
 
   let reply = ''

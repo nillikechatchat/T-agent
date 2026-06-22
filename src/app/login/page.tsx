@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Sparkles, Lock, User, ShieldCheck, Loader2 } from 'lucide-react'
+import { PLATFORM_VERSION } from '@/lib/version'
 
 export default function LoginPage() {
   const router = useRouter()
@@ -77,7 +78,7 @@ export default function LoginPage() {
             <Sparkles className="h-7 w-7" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight">T-agent</h1>
-          <p className="text-sm text-muted-foreground mt-1">智能体管理平台 · v3.3.0</p>
+          <p className="text-sm text-muted-foreground mt-1">智能体管理平台 · {PLATFORM_VERSION}</p>
         </div>
 
         <Card className="shadow-xl">
