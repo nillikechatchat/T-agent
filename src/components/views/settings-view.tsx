@@ -154,7 +154,7 @@ const PROVIDER_META: Array<{
     docsUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
     docsLabel: 'platform.minimaxi.com',
     keyPlaceholder: '...',
-    defaultBaseUrl: 'https://api.minimax.chat/v1',
+    defaultBaseUrl: 'https://api.minimax.io/v1',
     required: true,
   },
   {
@@ -204,7 +204,7 @@ const PROVIDER_META: Array<{
     docsUrl: 'https://platform.deepseek.com/api_keys',
     docsLabel: 'platform.deepseek.com',
     keyPlaceholder: 'sk-...',
-    defaultBaseUrl: 'https://api.deepseek.com',
+    defaultBaseUrl: 'https://api.deepseek.com/v1',
     required: true,
   },
   // ===== 海外厂商 =====
@@ -858,6 +858,16 @@ export function SettingsView() {
   // 厂商配置状态（来自 /api/settings/providers）
   const [providerStatus, setProviderStatus] = useState<Record<string, boolean>>({})
 
+  // 自定义服务商模型
+  const [customProviderModels, setCustomProviderModels] = useState<Array<{ id: string; name: string; providerName: string }>>([])
+
+  // 加载自定义服务商模型
+  useEffect(() => {
+    api<{ models: Array<{ id: string; name: string; providerName: string }> }>('/api/providers/custom/models')
+      .then((d) => setCustomProviderModels(d.models || []))
+      .catch(() => {})
+  }, [])
+
   // ============ 加载配置 ============
   useEffect(() => {
     let cancelled = false
@@ -1179,15 +1189,7 @@ export function SettingsView() {
                 <SelectValue placeholder="选择已配置的模型" />
               </SelectTrigger>
               <SelectContent className="max-h-72">
-                {/* 只显示已配置 API Key 的服务商的模型 */}
-                {AVAILABLE_MODELS.filter(m => {
-                  // 检查该模型所属 provider 是否已配置
-                  const providerKey = `provider.${m.provider}.apiKey`
-                  const isConfigured = snapshot.apiKeys?.[providerKey]?.configured
-                  return isConfigured || m.available === false ? false : (isConfigured || m.provider === 'zai' && snapshot.apiKeys?.['provider.zai.apiKey']?.configured)
-                }).length === 0 && (
-                  <SelectItem value="_none" disabled>请先配置服务商 API Key</SelectItem>
-                )}
+                {/* 已配置 API Key 的内置服务商模型 */}
                 {AVAILABLE_MODELS.filter(m => {
                   const providerKey = `provider.${m.provider}.apiKey`
                   return snapshot.apiKeys?.[providerKey]?.configured
@@ -1196,18 +1198,29 @@ export function SettingsView() {
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{m.name}</span>
                       {m.badge && (
-                        <span
-                          className={cn(
-                            'text-[9px] px-1 rounded',
-                            BADGE_STYLES[m.badge].className
-                          )}
-                        >
+                        <span className={cn('text-[9px] px-1 rounded', BADGE_STYLES[m.badge].className)}>
                           {BADGE_STYLES[m.badge].label}
                         </span>
                       )}
                     </span>
                   </SelectItem>
                 ))}
+                {/* 自定义服务商模型 */}
+                {customProviderModels.map((m) => (
+                  <SelectItem key={m.id} value={m.id}>
+                    <span className="flex items-center gap-2">
+                      <span className="font-medium">{m.name}</span>
+                      <span className="text-[9px] px-1 rounded bg-violet-500/10 text-violet-600 dark:text-violet-400">自定义</span>
+                    </span>
+                  </SelectItem>
+                ))}
+                {/* 空状态 */}
+                {AVAILABLE_MODELS.filter(m => {
+                  const providerKey = `provider.${m.provider}.apiKey`
+                  return snapshot.apiKeys?.[providerKey]?.configured
+                }).length === 0 && customProviderModels.length === 0 && (
+                  <SelectItem value="_none" disabled>请先配置服务商 API Key</SelectItem>
+                )}
               </SelectContent>
             </Select>
           </SettingRow>

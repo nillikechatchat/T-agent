@@ -268,7 +268,7 @@ class KimiCodeRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const prompt = buildPrompt(messages)
     try {
-      const content = await execCLI('kimi', ['--print'], prompt, options.timeout)
+      const content = await execCLI('kimi', ['--prompt'], prompt, options.timeout)
       return { content, turns: 1, stoppedReason: 'completed' }
     } catch (e) {
       return { content: `Kimi Code 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
@@ -295,7 +295,7 @@ class MiniMaxCodeRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const prompt = buildPrompt(messages)
     try {
-      const content = await execCLI('mmx', ['--print'], prompt, options.timeout)
+      const content = await execCLI('mmx', ['--prompt'], prompt, options.timeout)
       return { content, turns: 1, stoppedReason: 'completed' }
     } catch (e) {
       return { content: `MiniMax Code 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
@@ -322,7 +322,7 @@ class MiMoCodeRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const prompt = buildPrompt(messages)
     try {
-      const content = await execCLI('mimo', ['--print'], prompt, options.timeout)
+      const content = await execCLI('mimo', ['--prompt'], prompt, options.timeout)
       return { content, turns: 1, stoppedReason: 'completed' }
     } catch (e) {
       return { content: `MiMo Code 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
@@ -349,7 +349,7 @@ class AtomCodeRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const prompt = buildPrompt(messages)
     try {
-      const content = await execCLI('atomcode', ['--print'], prompt, options.timeout)
+      const content = await execCLI('atomcode', ['--prompt'], prompt, options.timeout)
       return { content, turns: 1, stoppedReason: 'completed' }
     } catch (e) {
       return { content: `AtomCode 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }

@@ -583,7 +583,28 @@ export function ChatView() {
     <div className="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-4 h-[calc(100vh-9rem)]">
       {/* ============ 左侧栏 ============ */}
       <aside className="flex flex-col rounded-xl border border-border bg-card/50 overflow-hidden">
-        {/* 智能体选择 */}
+        {/* 模式切换：单聊 / 群聊 */}
+        <div className="p-3 border-b border-border">
+          <div className="flex items-center gap-1 rounded-lg border border-border bg-muted/30 p-0.5">
+            <button
+              onClick={() => { setGroupMode(false); setGroupMessages([]) }}
+              className={cn('flex-1 flex items-center justify-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors',
+                !groupMode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground')}
+            >
+              <Bot className="h-3 w-3" /> 单智能体
+            </button>
+            <button
+              onClick={() => { setGroupMode(true); setGroupMessages([]) }}
+              className={cn('flex-1 flex items-center justify-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors',
+                groupMode ? 'bg-violet-500 text-white' : 'text-muted-foreground hover:text-foreground')}
+            >
+              <Users className="h-3 w-3" /> 群聊
+            </button>
+          </div>
+        </div>
+
+        {/* 单聊模式：智能体选择 + 会话列表 */}
+        {!groupMode && (
         <div className="p-3 border-b border-border space-y-2">
           <Select value={currentAgent.id} onValueChange={handleAgentChange}>
             <SelectTrigger className="h-9">
@@ -620,22 +641,14 @@ export function ChatView() {
             <Plus className="h-3.5 w-3.5 mr-1" />
             新建会话
           </Button>
+        </div>
+        )}
 
-          {/* 群聊模式切换 */}
-          <Button
-            onClick={() => { setGroupMode(!groupMode); setGroupMessages([]) }}
-            variant="outline"
-            size="sm"
-            className={cn('w-full h-8', groupMode && 'border-violet-500 text-violet-600 dark:text-violet-400 bg-violet-500/10')}
-          >
-            <Users className="h-3.5 w-3.5 mr-1" />
-            {groupMode ? `群聊模式（${groupAgentIds.size}个）` : '群聊模式'}
-          </Button>
-
-          {/* 群聊智能体选择 */}
-          {groupMode && (
-            <div className="space-y-1 max-h-40 overflow-y-auto scrollbar-thin">
-              <p className="text-[10px] text-muted-foreground">选择参与群聊的智能体：</p>
+        {/* 群聊模式：智能体多选 */}
+        {groupMode && (
+          <div className="p-3 border-b border-border space-y-2">
+            <p className="text-xs font-medium text-violet-600 dark:text-violet-400">选择参与群聊的智能体</p>
+            <div className="space-y-1 max-h-64 overflow-y-auto scrollbar-thin">
               {agents.map(a => {
                 const info = getAgentTypeInfo(a.type)
                 const selected = groupAgentIds.has(a.id)
@@ -644,7 +657,7 @@ export function ChatView() {
                     key={a.id}
                     onClick={() => toggleGroupAgent(a.id)}
                     className={cn(
-                      'flex w-full items-center gap-2 rounded-lg border px-2 py-1 text-xs transition-colors',
+                      'flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-xs transition-colors',
                       selected ? 'border-violet-500 bg-violet-500/10 text-violet-600 dark:text-violet-400' : 'border-border hover:bg-muted/60'
                     )}
                   >
@@ -655,8 +668,9 @@ export function ChatView() {
                 )
               })}
             </div>
-          )}
-        </div>
+            <p className="text-[10px] text-muted-foreground">已选 {groupAgentIds.size} 个智能体</p>
+          </div>
+        )}
 
         {/* 会话列表 */}
         <div className="flex-1 min-h-0">

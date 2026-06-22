@@ -34,7 +34,7 @@ const DEFAULT_SETTINGS: Array<{ key: string; value: string; category: string; se
   { key: 'provider.spark.apiKey', value: '', category: 'provider', secret: true },
   { key: 'provider.spark.baseUrl', value: 'https://spark-api-open.xf-yun.com/v1', category: 'provider', secret: false },
   { key: 'provider.minimax.apiKey', value: '', category: 'provider', secret: true },
-  { key: 'provider.minimax.baseUrl', value: 'https://api.minimax.chat/v1', category: 'provider', secret: false },
+  { key: 'provider.minimax.baseUrl', value: 'https://api.minimax.io/v1', category: 'provider', secret: false },
   { key: 'provider.baichuan.apiKey', value: '', category: 'provider', secret: true },
   { key: 'provider.baichuan.baseUrl', value: 'https://api.baichuan-ai.com/v1', category: 'provider', secret: false },
   { key: 'provider.yi.apiKey', value: '', category: 'provider', secret: true },
@@ -44,7 +44,7 @@ const DEFAULT_SETTINGS: Array<{ key: string; value: string; category: string; se
   { key: 'provider.doubao.apiKey', value: '', category: 'provider', secret: true },
   { key: 'provider.doubao.baseUrl', value: 'https://ark.cn-beijing.volces.com/api/v3', category: 'provider', secret: false },
   { key: 'provider.deepseek.apiKey', value: '', category: 'provider', secret: true },
-  { key: 'provider.deepseek.baseUrl', value: 'https://api.deepseek.com', category: 'provider', secret: false },
+  { key: 'provider.deepseek.baseUrl', value: 'https://api.deepseek.com/v1', category: 'provider', secret: false },
   // 海外厂商
   { key: 'provider.openai.apiKey', value: '', category: 'provider', secret: true },
   { key: 'provider.openai.baseUrl', value: 'https://api.openai.com/v1', category: 'provider', secret: false },
