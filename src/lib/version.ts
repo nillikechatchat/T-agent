@@ -3,15 +3,15 @@
 // 所有版本号引用都应从此文件导入，避免散落不一致
 // ====================================================
 
-export const PLATFORM_VERSION = 'v3.2.0'
+export const PLATFORM_VERSION = 'v3.3.0'
 
 export const PLATFORM_INFO = {
   version: PLATFORM_VERSION,
-  name: 'AgentForge',
-  fullName: 'AgentForge · 智能体管理平台',
+  name: 'T-agent',
+  fullName: 'T-agent · 智能体管理平台',
   description: '一站式 AI 智能体管理平台：创建、编排、对话、分析，并实时追踪 AI 前沿动态与论文。',
   build: 'Next.js 16 · TypeScript 5 · Prisma',
-  copyright: `© ${new Date().getFullYear()} AgentForge`,
+  copyright: `© ${new Date().getFullYear()} T-agent`,
   features: [
     '多运行时支持（内置/Hermes/OpenClaw）',
     '记忆模块 + 做梦模块',

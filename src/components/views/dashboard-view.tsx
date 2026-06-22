@@ -189,7 +189,7 @@ export function DashboardView() {
               ))}
             </div>
             <h2 className="text-2xl font-bold tracking-tight">
-              欢迎使用 <span className="text-gradient">AgentForge</span>
+              欢迎使用 <span className="text-gradient">T-agent</span>
             </h2>
             <p className="text-sm text-muted-foreground max-w-xl">
               一站式 AI 智能体管理平台。支持多运行时（内置/Hermes/OpenClaw）、记忆+做梦模块、工作流链式编排、Markdown 渲染，并实时追踪 AI 前沿动态与学术论文。

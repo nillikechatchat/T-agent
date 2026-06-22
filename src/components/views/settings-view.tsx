@@ -1172,14 +1172,26 @@ export function SettingsView() {
             iconClass="bg-violet-500/15 text-violet-600 dark:text-violet-400"
           >
             <Select
-              value={getValue('general.defaultModel', 'glm-4.6')}
+              value={getValue('general.defaultModel', '')}
               onValueChange={(v) => setValue('general.defaultModel', v)}
             >
               <SelectTrigger className="w-44 h-8 text-xs">
-                <SelectValue />
+                <SelectValue placeholder="选择已配置的模型" />
               </SelectTrigger>
               <SelectContent className="max-h-72">
-                {AVAILABLE_MODELS.map((m) => (
+                {/* 只显示已配置 API Key 的服务商的模型 */}
+                {AVAILABLE_MODELS.filter(m => {
+                  // 检查该模型所属 provider 是否已配置
+                  const providerKey = `provider.${m.provider}.apiKey`
+                  const isConfigured = snapshot.apiKeys?.[providerKey]?.configured
+                  return isConfigured || m.available === false ? false : (isConfigured || m.provider === 'zai' && snapshot.apiKeys?.['provider.zai.apiKey']?.configured)
+                }).length === 0 && (
+                  <SelectItem value="_none" disabled>请先配置服务商 API Key</SelectItem>
+                )}
+                {AVAILABLE_MODELS.filter(m => {
+                  const providerKey = `provider.${m.provider}.apiKey`
+                  return snapshot.apiKeys?.[providerKey]?.configured
+                }).map((m) => (
                   <SelectItem key={m.id} value={m.id}>
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{m.name}</span>
@@ -1501,7 +1513,7 @@ export function SettingsView() {
             <div className="flex h-6 w-6 items-center justify-center rounded bg-violet-500/15 text-violet-600 dark:text-violet-400">
               <Info className="h-3.5 w-3.5" />
             </div>
-            关于 AgentForge
+            关于 T-agent
           </CardTitle>
           <CardDescription className="text-xs">平台版本与构建信息</CardDescription>
         </CardHeader>
@@ -1535,7 +1547,7 @@ export function SettingsView() {
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="text-xs text-muted-foreground">
-              AgentForge 是一个开源的 AI 智能体管理平台，欢迎参与贡献。
+              T-agent 是一个开源的 AI 智能体管理平台，欢迎参与贡献。
             </div>
             <Button variant="outline" size="sm" asChild>
               <a href="https://github.com" target="_blank" rel="noreferrer">

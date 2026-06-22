@@ -8,14 +8,14 @@ import { DashboardView } from '@/components/views/dashboard-view'
 import { AgentsView } from '@/components/views/agents-view'
 import { ChatView } from '@/components/views/chat-view'
 import { TasksView } from '@/components/views/tasks-view'
-import { NewsView } from '@/components/views/news-view'
-import { PapersView } from '@/components/views/papers-view'
-import { AnalyticsView } from '@/components/views/analytics-view'
 import { SettingsView } from '@/components/views/settings-view'
 import { TemplatesView } from '@/components/views/templates-view'
 import { WorkflowsView } from '@/components/views/workflows-view'
 import { CompareView } from '@/components/views/compare-view'
 import { MemoryView } from '@/components/views/memory-view'
+import { FeedView } from '@/components/views/feed-view'
+import { UsageView } from '@/components/views/usage-view'
+import { SkillsView } from '@/components/views/skills-view'
 import { AgentDetailPanel } from '@/components/app/agent-detail-panel'
 import { CommandPalette } from '@/components/app/command-palette'
 import { cn } from '@/lib/utils'
@@ -46,9 +46,9 @@ export default function Home() {
               {view === 'templates' && <TemplatesView />}
               {view === 'compare' && <CompareView />}
               {view === 'memory' && <MemoryView />}
-              {view === 'news' && <NewsView />}
-              {view === 'papers' && <PapersView />}
-              {view === 'analytics' && <AnalyticsView />}
+              {view === 'feed' && <FeedView />}
+              {view === 'usage' && <UsageView />}
+              {view === 'skills' && <SkillsView />}
               {view === 'settings' && <SettingsView />}
             </div>
           )}

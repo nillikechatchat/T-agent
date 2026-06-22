@@ -56,9 +56,9 @@ const NAV_COMMANDS: CommandItemDef[] = [
   { id: 'nav-workflows', label: '工作流编排', desc: '多智能体协作画布', icon: Workflow, view: 'workflows', keywords: ['workflow', '工作流', '编排', '协作'] },
   { id: 'nav-compare', label: '智能体对比', desc: '多智能体能力横向对比', icon: GitCompare, view: 'compare', keywords: ['compare', '对比', '比较', '能力'] },
   { id: 'nav-memory', label: '记忆与做梦', desc: '智能体记忆模块与做梦管理', icon: Brain, view: 'memory', keywords: ['memory', 'dream', '记忆', '做梦', '遗忘', '洞察'] },
-  { id: 'nav-news', label: 'AI 前沿资讯', desc: '实时聚合最新 AI 动态', icon: Newspaper, view: 'news', keywords: ['news', '资讯', '动态', '新闻'] },
-  { id: 'nav-papers', label: '学术论文', desc: '检索与收藏 AI 相关论文', icon: BookOpen, view: 'papers', keywords: ['paper', '论文', '学术', '研究'] },
-  { id: 'nav-analytics', label: '数据分析', desc: '运行数据可视化与洞察', icon: BarChart3, view: 'analytics', keywords: ['analytics', '分析', '数据', '图表'] },
+  { id: 'nav-feed', label: '最新动态', desc: 'AI 资讯与论文聚合', icon: Newspaper, view: 'feed', keywords: ['feed', 'news', '资讯', '论文', '动态', '新闻'] },
+  { id: 'nav-usage', label: '用量分析', desc: '运行数据与成本分析', icon: BarChart3, view: 'usage', keywords: ['usage', 'analytics', '分析', '数据', '成本', '用量'] },
+  { id: 'nav-skills', label: 'Skill 市场', desc: '技能与 MCP 配置', icon: Sparkles, view: 'skills', keywords: ['skill', 'mcp', '技能', '工具', '插件'] },
   { id: 'nav-settings', label: '平台设置', desc: '系统配置与偏好', icon: Settings, view: 'settings', keywords: ['settings', '设置', '配置', '偏好'] },
 ]
 
@@ -100,7 +100,7 @@ export function CommandPalette() {
   // 加载搜索历史
   useEffect(() => {
     try {
-      const stored = localStorage.getItem('agentforge_search_history')
+      const stored = localStorage.getItem('t-agent_search_history')
       if (stored) setSearchHistory(JSON.parse(stored).slice(0, 8))
     } catch {}
   }, [])
@@ -112,7 +112,7 @@ export function CommandPalette() {
     setSearchHistory((prev) => {
       const next = [trimmed, ...prev.filter((s) => s !== trimmed)].slice(0, 8)
       try {
-        localStorage.setItem('agentforge_search_history', JSON.stringify(next))
+        localStorage.setItem('t-agent_search_history', JSON.stringify(next))
       } catch {}
       return next
     })
@@ -122,7 +122,7 @@ export function CommandPalette() {
   const clearHistory = useCallback(() => {
     setSearchHistory([])
     try {
-      localStorage.removeItem('agentforge_search_history')
+      localStorage.removeItem('t-agent_search_history')
     } catch {}
   }, [])
 

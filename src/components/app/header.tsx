@@ -17,9 +17,9 @@ const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
   workflows: { title: '工作流编排', subtitle: '多智能体协作画布' },
   compare: { title: '智能体对比', subtitle: '多智能体能力横向对比' },
   memory: { title: '记忆与做梦', subtitle: '智能体记忆模块与做梦管理' },
-  news: { title: 'AI 前沿资讯', subtitle: '实时聚合最新 AI 动态' },
-  papers: { title: '学术论文', subtitle: '检索与收藏 AI 相关论文' },
-  analytics: { title: '数据分析', subtitle: '运行数据可视化与洞察' },
+  feed: { title: '最新动态', subtitle: 'AI 资讯与论文聚合' },
+  usage: { title: '用量分析', subtitle: '运行数据与成本分析' },
+  skills: { title: 'Skill 市场', subtitle: '技能与 MCP 配置' },
   settings: { title: '平台设置', subtitle: '系统配置与偏好' },
 }
 

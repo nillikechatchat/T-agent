@@ -8,7 +8,6 @@ import {
   Bot,
   MessageSquare,
   Newspaper,
-  BookOpen,
   CheckSquare,
   BarChart3,
   Settings,
@@ -47,9 +46,9 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'workflows', label: '工作流编排', icon: Workflow, desc: '多智能体协作画布', isNew: true },
   { key: 'compare', label: '智能体对比', icon: GitCompare, desc: '多智能体能力横向对比' },
   { key: 'memory', label: '记忆与做梦', icon: Brain, desc: '记忆模块与做梦管理', isNew: true },
-  { key: 'news', label: 'AI 资讯', icon: Newspaper, desc: '前沿动态实时追踪' },
-  { key: 'papers', label: '论文', icon: BookOpen, desc: '学术论文检索与收藏' },
-  { key: 'analytics', label: '分析', icon: BarChart3, desc: '运行数据可视化' },
+  { key: 'feed', label: '最新动态', icon: Newspaper, desc: 'AI 资讯与论文聚合' },
+  { key: 'usage', label: '用量分析', icon: BarChart3, desc: '运行数据与成本分析' },
+  { key: 'skills', label: 'Skill 市场', icon: Sparkles, desc: '技能与 MCP 配置', isNew: true },
   { key: 'settings', label: '设置', icon: Settings, desc: '平台配置' },
 ]
 
@@ -73,7 +72,7 @@ function SidebarContent() {
           </div>
           {!sidebarCollapsed && (
             <div className="flex flex-col leading-tight flex-1 min-w-0">
-              <span className="text-sm font-bold tracking-tight">AgentForge</span>
+              <span className="text-sm font-bold tracking-tight">T-agent</span>
               <span className="text-[10px] text-muted-foreground">智能体管理平台</span>
             </div>
           )}

@@ -9,7 +9,7 @@ export function Footer() {
     <footer className="mt-auto border-t border-border bg-background/60 px-4 sm:px-6 py-2.5 safe-bottom">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2 sm:gap-3 text-xs text-muted-foreground">
-          <span className="font-semibold text-foreground">AgentForge</span>
+          <span className="font-semibold text-foreground">T-agent</span>
           <Badge variant="outline" className="h-5 gap-1 text-[10px] font-mono font-normal">
             {PLATFORM_VERSION}
           </Badge>

@@ -4,14 +4,14 @@ export type ViewKey =
   | 'dashboard'
   | 'agents'
   | 'chat'
-  | 'news'
-  | 'papers'
+  | 'feed'
   | 'tasks'
-  | 'analytics'
+  | 'usage'
   | 'templates'
   | 'workflows'
   | 'compare'
   | 'memory'
+  | 'skills'
   | 'settings'
 
 interface AppState {
