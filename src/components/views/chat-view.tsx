@@ -48,6 +48,10 @@ import {
   ArrowRight,
   Clock,
   Hash,
+  Paperclip,
+  Globe,
+  FileText,
+  X,
 } from 'lucide-react'
 
 // ---------- 类型定义 ----------
@@ -141,6 +145,11 @@ export function ChatView() {
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
   const [deleting, setDeleting] = useState(false)
+
+  // 文件上传 + 联网检索 + 快捷指令
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [uploadedFile, setUploadedFile] = useState<{ name: string; size: number; content: string } | null>(null)
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -249,8 +258,19 @@ export function ChatView() {
 
   // 发送消息
   const handleSend = async (overrideContent?: string) => {
-    const content = (overrideContent ?? input).trim()
+    let content = (overrideContent ?? input).trim()
     if (!content || !currentConv || sending) return
+
+    // 追加上传文件内容
+    if (uploadedFile) {
+      content = `${content}\n\n📎 附件：${uploadedFile.name}\n${uploadedFile.content ? `\n文件内容：\n${uploadedFile.content.slice(0, 10000)}` : ''}`
+      setUploadedFile(null)
+    }
+
+    // 联网检索：在内容前插入搜索指令
+    if (webSearchEnabled) {
+      content = `[联网检索已开启，请基于最新信息回复]\n${content}`
+    }
 
     // 乐观更新：先追加用户消息
     const optimisticUser: Message = {
@@ -389,6 +409,61 @@ export function ChatView() {
 
   // 清空当前对话输入
   const handleClearInput = () => setInput('')
+
+  // 文件上传
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      const res = await fetch('/api/chat/upload', { method: 'POST', body: formData })
+      const data = await res.json()
+      if (data.ok) {
+        setUploadedFile({
+          name: data.file.name,
+          size: data.file.size,
+          content: data.textContent || '',
+        })
+        toast.success(data.message)
+      } else {
+        toast.error(data.error || '上传失败')
+      }
+    } catch (err) {
+      toast.error('上传失败', { description: (err as Error).message })
+    }
+    // 重置 input 以便重复上传同一文件
+    e.target.value = ''
+  }
+
+  // 快捷指令
+  const handleQuickCommand = async (cmd: string) => {
+    const text = input.trim()
+    if (!text && cmd !== 'summarize') {
+      toast.info('请先输入内容再使用快捷指令')
+      return
+    }
+    try {
+      const res = await api<{ systemPrompt: string; label: string; searchResults?: number; triggerDream?: boolean; agentId?: string }>('/api/chat/tools', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: 'execute_command',
+          params: { command: cmd, text, agentId: currentAgent?.id },
+        }),
+      })
+      // 将指令的 systemPrompt 追加到输入
+      if (res.systemPrompt) {
+        const combined = `[快捷指令: ${res.label}]\n${res.systemPrompt}\n\n请基于以上信息回复。`
+        handleSend(combined)
+      }
+      if (res.searchResults !== undefined) {
+        toast.success(`联网检索完成，获取 ${res.searchResults} 条结果`)
+      }
+      setInput('')
+    } catch (e) {
+      toast.error('指令执行失败', { description: (e as Error).message })
+    }
+  }
 
   // ---------- 加载中 ----------
   if (loadingAgents) {
@@ -636,6 +711,38 @@ export function ChatView() {
         {/* 底部输入区 */}
         {currentConv && (
           <footer className="border-t border-border p-3 bg-card/60">
+            {/* 已上传文件展示 */}
+            {uploadedFile && (
+              <div className="mb-2 flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-1.5">
+                <FileText className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="text-xs truncate flex-1">{uploadedFile.name}</span>
+                <span className="text-[10px] text-muted-foreground">{(uploadedFile.size / 1024).toFixed(1)}KB</span>
+                <button onClick={() => setUploadedFile(null)} className="text-muted-foreground hover:text-rose-500">
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+            {/* 快捷指令栏 */}
+            <div className="mb-1.5 flex items-center gap-1 flex-wrap">
+              {[
+                { cmd: 'search', label: '/搜索', icon: Search },
+                { cmd: 'summarize', label: '/总结', icon: Hash },
+                { cmd: 'translate', label: '/翻译', icon: Hash },
+                { cmd: 'code', label: '/代码', icon: Hash },
+                { cmd: 'analyze', label: '/分析', icon: Hash },
+                { cmd: 'brainstorm', label: '/头脑风暴', icon: Hash },
+              ].map(({ cmd, label, icon: Icon }) => (
+                <button
+                  key={cmd}
+                  onClick={() => handleQuickCommand(cmd)}
+                  disabled={sending}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/30 px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50"
+                >
+                  <Icon className="h-2.5 w-2.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="relative">
               {/* @ 提及选择器 */}
               {mentionQuery !== null && mentionCandidates.length > 0 && (
@@ -683,12 +790,43 @@ export function ChatView() {
                 value={input}
                 onChange={handleInputChange}
                 onKeyDown={handleKeyDown}
-                placeholder={`向 ${currentAgent.name} 发送消息…  输入 @ 可提及工作流  (Enter 发送 / Shift+Enter 换行)`}
+                placeholder={`向 ${currentAgent.name} 发送消息…  @提及工作流  /快捷指令  (Enter 发送)`}
                 rows={2}
                 disabled={sending}
-                className="min-h-[56px] max-h-32 resize-none pr-24 text-sm"
+                className="min-h-[56px] max-h-32 resize-none pr-28 text-sm"
               />
               <div className="absolute right-2 bottom-2 flex items-center gap-1">
+                {/* 文件上传 */}
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  className="hidden"
+                  onChange={handleFileUpload}
+                  accept=".txt,.md,.json,.csv,.tsv,.xml,.yaml,.yml,.js,.ts,.py,.go,.rs,.java,.c,.cpp,.h,.sh,.sql,.html,.css,image/*,.pdf"
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 w-7 p-0 text-muted-foreground"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={sending}
+                  aria-label="上传文件"
+                  title="上传文件"
+                >
+                  <Paperclip className="h-3.5 w-3.5" />
+                </Button>
+                {/* 联网检索 */}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className={cn('h-7 w-7 p-0', webSearchEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground')}
+                  onClick={() => setWebSearchEnabled(!webSearchEnabled)}
+                  disabled={sending}
+                  aria-label="联网检索"
+                  title={webSearchEnabled ? '联网检索已开启' : '点击开启联网检索'}
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                </Button>
                 {input && (
                   <Button
                     size="sm"
@@ -715,9 +853,10 @@ export function ChatView() {
             <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted-foreground">
               <span className="flex items-center gap-2">
                 <span>Enter 发送 · Shift+Enter 换行</span>
-                {mentionable.workflows.length > 0 && (
-                  <span className="text-violet-600 dark:text-violet-400">· 输入 @ 触发工作流（{mentionable.workflows.length} 个可用）</span>
-                )}
+                <span className="text-emerald-600 dark:text-emerald-400">· @工作流</span>
+                <span className="text-cyan-600 dark:text-cyan-400">· /快捷指令</span>
+                <span className="text-amber-600 dark:text-amber-400">· 📎文件上传</span>
+                {webSearchEnabled && <span className="text-violet-600 dark:text-violet-400">· 🌐联网检索</span>}
               </span>
               <span className="tabular-nums">{input.length} 字</span>
             </div>

@@ -218,12 +218,17 @@ export function AgentsView() {
     name: string
     providerName: string
   }>>([])
+  const [configuredProviders, setConfiguredProviders] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     api<{ models: Array<{ id: string; name: string; providerName: string }> }>(
       '/api/providers/custom/models'
     )
       .then((d) => setCustomModels(d.models || []))
+      .catch(() => {})
+    // 加载已配置的服务商状态
+    api<{ providers: Record<string, boolean> }>('/api/settings/providers')
+      .then((d) => setConfiguredProviders(d.providers || {}))
       .catch(() => {})
   }, [])
 
@@ -232,12 +237,15 @@ export function AgentsView() {
     const groups = providers.map((p) => {
       const models = ALL_MODELS.filter((m) => m.provider === p)
       const first = models[0]
+      // 标记该 provider 是否已配置
+      const isConfigured = configuredProviders[p] === true || (p === 'zai' && (configuredProviders['zai'] === true))
       return {
         label: first.providerLabel,
         models: models as Array<{ id: string; name: string; available: boolean; badge?: string }>,
         allAvailable: models.every((m) => m.available),
+        isConfigured,
       }
-    })
+    }).filter(g => g.isConfigured || g.allAvailable) // 只显示已配置或标记为可用的
     // 添加自定义服务商模型组（按 providerName 分组）
     if (customModels.length > 0) {
       const customProviderNames = Array.from(new Set(customModels.map((m) => m.providerName)))
@@ -247,11 +255,12 @@ export function AgentsView() {
           label: `自定义 · ${pn}`,
           models: models.map((m) => ({ id: m.id, name: m.name, available: true, badge: undefined })),
           allAvailable: true,
+          isConfigured: true,
         })
       }
     }
     return groups
-  }, [customModels])
+  }, [customModels, configuredProviders])
 
   const selectedModelInfo = getModelInfo(form.model)
   // 自定义模型没有 ModelInfo，构造一个简易展示
@@ -867,7 +876,7 @@ export function AgentsView() {
                         <SelectItem value="built-in">
                           <span className="flex items-center gap-2">
                             <span className="font-medium">内置运行时</span>
-                            <span className="text-[10px] text-muted-foreground">GLM 系列直连，开箱即用</span>
+                            <span className="text-[10px] text-muted-foreground">通用 OpenAI 兼容</span>
                           </span>
                         </SelectItem>
                         <SelectItem value="hermes">
@@ -882,6 +891,30 @@ export function AgentsView() {
                             <span className="text-[10px] text-amber-500">需安装 CLI</span>
                           </span>
                         </SelectItem>
+                        <SelectItem value="kimi-code">
+                          <span className="flex items-center gap-2">
+                            <span className="font-medium">Kimi Code</span>
+                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                          </span>
+                        </SelectItem>
+                        <SelectItem value="minimax-code">
+                          <span className="flex items-center gap-2">
+                            <span className="font-medium">MiniMax Code</span>
+                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                          </span>
+                        </SelectItem>
+                        <SelectItem value="mimo-code">
+                          <span className="flex items-center gap-2">
+                            <span className="font-medium">MiMo Code</span>
+                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                          </span>
+                        </SelectItem>
+                        <SelectItem value="atom-code">
+                          <span className="flex items-center gap-2">
+                            <span className="font-medium">AtomCode</span>
+                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                          </span>
+                        </SelectItem>
                       </SelectGroup>
                     </SelectContent>
                   </Select>
@@ -889,6 +922,10 @@ export function AgentsView() {
                     {form.runtime === 'built-in' && '通用 OpenAI 兼容 LLM 运行时，支持任意 OpenAI 兼容模型（GLM/GPT/Claude/DeepSeek 等），需在设置中配置 API Key'}
                     {form.runtime === 'hermes' && 'NousResearch Hermes Agent，内置技能学习循环/记忆/工具，需安装 hermes CLI'}
                     {form.runtime === 'openclaw' && 'OpenClaw agent runtime，支持多模型/TaskFlows 工作流，需安装 openclaw CLI'}
+                    {form.runtime === 'kimi-code' && '月之暗面 Kimi Code CLI，终端 AI Agent，需安装 kimi CLI'}
+                    {form.runtime === 'minimax-code' && 'MiniMax MMX-CLI，支持多模态（视频/语音/音乐/编程），需安装 mmx CLI'}
+                    {form.runtime === 'mimo-code' && '小米 MiMo Code，MIT 开源，持久记忆/无限上下文/Agent 协同，需安装 mimo CLI'}
+                    {form.runtime === 'atom-code' && '开源终端 AI 编码 Agent，Claude Code 替代品，需安装 atomcode CLI'}
                   </p>
                 </div>
 

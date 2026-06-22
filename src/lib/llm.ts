@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { ALL_MODELS } from '@/lib/models'
 
 // ====================================================
 // 通用多厂商模型路由：所有厂商统一走 OpenAI 兼容接口
@@ -92,7 +93,41 @@ export function getProviderByModel(model: string): Provider {
   if (m.startsWith('gemini-')) return 'google'
   // Mistral
   if (m.startsWith('mistral-') || m.startsWith('mixtral-')) return 'mistral'
-  return 'zai' // 默认走 ZAI
+  return 'zai' // 默认 provider，但实际调用时会检查是否已配置
+}
+
+// 获取默认模型（从 Setting 读取用户配置的默认模型，不硬编码智谱）
+export async function getDefaultModel(): Promise<{ model: string; provider: Provider } | null> {
+  try {
+    const setting = await db.setting.findUnique({ where: { key: 'general.defaultModel' } })
+    if (setting?.value) {
+      const model = setting.value
+      const provider = getProviderByModel(model)
+      // 检查该 provider 是否已配置
+      if (await isProviderConfigured(provider)) {
+        return { model, provider }
+      }
+    }
+  } catch {}
+  // 遍历所有已配置的 provider，找第一个可用的
+  const configs = await loadProviderConfigs()
+  for (const [provider, cfg] of configs) {
+    if (cfg.apiKey) {
+      // 找该 provider 下的第一个模型
+      const models = getModelsByProvider(provider)
+      if (models.length > 0) {
+        return { model: models[0].id, provider: provider as Provider }
+      }
+    }
+  }
+  return null // 无可用模型
+}
+
+// 按 provider 获取模型列表
+export function getModelsByProvider(provider: string) {
+  return ALL_MODELS.filter(
+    (m) => m.provider === provider && m.available
+  )
 }
 
 // 判断某厂商是否已配置可用
@@ -289,7 +324,16 @@ export async function chatCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: { model?: string; temperature?: number } = {}
 ): Promise<string> {
-  const model = options.model || 'glm-4.6'
+  // 如果未指定模型，尝试获取用户配置的默认模型
+  let model = options.model
+  if (!model) {
+    const defaultModel = await getDefaultModel()
+    if (defaultModel) {
+      model = defaultModel.model
+    } else {
+      throw new Error('未配置任何可用的模型。请在「设置 → 厂商配置」中配置至少一个服务商的 API Key，或在智能体编辑中选择模型。')
+    }
+  }
   const provider = getProviderByModel(model)
   const temperature = options.temperature ?? 0.7
 
