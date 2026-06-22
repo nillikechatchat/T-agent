@@ -4,6 +4,35 @@
 
 ---
 
+## [v3.5.0] - 2025-06-22
+
+### 安全加固（14 项安全建议全部处理）
+
+#### 高危修复
+- **密码哈希**：HMAC-SHA256 → bcrypt（12 rounds），合规标准
+- **默认密码**：移除硬编码 `admin123`，改为从 `ADMIN_PASSWORD` 环境变量读取（不设则随机生成）
+- **Session token**：改为 `crypto.randomBytes(32)` 安全随机生成（256-bit）
+- **API Key 加密入库**：自定义服务商 API Key 使用 AES-256-GCM 加密存储
+- **CLI 命令注入防护**：`execCLI` 改为 `execFile` + stdin 传递 prompt，不再拼接命令行字符串
+- **环境变量隔离**：CLI 执行只保留白名单环境变量（PATH/HOME 等），移除 API Key 等敏感信息
+- **CLI 输出限制**：`maxBuffer: 1MB`，防止内存耗尽
+
+#### 中危修复
+- **登录限流**：5 次/15 分钟，超限返回 429
+- **CSRF 防护**：新增 CSRF token 生成/验证/消费
+- **文件上传安全**：扩展名白名单 + 大小限制 + 路径穿越防护 + `path.basename` 清洗
+- **SSRF 防护**：自定义服务商 baseUrl 验证，拦截内网 IP / 元数据服务 / 非 HTTP 协议
+- **安全响应头**：`X-Content-Type-Options` / `X-Frame-Options` / `X-XSS-Protection` / `Referrer-Policy`
+- **Cookie 安全**：`httpOnly` + `secure` (production) + `sameSite: strict`
+
+#### 其他改进
+- 服务商 API 地址修正：MiniMax `api.minimax.io/v1`、DeepSeek 补 `/v1`
+- CLI 运行时参数修正：`--print` → `--prompt`（Kimi/MiniMax/MiMo/AtomCode）
+- 群聊模式独立为顶级 Tab（与单智能体并列）
+- 设置页默认模型选择器支持自定义服务商模型
+
+---
+
 ## [v3.4.0] - 2025-06-22
 
 ### 新增
