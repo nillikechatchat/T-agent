@@ -192,6 +192,77 @@ export async function getCustomProviderModels(): Promise<Array<{
 }
 
 // ====================================================
+// 获取平台配置的模型信息（供 CLI 运行时使用）
+// 返回 baseUrl / apiKey / model，CLI 通过环境变量或参数传递给本地 LLM CLI
+// ====================================================
+export interface PlatformModelConfig {
+  model: string
+  provider: Provider
+  baseUrl: string
+  apiKey: string
+  // OpenAI 兼容的完整 endpoint（baseUrl + /chat/completions）
+  endpoint: string
+}
+
+export async function getPlatformModelConfig(model?: string): Promise<PlatformModelConfig | null> {
+  let resolvedModel = model
+  let provider: Provider
+
+  if (resolvedModel) {
+    provider = getProviderByModel(resolvedModel)
+  } else {
+    const defaultModel = await getDefaultModel()
+    if (!defaultModel) return null
+    resolvedModel = defaultModel.model
+    provider = defaultModel.provider
+  }
+
+  // 自定义服务商
+  if (provider === 'custom') {
+    const parsed = parseCustomModel(resolvedModel)
+    if (!parsed) return null
+    const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
+    if (!cp || !cp.enabled || !cp.apiKey) return null
+    const baseUrl = cp.baseUrl.replace(/\/$/, '')
+    return {
+      model: parsed.modelId,
+      provider: 'custom',
+      baseUrl,
+      apiKey: cp.apiKey,
+      endpoint: `${baseUrl}/chat/completions`,
+    }
+  }
+
+  // 内置厂商
+  const configs = await loadProviderConfigs()
+  const cfg = configs.get(provider)
+  if (!cfg || !cfg.apiKey) {
+    // ZAI 兜底：环境变量
+    if (provider === 'zai' && (process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY)) {
+      const apiKey = process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY!
+      const baseUrl = 'https://open.bigmodel.cn/api/paas/v4'
+      return {
+        model: resolvedModel,
+        provider: 'zai',
+        baseUrl,
+        apiKey,
+        endpoint: `${baseUrl}/chat/completions`,
+      }
+    }
+    return null
+  }
+
+  const baseUrl = cfg.baseUrl.replace(/\/$/, '')
+  return {
+    model: resolvedModel,
+    provider,
+    baseUrl,
+    apiKey: cfg.apiKey,
+    endpoint: `${baseUrl}/chat/completions`,
+  }
+}
+
+// ====================================================
 // 各厂商调用实现
 // ====================================================
 

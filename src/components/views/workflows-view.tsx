@@ -1357,7 +1357,7 @@ export function WorkflowsView() {
                         cx={mid.x}
                         cy={mid.y}
                         r={9}
-                        fill="hsl(var(--background))"
+                        fill="var(--background)"
                         stroke="oklch(0.7 0.15 162 / 0.6)"
                         strokeWidth={1}
                       />
@@ -1850,8 +1850,8 @@ export function WorkflowsView() {
                               <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.1} />
                             </linearGradient>
                           </defs>
-                          <XAxis dataKey="idx" tick={{ fontSize: 9 }} stroke="hsl(var(--muted-foreground))" />
-                          <YAxis tick={{ fontSize: 9 }} stroke="hsl(var(--muted-foreground))" width={30} />
+                          <XAxis dataKey="idx" tick={{ fontSize: 9 }} stroke="var(--muted-foreground)" />
+                          <YAxis tick={{ fontSize: 9 }} stroke="var(--muted-foreground)" width={30} />
                           <RTooltip
                             content={({ active, payload }) => {
                               if (!active || !payload?.length) return null
@@ -1872,8 +1872,8 @@ export function WorkflowsView() {
                       <div className="text-[10px] font-semibold text-muted-foreground mb-1">Token 消耗趋势</div>
                       <ResponsiveContainer width="100%" height={80}>
                         <BarChart data={[...historyRuns].reverse().map((r, i) => ({ idx: i + 1, tokens: r.totalTokens, name: r.workflowName.slice(0, 8), success: r.success }))}>
-                          <XAxis dataKey="idx" tick={{ fontSize: 9 }} stroke="hsl(var(--muted-foreground))" />
-                          <YAxis tick={{ fontSize: 9 }} stroke="hsl(var(--muted-foreground))" width={30} />
+                          <XAxis dataKey="idx" tick={{ fontSize: 9 }} stroke="var(--muted-foreground)" />
+                          <YAxis tick={{ fontSize: 9 }} stroke="var(--muted-foreground)" width={30} />
                           <RTooltip
                             content={({ active, payload }) => {
                               if (!active || !payload?.length) return null

@@ -4,6 +4,42 @@
 
 ---
 
+## [v3.5.2] - 2025-06-22
+
+### 深色模式图表样式修复
+
+#### 问题
+- 用量分析、仪表盘、analytics、工作流、智能体对比、智能体详情等 6 个视图的 Recharts 图表在深色模式下样式丑陋
+- 根因：代码用 `hsl(var(--card))` / `hsl(var(--border))` 包裹 CSS 变量，但 Tailwind CSS 4 的变量值是 `oklch(...)` 格式，导致 `hsl(oklch(...))` 是无效 CSS，图表元素变透明/黑色
+
+#### 修复
+- 新增 `src/lib/chart-theme.ts`：`useTooltipStyle()` / `useChartColors()` 响应式主题工具（MutationObserver 监听 dark class 切换）
+- `usage-view.tsx` 重写使用新主题工具
+- 批量替换 6 个文件的 `hsl(var(--xxx))` → `var(--xxx)`：
+  - dashboard-view.tsx / analytics-view.tsx / workflows-view.tsx / compare-view.tsx / agent-detail-panel.tsx
+- 深色模式下 tooltip 背景 `rgba(33,38,45,0.95)` + 浅色文字，网格线 `rgba(255,255,255,0.08)`，坐标轴 `rgba(229,231,235,0.6)`
+
+### CLI 运行时使用平台自带模型 + 失败回退
+
+#### 问题
+- CLI 运行时（AtomCode/Hermes/OpenClaw/Kimi/MiniMax/MiMo）使用 CLI 自身的模型配置，而非平台配置的模型
+- CLI 未安装或调用失败时直接报错，无法继续对话
+
+#### 修复
+- 新增 `getPlatformModelConfig()` 导出函数（src/lib/llm.ts）：返回平台配置的 baseUrl/apiKey/model/endpoint
+- `RuntimeOptions` 新增 `modelConfig` + `fallbackToBuiltin` 字段
+- `RuntimeResult` 新增 `fallbackUsed` + `errorMessage` 字段
+- 新增 `buildModelEnv()` 工具：将平台模型配置转为环境变量（OPENAI_API_KEY/OPENAI_BASE_URL/OPENAI_MODEL + ATOMCODE_* 别名）
+- 新增 `fallbackToBuiltin()` 工具：CLI 失败时回退到 `chatCompletion`，回复末尾追加"⚠️ 已回退到系统聊天模式"提示
+- 6 个 CLI 运行时全部修改：
+  - 通过 `env: modelEnv` 把平台模型配置传给 CLI（CLI 识别 OPENAI_* 环境变量）
+  - `--model` 优先使用 `modelConfig.model`，其次 `options.model`
+  - catch 块调用 `fallbackToBuiltin()`，`fallbackToBuiltin !== false` 时自动回退
+- `hermes.ts` 在调用 `executeWithRuntime` 前获取 `getPlatformModelConfig(model)` 并传入 `runtimeOptions.modelConfig`
+- AtomCode 特殊处理：传 `--provider openai-compatible` 配合环境变量使用平台模型
+
+---
+
 ## [v3.5.1] - 2025-06-22
 
 ### 运行时调用深入修复

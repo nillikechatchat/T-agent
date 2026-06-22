@@ -125,8 +125,8 @@ const STATUS_LABEL: Record<string, string> = {
 }
 
 const tooltipStyle = {
-  background: 'hsl(var(--card))',
-  border: '1px solid hsl(var(--border))',
+  background: 'var(--card)',
+  border: '1px solid var(--border)',
   borderRadius: 8,
   fontSize: 12,
 }
@@ -883,15 +883,15 @@ export function CompareView() {
               ) : (
                 <ResponsiveContainer width="100%" height={320}>
                   <RadarChart data={radarData} outerRadius={110}>
-                    <PolarGrid stroke="hsl(var(--border))" />
+                    <PolarGrid stroke="var(--border)" />
                     <PolarAngleAxis
                       dataKey="dim"
-                      tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }}
+                      tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }}
                     />
                     <PolarRadiusAxis
                       angle={90}
                       domain={[0, 100]}
-                      tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }}
+                      tick={{ fontSize: 10, fill: 'var(--muted-foreground)' }}
                       tickCount={5}
                     />
                     {selectedAgents.map((a, i) => (
@@ -1012,7 +1012,7 @@ export function CompareView() {
                   <XAxis
                     type="number"
                     domain={[0, 100]}
-                    tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
+                    tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
                     tickLine={false}
                     axisLine={false}
                     unit="%"
@@ -1020,12 +1020,12 @@ export function CompareView() {
                   <YAxis
                     type="category"
                     dataKey="name"
-                    tick={{ fontSize: 12, fill: 'hsl(var(--foreground))' }}
+                    tick={{ fontSize: 12, fill: 'var(--foreground)' }}
                     tickLine={false}
                     axisLine={false}
                     width={90}
                   />
-                  <RTooltip contentStyle={tooltipStyle} cursor={{ fill: 'hsl(var(--accent))', opacity: 0.3 }} />
+                  <RTooltip contentStyle={tooltipStyle} cursor={{ fill: 'var(--accent)', opacity: 0.3 }} />
                   <Bar dataKey="successRate" radius={[0, 6, 6, 0]} barSize={24}>
                     {barData.map((d, i) => (
                       <Cell
@@ -1038,7 +1038,7 @@ export function CompareView() {
                       dataKey="successRate"
                       position="right"
                       formatter={(v: number) => `${v}%`}
-                      style={{ fontSize: 11, fill: 'hsl(var(--foreground))', fontWeight: 600 }}
+                      style={{ fontSize: 11, fill: 'var(--foreground)', fontWeight: 600 }}
                     />
                   </Bar>
                 </BarChart>

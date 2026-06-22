@@ -87,6 +87,57 @@ function buildSafeEnv(extra?: Record<string, string>): Record<string, string> {
   return safeEnv
 }
 
+// 构建传递给 CLI 的模型环境变量（OpenAI 兼容标准）
+// 大多数 CLI（AtomCode/MiMo/Kimi 等）都识别 OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL
+function buildModelEnv(modelConfig?: RuntimeOptions['modelConfig']): Record<string, string> {
+  if (!modelConfig) return {}
+  return {
+    OPENAI_API_KEY: modelConfig.apiKey,
+    OPENAI_BASE_URL: modelConfig.baseUrl,
+    OPENAI_MODEL: modelConfig.model,
+    // 通用别名（部分 CLI 用这些变量名）
+    API_KEY: modelConfig.apiKey,
+    API_BASE: modelConfig.baseUrl,
+    MODEL_NAME: modelConfig.model,
+    // AtomCode 特定（config.toml 也可读环境变量）
+    ATOMCODE_API_KEY: modelConfig.apiKey,
+    ATOMCODE_BASE_URL: modelConfig.baseUrl,
+    ATOMCODE_MODEL: modelConfig.model,
+  }
+}
+
+// 回退到系统聊天模式（chatCompletion）
+async function fallbackToBuiltin(
+  messages: RuntimeMessage[],
+  options: RuntimeOptions,
+  errorMessage: string,
+  start: number
+): Promise<RuntimeResult> {
+  try {
+    const content = await chatCompletion(
+      messages.map((m) => ({ role: m.role, content: m.content })),
+      { model: options.model, temperature: options.temperature }
+    )
+    return {
+      content: content + '\n\n---\n⚠️ CLI 运行时调用失败，已回退到系统聊天模式。\n错误：' + errorMessage.slice(0, 200),
+      turns: 1,
+      stoppedReason: 'fallback',
+      durationMs: Date.now() - start,
+      fallbackUsed: true,
+      errorMessage,
+    }
+  } catch (e) {
+    return {
+      content: `CLI 运行时调用失败，且回退到系统聊天模式也失败：\n\nCLI 错误：${errorMessage}\n\n系统错误：${(e as Error).message}`,
+      turns: 0,
+      stoppedReason: 'error',
+      durationMs: Date.now() - start,
+      fallbackUsed: false,
+      errorMessage,
+    }
+  }
+}
+
 // 通用 CLI 执行（execFile + 安全环境 + 数组参数，杜绝注入）
 interface CLIExecOptions {
   timeout?: number
@@ -193,6 +244,16 @@ export interface RuntimeOptions {
   tools?: string[] // 可用工具列表
   disableTools?: string[] // 禁用的工具列表
   extraArgs?: string[] // 额外 CLI 参数（高级用法）
+  // 平台模型配置（CLI 运行时通过环境变量传递给本地 LLM CLI）
+  // 不传则 CLI 使用自身配置；传递则覆盖 CLI 的模型配置
+  modelConfig?: {
+    model: string
+    baseUrl: string
+    apiKey: string
+    provider: string
+  }
+  // CLI 调用失败时是否回退到系统聊天模式（chatCompletion），默认 true
+  fallbackToBuiltin?: boolean
 }
 
 export interface RuntimeResult {
@@ -203,6 +264,8 @@ export interface RuntimeResult {
   raw?: unknown // 原始输出（调试用）
   durationMs?: number // 执行耗时
   stderr?: string // stderr 输出（verbose 模式下可能有信息）
+  fallbackUsed?: boolean // 是否回退到了系统聊天模式
+  errorMessage?: string // 错误信息（即使回退成功也保留原始错误）
 }
 
 export interface RuntimeAdapter {
@@ -274,12 +337,15 @@ class HermesRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
     const prompt = buildPrompt(messages)
+    const modelEnv = buildModelEnv(options.modelConfig)
     const args: string[] = [
       '--no-tui',
       '--max-turns', String(options.maxTurns || 8),
     ]
     if (options.hermesProfile) args.push('--profile', options.hermesProfile)
-    if (options.model) args.push('--model', options.model)
+    // 优先使用平台配置的 model，其次用 options.model
+    const modelId = options.modelConfig?.model || options.model
+    if (modelId) args.push('--model', modelId)
     if (options.extraArgs) args.push(...options.extraArgs)
 
     try {
@@ -289,7 +355,7 @@ class HermesRuntime implements RuntimeAdapter {
         prompt,
         'inline',
         '--prompt-file',
-        { timeout: options.timeout ?? 180000, cwd: options.workingDir }
+        { timeout: options.timeout ?? 180000, cwd: options.workingDir, env: modelEnv }
       )
       return {
         content: stdout.trim(),
@@ -299,11 +365,17 @@ class HermesRuntime implements RuntimeAdapter {
         stderr: stderr.trim() || undefined,
       }
     } catch (e) {
+      const errMsg = formatCLIError('hermes', e, this.info.installHint)
+      // 失败回退到系统聊天模式
+      if (options.fallbackToBuiltin !== false) {
+        return await fallbackToBuiltin(messages, options, errMsg, start)
+      }
       return {
-        content: formatCLIError('hermes', e, this.info.installHint),
+        content: errMsg,
         turns: 0,
         stoppedReason: 'error',
         durationMs: Date.now() - start,
+        errorMessage: errMsg,
       }
     }
   }
@@ -349,12 +421,14 @@ class OpenClawRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
     const prompt = buildPrompt(messages)
+    const modelEnv = buildModelEnv(options.modelConfig)
     const args: string[] = [
       '--no-tui',
       '--max-turns', String(options.maxTurns || 8),
     ]
     if (options.openclawAgent) args.push('--agent', options.openclawAgent)
-    if (options.model) args.push('--model', options.model)
+    const modelId = options.modelConfig?.model || options.model
+    if (modelId) args.push('--model', modelId)
     if (options.extraArgs) args.push(...options.extraArgs)
 
     try {
@@ -364,7 +438,7 @@ class OpenClawRuntime implements RuntimeAdapter {
         prompt,
         'inline',
         '--prompt-file',
-        { timeout: options.timeout ?? 180000, cwd: options.workingDir }
+        { timeout: options.timeout ?? 180000, cwd: options.workingDir, env: modelEnv }
       )
       return {
         content: stdout.trim(),
@@ -374,11 +448,16 @@ class OpenClawRuntime implements RuntimeAdapter {
         stderr: stderr.trim() || undefined,
       }
     } catch (e) {
+      const errMsg = formatCLIError('openclaw', e, this.info.installHint)
+      if (options.fallbackToBuiltin !== false) {
+        return await fallbackToBuiltin(messages, options, errMsg, start)
+      }
       return {
-        content: formatCLIError('openclaw', e, this.info.installHint),
+        content: errMsg,
         turns: 0,
         stoppedReason: 'error',
         durationMs: Date.now() - start,
+        errorMessage: errMsg,
       }
     }
   }
@@ -421,18 +500,24 @@ class KimiCodeRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
     const prompt = buildPrompt(messages)
+    const modelEnv = buildModelEnv(options.modelConfig)
     const args: string[] = []
-    if (options.model) args.push('--model', options.model)
+    const modelId = options.modelConfig?.model || options.model
+    if (modelId) args.push('--model', modelId)
     if (options.maxTurns) args.push('--max-turns', String(options.maxTurns))
     if (options.extraArgs) args.push(...options.extraArgs)
     try {
       const { stdout, stderr } = await runCLIWithPrompt(
         'kimi', args, prompt, 'inline', '--prompt-file',
-        { timeout: options.timeout ?? 180000, cwd: options.workingDir }
+        { timeout: options.timeout ?? 180000, cwd: options.workingDir, env: modelEnv }
       )
       return { content: stdout.trim(), turns: 1, stoppedReason: 'completed', durationMs: Date.now() - start, stderr: stderr.trim() || undefined }
     } catch (e) {
-      return { content: formatCLIError('kimi', e, this.info.installHint), turns: 0, stoppedReason: 'error', durationMs: Date.now() - start }
+      const errMsg = formatCLIError('kimi', e, this.info.installHint)
+      if (options.fallbackToBuiltin !== false) {
+        return await fallbackToBuiltin(messages, options, errMsg, start)
+      }
+      return { content: errMsg, turns: 0, stoppedReason: 'error', durationMs: Date.now() - start, errorMessage: errMsg }
     }
   }
   async healthCheck(force = false): Promise<boolean> {
@@ -464,18 +549,24 @@ class MiniMaxCodeRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
     const prompt = buildPrompt(messages)
+    const modelEnv = buildModelEnv(options.modelConfig)
     const args: string[] = []
-    if (options.model) args.push('--model', options.model)
+    const modelId = options.modelConfig?.model || options.model
+    if (modelId) args.push('--model', modelId)
     if (options.maxTurns) args.push('--max-turns', String(options.maxTurns))
     if (options.extraArgs) args.push(...options.extraArgs)
     try {
       const { stdout, stderr } = await runCLIWithPrompt(
         'mmx', args, prompt, 'inline', '--prompt-file',
-        { timeout: options.timeout ?? 180000, cwd: options.workingDir }
+        { timeout: options.timeout ?? 180000, cwd: options.workingDir, env: modelEnv }
       )
       return { content: stdout.trim(), turns: 1, stoppedReason: 'completed', durationMs: Date.now() - start, stderr: stderr.trim() || undefined }
     } catch (e) {
-      return { content: formatCLIError('mmx', e, this.info.installHint), turns: 0, stoppedReason: 'error', durationMs: Date.now() - start }
+      const errMsg = formatCLIError('mmx', e, this.info.installHint)
+      if (options.fallbackToBuiltin !== false) {
+        return await fallbackToBuiltin(messages, options, errMsg, start)
+      }
+      return { content: errMsg, turns: 0, stoppedReason: 'error', durationMs: Date.now() - start, errorMessage: errMsg }
     }
   }
   async healthCheck(force = false): Promise<boolean> {
@@ -507,18 +598,24 @@ class MiMoCodeRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
     const prompt = buildPrompt(messages)
+    const modelEnv = buildModelEnv(options.modelConfig)
     const args: string[] = []
-    if (options.model) args.push('--model', options.model)
+    const modelId = options.modelConfig?.model || options.model
+    if (modelId) args.push('--model', modelId)
     if (options.maxTurns) args.push('--max-turns', String(options.maxTurns))
     if (options.extraArgs) args.push(...options.extraArgs)
     try {
       const { stdout, stderr } = await runCLIWithPrompt(
         'mimo', args, prompt, 'inline', '--prompt-file',
-        { timeout: options.timeout ?? 180000, cwd: options.workingDir }
+        { timeout: options.timeout ?? 180000, cwd: options.workingDir, env: modelEnv }
       )
       return { content: stdout.trim(), turns: 1, stoppedReason: 'completed', durationMs: Date.now() - start, stderr: stderr.trim() || undefined }
     } catch (e) {
-      return { content: formatCLIError('mimo', e, this.info.installHint), turns: 0, stoppedReason: 'error', durationMs: Date.now() - start }
+      const errMsg = formatCLIError('mimo', e, this.info.installHint)
+      if (options.fallbackToBuiltin !== false) {
+        return await fallbackToBuiltin(messages, options, errMsg, start)
+      }
+      return { content: errMsg, turns: 0, stoppedReason: 'error', durationMs: Date.now() - start, errorMessage: errMsg }
     }
   }
   async healthCheck(force = false): Promise<boolean> {
@@ -563,13 +660,18 @@ class AtomCodeRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
     const prompt = buildPrompt(messages)
+    const modelEnv = buildModelEnv(options.modelConfig)
     // AtomCode 官方推荐 --prompt-file 传递长 prompt（与 -p 互斥）
     const args: string[] = [
       '--verbose', // 工具调用打到 stderr，stdout 保持纯净回复
       '--max-turns', String(options.maxTurns || 8),
     ]
-    if (options.model) args.push('--model', options.model)
-    if (options.provider) args.push('--provider', options.provider)
+    // 优先使用平台配置的 model + provider
+    const modelId = options.modelConfig?.model || options.model
+    if (modelId) args.push('--model', modelId)
+    // AtomCode --provider 指定 OpenAI 兼容 provider，配合环境变量使用
+    const providerName = options.provider || (options.modelConfig ? 'openai-compatible' : undefined)
+    if (providerName) args.push('--provider', providerName)
     if (options.workingDir) args.push('--dir', options.workingDir)
     if (options.disableTools && options.disableTools.length > 0) {
       args.push('--disable-tools', options.disableTools.join(','))
@@ -583,7 +685,7 @@ class AtomCodeRuntime implements RuntimeAdapter {
         prompt,
         'file', // 使用 --prompt-file 临时文件，支持长 prompt
         '--prompt-file',
-        { timeout: options.timeout ?? 300000, cwd: options.workingDir } // AtomCode agent 循环较长，给 5 分钟
+        { timeout: options.timeout ?? 300000, cwd: options.workingDir, env: modelEnv } // AtomCode agent 循环较长，给 5 分钟
       )
       return {
         content: stdout.trim(),
@@ -594,11 +696,17 @@ class AtomCodeRuntime implements RuntimeAdapter {
         toolsUsed: extractToolsFromStderr(stderr),
       }
     } catch (e) {
+      const errMsg = formatCLIError('atomcode', e, this.info.installHint)
+      // 失败回退到系统聊天模式
+      if (options.fallbackToBuiltin !== false) {
+        return await fallbackToBuiltin(messages, options, errMsg, start)
+      }
       return {
-        content: formatCLIError('atomcode', e, this.info.installHint),
+        content: errMsg,
         turns: 0,
         stoppedReason: 'error',
         durationMs: Date.now() - start,
+        errorMessage: errMsg,
       }
     }
   }

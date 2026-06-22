@@ -345,6 +345,26 @@ export async function hermesChat(
   ]
 
   // 5. 通过运行时注册表执行（支持 built-in / hermes / openclaw / kimi / minimax / mimo / atomcode）
+  // 获取平台配置的模型信息，传递给 CLI 运行时（通过环境变量 OPENAI_API_KEY/BASE_URL/MODEL）
+  // 这样 CLI 会使用平台自带的模型，而非 CLI 自身的配置
+  let modelConfig: RuntimeOptions['modelConfig'] | undefined
+  if (runtimeType !== 'built-in') {
+    try {
+      const { getPlatformModelConfig } = await import('@/lib/llm')
+      const cfg = await getPlatformModelConfig(model)
+      if (cfg) {
+        modelConfig = {
+          model: cfg.model,
+          baseUrl: cfg.baseUrl,
+          apiKey: cfg.apiKey,
+          provider: cfg.provider,
+        }
+      }
+    } catch {
+      // 获取平台模型配置失败，CLI 将使用自身配置（若 CLI 也未配置则失败回退到系统聊天）
+    }
+  }
+
   const runtimeOptions: RuntimeOptions = {
     model,
     temperature,
@@ -357,12 +377,16 @@ export async function hermesChat(
     openclawAgent: runtimeConfig.openclawAgent as string | undefined,
     disableTools: Array.isArray(runtimeConfig.disableTools) ? (runtimeConfig.disableTools as string[]) : undefined,
     extraArgs: Array.isArray(runtimeConfig.extraArgs) ? (runtimeConfig.extraArgs as string[]) : undefined,
+    modelConfig,
+    fallbackToBuiltin: true, // CLI 调用失败时回退到系统聊天模式（chatCompletion）
   }
 
   let reply = ''
+  let fallbackUsed = false
   try {
     const result = await executeWithRuntime(runtimeType, runtimeMessages, runtimeOptions)
     reply = result.content
+    fallbackUsed = !!result.fallbackUsed
   } catch (e) {
     reply = `抱歉，运行时「${runtimeType}」调用出错：${(e as Error).message}`
   }

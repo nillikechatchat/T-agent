@@ -1,9 +1,12 @@
 'use client'
 
-// 用量分析视图：复用 analytics-view 的核心内容
+// 用量分析视图：运行数据、Token 消耗与成本分析
+// 深色/浅色模式自适应图表样式
+
 import { useEffect, useState } from 'react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { useTooltipStyle, useChartColors, PIE_COLORS } from '@/lib/chart-theme'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Activity, Zap, TrendingUp, DollarSign, Cpu, Coins } from 'lucide-react'
@@ -11,8 +14,6 @@ import {
   ResponsiveContainer, ComposedChart, Bar, Line, BarChart, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip as RTooltip, AreaChart, Area, Legend,
 } from 'recharts'
-
-const PIE_COLORS = ['#10b981', '#06b6d4', '#8b5cf6', '#f59e0b', '#ec4899', '#14b8a6']
 
 function fmtNum(n: number): string {
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M'
@@ -31,6 +32,8 @@ export function UsageView() {
   const [data, setData] = useState<any>(null)
   const [costData, setCostData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  const tooltipStyle = useTooltipStyle()
+  const chartColors = useChartColors()
 
   useEffect(() => {
     Promise.all([
@@ -43,7 +46,6 @@ export function UsageView() {
   if (!data) return <Card className="border-dashed"><CardContent className="py-16 text-center text-sm text-muted-foreground">加载失败</CardContent></Card>
 
   const ov = data.overview
-  const tooltipStyle = { background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: 8, fontSize: 12 }
 
   return (
     <div className="space-y-6">
@@ -81,9 +83,9 @@ export function UsageView() {
         <CardContent>
           <ResponsiveContainer width="100%" height={250}>
             <ComposedChart data={data.runsPerDay}>
-              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.3} />
-              <XAxis dataKey="date" tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
-              <YAxis tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
+              <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} opacity={0.5} />
+              <XAxis dataKey="date" tick={chartColors.tick} stroke={chartColors.axis} />
+              <YAxis tick={chartColors.tick} stroke={chartColors.axis} />
               <RTooltip contentStyle={tooltipStyle} />
               <Bar dataKey="runs" name="运行次数" fill="#10b981" radius={[3,3,0,0]} />
               <Line dataKey="tokens" name="Token" stroke="#f59e0b" strokeWidth={2} />
@@ -114,9 +116,9 @@ export function UsageView() {
               <CardContent>
                 <ResponsiveContainer width="100%" height={220}>
                   <AreaChart data={data.tokensByDayModel || []}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.3} />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
-                    <YAxis tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => fmtNum(v)} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} opacity={0.5} />
+                    <XAxis dataKey="date" tick={chartColors.tick} stroke={chartColors.axis} />
+                    <YAxis tick={chartColors.tick} stroke={chartColors.axis} tickFormatter={(v) => fmtNum(v)} />
                     <RTooltip contentStyle={tooltipStyle} />
                     {(data.modelNames || []).map((mn: string, i: number) => (
                       <Area key={mn} type="monotone" dataKey={mn} stackId="1" stroke={PIE_COLORS[i % PIE_COLORS.length]} strokeWidth={1.5} fill={PIE_COLORS[i % PIE_COLORS.length]} fillOpacity={0.3} />
@@ -139,8 +141,8 @@ export function UsageView() {
               <CardContent>
                 <ResponsiveContainer width="100%" height={200}>
                   <BarChart data={costData.dailyCost || []} layout="vertical">
-                    <XAxis type="number" tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" tickFormatter={(v) => `¥${v}`} />
-                    <YAxis type="category" dataKey="date" tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
+                    <XAxis type="number" tick={chartColors.tick} stroke={chartColors.axis} tickFormatter={(v) => `¥${v}`} />
+                    <YAxis type="category" dataKey="date" tick={chartColors.tick} stroke={chartColors.axis} />
                     <RTooltip contentStyle={tooltipStyle} />
                     <Bar dataKey="cost" name="成本" fill="#f59e0b" radius={[0,3,3,0]} />
                   </BarChart>
