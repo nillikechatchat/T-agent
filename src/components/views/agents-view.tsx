@@ -886,7 +886,7 @@ export function AgentsView() {
                     </SelectContent>
                   </Select>
                   <p className="text-[11px] text-muted-foreground">
-                    {form.runtime === 'built-in' && '基于 z-ai-web-dev-sdk 的内置 LLM 运行时，支持 GLM 系列模型'}
+                    {form.runtime === 'built-in' && '通用 OpenAI 兼容 LLM 运行时，支持任意 OpenAI 兼容模型（GLM/GPT/Claude/DeepSeek 等），需在设置中配置 API Key'}
                     {form.runtime === 'hermes' && 'NousResearch Hermes Agent，内置技能学习循环/记忆/工具，需安装 hermes CLI'}
                     {form.runtime === 'openclaw' && 'OpenClaw agent runtime，支持多模型/TaskFlows 工作流，需安装 openclaw CLI'}
                   </p>

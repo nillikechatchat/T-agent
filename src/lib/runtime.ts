@@ -16,7 +16,31 @@ import { chatCompletion } from '@/lib/llm'
 
 const execAsync = promisify(exec)
 
-export type RuntimeType = 'built-in' | 'hermes' | 'openclaw' | 'mcp'
+// 通用 CLI 检测：检查命令是否存在于 PATH
+async function detectCLI(command: string): Promise<boolean> {
+  try {
+    await execAsync(`which ${command} 2>/dev/null || command -v ${command} 2>/dev/null`, { timeout: 5000 })
+    return true
+  } catch {
+    // 尝试 npm global bin
+    try {
+      await execAsync(`npm list -g ${command} 2>/dev/null`, { timeout: 5000 })
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+// 通用 CLI 执行：统一的 prompt 传递方式
+async function execCLI(command: string, args: string[], prompt: string, timeout = 120000): Promise<string> {
+  const escapedPrompt = prompt.replace(/"/g, '\\"').replace(/\$/g, '\\$').slice(0, 8000)
+  const fullCmd = `${command} ${args.join(' ')} "${escapedPrompt}"`
+  const { stdout } = await execAsync(fullCmd, { timeout, env: { ...process.env } })
+  return stdout.trim()
+}
+
+export type RuntimeType = 'built-in' | 'hermes' | 'openclaw' | 'kimi-code' | 'minimax-code' | 'mimo-code' | 'atom-code' | 'mcp'
 
 export interface RuntimeInfo {
   id: RuntimeType
@@ -68,10 +92,10 @@ class BuiltinRuntime implements RuntimeAdapter {
   info: RuntimeInfo = {
     id: 'built-in',
     label: '内置运行时',
-    description: '基于 z-ai-web-dev-sdk 的内置 LLM 运行时，支持 GLM 系列模型，开箱即用',
+    description: '通用 OpenAI 兼容 LLM 运行时，支持任意 OpenAI 兼容模型（GLM/GPT/Claude/DeepSeek 等），需配置 API Key',
     icon: 'Cpu',
     available: true,
-    capabilities: ['chat', 'markdown', 'a2ui', 'multi-model'],
+    capabilities: ['chat', 'markdown', 'a2ui', 'multi-model', 'openai-compatible'],
   }
 
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
@@ -156,14 +180,9 @@ class HermesRuntime implements RuntimeAdapter {
   }
 
   async healthCheck(): Promise<boolean> {
-    try {
-      await execAsync('which hermes', { timeout: 5000 })
-      this.info.available = true
-      return true
-    } catch {
-      this.info.available = false
-      return false
-    }
+    const available = await detectCLI('hermes')
+    this.info.available = available
+    return available
   }
 }
 
@@ -229,15 +248,128 @@ class OpenClawRuntime implements RuntimeAdapter {
   }
 
   async healthCheck(): Promise<boolean> {
+    const available = await detectCLI('openclaw')
+    this.info.available = available
+    return available
+  }
+}
+
+// ====================================================
+// 4. Kimi Code CLI 运行时（月之暗面）
+// ====================================================
+class KimiCodeRuntime implements RuntimeAdapter {
+  info: RuntimeInfo = {
+    id: 'kimi-code', label: 'Kimi Code',
+    description: '月之暗面 Kimi Code CLI，终端 AI Agent，支持代码理解/修改/Shell 执行/搜索',
+    icon: 'Search', available: false,
+    installHint: 'npm install -g @anthropic-ai/kimi-cli 或参考 https://moonshotai.github.io/kimi-code/',
+    capabilities: ['chat', 'coding', 'shell', 'search', 'agent', 'multi-model'],
+  }
+  async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
+    const prompt = buildPrompt(messages)
     try {
-      await execAsync('which openclaw', { timeout: 5000 })
-      this.info.available = true
-      return true
-    } catch {
-      this.info.available = false
-      return false
+      const content = await execCLI('kimi', ['--print'], prompt, options.timeout)
+      return { content, turns: 1, stoppedReason: 'completed' }
+    } catch (e) {
+      return { content: `Kimi Code 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
     }
   }
+  async healthCheck(): Promise<boolean> {
+    const available = await detectCLI('kimi')
+    this.info.available = available
+    return available
+  }
+}
+
+// ====================================================
+// 5. MiniMax Code CLI 运行时（MiniMax MMX-CLI）
+// ====================================================
+class MiniMaxCodeRuntime implements RuntimeAdapter {
+  info: RuntimeInfo = {
+    id: 'minimax-code', label: 'MiniMax Code',
+    description: 'MiniMax MMX-CLI 命令行 Agent 工具，支持视频生成/语音合成/音乐创作/编程',
+    icon: 'Sparkles', available: false,
+    installHint: 'npm install -g mmx-cli 或参考 https://platform.minimaxi.com/docs/token-plan/minimax-cli',
+    capabilities: ['chat', 'coding', 'multimodal', 'video', 'audio', 'music', 'agent-team'],
+  }
+  async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
+    const prompt = buildPrompt(messages)
+    try {
+      const content = await execCLI('mmx', ['--print'], prompt, options.timeout)
+      return { content, turns: 1, stoppedReason: 'completed' }
+    } catch (e) {
+      return { content: `MiniMax Code 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
+    }
+  }
+  async healthCheck(): Promise<boolean> {
+    const available = await detectCLI('mmx')
+    this.info.available = available
+    return available
+  }
+}
+
+// ====================================================
+// 6. MiMo Code CLI 运行时（小米 MiMo Code）
+// ====================================================
+class MiMoCodeRuntime implements RuntimeAdapter {
+  info: RuntimeInfo = {
+    id: 'mimo-code', label: 'MiMo Code',
+    description: '小米 MiMo Code 终端编程 Agent，MIT 开源，持久记忆/无限上下文/Agent 协同优化',
+    icon: 'Cpu', available: false,
+    installHint: '参考 https://mimo.xiaomi.com/mimocode/start 安装 MiMo Code',
+    capabilities: ['chat', 'coding', 'memory', 'infinite-context', 'agent-collaboration', 'compose-mode', 'multi-model'],
+  }
+  async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
+    const prompt = buildPrompt(messages)
+    try {
+      const content = await execCLI('mimo', ['--print'], prompt, options.timeout)
+      return { content, turns: 1, stoppedReason: 'completed' }
+    } catch (e) {
+      return { content: `MiMo Code 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
+    }
+  }
+  async healthCheck(): Promise<boolean> {
+    const available = await detectCLI('mimo')
+    this.info.available = available
+    return available
+  }
+}
+
+// ====================================================
+// 7. AtomCode CLI 运行时（开源终端 AI 编码 Agent）
+// ====================================================
+class AtomCodeRuntime implements RuntimeAdapter {
+  info: RuntimeInfo = {
+    id: 'atom-code', label: 'AtomCode',
+    description: '开源终端 AI 编码 Agent，Claude Code 替代品，支持任意 OpenAI 兼容 LLM',
+    icon: 'Code2', available: false,
+    installHint: '参考 https://atomcode.atomgit.com 安装 AtomCode',
+    capabilities: ['chat', 'coding', 'self-verify', 'multi-model', 'openai-compatible', 'autonomous'],
+  }
+  async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
+    const prompt = buildPrompt(messages)
+    try {
+      const content = await execCLI('atomcode', ['--print'], prompt, options.timeout)
+      return { content, turns: 1, stoppedReason: 'completed' }
+    } catch (e) {
+      return { content: `AtomCode 运行时调用失败：${(e as Error).message}\n\n安装：${this.info.installHint}`, turns: 0, stoppedReason: 'error' }
+    }
+  }
+  async healthCheck(): Promise<boolean> {
+    const available = await detectCLI('atomcode')
+    this.info.available = available
+    return available
+  }
+}
+
+// 辅助：从消息数组构建 prompt
+function buildPrompt(messages: RuntimeMessage[]): string {
+  const parts: string[] = []
+  for (const m of messages) {
+    const label = m.role === 'system' ? 'System' : m.role === 'user' ? 'User' : 'Assistant'
+    parts.push(`[${label}]\n${m.content}`)
+  }
+  return parts.join('\n\n')
 }
 
 // ====================================================
@@ -284,3 +416,7 @@ export async function executeWithRuntime(
 registerRuntime(new BuiltinRuntime())
 registerRuntime(new HermesRuntime())
 registerRuntime(new OpenClawRuntime())
+registerRuntime(new KimiCodeRuntime())
+registerRuntime(new MiniMaxCodeRuntime())
+registerRuntime(new MiMoCodeRuntime())
+registerRuntime(new AtomCodeRuntime())

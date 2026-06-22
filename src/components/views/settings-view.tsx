@@ -99,11 +99,11 @@ const PROVIDER_META: Array<{
   {
     key: 'zai',
     label: '智谱 Z.AI',
-    desc: 'GLM 系列，原生支持，开箱即用',
+    desc: 'GLM 系列，需配置 API Key 后生效',
     docsUrl: 'https://open.bigmodel.cn/userapi',
     docsLabel: 'open.bigmodel.cn',
     keyPlaceholder: '可选填，留空使用平台内置',
-    defaultBaseUrl: 'https://api.z.ai/v1',
+    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     required: false,
     isDefault: true,
   },

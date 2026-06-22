@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { webSearch } from '@/lib/llm'
-import { NEWS_QUERIES } from '@/lib/agents'
+import { fetchAihotItems } from '@/lib/llm'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
-function categorize(text: string): string {
-  const t = text.toLowerCase()
-  if (t.includes('paper') || t.includes('arxiv') || t.includes('research')) return 'research'
-  if (t.includes('release') || t.includes('launch') || t.includes('announce')) return 'release'
-  if (t.includes('product') || t.includes('platform') || t.includes('tool')) return 'product'
+// aihot category → 本地 category 映射
+function mapCategory(aihotCat: string): string {
+  const c = aihotCat.toLowerCase()
+  if (c.includes('paper') || c.includes('research') || c.includes('论文')) return 'research'
+  if (c.includes('release') || c.includes('launch') || c.includes('model') || c.includes('发布')) return 'release'
+  if (c.includes('product') || c.includes('platform') || c.includes('tool') || c.includes('产品')) return 'product'
   return 'news'
 }
 
@@ -28,62 +28,47 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Fetch fresh from web search
+  // 从 aihot API 拉取 AI 资讯
   const articles: Array<{
-    title: string
-    url: string
-    snippet: string
-    source: string
-    category: string
-    publishedAt: Date | null
+    title: string; url: string; snippet: string; source: string;
+    category: string; publishedAt: Date | null
   }> = []
 
-  for (const q of NEWS_QUERIES) {
-    try {
-      const results = await webSearch(q, 8)
-      for (const r of results) {
-        if (articles.some((a) => a.url === r.url)) continue
-        articles.push({
-          title: r.name,
-          url: r.url,
-          snippet: r.snippet,
-          source: r.host_name,
-          category: categorize(`${r.name} ${r.snippet}`),
-          publishedAt: r.date ? new Date(r.date) : null,
-        })
-      }
-    } catch (e) {
-      console.error('news search failed for', q, e)
+  try {
+    // 拉取精选 AI 动态（覆盖行业/产品/研究）
+    const items = await fetchAihotItems({ mode: 'selected', take: 50 })
+    for (const item of items) {
+      if (articles.some((a) => a.url === item.url)) continue
+      articles.push({
+        title: item.title,
+        url: item.url,
+        snippet: item.snippet,
+        source: item.source,
+        category: mapCategory(item.category),
+        publishedAt: item.publishedAt ? new Date(item.publishedAt) : null,
+      })
     }
+  } catch (e) {
+    console.error('aihot fetch failed:', e)
   }
 
-  // Persist to DB (upsert by unique url)
+  // 持久化到数据库
   let saved = 0
   for (const a of articles) {
     try {
       await db.newsArticle.upsert({
         where: { urlUnique: a.url },
         create: {
-          title: a.title,
-          url: a.url,
-          snippet: a.snippet,
-          source: a.source,
-          category: a.category,
-          publishedAt: a.publishedAt,
-          urlUnique: a.url,
+          title: a.title, url: a.url, snippet: a.snippet, source: a.source,
+          category: a.category, publishedAt: a.publishedAt, urlUnique: a.url,
         },
         update: {
-          title: a.title,
-          snippet: a.snippet,
-          category: a.category,
-          publishedAt: a.publishedAt,
-          fetchedAt: new Date(),
+          title: a.title, snippet: a.snippet, category: a.category,
+          publishedAt: a.publishedAt, fetchedAt: new Date(),
         },
       })
       saved++
-    } catch {
-      // ignore dup errors
-    }
+    } catch { /* ignore dup */ }
   }
 
   const fresh = await db.newsArticle.findMany({

@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS: Array<{ key: string; value: string; category: string; se
   { key: 'notify.digest', value: 'false', category: 'notify', secret: false },
   // 国产厂商 API Key（默认空）
   { key: 'provider.zai.apiKey', value: '', category: 'provider', secret: true },
-  { key: 'provider.zai.baseUrl', value: 'https://api.z.ai/v1', category: 'provider', secret: false },
+  { key: 'provider.zai.baseUrl', value: 'https://open.bigmodel.cn/api/paas/v4', category: 'provider', secret: false },
   { key: 'provider.qwen.apiKey', value: '', category: 'provider', secret: true },
   { key: 'provider.qwen.baseUrl', value: 'https://dashscope.aliyuncs.com/compatible-mode/v1', category: 'provider', secret: false },
   { key: 'provider.moonshot.apiKey', value: '', category: 'provider', secret: true },

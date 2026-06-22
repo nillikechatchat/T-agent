@@ -1,12 +1,11 @@
 import { db } from '@/lib/db'
-import ZAI from 'z-ai-web-dev-sdk'
 
 // ====================================================
-// 多厂商模型路由：按 model id 前缀分发到对应 SDK
-// 国产厂商（11家）：智谱GLM(原生)、通义千问、月之暗面Kimi、百度文心、讯飞星火、MiniMax、百川、零一万物、腾讯混元、字节豆包、DeepSeek
+// 通用多厂商模型路由：所有厂商统一走 OpenAI 兼容接口
+// 不依赖任何特定 SDK，只需配置 baseUrl + apiKey 即可
+// 国产厂商（11家）：智谱GLM、通义千问、月之暗面Kimi、百度文心、讯飞星火、MiniMax、百川、零一万物、腾讯混元、字节豆包、DeepSeek
 // 海外厂商（4家）：OpenAI、Anthropic、Google、Mistral
 // 自定义服务商：用户可添加任意 OpenAI 兼容 API（OneAPI/LiteLLM/Ollama/OpenRouter 等）
-// 除 GLM 走 z-ai-web-dev-sdk 外，其余均兼容 OpenAI 接口格式
 // ====================================================
 
 export type Provider =
@@ -98,7 +97,12 @@ export function getProviderByModel(model: string): Provider {
 
 // 判断某厂商是否已配置可用
 export async function isProviderConfigured(provider: Provider): Promise<boolean> {
-  if (provider === 'zai') return true // ZAI 在当前环境默认可用
+  if (provider === 'zai') {
+    // 检查是否配置了 API Key
+    const configs = await loadProviderConfigs()
+    const cfg = configs.get('zai')
+    return !!(cfg && cfg.apiKey) || !!process.env.ZAI_API_KEY || !!process.env.ZHIPU_API_KEY
+  }
   if (provider === 'custom') return true // 自定义服务商有独立的启用判断
   const configs = await loadProviderConfigs()
   const cfg = configs.get(provider)
@@ -156,19 +160,34 @@ export async function getCustomProviderModels(): Promise<Array<{
 // 各厂商调用实现
 // ====================================================
 
-// ZAI（GLM 系列）— 通过 z-ai-web-dev-sdk
+// ZAI（GLM 系列）— 通用 OpenAI 兼容接口（不再依赖 z-ai-web-dev-sdk）
 async function callZAI(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: { model?: string; temperature?: number }
 ): Promise<string> {
-  const zai = await ZAI.create()
-  const completion = await zai.chat.completions.create({
-    model: options.model || 'glm-4.6',
-    messages,
-    temperature: options.temperature ?? 0.7,
-    thinking: { type: 'disabled' },
+  // 从 Setting 表读取 zai 配置，默认使用智谱开放平台
+  const settings = await db.setting.findMany({
+    where: { key: { startsWith: 'provider.zai.' } },
   })
-  return completion.choices[0]?.message?.content ?? ''
+  const cfg: Record<string, string> = {}
+  for (const s of settings) {
+    const m = s.key.match(/^provider\.zai\.(\w+)$/)
+    if (m) cfg[m[1]] = s.value
+  }
+  const apiKey = cfg.apiKey || process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY || ''
+  const baseUrl = (cfg.baseUrl || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/$/, '')
+
+  if (!apiKey) {
+    throw new Error('智谱 GLM 未配置 API Key，请在「设置 → 厂商配置」中填写 ZAI API Key，或设置环境变量 ZAI_API_KEY')
+  }
+
+  return callOpenAICompatible(messages, {
+    model: options.model || 'glm-4.6',
+    temperature: options.temperature,
+    apiKey,
+    baseUrl,
+    provider: 'zai',
+  })
 }
 
 // OpenAI 兼容接口（通义千问/Kimi/文心/星火/MiniMax/百川/零一万物/混元/豆包/DeepSeek/OpenAI/Mistral）
@@ -330,17 +349,49 @@ export async function chatCompletion(
   return callZAI(messages, { model, temperature })
 }
 
-// 保留 webSearch（仅 ZAI 支持）
-export async function webSearch(query: string, num = 10) {
-  const zai = await ZAI.create()
-  const results = await zai.functions.invoke('web_search', { query, num })
-  return results as Array<{
-    url: string
-    name: string
-    snippet: string
-    host_name: string
-    rank: number
-    date: string
-    favicon: string
-  }>
+// webSearch 已移除 ZAI SDK 依赖
+// AI 资讯/论文改用 aihot skill API（https://aihot.virxact.com）
+// 如需通用 web search，请配置支持 web search 的模型或使用自定义服务商
+export async function webSearch(_query: string, _num = 10): Promise<Array<{
+  url: string; name: string; snippet: string; host_name: string; rank: number; date: string; favicon: string
+}>> {
+  // 此函数已废弃，AI 资讯/论文使用 aihot API
+  // 保留接口签名以兼容旧代码
+  return []
+}
+
+// aihot API 客户端（AI 资讯/论文数据源）
+const AIHOT_BASE = 'https://aihot.virxact.com'
+const AIHOT_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 aihot-skill/0.2.0'
+
+export async function fetchAihotItems(options: {
+  mode?: 'selected' | 'all'
+  category?: string
+  since?: string
+  take?: number
+  q?: string
+} = {}): Promise<Array<{
+  title: string; url: string; snippet: string; source: string;
+  category: string; publishedAt: string | null
+}>> {
+  const params = new URLSearchParams()
+  params.set('mode', options.mode || 'selected')
+  if (options.category) params.set('category', options.category)
+  if (options.since) params.set('since', options.since)
+  params.set('take', String(options.take || 50))
+  if (options.q) params.set('q', options.q)
+
+  const res = await fetch(`${AIHOT_BASE}/api/public/items?${params.toString()}`, {
+    headers: { 'User-Agent': AIHOT_UA },
+  })
+  if (!res.ok) throw new Error(`aihot API ${res.status}`)
+  const data = await res.json()
+  return (data.items || []).map((item: Record<string, unknown>) => ({
+    title: String(item.title || ''),
+    url: String(item.url || ''),
+    snippet: String(item.summary || item.title || ''),
+    source: String(item.source || ''),
+    category: String(item.category || 'news'),
+    publishedAt: item.publishedAt ? String(item.publishedAt) : null,
+  }))
 }
