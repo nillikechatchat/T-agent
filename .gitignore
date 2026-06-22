@@ -30,12 +30,11 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files
 .env*
 
 # vercel
 .vercel
-
 
 # typescript
 *.tsbuildinfo
@@ -48,7 +47,41 @@ dev.log
 dev.out.log
 test
 prompt
-
 server.log
+
 # Skills directory
 /skills/
+
+# === T-agent 项目特定 ===
+# 数据库文件
+db/*.db
+db/*.db-journal
+
+# 运行环境脚本（沙箱特定）
+.zscripts/
+
+# Caddy 网关配置（沙箱特定）
+Caddyfile
+
+# 上传/下载/工具结果（运行时产物）
+upload/
+download/
+tool-results/
+
+# agent 工作上下文（开发过程记录）
+agent-ctx/
+
+# 工作日志（开发过程记录）
+worklog.md
+
+# mini-services（运行时服务）
+mini-services/
+
+# 重复配置
+next.config.ts
+
+# 示例文件
+examples/
+
+# .env.example 例外
+!.env.example
