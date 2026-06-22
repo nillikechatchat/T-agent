@@ -4,6 +4,59 @@
 
 ---
 
+## [v4.0.0] - 2025-06-22
+
+### 重大升级：Matrix 协议集成 + 账号安全闭环 + 群聊持久化 + 产品级完善
+
+#### P0 账号安全闭环
+- **Schema 扩展**：User 新增 otpRecoveryCodes/otpEnabledAt/lastPasswordChangeAt/matrixUserId/matrixAccessToken/matrixHomeserver；新增 Session 模型
+- **6 个新 API**：
+  - `POST /api/auth/change-password` 修改密码（验证旧密码+强度校验+吊销其他 session）
+  - `POST /api/auth/otp/setup` 生成 OTP secret + QR 码 SVG
+  - `POST /api/auth/otp/enable` 启用 OTP（验证 token + 生成 8 条恢复码）
+  - `POST /api/auth/disable` 禁用 OTP（密码确认+吊销所有 session）
+  - `POST /api/auth/otp/recover` 恢复码登录
+  - `GET /api/auth/me` 获取当前用户信息
+- **auth.ts 扩展**：generateRecoveryCodes/hashRecoveryCodes/verifyRecoveryCode/revokeOtherSessions/revokeAllSessions
+- **账号安全 UI**（settings-view）：基本信息 + 修改密码（强度实时校验）+ OTP 启用流程（3 步 Dialog：QR→验证→恢复码）+ OTP 禁用（密码确认）
+
+#### P1 群聊持久化 + 优化
+- **Schema 扩展**：新增 GroupConversation + GroupMessage 模型
+- **6 个 API 端点**：
+  - `GET /api/group-chat` 列表（含 lastMessage 预览 + agents[] + messageCount）
+  - `POST /api/group-chat` 创建会话
+  - `GET /api/group-chat/[id]` 详情 + 消息历史
+  - `PATCH /api/group-chat/[id]` 更新（成员管理）
+  - `DELETE /api/group-chat/[id]` 删除（级联）
+  - `POST /api/group-chat/[id]/messages` 群聊执行（依次调用 hermesChat，每个 agent 看前面回复）
+- **群聊视图优化**（chat-view）：群聊会话列表 + 新建 Dialog + 消息流（agent 头像/名称/颜色区分）+ 管理 Dialog + 乐观更新
+
+#### P2 Matrix 协议集成
+- **Matrix bridge mini-service**（mini-services/matrix-bridge/）：
+  - 独立 Node.js 进程，端口 3004
+  - matrix-bot-sdk 实现：登录/发消息/收消息/房间管理/Bot 注册
+  - 9 个 HTTP API 端点
+  - 消息监听过滤自己+历史回放
+  - 外部消息回调平台 /api/matrix/incoming
+- **平台转发 API**（src/app/api/matrix/）：10 个路由转发到 bridge
+- **Matrix 配置 UI**（matrix-section.tsx）：连接状态 + 登录配置（密码/Token）+ 房间管理（创建/加入/列表）+ Bot 注册
+- **proxy.ts** 更新：/api/matrix/incoming 加入 PUBLIC_PATHS（IP+共享密钥鉴权）
+
+#### P4 产品级完善
+- **通用反馈组件**（src/components/ui/feedback.tsx）：EmptyState/ErrorState/LoadingState/SectionSkeleton
+- **应用到关键视图**：chat-view/agents-view/tasks-view 的空状态/错误态/加载态
+- **响应式修复**：chat-view 移动端抽屉模式（Sheet 组件）+ 输入区适配 + 群聊 header 横向滚动
+- **无障碍改进**：aria-label 补全 + focus-visible:ring-2 + role=button + 键盘事件 + 装饰图标 aria-hidden
+
+#### 技术细节
+- 新增依赖：qrcode（QR 码生成）、matrix-bot-sdk（Matrix 协议）
+- 所有新 API 用 requireSession 验证登录
+- 深色模式全面适配
+- 0 Edge Runtime 错误
+- lint 0 error 0 warning
+
+---
+
 ## [v3.5.2] - 2025-06-22
 
 ### 深色模式图表样式修复

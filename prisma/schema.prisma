@@ -10,14 +10,35 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  username     String   @unique
-  passwordHash String
-  otpSecret    String   @default("")
-  otpEnabled   Boolean  @default(false)
-  role         String   @default("admin")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                    String   @id @default(cuid())
+  username              String   @unique
+  passwordHash          String
+  otpSecret             String   @default("")
+  otpEnabled            Boolean  @default(false)
+  otpRecoveryCodes      String   @default("[]") // JSON 数组：bcrypt hash 后的恢复码
+  otpEnabledAt          DateTime? // OTP 启用时间（审计用）
+  lastPasswordChangeAt  DateTime? // 最后修改密码时间
+  matrixUserId          String   @default("") // Matrix 用户 ID（如 @t-agent-bot:matrix.org）
+  matrixAccessToken     String   @default("") // Matrix access token（加密存储）
+  matrixHomeserver      String   @default("") // Matrix homeserver URL
+  role                  String   @default("admin")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  sessions              Session[]
+}
+
+// Session 持久化（T-17 改 DB 后从内存 Map 切换到 DB 存储）
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent String   @default("")
+  ip        String   @default("")
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Agent {
@@ -250,4 +271,34 @@ model CustomProvider {
   enabled   Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// 群聊会话：多个智能体共同参与的持久化对话（Matrix 接入前的过渡方案）
+model GroupConversation {
+  id            String   @id @default(cuid())
+  title         String   @default("群聊")
+  description   String   @default("")
+  agentIds      String   // JSON 数组：参与的 agent ID 列表
+  createdBy     String   @default("") // 创建者用户 ID
+  matrixRoomId  String   @default("") // Matrix 房间 ID（未来 Matrix 接入用）
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  messages      GroupMessage[]
+
+  @@index([createdBy])
+}
+
+// 群聊消息：每条消息归属用户或某个 agent
+model GroupMessage {
+  id                   String   @id @default(cuid())
+  groupConversationId  String
+  groupConversation    GroupConversation @relation(fields: [groupConversationId], references: [id], onDelete: Cascade)
+  role                 String   // user, assistant, system
+  content              String
+  agentId              String   @default("") // 哪个 agent 回复的（assistant 角色）
+  agentName            String   @default("")
+  tokens               Int      @default(0)
+  createdAt            DateTime @default(now())
+
+  @@index([groupConversationId, createdAt])
 }

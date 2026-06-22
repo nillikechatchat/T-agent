@@ -4,6 +4,88 @@ import { randomBytes, timingSafeEqual } from 'crypto'
 import * as OTPAuth from 'otpauth'
 import bcrypt from 'bcryptjs'
 
+// ============ 恢复码（OTP Recovery Codes） ============
+// 每条恢复码：8 位 base32（去除易混淆字符 0/O/1/I/L）
+const RECOVERY_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' // 28 chars (no 0,1,I,L,O)
+const RECOVERY_CODE_LENGTH = 8
+
+/**
+ * 生成 N 条恢复码（明文，仅返回给用户一次）
+ * 格式：8 位 base32（去除易混淆字符）
+ */
+export function generateRecoveryCodes(count: number = 8): string[] {
+  const codes: string[] = []
+  for (let i = 0; i < count; i++) {
+    let code = ''
+    const bytes = randomBytes(RECOVERY_CODE_LENGTH)
+    for (let j = 0; j < RECOVERY_CODE_LENGTH; j++) {
+      code += RECOVERY_CODE_ALPHABET[bytes[j] % RECOVERY_CODE_ALPHABET.length]
+    }
+    codes.push(code)
+  }
+  return codes
+}
+
+/**
+ * 将恢复码数组用 bcrypt hash 后返回（用于持久化存储）
+ * 返回 JSON 字符串以便存入 String 字段
+ */
+export async function hashRecoveryCodes(codes: string[]): Promise<string> {
+  const hashed: string[] = []
+  for (const code of codes) {
+    // 恢复码用 10 rounds（密码用 12，恢复码只需稍弱即可，避免每次校验耗时）
+    const salt = await bcrypt.genSalt(10)
+    hashed.push(await bcrypt.hash(code, salt))
+  }
+  return JSON.stringify(hashed)
+}
+
+/**
+ * 验证恢复码：遍历 hash 数组，bcrypt compare
+ * @returns 匹配的索引（0-based），未匹配返回 -1
+ */
+export async function verifyRecoveryCode(
+  code: string,
+  hashedCodesJson: string
+): Promise<number> {
+  let hashedCodes: string[] = []
+  try {
+    hashedCodes = JSON.parse(hashedCodesJson || '[]')
+  } catch {
+    return -1
+  }
+  if (!Array.isArray(hashedCodes) || hashedCodes.length === 0) return -1
+  for (let i = 0; i < hashedCodes.length; i++) {
+    try {
+      if (await bcrypt.compare(code, hashedCodes[i])) {
+        return i
+      }
+    } catch {
+      continue
+    }
+  }
+  return -1
+}
+
+/**
+ * 从 hash 数组 JSON 中移除指定索引的恢复码（使用后失效）
+ * 返回新的 JSON 字符串
+ */
+export function removeRecoveryCodeByIndex(
+  hashedCodesJson: string,
+  index: number
+): string {
+  let hashedCodes: string[] = []
+  try {
+    hashedCodes = JSON.parse(hashedCodesJson || '[]')
+  } catch {
+    return '[]'
+  }
+  if (index < 0 || index >= hashedCodes.length) return hashedCodesJson
+  hashedCodes.splice(index, 1)
+  return JSON.stringify(hashedCodes)
+}
+
 // ============ 密码哈希（bcrypt） ============
 const BCRYPT_ROUNDS = 12
 
@@ -59,6 +141,8 @@ interface Session {
   role: string
   createdAt: number
   expiresAt: number
+  userAgent?: string
+  ip?: string
 }
 
 const sessions = new Map<string, Session>()
@@ -94,10 +178,23 @@ export function recordLoginAttempt(ip: string, success: boolean): void {
   }
 }
 
-export function createSession(userId: string, username: string, role: string): string {
+export function createSession(
+  userId: string,
+  username: string,
+  role: string,
+  meta?: { userAgent?: string; ip?: string }
+): string {
   // 安全随机 token（32 bytes = 256 bits）
   const token = randomBytes(32).toString('hex')
-  sessions.set(token, { userId, username, role, createdAt: Date.now(), expiresAt: Date.now() + SESSION_TTL })
+  sessions.set(token, {
+    userId,
+    username,
+    role,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + SESSION_TTL,
+    userAgent: meta?.userAgent || '',
+    ip: meta?.ip || '',
+  })
   // 限制内存中的 session 数量
   if (sessions.size > MAX_SESSIONS) {
     const oldest = [...sessions.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt)[0]
@@ -119,6 +216,40 @@ export function getSession(token: string | null | undefined): Session | null {
 
 export function destroySession(token: string): void {
   sessions.delete(token)
+}
+
+/**
+ * 吊销除当前 token 外的所有 session（同 userId）
+ * 用于：修改密码后吊销其他设备登录
+ */
+export function revokeOtherSessions(currentToken: string): void {
+  const current = sessions.get(currentToken)
+  if (!current) return
+  for (const [token, session] of sessions.entries()) {
+    if (token === currentToken) continue
+    if (session.userId === current.userId) {
+      sessions.delete(token)
+    }
+  }
+}
+
+/**
+ * 吊销所有 session（强制所有用户重新登录）
+ * 用于：OTP 禁用后强制重新登录
+ */
+export function revokeAllSessions(): void {
+  sessions.clear()
+}
+
+/**
+ * 吊销指定用户的所有 session
+ */
+export function revokeUserSessions(userId: string): void {
+  for (const [token, session] of sessions.entries()) {
+    if (session.userId === userId) {
+      sessions.delete(token)
+    }
+  }
 }
 
 // ============ CSRF Token ============

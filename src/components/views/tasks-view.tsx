@@ -38,6 +38,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { EmptyState } from '@/components/ui/feedback'
 import {
   Plus,
   CheckSquare,
@@ -50,7 +51,6 @@ import {
   Calendar,
   Flag,
   Loader2,
-  Sparkles,
   CheckCircle2,
   XCircle,
   PlayCircle,
@@ -124,8 +124,17 @@ function TaskCard({
 
   return (
     <Card
-      className="group relative cursor-pointer overflow-hidden border-border/60 transition-all hover:border-emerald-500/40 hover:shadow-md"
+      className="group relative cursor-pointer overflow-hidden border-border/60 transition-all hover:border-emerald-500/40 hover:shadow-md outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
       onClick={() => onEdit(task)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onEdit(task)
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      aria-label={`编辑任务 ${task.title}（${STATUS_LABEL[task.status] ?? task.status}）`}
     >
       <div className={cn('absolute left-0 top-0 h-full w-1', info.gradient.replace('from-', 'bg-').split(' ')[0])} />
       <CardContent className="p-3 pl-4 space-y-2">
@@ -136,7 +145,8 @@ function TaskCard({
             <DropdownMenuTrigger asChild>
               <button
                 onClick={(e) => e.stopPropagation()}
-                className="text-muted-foreground/60 hover:text-foreground -mr-1 shrink-0 rounded p-1 transition-colors"
+                className="text-muted-foreground/60 hover:text-foreground -mr-1 shrink-0 rounded p-1 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+                aria-label={`任务 ${task.title} 的更多操作`}
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
@@ -624,12 +634,16 @@ export function TasksView() {
               {/* 列内容 */}
               <CardContent className="flex-1 p-2">
                 {colTasks.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-10 text-center">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted/60 mb-2">
-                      <Sparkles className="h-4 w-4 text-muted-foreground" />
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">暂无{col.label}任务</p>
-                  </div>
+                  <EmptyState
+                    compact
+                    icon={<CheckSquare className="h-6 w-6" />}
+                    title={`暂无${col.label}任务`}
+                    description={
+                      col.key === 'pending'
+                        ? '点击右上角「新建任务」创建一个'
+                        : '将其他列任务移动到这里'
+                    }
+                  />
                 ) : (
                   <ScrollArea className="h-[calc(100vh-340px)] min-h-[240px] pr-1">
                     <div className="space-y-2 p-1">

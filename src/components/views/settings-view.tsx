@@ -10,6 +10,7 @@ import { api } from '@/lib/api'
 import { toast } from 'sonner'
 import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
 import { RuntimesSection } from '@/components/views/runtimes-section'
+import { MatrixSection } from '@/components/views/matrix-section'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -28,6 +29,11 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Checkbox } from '@/components/ui/checkbox'
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSlot,
+} from '@/components/ui/input-otp'
 import {
   AVAILABLE_MODELS,
   BADGE_STYLES,
@@ -72,6 +78,13 @@ import {
   Pencil,
   Power,
   X,
+  Shield,
+  ShieldCheck,
+  Lock,
+  Copy,
+  Check,
+  AlertTriangle,
+  User,
 } from 'lucide-react'
 
 // ============ 类型 ============
@@ -833,6 +846,923 @@ function CustomProvidersSection() {
   )
 }
 
+// ============ 账号安全 Section ============
+
+// 当前用户信息类型（与 /api/auth/me 返回结构对齐）
+type MeUser = {
+  id: string
+  username: string
+  role: string
+  otpEnabled: boolean
+  otpEnabledAt: string | null
+  lastPasswordChangeAt: string | null
+  matrixUserId: string
+  matrixHomeserver: string
+  createdAt: string
+}
+
+// 相对时间格式化（"3 天前"）
+function relativeTime(iso: string | null): string {
+  if (!iso) return '从未'
+  const date = new Date(iso)
+  if (isNaN(date.getTime())) return '从未'
+  const diff = Date.now() - date.getTime()
+  const sec = Math.floor(diff / 1000)
+  if (sec < 60) return '刚刚'
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min} 分钟前`
+  const hr = Math.floor(min / 60)
+  if (hr < 24) return `${hr} 小时前`
+  const day = Math.floor(hr / 24)
+  if (day < 30) return `${day} 天前`
+  const month = Math.floor(day / 30)
+  if (month < 12) return `${month} 个月前`
+  return `${Math.floor(month / 12)} 年前`
+}
+
+// 绝对时间格式化
+function formatDateTime(iso: string | null): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return '—'
+  return d.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+// 密码强度校验（与后端一致：≥8位 + 含字母+数字）
+function passwordStrength(pw: string): { ok: boolean; msg: string } {
+  if (!pw) return { ok: false, msg: '请输入新密码' }
+  if (pw.length < 8) return { ok: false, msg: '密码至少 8 位' }
+  const hasLetter = /[a-zA-Z]/.test(pw)
+  const hasDigit = /[0-9]/.test(pw)
+  if (!hasLetter || !hasDigit) return { ok: false, msg: '需同时包含字母和数字' }
+  return { ok: true, msg: '强度合格' }
+}
+
+function AccountSecuritySection() {
+  // ===== 用户信息 =====
+  const [me, setMe] = useState<MeUser | null>(null)
+  const [meLoading, setMeLoading] = useState(true)
+  const [meError, setMeError] = useState<string | null>(null)
+
+  // ===== 修改密码表单 =====
+  const [curPw, setCurPw] = useState('')
+  const [newPw, setNewPw] = useState('')
+  const [confirmPw, setConfirmPw] = useState('')
+  const [showCurPw, setShowCurPw] = useState(false)
+  const [showNewPw, setShowNewPw] = useState(false)
+  const [showConfirmPw, setShowConfirmPw] = useState(false)
+  const [changingPw, setChangingPw] = useState(false)
+
+  // ===== OTP 启用流程 Dialog =====
+  const [enableOpen, setEnableOpen] = useState(false)
+  const [enableStep, setEnableStep] = useState<1 | 2 | 3>(1)
+  const [setupData, setSetupData] = useState<{
+    secret: string
+    uri: string
+    qrSvg: string
+  } | null>(null)
+  const [setupLoading, setSetupLoading] = useState(false)
+  const [otpToken, setOtpToken] = useState('')
+  const [enabling, setEnabling] = useState(false)
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
+  const [codesCopied, setCodesCopied] = useState(false)
+  const [secretCopied, setSecretCopied] = useState(false)
+
+  // ===== OTP 禁用 Dialog =====
+  const [disableOpen, setDisableOpen] = useState(false)
+  const [disablePw, setDisablePw] = useState('')
+  const [showDisablePw, setShowDisablePw] = useState(false)
+  const [disabling, setDisabling] = useState(false)
+
+  // 加载用户信息
+  const loadMe = useCallback(async () => {
+    setMeLoading(true)
+    setMeError(null)
+    try {
+      const data = await api<{ ok: true; user: MeUser } | { error: string }>(
+        '/api/auth/me'
+      )
+      if ('ok' in data && data.ok) {
+        setMe(data.user)
+      } else if ('error' in data) {
+        setMeError(data.error)
+      }
+    } catch (e) {
+      setMeError(e instanceof Error ? e.message : '获取用户信息失败')
+    } finally {
+      setMeLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadMe()
+  }, [loadMe])
+
+  // ===== 修改密码 =====
+  const handleChangePw = async () => {
+    if (!me) return
+    const strength = passwordStrength(newPw)
+    if (!strength.ok) {
+      toast.error(strength.msg)
+      return
+    }
+    if (newPw !== confirmPw) {
+      toast.error('两次输入的新密码不一致')
+      return
+    }
+    if (newPw === me.username) {
+      toast.error('新密码不能与用户名相同')
+      return
+    }
+    setChangingPw(true)
+    try {
+      const res = await api<{ ok: true } | { error: string }>(
+        '/api/auth/change-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            currentPassword: curPw,
+            newPassword: newPw,
+          }),
+        }
+      )
+      if ('ok' in res && res.ok) {
+        toast.success('密码修改成功', {
+          description: '其他设备的登录会话已失效',
+        })
+        setCurPw('')
+        setNewPw('')
+        setConfirmPw('')
+        await loadMe()
+      } else if ('error' in res) {
+        toast.error('密码修改失败', { description: res.error })
+      }
+    } catch (e) {
+      toast.error('密码修改失败', {
+        description: e instanceof Error ? e.message : '未知错误',
+      })
+    } finally {
+      setChangingPw(false)
+    }
+  }
+
+  // ===== OTP 启用：打开 Dialog 并请求 setup =====
+  const startEnable = async () => {
+    setEnableOpen(true)
+    setEnableStep(1)
+    setSetupData(null)
+    setOtpToken('')
+    setRecoveryCodes([])
+    setSetupLoading(true)
+    try {
+      const data = await api<
+        { ok: true; secret: string; uri: string; qrSvg: string } | { error: string }
+      >('/api/auth/otp/setup', { method: 'POST' })
+      if ('ok' in data && data.ok) {
+        setSetupData({
+          secret: data.secret,
+          uri: data.uri,
+          qrSvg: data.qrSvg,
+        })
+      } else if ('error' in data) {
+        toast.error('生成二维码失败', { description: data.error })
+        setEnableOpen(false)
+      }
+    } catch (e) {
+      toast.error('生成二维码失败', {
+        description: e instanceof Error ? e.message : '未知错误',
+      })
+      setEnableOpen(false)
+    } finally {
+      setSetupLoading(false)
+    }
+  }
+
+  // ===== OTP 启用：验证 token =====
+  const confirmEnable = async () => {
+    if (!setupData) return
+    if (otpToken.length !== 6) {
+      toast.error('请输入 6 位验证码')
+      return
+    }
+    setEnabling(true)
+    try {
+      const res = await api<
+        { ok: true; recoveryCodes: string[] } | { error: string }
+      >('/api/auth/otp/enable', {
+        method: 'POST',
+        body: JSON.stringify({
+          secret: setupData.secret,
+          token: otpToken,
+        }),
+      })
+      if ('ok' in res && res.ok) {
+        setRecoveryCodes(res.recoveryCodes)
+        setEnableStep(3)
+        toast.success('OTP 启用成功', {
+          description: '请立即保存恢复码',
+        })
+      } else if ('error' in res) {
+        toast.error('启用失败', { description: res.error })
+      }
+    } catch (e) {
+      toast.error('启用失败', {
+        description: e instanceof Error ? e.message : '未知错误',
+      })
+    } finally {
+      setEnabling(false)
+    }
+  }
+
+  // ===== OTP 启用：完成 =====
+  const finishEnable = async () => {
+    setEnableOpen(false)
+    setOtpToken('')
+    setRecoveryCodes([])
+    setSetupData(null)
+    setEnableStep(1)
+    await loadMe()
+  }
+
+  // ===== 复制恢复码 =====
+  const copyRecoveryCodes = () => {
+    if (recoveryCodes.length === 0) return
+    navigator.clipboard.writeText(recoveryCodes.join('\n'))
+    setCodesCopied(true)
+    setTimeout(() => setCodesCopied(false), 2000)
+    toast.success('恢复码已复制到剪贴板')
+  }
+
+  // ===== 下载恢复码 =====
+  const downloadRecoveryCodes = () => {
+    if (recoveryCodes.length === 0) return
+    const text = `AgentForge 恢复码\n生成时间: ${new Date().toLocaleString('zh-CN')}\n\n${recoveryCodes
+      .map((c, i) => `${i + 1}. ${c}`)
+      .join('\n')}\n\n请妥善保存，每个恢复码只能使用一次。`
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'agentforge-recovery-codes.txt'
+    a.click()
+    URL.revokeObjectURL(url)
+    toast.success('恢复码已下载')
+  }
+
+  // ===== OTP 禁用 =====
+  const handleDisable = async () => {
+    if (!disablePw) {
+      toast.error('请输入登录密码')
+      return
+    }
+    setDisabling(true)
+    try {
+      const res = await api<{ ok: true } | { error: string }>(
+        '/api/auth/otp/disable',
+        {
+          method: 'POST',
+          body: JSON.stringify({ password: disablePw }),
+        }
+      )
+      if ('ok' in res && res.ok) {
+        toast.success('OTP 已禁用', {
+          description: '需要重新登录',
+        })
+        // 后端吊销了所有 session（含当前），跳转登录页
+        setTimeout(() => {
+          window.location.href = '/login'
+        }, 1200)
+      } else if ('error' in res) {
+        toast.error('禁用失败', { description: res.error })
+      }
+    } catch (e) {
+      toast.error('禁用失败', {
+        description: e instanceof Error ? e.message : '未知错误',
+      })
+    } finally {
+      setDisabling(false)
+    }
+  }
+
+  const strength = passwordStrength(newPw)
+  const pwMatch = !!newPw && !!confirmPw && newPw === confirmPw
+  const pwMismatch = !!confirmPw && newPw !== confirmPw
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-sm font-semibold flex items-center gap-2">
+          <div className="flex h-6 w-6 items-center justify-center rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+            <Shield className="h-3.5 w-3.5" />
+          </div>
+          账号安全
+        </CardTitle>
+        <CardDescription className="text-xs">
+          管理登录密码与二次验证
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="divide-y divide-border/60">
+        {/* ===== Section 1: 基本信息 ===== */}
+        <div className="py-4 space-y-2.5">
+          {meLoading ? (
+            <div className="space-y-2.5">
+              <Skeleton className="h-4 w-40" />
+              <Skeleton className="h-4 w-56" />
+              <Skeleton className="h-4 w-48" />
+            </div>
+          ) : meError ? (
+            <div className="flex items-center gap-2 text-sm text-rose-600 dark:text-rose-400">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{meError}</span>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={loadMe}
+                className="h-7 text-xs ml-1"
+              >
+                重试
+              </Button>
+            </div>
+          ) : me ? (
+            <>
+              <div className="flex items-center gap-2 text-sm flex-wrap">
+                <User className="h-4 w-4 text-muted-foreground shrink-0" />
+                <span className="text-muted-foreground">用户名</span>
+                <span className="font-medium font-mono">{me.username}</span>
+                <Badge variant="outline" className="text-[9px] font-normal">
+                  {me.role}
+                </Badge>
+              </div>
+              <div className="flex items-center gap-2 text-sm flex-wrap">
+                <Clock className="h-4 w-4 text-muted-foreground shrink-0" />
+                <span className="text-muted-foreground">密码最后修改</span>
+                <span className="font-medium">
+                  {relativeTime(me.lastPasswordChangeAt)}
+                </span>
+                {me.lastPasswordChangeAt && (
+                  <span className="text-xs text-muted-foreground">
+                    （{formatDateTime(me.lastPasswordChangeAt)}）
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 text-sm flex-wrap">
+                {me.otpEnabled ? (
+                  <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                ) : (
+                  <Shield className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                )}
+                <span className="text-muted-foreground">二次验证 (OTP)</span>
+                {me.otpEnabled ? (
+                  <Badge className="h-5 text-[10px] px-1.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
+                    <ShieldCheck className="h-2.5 w-2.5 mr-0.5" />
+                    已启用
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className="h-5 text-[10px] px-1.5 font-normal text-amber-600 dark:text-amber-400 border-amber-500/30"
+                  >
+                    <AlertTriangle className="h-2.5 w-2.5 mr-0.5" />
+                    未启用
+                  </Badge>
+                )}
+                {me.otpEnabled && me.otpEnabledAt && (
+                  <span className="text-xs text-muted-foreground">
+                    （{relativeTime(me.otpEnabledAt)}启用）
+                  </span>
+                )}
+              </div>
+            </>
+          ) : null}
+        </div>
+
+        {/* ===== Section 2: 修改密码 ===== */}
+        <div className="py-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Key className="h-4 w-4 text-muted-foreground" />
+            <span className="text-sm font-medium">修改密码</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* 当前密码 */}
+            <div className="space-y-1.5">
+              <Label className="text-xs">当前密码</Label>
+              <div className="relative">
+                <Input
+                  type={showCurPw ? 'text' : 'password'}
+                  value={curPw}
+                  onChange={(e) => setCurPw(e.target.value)}
+                  placeholder="输入当前密码"
+                  className="pr-9 h-9 text-sm"
+                  autoComplete="current-password"
+                  disabled={changingPw}
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setShowCurPw((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  aria-label={showCurPw ? '隐藏' : '显示'}
+                >
+                  {showCurPw ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+            {/* 新密码 */}
+            <div className="space-y-1.5">
+              <Label className="text-xs">新密码</Label>
+              <div className="relative">
+                <Input
+                  type={showNewPw ? 'text' : 'password'}
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                  placeholder="≥8位，含字母+数字"
+                  className="pr-9 h-9 text-sm"
+                  autoComplete="new-password"
+                  disabled={changingPw}
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setShowNewPw((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  aria-label={showNewPw ? '隐藏' : '显示'}
+                >
+                  {showNewPw ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+              {newPw && (
+                <div
+                  className={cn(
+                    'text-[11px] flex items-center gap-1',
+                    strength.ok
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  )}
+                >
+                  {strength.ok ? (
+                    <Check className="h-3 w-3" />
+                  ) : (
+                    <AlertTriangle className="h-3 w-3" />
+                  )}
+                  {strength.msg}
+                </div>
+              )}
+            </div>
+            {/* 确认新密码 */}
+            <div className="space-y-1.5">
+              <Label className="text-xs">确认新密码</Label>
+              <div className="relative">
+                <Input
+                  type={showConfirmPw ? 'text' : 'password'}
+                  value={confirmPw}
+                  onChange={(e) => setConfirmPw(e.target.value)}
+                  placeholder="再次输入新密码"
+                  className="pr-9 h-9 text-sm"
+                  autoComplete="new-password"
+                  disabled={changingPw}
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setShowConfirmPw((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  aria-label={showConfirmPw ? '隐藏' : '显示'}
+                >
+                  {showConfirmPw ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+              {pwMatch && (
+                <div className="text-[11px] flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                  <Check className="h-3 w-3" />
+                  两次密码一致
+                </div>
+              )}
+              {pwMismatch && (
+                <div className="text-[11px] flex items-center gap-1 text-rose-600 dark:text-rose-400">
+                  <AlertTriangle className="h-3 w-3" />
+                  两次密码不一致
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Button
+              size="sm"
+              onClick={handleChangePw}
+              disabled={
+                changingPw ||
+                !curPw ||
+                !newPw ||
+                !confirmPw ||
+                !strength.ok ||
+                pwMismatch
+              }
+              className="h-8"
+            >
+              {changingPw ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                  提交中...
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3.5 w-3.5 mr-1.5" />
+                  修改密码
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+
+        {/* ===== Section 3: OTP 二次验证 ===== */}
+        <div className="py-4 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Shield className="h-4 w-4 text-muted-foreground" />
+              <span className="text-sm font-medium">二次验证 (OTP)</span>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {me?.otpEnabled ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled
+                    className="h-8 text-xs"
+                    title="恢复码只在启用时显示一次，请妥善保管"
+                  >
+                    <Key className="h-3.5 w-3.5 mr-1" />
+                    查看恢复码
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setDisableOpen(true)
+                      setDisablePw('')
+                      setShowDisablePw(false)
+                    }}
+                    className="h-8 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 border-rose-500/30"
+                  >
+                    <Power className="h-3.5 w-3.5 mr-1" />
+                    禁用二次验证
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  size="sm"
+                  onClick={startEnable}
+                  disabled={meLoading}
+                  className="h-8"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 mr-1.5" />
+                  启用二次验证
+                </Button>
+              )}
+            </div>
+          </div>
+          {me?.otpEnabled ? (
+            <div className="rounded-md bg-emerald-500/[0.06] border border-emerald-500/20 p-3 text-xs text-emerald-700 dark:text-emerald-300 flex items-start gap-2">
+              <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="font-medium">二次验证已启用</div>
+                {me.otpEnabledAt && (
+                  <div className="text-[11px] mt-0.5 opacity-80">
+                    启用时间：{formatDateTime(me.otpEnabledAt)}
+                  </div>
+                )}
+                <div className="text-[11px] mt-1 opacity-80">
+                  登录时除密码外需输入 6 位动态验证码。若验证器丢失，可使用恢复码登录。
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-md bg-amber-500/[0.06] border border-amber-500/20 p-3 text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="font-medium">二次验证未启用</div>
+                <div className="text-[11px] mt-1 opacity-80">
+                  启用后登录时需额外输入动态验证码，可显著提升账号安全性。建议尽快启用。
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </CardContent>
+
+      {/* ===== OTP 启用 Dialog（3 步） ===== */}
+      <Dialog
+        open={enableOpen}
+        onOpenChange={(v) => {
+          // 启用中或恢复码已展示时阻止意外关闭
+          if (!v && (enabling || setupLoading)) return
+          setEnableOpen(v)
+        }}
+      >
+        <DialogContent className="sm:max-w-md" showCloseButton={!enabling && !setupLoading}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              启用二次验证
+              <Badge
+                variant="outline"
+                className="text-[10px] font-normal ml-1"
+              >
+                {enableStep} / 3
+              </Badge>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {enableStep === 1 &&
+                '使用 Google Authenticator / 微软身份验证器等扫码绑定'}
+              {enableStep === 2 && '输入验证器显示的 6 位动态码完成绑定'}
+              {enableStep === 3 && '请妥善保存恢复码，丢失验证器时可用于登录'}
+            </DialogDescription>
+          </DialogHeader>
+
+          {/* Step 1: QR 码 */}
+          {enableStep === 1 && (
+            <div className="space-y-3">
+              {setupLoading ? (
+                <div className="flex flex-col items-center justify-center py-8 gap-2">
+                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                  <p className="text-xs text-muted-foreground">正在生成二维码...</p>
+                </div>
+              ) : setupData ? (
+                <>
+                  <div className="flex justify-center bg-white p-3 rounded-md border">
+                    <div
+                      dangerouslySetInnerHTML={{ __html: setupData.qrSvg }}
+                      className="w-[220px] h-[220px] [&>svg]:w-full [&>svg]:h-full"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">
+                      无法扫码？手动输入密钥
+                    </Label>
+                    <div className="flex gap-2">
+                      <Input
+                        readOnly
+                        value={setupData.secret}
+                        className="font-mono text-xs h-8"
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          navigator.clipboard.writeText(setupData.secret)
+                          setSecretCopied(true)
+                          setTimeout(() => setSecretCopied(false), 2000)
+                          toast.success('密钥已复制')
+                        }}
+                        className="h-8 px-2"
+                      >
+                        {secretCopied ? (
+                          <Check className="h-3 w-3 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="text-center text-sm text-muted-foreground py-8">
+                  生成二维码失败，请关闭后重试
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Step 2: 输入验证码 */}
+          {enableStep === 2 && (
+            <div className="space-y-3">
+              <div className="flex flex-col items-center gap-3 py-2">
+                <InputOTP
+                  maxLength={6}
+                  value={otpToken}
+                  onChange={(v) => setOtpToken(v)}
+                  disabled={enabling}
+                >
+                  <InputOTPGroup>
+                    <InputOTPSlot index={0} />
+                    <InputOTPSlot index={1} />
+                    <InputOTPSlot index={2} />
+                    <InputOTPSlot index={3} />
+                    <InputOTPSlot index={4} />
+                    <InputOTPSlot index={5} />
+                  </InputOTPGroup>
+                </InputOTP>
+                <p className="text-xs text-muted-foreground text-center">
+                  打开验证器 App，输入显示的 6 位数字
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Step 3: 恢复码 */}
+          {enableStep === 3 && (
+            <div className="space-y-3">
+              <div className="rounded-md bg-amber-500/[0.06] border border-amber-500/30 p-3 flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-xs text-amber-700 dark:text-amber-300 min-w-0">
+                  <div className="font-medium">恢复码只显示一次</div>
+                  <div className="mt-0.5 opacity-90">
+                    每个恢复码仅可使用一次，丢失验证器时用于登录。请立即复制或下载保存。
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 p-3 rounded-md bg-muted/40 border font-mono text-xs">
+                {recoveryCodes.map((c, i) => (
+                  <div key={i} className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground text-[10px] w-4 text-right shrink-0">
+                      {i + 1}.
+                    </span>
+                    <span className="font-medium truncate">{c}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={copyRecoveryCodes}
+                  className="h-8 flex-1"
+                >
+                  {codesCopied ? (
+                    <Check className="h-3.5 w-3.5 mr-1.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 mr-1.5" />
+                  )}
+                  {codesCopied ? '已复制' : '复制全部'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={downloadRecoveryCodes}
+                  className="h-8 flex-1"
+                >
+                  <Key className="h-3.5 w-3.5 mr-1.5" />
+                  下载 .txt
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2">
+            {enableStep === 1 && (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => setEnableOpen(false)}
+                  className="h-9"
+                  disabled={setupLoading}
+                >
+                  取消
+                </Button>
+                <Button
+                  onClick={() => setEnableStep(2)}
+                  disabled={!setupData || setupLoading}
+                  className="h-9"
+                >
+                  下一步
+                </Button>
+              </>
+            )}
+            {enableStep === 2 && (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => setEnableStep(1)}
+                  className="h-9"
+                  disabled={enabling}
+                >
+                  上一步
+                </Button>
+                <Button
+                  onClick={confirmEnable}
+                  disabled={enabling || otpToken.length !== 6}
+                  className="h-9"
+                >
+                  {enabling ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                      验证中...
+                    </>
+                  ) : (
+                    '确认启用'
+                  )}
+                </Button>
+              </>
+            )}
+            {enableStep === 3 && (
+              <Button onClick={finishEnable} className="h-9 w-full">
+                <Check className="h-3.5 w-3.5 mr-1.5" />
+                我已保存恢复码
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ===== OTP 禁用 Dialog ===== */}
+      <Dialog open={disableOpen} onOpenChange={(v) => {
+        if (!v && disabling) return
+        setDisableOpen(v)
+      }}>
+        <DialogContent className="sm:max-w-md" showCloseButton={!disabling}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base text-rose-600 dark:text-rose-400">
+              <AlertTriangle className="h-4 w-4" />
+              禁用二次验证
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              禁用后登录将不再需要动态验证码。此操作会吊销所有设备的登录状态，需要重新登录。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label className="text-xs">请输入登录密码以确认</Label>
+            <div className="relative">
+              <Input
+                type={showDisablePw ? 'text' : 'password'}
+                value={disablePw}
+                onChange={(e) => setDisablePw(e.target.value)}
+                placeholder="登录密码"
+                className="pr-9 h-9"
+                autoComplete="current-password"
+                disabled={disabling}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !disabling && disablePw) {
+                    handleDisable()
+                  }
+                }}
+              />
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => setShowDisablePw((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                aria-label={showDisablePw ? '隐藏' : '显示'}
+              >
+                {showDisablePw ? (
+                  <EyeOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setDisableOpen(false)}
+              disabled={disabling}
+              className="h-9"
+            >
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleDisable}
+              disabled={disabling || !disablePw}
+              className="h-9"
+            >
+              {disabling ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                  禁用中...
+                </>
+              ) : (
+                <>
+                  <Power className="h-3.5 w-3.5 mr-1.5" />
+                  确认禁用
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
+  )
+}
+
 // ============ 主组件 ============
 export function SettingsView() {
   const { theme, setTheme } = useTheme()
@@ -1228,6 +2158,9 @@ export function SettingsView() {
         </CardContent>
       </Card>
 
+      {/* 账号安全（密码 + OTP 二次验证）— 在通用设置之后、厂商配置之前 */}
+      <AccountSecuritySection />
+
       {/* 2. 厂商 API 配置 */}
       <Card>
         <CardHeader className="pb-3">
@@ -1293,6 +2226,9 @@ export function SettingsView() {
 
       {/* 2.6 运行时管理（CLI 健康检查 + 测试调用） */}
       <RuntimesSection />
+
+      {/* 2.7 Matrix 协议（联邦通信 + 房间管理 + Bot 注册） */}
+      <MatrixSection />
 
       {/* 3. 智能体默认配置 */}
       <Card>

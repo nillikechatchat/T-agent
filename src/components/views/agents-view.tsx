@@ -36,6 +36,7 @@ import { Progress } from '@/components/ui/progress'
 import { Slider } from '@/components/ui/slider'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { EmptyState } from '@/components/ui/feedback'
 import {
   Dialog,
   DialogContent,
@@ -568,26 +569,25 @@ export function AgentsView() {
       {/* 智能体卡片网格 / 空状态 */}
       {filtered.length === 0 ? (
         <Card className="border-dashed">
-          <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500/15 to-teal-500/10 text-emerald-600 dark:text-emerald-400">
-              <Bot className="h-7 w-7" />
-            </div>
-            <div className="space-y-1">
-              <p className="text-sm font-medium">
-                {filter === 'all' ? '还没有任何智能体' : '该类型暂无智能体'}
-              </p>
-              <p className="text-xs text-muted-foreground max-w-xs">
-                点击右上角「新建智能体」，配置类型、温度与系统提示词，快速启动你的 AI 工作流。
-              </p>
-            </div>
-            <Button
-              onClick={openCreate}
-              variant="outline"
-              className="mt-1 border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
-            >
-              <Plus className="h-4 w-4 mr-1.5" />
-              新建第一个智能体
-            </Button>
+          <CardContent className="py-0">
+            <EmptyState
+              icon={<Bot className="h-8 w-8" />}
+              title={filter === 'all' ? '暂无智能体' : '该类型暂无智能体'}
+              description={
+                filter === 'all'
+                  ? '点击下方按钮，配置类型、温度与系统提示词，快速启动你的 AI 工作流。'
+                  : '切换到「全部」筛选查看所有智能体，或新建一个该类型的智能体。'
+              }
+              action={
+                <Button
+                  onClick={openCreate}
+                  className="bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+                >
+                  <Plus className="h-4 w-4 mr-1.5" />
+                  新建第一个智能体
+                </Button>
+              }
+            />
           </CardContent>
         </Card>
       ) : (
@@ -1119,12 +1119,13 @@ function AgentCard({
             type="button"
             onClick={(e) => { e.stopPropagation(); onSelect?.() }}
             className={cn(
-              'flex h-6 w-6 items-center justify-center rounded-md border-2 transition-all',
+              'flex h-6 w-6 items-center justify-center rounded-md border-2 transition-all outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40',
               selected
                 ? 'border-emerald-500 bg-emerald-500 text-white'
                 : 'border-border bg-background/80 text-transparent hover:border-emerald-500/60'
             )}
-            aria-label={selected ? '取消选择' : '选择'}
+            aria-label={selected ? `取消选择 ${agent.name}` : `选择 ${agent.name}`}
+            aria-pressed={selected}
           >
             <CheckCircle2 className="h-4 w-4" />
           </button>
@@ -1250,23 +1251,39 @@ function AgentCard({
           <Button
             size="sm"
             onClick={onChat}
-            className="h-8 flex-1 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
+            className="h-8 flex-1 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+            aria-label={`与 ${agent.name} 对话`}
           >
             <MessageSquare className="h-3.5 w-3.5 mr-1" />
             对话
           </Button>
-          <Button size="sm" variant="outline" className="h-8 w-8 p-0" onClick={onEdit} title="编辑">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 w-8 p-0 focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+            onClick={onEdit}
+            title="编辑"
+            aria-label={`编辑智能体 ${agent.name}`}
+          >
             <Pencil className="h-3.5 w-3.5" />
           </Button>
-          <Button size="sm" variant="outline" className="h-8 w-8 p-0" onClick={onDetail} title="详情">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 w-8 p-0 focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+            onClick={onDetail}
+            title="详情"
+            aria-label={`查看智能体 ${agent.name} 详情`}
+          >
             <Info className="h-3.5 w-3.5" />
           </Button>
           <Button
             size="sm"
             variant="outline"
-            className="h-8 w-8 p-0"
+            className="h-8 w-8 p-0 focus-visible:ring-2 focus-visible:ring-emerald-500/40"
             onClick={onToggle}
             title={agent.status === 'active' ? '暂停' : '启用'}
+            aria-label={agent.status === 'active' ? `暂停智能体 ${agent.name}` : `启用智能体 ${agent.name}`}
           >
             {agent.status === 'active' ? (
               <Pause className="h-3.5 w-3.5" />
@@ -1277,8 +1294,9 @@ function AgentCard({
           <Button
             size="sm"
             variant="outline"
-            className="h-8 w-8 p-0 text-destructive hover:bg-destructive hover:text-destructive-foreground"
+            className="h-8 w-8 p-0 text-destructive hover:bg-destructive hover:text-destructive-foreground focus-visible:ring-2 focus-visible:ring-destructive/40"
             onClick={onDelete}
+            aria-label={`删除智能体 ${agent.name}`}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
