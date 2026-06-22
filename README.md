@@ -106,7 +106,7 @@ bun run scripts/seed.ts
 bun run dev
 ```
 
-访问 `http://localhost:3000`，默认账户 `admin / admin123`
+访问 `http://localhost:3000`，首次启动时从 `ADMIN_PASSWORD` 环境变量读取初始密码（不设则随机生成并打印到控制台）
 
 ---
 

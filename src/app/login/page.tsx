@@ -147,7 +147,7 @@ export default function LoginPage() {
 
             {step === 'login' && (
               <p className="text-center text-[10px] text-muted-foreground">
-                默认账户：admin / admin123（首次登录后请修改密码）
+                首次启动会创建管理员 admin，密码从 ADMIN_PASSWORD 环境变量读取（不设则随机生成）
               </p>
             )}
             {step === 'otp' && (
