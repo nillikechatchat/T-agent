@@ -101,8 +101,9 @@ interface Skill {
   description?: string
   content?: string
   category?: string
-  tags?: string[]
+  tags?: string[] | string
   enabled?: boolean
+  isBuiltin?: boolean
   builtin?: boolean
   createdAt?: string
 }
@@ -161,12 +162,13 @@ function SkillsTab() {
 
   const openEdit = (s: Skill) => {
     setEditing(s)
+    const tagsVal = Array.isArray(s.tags) ? s.tags.join(', ') : (s.tags || '')
     setForm({
       name: s.name,
       description: s.description || '',
       content: s.content || '',
       category: s.category || '',
-      tags: (s.tags || []).join(', '),
+      tags: tagsVal,
     })
     setDialogOpen(true)
   }
@@ -272,7 +274,7 @@ function SkillsTab() {
                   <TableCell className="font-medium text-sm">
                     <div className="flex items-center gap-1.5">
                       {s.name}
-                      {s.builtin && (
+                      {(s.isBuiltin || s.builtin) && (
                         <Badge variant="outline" className="h-4 text-[9px] px-1 font-normal text-cyan-600 dark:text-cyan-400 border-cyan-500/30">
                           内置
                         </Badge>

@@ -19,7 +19,7 @@ const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
   memory: { title: '记忆与做梦', subtitle: '智能体记忆模块与做梦管理' },
   feed: { title: '最新动态', subtitle: 'AI 资讯与论文聚合' },
   usage: { title: '用量分析', subtitle: '运行数据与成本分析' },
-  skills: { title: 'Skill 市场', subtitle: '技能与 MCP 配置' },
+  platform: { title: 'Agent 平台', subtitle: 'ReAct/Skills/MCP/ToolGuard/子智能体' },
   settings: { title: '平台设置', subtitle: '系统配置与偏好' },
 }
 

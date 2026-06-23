@@ -27,6 +27,7 @@ import {
   Clock,
   TrendingUp,
   X,
+  Boxes,
 } from 'lucide-react'
 import {
   CommandDialog,
@@ -58,7 +59,7 @@ const NAV_COMMANDS: CommandItemDef[] = [
   { id: 'nav-memory', label: '记忆与做梦', desc: '智能体记忆模块与做梦管理', icon: Brain, view: 'memory', keywords: ['memory', 'dream', '记忆', '做梦', '遗忘', '洞察'] },
   { id: 'nav-feed', label: '最新动态', desc: 'AI 资讯与论文聚合', icon: Newspaper, view: 'feed', keywords: ['feed', 'news', '资讯', '论文', '动态', '新闻'] },
   { id: 'nav-usage', label: '用量分析', desc: '运行数据与成本分析', icon: BarChart3, view: 'usage', keywords: ['usage', 'analytics', '分析', '数据', '成本', '用量'] },
-  { id: 'nav-skills', label: 'Skill 市场', desc: '技能与 MCP 配置', icon: Sparkles, view: 'skills', keywords: ['skill', 'mcp', '技能', '工具', '插件'] },
+  { id: 'nav-platform', label: 'Agent 平台', desc: 'ReAct/Skills/MCP/ToolGuard/子智能体', icon: Boxes, view: 'platform', keywords: ['platform', 'skill', 'mcp', 'toolguard', 'subagent', 'taskloop', '技能', '工具', '插件', 'react', '子智能体'] },
   { id: 'nav-settings', label: '平台设置', desc: '系统配置与偏好', icon: Settings, view: 'settings', keywords: ['settings', '设置', '配置', '偏好'] },
 ]
 

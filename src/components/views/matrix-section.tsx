@@ -844,7 +844,7 @@ export function MatrixSection() {
           <div>
             <strong>架构说明：</strong>
             前端不直接访问 Matrix Bridge（端口 3004）；所有请求通过平台后端 /api/matrix/* 转发。
-            Bridge 服务须先启动：<code className="font-mono bg-muted px-1 rounded">cd mini-services/matrix-bridge && bun run dev</code>
+            Bridge 服务须先启动：<code className="font-mono bg-muted px-1 rounded">cd mini-services/matrix-bridge && npm install && npm run dev</code>
           </div>
         </div>
       </CardContent>

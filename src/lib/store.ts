@@ -11,7 +11,6 @@ export type ViewKey =
   | 'workflows'
   | 'compare'
   | 'memory'
-  | 'skills'
   | 'platform'
   | 'settings'
 
