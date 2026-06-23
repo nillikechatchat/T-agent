@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { hermesChat } from '@/lib/hermes'
+import { getModelPricing, calculateCost } from '@/lib/models'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -48,10 +49,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   ]
 
   const start = Date.now()
+  const modelUsed = conversation.agent.model || 'glm-4.6'
   // 经由 Hermes 运行时调用（底座：记忆 + 工作流工具 + 智能体调度）
-  const { reply, workflowsExecuted } = await hermesChat(llmMessages, {
+  const { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens } = await hermesChat(llmMessages, {
     temperature: conversation.agent.temperature,
-    model: conversation.agent.model || 'glm-4.6',
+    model: modelUsed,
     agentId: conversation.agentId,
     conversationId: id,
   })
@@ -67,14 +69,28 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     },
   })
 
-  // Record run
+  // 计算成本（元）：使用 getModelPricing 获取价格（DB 优先）
+  let cost = 0
+  try {
+    const pricing = await getModelPricing(modelUsed)
+    if (pricing) {
+      cost = calculateCost(inputTokens, outputTokens, pricing.input, pricing.output)
+    }
+  } catch {
+    // 静默失败
+  }
+
+  // Record run（含 token 明细与成本）
   await db.agentRun.create({
     data: {
       agentId: conversation.agentId,
       status: failed ? 'failed' : 'success',
-      tokensUsed: userMsg.tokens + assistantMsg.tokens,
+      tokensUsed: totalTokens || (userMsg.tokens + assistantMsg.tokens),
+      inputTokens,
+      outputTokens,
       duration,
-      model: conversation.agent.model || 'glm-4.6',
+      model: modelUsed,
+      cost,
     },
   })
 

@@ -117,6 +117,7 @@ export function MatrixSection() {
   const [status, setStatus] = useState<MatrixStatus | null>(null)
   const [loadingStatus, setLoadingStatus] = useState(true)
   const [testingConnection, setTestingConnection] = useState(false)
+  const [autoLoggingIn, setAutoLoggingIn] = useState(false)
 
   // --- 登录配置 ---
   const [loginTab, setLoginTab] = useState<'password' | 'token'>('password')
@@ -215,6 +216,29 @@ export function MatrixSection() {
       }
     } finally {
       setTestingConnection(false)
+    }
+  }
+
+  /** 自动登录：使用平台 DB 中保存的 token 触发 bridge 登录 */
+  const handleAutoLogin = async () => {
+    setAutoLoggingIn(true)
+    try {
+      const result = await api<{
+        ok: boolean
+        userId: string
+        homeserver: string
+        message?: string
+      }>('/api/matrix/auto-login', { method: 'POST' })
+      toast.success('Matrix 自动登录成功', {
+        description: result.userId,
+      })
+      // 刷新状态 + 房间列表
+      await loadStatus()
+      loadRooms()
+    } catch (e) {
+      toast.error('自动登录失败', { description: (e as Error).message })
+    } finally {
+      setAutoLoggingIn(false)
     }
   }
 
@@ -535,6 +559,29 @@ export function MatrixSection() {
                     <CheckCircle2 className="h-3 w-3" />
                   )}
                   测试连接
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleAutoLogin}
+                  disabled={
+                    autoLoggingIn ||
+                    loadingStatus ||
+                    !status?.hasSavedCredentials
+                  }
+                  className="h-7 gap-1.5 text-xs"
+                  title={
+                    status?.hasSavedCredentials
+                      ? '使用已保存的 token 自动登录 Bridge'
+                      : '请先手动登录一次以保存凭据'
+                  }
+                >
+                  {autoLoggingIn ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <LogIn className="h-3 w-3" />
+                  )}
+                  自动登录
                 </Button>
               </div>
             </>

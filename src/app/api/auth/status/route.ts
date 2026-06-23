@@ -8,7 +8,7 @@ export async function GET(req: Request) {
   await ensureDefaultAdmin()
   const cookie = req.headers.get('cookie') || ''
   const match = cookie.match(/t-agent-session=([^;]+)/)
-  const session = getSession(match?.[1])
+  const session = await getSession(match?.[1])
 
   if (!session) {
     return NextResponse.json({ authenticated: false })

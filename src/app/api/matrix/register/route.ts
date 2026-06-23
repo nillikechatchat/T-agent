@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic'
 // 注意：homeserver 可选，若未提供则使用 bridge 当前已连接的 homeserver
 // 返回：{ ok: true, userId, accessToken, deviceId }
 export async function POST(req: NextRequest) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   let body: {

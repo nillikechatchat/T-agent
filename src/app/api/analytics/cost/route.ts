@@ -1,37 +1,94 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { getModelInfo } from '@/lib/models'
+import { getModelPricing, calculateCost } from '@/lib/models'
 
 export const dynamic = 'force-dynamic'
 
-// 模型成本估算：按模型定价计算花费（单位：元，按每百万 token 计价）
+// 模型成本估算：优先使用 AgentRun.inputTokens/outputTokens，旧数据回退 40/60 估算
+// 价格来源：getModelPricing（DB 优先，回退到内置硬编码 × 7.2）
 export async function GET() {
   const runs = await db.agentRun.findMany({
     orderBy: { createdAt: 'desc' },
     take: 1000,
-    select: { model: true, tokensUsed: true, status: true, createdAt: true, duration: true },
+    select: {
+      model: true,
+      tokensUsed: true,
+      inputTokens: true,
+      outputTokens: true,
+      cost: true,
+      status: true,
+      createdAt: true,
+      duration: true,
+    },
   })
 
+  // 价格缓存：避免对同一模型重复查询 DB
+  const pricingCache = new Map<string, {
+    input: number
+    output: number
+    currency: string
+    source: 'db' | 'builtin'
+  } | null>()
+
+  async function getPricing(modelKey: string) {
+    if (pricingCache.has(modelKey)) return pricingCache.get(modelKey)!
+    const p = await getModelPricing(modelKey)
+    pricingCache.set(modelKey, p)
+    return p
+  }
+
+  // 解析单次运行的实际 token 数：优先用存储值，旧数据回退 40/60 估算
+  function resolveTokens(r: { tokensUsed: number; inputTokens: number; outputTokens: number }) {
+    if (r.inputTokens > 0 || r.outputTokens > 0) {
+      return { inputTokens: r.inputTokens, outputTokens: r.outputTokens, estimated: false }
+    }
+    // 旧数据回退：40% 输入 / 60% 输出
+    const inputTokens = Math.round(r.tokensUsed * 0.4)
+    const outputTokens = r.tokensUsed - inputTokens
+    return { inputTokens, outputTokens, estimated: true }
+  }
+
   // 按模型聚合成本
-  const modelCostMap = new Map<string, { model: string; inputTokens: number; outputTokens: number; cost: number; runs: number; pricing: { input: number; output: number } }>()
+  const modelCostMap = new Map<string, {
+    model: string
+    inputTokens: number
+    outputTokens: number
+    cost: number
+    runs: number
+    pricing: { input: number; output: number }
+    priceSource: 'db' | 'builtin' | 'unknown'
+    estimatedRuns: number // 使用 40/60 估算的运行次数
+  }>()
 
   for (const r of runs) {
     const modelKey = r.model || 'glm-4.6'
-    const info = getModelInfo(modelKey)
-    const pricing = info?.pricing || { input: 0, output: 0 }
+    const pricing = await getPricing(modelKey)
+    const priceInput = pricing?.input ?? 0
+    const priceOutput = pricing?.output ?? 0
+    const priceSource = pricing?.source ?? 'unknown'
 
     if (!modelCostMap.has(modelKey)) {
-      modelCostMap.set(modelKey, { model: modelKey, inputTokens: 0, outputTokens: 0, cost: 0, runs: 0, pricing })
+      modelCostMap.set(modelKey, {
+        model: modelKey,
+        inputTokens: 0,
+        outputTokens: 0,
+        cost: 0,
+        runs: 0,
+        pricing: { input: priceInput, output: priceOutput },
+        priceSource,
+        estimatedRuns: 0,
+      })
     }
     const m = modelCostMap.get(modelKey)!
     m.runs++
-    // 粗略估算：输入/输出 token 各占 50%
-    const inputTokens = Math.round(r.tokensUsed * 0.4)
-    const outputTokens = r.tokensUsed - inputTokens
+
+    const { inputTokens, outputTokens, estimated } = resolveTokens(r)
     m.inputTokens += inputTokens
     m.outputTokens += outputTokens
+    if (estimated) m.estimatedRuns++
+
     // 成本 = inputTokens/1M * inputPrice + outputTokens/1M * outputPrice
-    m.cost += (inputTokens / 1_000_000) * pricing.input + (outputTokens / 1_000_000) * pricing.output
+    m.cost += calculateCost(inputTokens, outputTokens, priceInput, priceOutput)
   }
 
   const costByModel = Array.from(modelCostMap.values()).map((m) => ({
@@ -41,10 +98,12 @@ export async function GET() {
   })).sort((a, b) => b.cost - a.cost)
 
   const totalCost = costByModel.reduce((s, m) => s + m.cost, 0)
+  const totalInputTokens = costByModel.reduce((s, m) => s + m.inputTokens, 0)
+  const totalOutputTokens = costByModel.reduce((s, m) => s + m.outputTokens, 0)
 
   // 按天计算成本趋势（近 14 天）
   const now = Date.now()
-  const dailyCost: Array<{ date: string; cost: number; tokens: number }> = []
+  const dailyCost: Array<{ date: string; cost: number; tokens: number; inputTokens: number; outputTokens: number }> = []
   for (let d = 13; d >= 0; d--) {
     const day = new Date(now - d * 86400000)
     const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime()
@@ -55,18 +114,24 @@ export async function GET() {
     })
     let dayCost = 0
     let dayTokens = 0
+    let dayInputTokens = 0
+    let dayOutputTokens = 0
     for (const r of dayRuns) {
-      const info = getModelInfo(r.model || 'glm-4.6')
-      const pricing = info?.pricing || { input: 0, output: 0 }
-      const inputTokens = Math.round(r.tokensUsed * 0.4)
-      const outputTokens = r.tokensUsed - inputTokens
-      dayCost += (inputTokens / 1_000_000) * pricing.input + (outputTokens / 1_000_000) * pricing.output
+      const pricing = await getPricing(r.model || 'glm-4.6')
+      const priceInput = pricing?.input ?? 0
+      const priceOutput = pricing?.output ?? 0
+      const { inputTokens, outputTokens } = resolveTokens(r)
+      dayCost += calculateCost(inputTokens, outputTokens, priceInput, priceOutput)
       dayTokens += r.tokensUsed
+      dayInputTokens += inputTokens
+      dayOutputTokens += outputTokens
     }
     dailyCost.push({
       date: `${day.getMonth() + 1}/${day.getDate()}`,
       cost: Math.round(dayCost * 1000) / 1000,
       tokens: dayTokens,
+      inputTokens: dayInputTokens,
+      outputTokens: dayOutputTokens,
     })
   }
 
@@ -78,9 +143,12 @@ export async function GET() {
     costByModel,
     dailyCost,
     totalCost: Math.round(totalCost * 1000) / 1000,
+    totalInputTokens,
+    totalOutputTokens,
     monthlyEst,
     dailyAvgCost: Math.round(dailyAvgCost * 100) / 100,
     freeModels: costByModel.filter((m) => m.pricing.input === 0 && m.pricing.output === 0).length,
     paidModels: costByModel.filter((m) => m.pricing.input > 0 || m.pricing.output > 0).length,
+    currency: 'CNY',
   })
 }

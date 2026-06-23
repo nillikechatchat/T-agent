@@ -9,6 +9,14 @@ import { ALL_MODELS } from '@/lib/models'
 // 自定义服务商：用户可添加任意 OpenAI 兼容 API（OneAPI/LiteLLM/Ollama/OpenRouter 等）
 // ====================================================
 
+// chatCompletion 统一返回类型：包含内容与 token 明细
+export interface ChatCompletionResult {
+  content: string
+  inputTokens: number   // prompt_tokens（输入 token）
+  outputTokens: number  // completion_tokens（输出 token）
+  totalTokens: number   // 总 token
+}
+
 export type Provider =
   | 'zai' | 'qwen' | 'moonshot' | 'ernie' | 'spark'
   | 'minimax' | 'baichuan' | 'yi' | 'hunyuan' | 'doubao'
@@ -176,7 +184,7 @@ export async function getCustomProviderModels(): Promise<Array<{
   providerId: string
   providerName: string
   baseUrl: string
-  models: Array<{ id: string; name: string }>
+  models: Array<{ id: string; name: string; inputPrice?: number; outputPrice?: number }>
   enabled: boolean
 }>> {
   const providers = await db.customProvider.findMany({ where: { enabled: true } })
@@ -186,7 +194,7 @@ export async function getCustomProviderModels(): Promise<Array<{
       providerId: p.id,
       providerName: p.name,
       baseUrl: p.baseUrl,
-      models: JSON.parse(p.models || '[]') as Array<{ id: string; name: string }>,
+      models: JSON.parse(p.models || '[]') as Array<{ id: string; name: string; inputPrice?: number; outputPrice?: number }>,
       enabled: p.enabled,
     }))
 }
@@ -270,7 +278,7 @@ export async function getPlatformModelConfig(model?: string): Promise<PlatformMo
 async function callZAI(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: { model?: string; temperature?: number }
-): Promise<string> {
+): Promise<ChatCompletionResult> {
   // 从 Setting 表读取 zai 配置，默认使用智谱开放平台
   const settings = await db.setting.findMany({
     where: { key: { startsWith: 'provider.zai.' } },
@@ -300,7 +308,7 @@ async function callZAI(
 async function callOpenAICompatible(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: Provider }
-): Promise<string> {
+): Promise<ChatCompletionResult> {
   const baseUrl = options.baseUrl.replace(/\/$/, '')
   const url = `${baseUrl}/chat/completions`
   const headers: Record<string, string> = {
@@ -324,14 +332,19 @@ async function callOpenAICompatible(
     throw new Error(`${options.provider || options.baseUrl} 调用失败 (${res.status}): ${txt.slice(0, 300)}`)
   }
   const data = await res.json()
-  return data.choices?.[0]?.message?.content ?? ''
+  const content = data.choices?.[0]?.message?.content ?? ''
+  // 从 OpenAI 兼容响应中提取 token 用量
+  const inputTokens = data.usage?.prompt_tokens ?? 0
+  const outputTokens = data.usage?.completion_tokens ?? 0
+  const totalTokens = data.usage?.total_tokens ?? (inputTokens + outputTokens)
+  return { content, inputTokens, outputTokens, totalTokens }
 }
 
 // Anthropic（Claude 系列）
 async function callAnthropic(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: { model: string; temperature?: number; apiKey: string; baseUrl: string }
-): Promise<string> {
+): Promise<ChatCompletionResult> {
   const systemMsg = messages.find((m) => m.role === 'system')
   const chatMessages = messages.filter((m) => m.role !== 'system')
   const url = `${options.baseUrl.replace(/\/$/, '')}/v1/messages`
@@ -355,14 +368,18 @@ async function callAnthropic(
     throw new Error(`Anthropic 调用失败 (${res.status}): ${txt.slice(0, 300)}`)
   }
   const data = await res.json()
-  return data.content?.[0]?.text ?? ''
+  const content = data.content?.[0]?.text ?? ''
+  // Anthropic usage: { input_tokens, output_tokens }
+  const inputTokens = data.usage?.input_tokens ?? 0
+  const outputTokens = data.usage?.output_tokens ?? 0
+  return { content, inputTokens, outputTokens, totalTokens: inputTokens + outputTokens }
 }
 
 // Google Gemini
 async function callGoogle(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: { model: string; temperature?: number; apiKey: string; baseUrl: string }
-): Promise<string> {
+): Promise<ChatCompletionResult> {
   const systemMsg = messages.find((m) => m.role === 'system')
   const contents = messages
     .filter((m) => m.role !== 'system')
@@ -385,7 +402,12 @@ async function callGoogle(
     throw new Error(`Google 调用失败 (${res.status}): ${txt.slice(0, 300)}`)
   }
   const data = await res.json()
-  return data.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
+  const content = data.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
+  // Gemini usageMetadata: { promptTokenCount, candidatesTokenCount, totalTokenCount }
+  const inputTokens = data.usageMetadata?.promptTokenCount ?? 0
+  const outputTokens = data.usageMetadata?.candidatesTokenCount ?? 0
+  const totalTokens = data.usageMetadata?.totalTokenCount ?? (inputTokens + outputTokens)
+  return { content, inputTokens, outputTokens, totalTokens }
 }
 
 // ====================================================
@@ -394,7 +416,7 @@ async function callGoogle(
 export async function chatCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: { model?: string; temperature?: number } = {}
-): Promise<string> {
+): Promise<ChatCompletionResult> {
   // 如果未指定模型，尝试获取用户配置的默认模型
   let model = options.model
   if (!model) {

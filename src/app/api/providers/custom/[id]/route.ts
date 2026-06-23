@@ -4,6 +4,30 @@ import { invalidateProviderConfigCache } from '@/lib/llm'
 
 export const dynamic = 'force-dynamic'
 
+// 自定义服务商模型类型（含可选价格字段）
+type CustomModel = { id: string; name: string; inputPrice?: number; outputPrice?: number }
+
+// 规范化 models 数组：确保 id/name 为字符串，价格为数字或 undefined
+function normalizeModels(models: unknown): CustomModel[] {
+  if (!Array.isArray(models)) return []
+  return models
+    .filter((m): m is Record<string, unknown> => !!m && typeof m === 'object')
+    .map((m) => {
+      const item: CustomModel = {
+        id: String(m.id ?? ''),
+        name: String(m.name ?? m.id ?? ''),
+      }
+      if (typeof m.inputPrice === 'number' && !Number.isNaN(m.inputPrice)) {
+        item.inputPrice = m.inputPrice
+      }
+      if (typeof m.outputPrice === 'number' && !Number.isNaN(m.outputPrice)) {
+        item.outputPrice = m.outputPrice
+      }
+      return item
+    })
+    .filter((m) => m.id)
+}
+
 function maskKey(key: string): string {
   if (key.length <= 8) return '••••'
   return key.slice(0, 4) + '••••' + key.slice(-4)
@@ -21,7 +45,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       baseUrl: p.baseUrl,
       apiKeyMasked: p.apiKey ? maskKey(p.apiKey) : '',
       apiKeyConfigured: !!p.apiKey,
-      models: JSON.parse(p.models || '[]'),
+      models: normalizeModels(JSON.parse(p.models || '[]')),
       enabled: p.enabled,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
@@ -31,6 +55,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
 // PATCH /api/providers/custom/[id] — 更新
 // apiKey: 空字符串=不修改, "__CLEAR__"=清空, 非空=更新
+// models 支持 [{ id, name, inputPrice?, outputPrice? }]，价格为元/百万 token
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const body = await req.json()
@@ -41,7 +66,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (body.name !== undefined) data.name = String(body.name)
   if (body.baseUrl !== undefined) data.baseUrl = String(body.baseUrl)
   if (body.enabled !== undefined) data.enabled = Boolean(body.enabled)
-  if (body.models !== undefined) data.models = JSON.stringify(Array.isArray(body.models) ? body.models : [])
+  if (body.models !== undefined) data.models = JSON.stringify(normalizeModels(body.models))
   if (body.apiKey !== undefined) {
     if (body.apiKey === '') {
       // 不修改
@@ -61,7 +86,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       baseUrl: updated.baseUrl,
       apiKeyMasked: updated.apiKey ? maskKey(updated.apiKey) : '',
       apiKeyConfigured: !!updated.apiKey,
-      models: JSON.parse(updated.models || '[]'),
+      models: normalizeModels(JSON.parse(updated.models || '[]')),
       enabled: updated.enabled,
     },
   })

@@ -9,7 +9,6 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
 import { getAgentTypeInfo } from '@/lib/agents'
-import { localRuntime } from '@/lib/local-runtime'
 import {
   Sheet,
   SheetContent,

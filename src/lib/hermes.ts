@@ -173,14 +173,15 @@ export async function executeWorkflow(
         model: agent.model || 'glm-4.6',
         temperature: node.config?.temperature ?? agent.temperature,
       })
+      const replyContent = reply.content
       const duration = Date.now() - nodeStart
-      const tokens = Math.ceil((nodeInput.length + reply.length) / 3)
+      const tokens = reply.totalTokens || Math.ceil((nodeInput.length + replyContent.length) / 3)
       totalTokens += tokens
-      outputs.set(node.id, reply)
+      outputs.set(node.id, replyContent)
       steps.push({
         agentName: node.agentName,
         agentType: node.agentType,
-        output: reply,
+        output: replyContent,
         status: 'success',
         duration,
         tokens,
@@ -289,7 +290,7 @@ function formatWorkflowResult(result: WorkflowExecutionResult): string {
 export async function hermesChat(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: HermesOptions = {}
-): Promise<{ reply: string; workflowsExecuted: WorkflowExecutionResult[] }> {
+): Promise<{ reply: string; workflowsExecuted: WorkflowExecutionResult[]; inputTokens: number; outputTokens: number; totalTokens: number }> {
   const { model = 'glm-4.6', temperature = 0.7, agentId, conversationId } = options
 
   // 查询 agent 的运行时配置
@@ -383,10 +384,16 @@ export async function hermesChat(
 
   let reply = ''
   let fallbackUsed = false
+  let inputTokens = 0
+  let outputTokens = 0
+  let totalTokens = 0
   try {
     const result = await executeWithRuntime(runtimeType, runtimeMessages, runtimeOptions)
     reply = result.content
     fallbackUsed = !!result.fallbackUsed
+    inputTokens = result.inputTokens ?? 0
+    outputTokens = result.outputTokens ?? 0
+    totalTokens = result.totalTokens ?? 0
   } catch (e) {
     reply = `抱歉，运行时「${runtimeType}」调用出错：${(e as Error).message}`
   }
@@ -412,7 +419,7 @@ export async function hermesChat(
     extractTasksFromReply(agentId, conversationId, reply).catch(() => {})
   }
 
-  return { reply, workflowsExecuted }
+  return { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens }
 }
 
 // 从助手回复中提取可执行任务
@@ -444,8 +451,9 @@ ${reply.slice(0, 2000)}
       ],
       { temperature: 0.3 }
     )
+    const taskReplyContent = taskReply.content
 
-    const jsonMatch = taskReply.match(/\[[\s\S]*\]/)
+    const jsonMatch = taskReplyContent.match(/\[[\s\S]*\]/)
     if (!jsonMatch) return
 
     const tasks = JSON.parse(jsonMatch[0]) as Array<{

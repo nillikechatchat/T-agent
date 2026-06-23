@@ -281,10 +281,9 @@ export function AnalyticsView() {
   // 智能体运行次数排行（按 runs 降序）
   const agentRuns = [...data.runsPerAgent].sort((a, b) => b.runs - a.runs)
 
-  // === 新增：Token 成本估算 ===
+  // === Token 消耗统计（成本由 /api/analytics/cost 统一计算，此处仅展示 token 量） ===
   const todayTokens = data.runsPerDay.length > 0 ? data.runsPerDay[data.runsPerDay.length - 1].tokens : 0
   const dailyAvgTokens = Math.round(ov.totalTokens / 14)
-  const monthlyCostEst = (ov.totalTokens / 1000) * 0.001 * (30 / 14) // 近14天折算月成本
   const last7Tokens = data.runsPerDay.slice(-7).reduce((s, d) => s + d.tokens, 0)
   const prev7Tokens = data.runsPerDay.slice(0, 7).reduce((s, d) => s + d.tokens, 0)
   const tokenTrendPct = prev7Tokens > 0 ? ((last7Tokens - prev7Tokens) / prev7Tokens * 100) : 0
@@ -693,16 +692,16 @@ export function AnalyticsView() {
         </CardContent>
       </Card>
 
-      {/* 第六行：Token 成本估算 + 错误分析 */}
+      {/* 第六行：Token 消耗统计 + 错误分析 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Token 成本估算面板 */}
+        {/* Token 消耗统计面板（成本由下方模型成本估算统一计算） */}
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-semibold flex items-center gap-2">
               <DollarSign className="h-4 w-4 text-emerald-500" />
-              Token 成本估算
+              Token 消耗统计
             </CardTitle>
-            <CardDescription className="text-xs">基于 $0.001/1K tokens 计费标准</CardDescription>
+            <CardDescription className="text-xs">近 14 天 Token 使用量趋势（成本见下方模型成本估算）</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="space-y-3">
@@ -718,7 +717,7 @@ export function AnalyticsView() {
                   </div>
                 </div>
                 <Badge variant="outline" className="text-[10px] font-mono">
-                  ${(todayTokens / 1000 * 0.001).toFixed(3)}
+                  {fmtNum(todayTokens)} tokens
                 </Badge>
               </div>
               {/* 日均 Token */}
@@ -733,21 +732,24 @@ export function AnalyticsView() {
                   </div>
                 </div>
                 <Badge variant="outline" className="text-[10px] font-mono">
-                  ${(dailyAvgTokens / 1000 * 0.001).toFixed(3)}/天
+                  {fmtNum(dailyAvgTokens)}/天
                 </Badge>
               </div>
-              {/* 预估月成本 */}
+              {/* 总 Token 消耗 */}
               <div className="flex items-center justify-between p-3 rounded-lg bg-emerald-500/5 border border-emerald-500/10">
                 <div className="flex items-center gap-2">
                   <div className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
                     <DollarSign className="h-3.5 w-3.5" />
                   </div>
                   <div>
-                    <div className="text-[11px] text-muted-foreground">预估月成本</div>
+                    <div className="text-[11px] text-muted-foreground">近 14 天总 Token</div>
                     <div className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                      ${monthlyCostEst.toFixed(2)}
+                      {fmtNum(ov.totalTokens)}
                     </div>
                   </div>
+                </div>
+                <div className="text-[10px] text-muted-foreground text-right">
+                  成本估算见下方
                 </div>
               </div>
               {/* 趋势对比 */}
@@ -1358,15 +1360,20 @@ interface CostByModel {
   runs: number
   avgCostPerRun: number
   pricing: { input: number; output: number }
+  priceSource: 'db' | 'builtin' | 'unknown'
+  estimatedRuns: number
 }
 interface CostData {
   costByModel: CostByModel[]
-  dailyCost: Array<{ date: string; cost: number; tokens: number }>
+  dailyCost: Array<{ date: string; cost: number; tokens: number; inputTokens: number; outputTokens: number }>
   totalCost: number
+  totalInputTokens: number
+  totalOutputTokens: number
   monthlyEst: number
   dailyAvgCost: number
   freeModels: number
   paidModels: number
+  currency: string
 }
 
 function formatCost(n: number): string {
@@ -1419,7 +1426,7 @@ function CostEstimationDashboard() {
         </div>
         <div>
           <h3 className="text-sm font-semibold">模型成本估算</h3>
-          <p className="text-[11px] text-muted-foreground">按模型定价计算 Token 消耗花费（单位：元 / 百万 tokens）</p>
+          <p className="text-[11px] text-muted-foreground">按模型定价计算 Token 消耗花费（人民币元 / 百万 tokens，价格来源：DB 自定义优先，回退内置 × 7.2 汇率）</p>
         </div>
       </div>
 
@@ -1436,7 +1443,7 @@ function CostEstimationDashboard() {
               {formatCost(data.totalCost)}
             </div>
             <div className="text-[10px] text-muted-foreground mt-0.5">
-              日均 {formatCost(data.dailyAvgCost)}
+              日均 {formatCost(data.dailyAvgCost)} · 输入 {fmtNum(data.totalInputTokens)} / 输出 {fmtNum(data.totalOutputTokens)}
             </div>
           </CardContent>
         </Card>
@@ -1516,7 +1523,7 @@ function CostEstimationDashboard() {
                 <RTooltip
                   content={({ active, payload, label }) => {
                     if (!active || !payload?.length) return null
-                    const d = payload[0].payload as { cost: number; tokens: number }
+                    const d = payload[0].payload as { cost: number; tokens: number; inputTokens: number; outputTokens: number }
                     return (
                       <div className="rounded-lg border border-border bg-card px-3 py-2 shadow-lg">
                         <div className="text-xs font-semibold">{label}</div>
@@ -1524,7 +1531,10 @@ function CostEstimationDashboard() {
                           成本 ¥{d.cost.toFixed(3)}
                         </div>
                         <div className="text-[10px] text-muted-foreground">
-                          {fmtNum(d.tokens)} tokens
+                          输入 {fmtNum(d.inputTokens)} · 输出 {fmtNum(d.outputTokens)}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">
+                          合计 {fmtNum(d.tokens)} tokens
                         </div>
                       </div>
                     )
@@ -1599,7 +1609,7 @@ function CostEstimationDashboard() {
             <DollarSign className="h-3.5 w-3.5 text-amber-500" />
             模型成本明细
           </CardTitle>
-          <CardDescription className="text-xs">各模型的输入/输出 Token、单价、总成本与单次平均成本</CardDescription>
+          <CardDescription className="text-xs">各模型的输入/输出 Token、单价、总成本与单次平均成本（价格来源：自定义/内置）</CardDescription>
         </CardHeader>
         <CardContent>
           <Table>
@@ -1610,6 +1620,7 @@ function CostEstimationDashboard() {
                 <TableHead className="text-right">输入 Token</TableHead>
                 <TableHead className="text-right">输出 Token</TableHead>
                 <TableHead className="text-right">单价(输入/输出)</TableHead>
+                <TableHead className="text-right">价格来源</TableHead>
                 <TableHead className="text-right">总成本</TableHead>
                 <TableHead className="text-right">单次成本</TableHead>
                 <TableHead className="text-right">占比</TableHead>
@@ -1620,6 +1631,10 @@ function CostEstimationDashboard() {
                 const costPct = data.totalCost > 0 ? (m.cost / data.totalCost) * 100 : 0
                 const color = MODEL_COLORS[i % MODEL_COLORS.length]
                 const isFree = m.pricing.input === 0 && m.pricing.output === 0
+                const sourceLabel = m.priceSource === 'db' ? '自定义' : m.priceSource === 'builtin' ? '内置' : '未知'
+                const sourceClass = m.priceSource === 'db'
+                  ? 'bg-violet-500/10 text-violet-600 dark:text-violet-400'
+                  : 'bg-muted text-muted-foreground'
                 return (
                   <TableRow key={m.model} className="group">
                     <TableCell className="font-mono text-xs">
@@ -1629,6 +1644,11 @@ function CostEstimationDashboard() {
                         {isFree && (
                           <span className="text-[9px] px-1 rounded bg-cyan-500/10 text-cyan-600 dark:text-cyan-400">免费</span>
                         )}
+                        {m.estimatedRuns > 0 && (
+                          <span className="text-[9px] px-1 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400" title={`${m.estimatedRuns} 次运行使用 40/60 估算`}>
+                            估算{m.estimatedRuns}
+                          </span>
+                        )}
                       </div>
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-xs">{m.runs}</TableCell>
@@ -1636,6 +1656,9 @@ function CostEstimationDashboard() {
                     <TableCell className="text-right tabular-nums text-xs text-muted-foreground">{fmtNum(m.outputTokens)}</TableCell>
                     <TableCell className="text-right tabular-nums text-xs text-muted-foreground">
                       {isFree ? '免费' : `¥${m.pricing.input}/¥${m.pricing.output}`}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${sourceClass}`}>{sourceLabel}</span>
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-xs font-medium text-amber-600 dark:text-amber-400">
                       {isFree ? '—' : formatCost(m.cost)}

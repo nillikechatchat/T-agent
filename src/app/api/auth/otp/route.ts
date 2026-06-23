@@ -21,15 +21,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '验证码错误或已过期' }, { status: 401 })
   }
 
-  const token = createSession(user.id, user.username)
+  const token = await createSession(user.id, user.username, user.role)
   const res = NextResponse.json({
     ok: true,
     user: { id: user.id, username: user.username, role: user.role },
   })
   res.cookies.set('t-agent-session', token, {
     httpOnly: true,
-    sameSite: 'lax',
-    maxAge: 86400,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    maxAge: 8 * 3600,
     path: '/',
   })
   return res

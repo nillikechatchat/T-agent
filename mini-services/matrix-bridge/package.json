@@ -1,0 +1,24 @@
+{
+  "name": "t-agent-matrix-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Matrix Bridge mini-service for T-agent platform (port 3004)",
+  "type": "commonjs",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "matrix-bot-sdk": "^0.8.3"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

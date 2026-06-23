@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic'
 // 返回：{ user: { id, username, role, otpEnabled, otpEnabledAt, lastPasswordChangeAt, matrixUserId, matrixHomeserver } }
 export async function GET(req: NextRequest) {
   // 1. 验证登录
-  const sessionCheck = requireSession(req)
+  const sessionCheck = await requireSession(req)
   if (!sessionCheck.ok) return sessionCheck.response
 
   // 2. 取出用户

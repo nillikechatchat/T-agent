@@ -154,29 +154,43 @@ model Message {
 }
 
 model Task {
-  id          String   @id @default(cuid())
-  agentId     String
-  title       String
-  description String   @default("")
-  status      String   @default("pending") // pending, in_progress, completed, failed
-  priority    String   @default("medium") // low, medium, high, urgent
-  progress    Int      @default(0)
-  result      String   @default("")
-  dueDate     DateTime?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  id              String   @id @default(cuid())
+  agentId         String
+  title           String
+  description     String   @default("")
+  status          String   @default("pending") // pending, in_progress, completed, failed
+  priority        String   @default("medium") // low, medium, high, urgent
+  progress        Int      @default(0)
+  result          String   @default("")
+  dueDate         DateTime?
+  // 定时任务字段
+  scheduleType    String   @default("none") // none, cron, interval, daily, weekly
+  cronExpression  String   @default("") // cron 表达式（scheduleType=cron 时使用）
+  intervalMinutes Int      @default(0) // 间隔分钟数（scheduleType=interval 时使用）
+  scheduleEnabled Boolean  @default(false) // 是否启用定时
+  lastRunAt       DateTime? // 上次执行时间
+  nextRunAt       DateTime? // 下次执行时间
+  runCount        Int      @default(0) // 已执行次数
+  prompt          String   @default("") // 定时执行时的输入提示
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([scheduleEnabled, nextRunAt])
 }
 
 model AgentRun {
-  id         String   @id @default(cuid())
-  agentId    String
-  status     String   @default("success") // success, failed, timeout
-  tokensUsed Int      @default(0)
-  duration   Int      @default(0) // ms
-  model      String   @default("glm-4.6") // 使用的模型
-  createdAt  DateTime @default(now())
-  agent      Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  id           String   @id @default(cuid())
+  agentId      String
+  status       String   @default("success") // success, failed, timeout
+  tokensUsed   Int      @default(0)
+  inputTokens  Int      @default(0) // 输入 token 数（用于精确成本计算）
+  outputTokens Int      @default(0) // 输出 token 数
+  duration     Int      @default(0) // ms
+  model        String   @default("glm-4.6") // 使用的模型
+  cost         Float    @default(0) // 本次运行成本（元）
+  createdAt    DateTime @default(now())
+  agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
 }
 
 model NewsArticle {
@@ -267,10 +281,23 @@ model CustomProvider {
   name      String                  // 展示名，如 "我的 OneAPI 中转"
   baseUrl   String                  // API 地址，如 https://oneapi.example.com/v1
   apiKey    String                  // API Key（明文存储，前端脱敏展示）
-  models    String   @default("[]") // JSON 数组：[{id, name}]，用户配置的模型列表
+  models    String   @default("[]") // JSON 数组：[{id, name, inputPrice?, outputPrice?}]，支持价格配置
   enabled   Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// 模型价格配置：用户可自定义任意模型的价格（覆盖内置默认价格）
+model ModelPricing {
+  id          String   @id @default(cuid())
+  modelKey    String   @unique // 模型标识，如 "glm-4.6" 或 "custom:providerId:modelId"
+  displayName String   @default("") // 显示名称
+  inputPrice  Float    @default(0) // 每百万 token 输入价格（元）
+  outputPrice Float    @default(0) // 每百万 token 输出价格（元）
+  currency    String   @default("CNY") // 货币单位
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
 
 // 群聊会话：多个智能体共同参与的持久化对话（Matrix 接入前的过渡方案）

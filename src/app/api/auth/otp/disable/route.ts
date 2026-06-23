@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic'
 //       → 吊销该用户所有 session（强制重新登录）
 export async function POST(req: NextRequest) {
   // 1. 验证登录
-  const sessionCheck = requireSession(req)
+  const sessionCheck = await requireSession(req)
   if (!sessionCheck.ok) return sessionCheck.response
 
   // 2. 解析请求体
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 6. 吊销该用户所有 session（包括当前 session），强制重新登录
-  revokeUserSessions(user.id)
+  await revokeUserSessions(user.id)
 
   // 7. 清除当前 cookie
   const res = NextResponse.json({

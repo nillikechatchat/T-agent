@@ -134,8 +134,9 @@ export function verifyOTP(token: string, secret: string): boolean {
   }
 }
 
-// ============ Session 管理（安全 token） ============
-interface Session {
+// ============ Session 管理（DB 持久化 + 内存缓存） ============
+// T-17：从纯内存 Map 迁移到 DB 存储，解决 dev server 重启后 session 丢失问题
+interface SessionData {
   userId: string
   username: string
   role: string
@@ -145,11 +146,156 @@ interface Session {
   ip?: string
 }
 
-const sessions = new Map<string, Session>()
 const SESSION_TTL = 8 * 60 * 60 * 1000 // 8h
-const MAX_SESSIONS = 1000
+const MAX_CACHE_SIZE = 1000
+// 内存缓存（快速路径，DB 为权威源）
+const sessionCache = new Map<string, SessionData>()
 
-// 登录限流
+export async function createSession(
+  userId: string,
+  username: string,
+  role: string,
+  meta?: { userAgent?: string; ip?: string }
+): Promise<string> {
+  // 安全随机 token（32 bytes = 256 bits）
+  const token = randomBytes(32).toString('hex')
+  const expiresAt = Date.now() + SESSION_TTL
+  const sessionData: SessionData = {
+    userId,
+    username,
+    role,
+    createdAt: Date.now(),
+    expiresAt,
+    userAgent: meta?.userAgent || '',
+    ip: meta?.ip || '',
+  }
+  // 写入 DB（权威源）
+  try {
+    await db.session.create({
+      data: {
+        token,
+        userId,
+        userAgent: sessionData.userAgent || '',
+        ip: sessionData.ip || '',
+        expiresAt: new Date(expiresAt),
+      },
+    })
+  } catch (e) {
+    console.error('[Auth] createSession DB write failed:', e)
+  }
+  // 写入内存缓存
+  sessionCache.set(token, sessionData)
+  if (sessionCache.size > MAX_CACHE_SIZE) {
+    const oldest = [...sessionCache.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt)[0]
+    if (oldest) sessionCache.delete(oldest[0])
+  }
+  return token
+}
+
+export async function getSession(token: string | null | undefined): Promise<SessionData | null> {
+  if (!token) return null
+  // 1. 先查内存缓存（快速路径）
+  const cached = sessionCache.get(token)
+  if (cached) {
+    if (Date.now() > cached.expiresAt) {
+      sessionCache.delete(token)
+      db.session.delete({ where: { token } }).catch(() => {})
+      return null
+    }
+    return cached
+  }
+  // 2. miss 时查 DB（dev server 重启后恢复）
+  try {
+    const row = await db.session.findUnique({ where: { token } })
+    if (!row) return null
+    if (Date.now() > row.expiresAt.getTime()) {
+      await db.session.delete({ where: { token } })
+      return null
+    }
+    const user = await db.user.findUnique({ where: { id: row.userId } })
+    if (!user) {
+      await db.session.delete({ where: { token } })
+      return null
+    }
+    const sessionData: SessionData = {
+      userId: row.userId,
+      username: user.username,
+      role: user.role,
+      createdAt: row.createdAt.getTime(),
+      expiresAt: row.expiresAt.getTime(),
+      userAgent: row.userAgent,
+      ip: row.ip,
+    }
+    sessionCache.set(token, sessionData)
+    return sessionData
+  } catch {
+    return null
+  }
+}
+
+export async function destroySession(token: string): Promise<void> {
+  sessionCache.delete(token)
+  try {
+    await db.session.deleteMany({ where: { token } })
+  } catch {}
+}
+
+/**
+ * 吊销除当前 token 外的所有 session（同 userId）
+ * 用于：修改密码后吊销其他设备登录
+ */
+export async function revokeOtherSessions(currentToken: string): Promise<void> {
+  const current = sessionCache.get(currentToken)
+  if (current) {
+    for (const [token, session] of sessionCache.entries()) {
+      if (token !== currentToken && session.userId === current.userId) {
+        sessionCache.delete(token)
+      }
+    }
+    try {
+      await db.session.deleteMany({
+        where: { userId: current.userId, NOT: { token: currentToken } },
+      })
+    } catch {}
+  } else {
+    // 当前 session 不在缓存中，从 DB 查 userId
+    try {
+      const row = await db.session.findUnique({ where: { token: currentToken } })
+      if (row) {
+        await db.session.deleteMany({
+          where: { userId: row.userId, NOT: { token: currentToken } },
+        })
+      }
+    } catch {}
+  }
+}
+
+/**
+ * 吊销所有 session（强制所有用户重新登录）
+ * 用于：OTP 禁用后强制重新登录
+ */
+export async function revokeAllSessions(): Promise<void> {
+  sessionCache.clear()
+  try {
+    await db.session.deleteMany({})
+  } catch {}
+}
+
+/**
+ * 吊销指定用户的所有 session
+ */
+export async function revokeUserSessions(userId: string): Promise<void> {
+  for (const [token, session] of sessionCache.entries()) {
+    if (session.userId === userId) {
+      sessionCache.delete(token)
+    }
+  }
+  try {
+    await db.session.deleteMany({ where: { userId } })
+  } catch {}
+}
+
+// ============ 登录限流 ============
 const loginAttempts = new Map<string, { count: number; lastAttempt: number }>()
 const MAX_LOGIN_ATTEMPTS = 5
 const LOGIN_WINDOW = 15 * 60 * 1000 // 15 min
@@ -175,80 +321,6 @@ export function recordLoginAttempt(ip: string, success: boolean): void {
     entry.count++
     entry.lastAttempt = Date.now()
     loginAttempts.set(ip, entry)
-  }
-}
-
-export function createSession(
-  userId: string,
-  username: string,
-  role: string,
-  meta?: { userAgent?: string; ip?: string }
-): string {
-  // 安全随机 token（32 bytes = 256 bits）
-  const token = randomBytes(32).toString('hex')
-  sessions.set(token, {
-    userId,
-    username,
-    role,
-    createdAt: Date.now(),
-    expiresAt: Date.now() + SESSION_TTL,
-    userAgent: meta?.userAgent || '',
-    ip: meta?.ip || '',
-  })
-  // 限制内存中的 session 数量
-  if (sessions.size > MAX_SESSIONS) {
-    const oldest = [...sessions.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt)[0]
-    if (oldest) sessions.delete(oldest[0])
-  }
-  return token
-}
-
-export function getSession(token: string | null | undefined): Session | null {
-  if (!token) return null
-  const session = sessions.get(token)
-  if (!session) return null
-  if (Date.now() > session.expiresAt) {
-    sessions.delete(token)
-    return null
-  }
-  return session
-}
-
-export function destroySession(token: string): void {
-  sessions.delete(token)
-}
-
-/**
- * 吊销除当前 token 外的所有 session（同 userId）
- * 用于：修改密码后吊销其他设备登录
- */
-export function revokeOtherSessions(currentToken: string): void {
-  const current = sessions.get(currentToken)
-  if (!current) return
-  for (const [token, session] of sessions.entries()) {
-    if (token === currentToken) continue
-    if (session.userId === current.userId) {
-      sessions.delete(token)
-    }
-  }
-}
-
-/**
- * 吊销所有 session（强制所有用户重新登录）
- * 用于：OTP 禁用后强制重新登录
- */
-export function revokeAllSessions(): void {
-  sessions.clear()
-}
-
-/**
- * 吊销指定用户的所有 session
- */
-export function revokeUserSessions(userId: string): void {
-  for (const [token, session] of sessions.entries()) {
-    if (session.userId === userId) {
-      sessions.delete(token)
-    }
   }
 }
 

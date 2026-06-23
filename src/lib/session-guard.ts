@@ -7,11 +7,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getSession } from '@/lib/auth'
 
 // 从请求中提取并验证 session，返回 { ok, userId, username, role } 或 401 响应
-export function requireSession(req: NextRequest):
-  | { ok: true; userId: string; username: string; role: string }
-  | { ok: false; response: NextResponse } {
+export async function requireSession(req: NextRequest):
+  Promise<
+    | { ok: true; userId: string; username: string; role: string }
+    | { ok: false; response: NextResponse }
+  > {
   const token = req.cookies.get('t-agent-session')?.value
-  const session = getSession(token)
+  const session = await getSession(token)
   if (!session) {
     return {
       ok: false,
@@ -25,8 +27,7 @@ export function requireSession(req: NextRequest):
 }
 
 // 仅校验是否登录（不返回 401，返回 boolean + session 信息）
-export function trySession(req: NextRequest) {
+export async function trySession(req: NextRequest) {
   const token = req.cookies.get('t-agent-session')?.value
-  const session = getSession(token)
-  return session
+  return await getSession(token)
 }

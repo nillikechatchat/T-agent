@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { calculateNextRun, initScheduler, validateCronExpression } from '@/lib/scheduler'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
+  // 幂等初始化调度器（服务端运行，多次调用安全）
+  try { initScheduler() } catch {}
+
   const agentId = req.nextUrl.searchParams.get('agentId')
   const status = req.nextUrl.searchParams.get('status')
   const tasks = await db.task.findMany({
@@ -22,6 +26,28 @@ export async function POST(req: NextRequest) {
   const body = await req.json()
   const { agentId, title, description, priority, dueDate } = body
   if (!agentId || !title) return NextResponse.json({ error: 'agentId 和 title 必填' }, { status: 400 })
+
+  // 定时任务字段
+  const scheduleType = (body.scheduleType as string) || 'none'
+  const cronExpression = (body.cronExpression as string) || ''
+  const intervalMinutes = Number(body.intervalMinutes) || 0
+  const scheduleEnabled = !!body.scheduleEnabled
+  const prompt = (body.prompt as string) || ''
+
+  // 校验 cron 表达式
+  if (scheduleEnabled && scheduleType === 'cron') {
+    const v = validateCronExpression(cronExpression)
+    if (!v.valid) return NextResponse.json({ error: v.error }, { status: 400 })
+  }
+  if (scheduleEnabled && scheduleType === 'interval' && intervalMinutes <= 0) {
+    return NextResponse.json({ error: '间隔分钟数需大于 0' }, { status: 400 })
+  }
+
+  // 计算下次执行时间
+  const nextRunAt = scheduleEnabled
+    ? calculateNextRun(scheduleType as never, cronExpression, intervalMinutes)
+    : null
+
   const task = await db.task.create({
     data: {
       agentId,
@@ -31,6 +57,12 @@ export async function POST(req: NextRequest) {
       status: 'pending',
       progress: 0,
       dueDate: dueDate ? new Date(dueDate) : null,
+      scheduleType,
+      cronExpression,
+      intervalMinutes,
+      scheduleEnabled,
+      prompt,
+      nextRunAt,
     },
   })
   return NextResponse.json({ task })

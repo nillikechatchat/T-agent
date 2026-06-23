@@ -8,7 +8,7 @@ export async function POST(req: Request) {
   const cookie = req.headers.get('cookie') || ''
   const match = cookie.match(/t-agent-session=([^;]+)/)
   if (match) {
-    destroySession(match[1])
+    await destroySession(match[1])
   }
   const res = NextResponse.json({ ok: true })
   res.cookies.delete('t-agent-session')

@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic'
 // GET /api/matrix/rooms — 转发到 bridge 获取已加入房间列表
 // 返回：{ ok: true, rooms: JoinedRoom[] }
 export async function GET(req: NextRequest) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   try {

@@ -231,7 +231,136 @@ export const BADGE_STYLES: Record<string, { label: string; className: string }> 
 
 export function formatPricing(p: { input: number; output: number }): string {
   if (p.input === 0 && p.output === 0) return '免费'
-  return `$${p.input}/$${p.output} per M`
+  return `¥${p.input}/¥${p.output} per M`
+}
+
+// ====================================================
+// 价格查询工具函数（DB 优先 + 硬编码回退）
+// 统一单位：元（CNY）/ 百万 token
+// models.ts 中的硬编码价格为美元，回退时 × 7.2 转换为元
+// ModelPricing 表直接存元
+// ====================================================
+
+// 美元 → 元汇率（简化固定汇率）
+const USD_TO_CNY = 7.2
+
+// 统一价格结构（单位：元 / 百万 token）
+export interface ModelPricingInfo {
+  input: number
+  output: number
+  currency: string
+  source: 'db' | 'builtin' // 价格来源：DB 自定义 / 内置硬编码
+}
+
+// 查询单个模型价格：先查 DB ModelPricing 表，没有则回退到 ALL_MODELS 硬编码价格（× 7.2 转元）
+export async function getModelPricing(modelKey: string): Promise<ModelPricingInfo | null> {
+  try {
+    const { db } = await import('@/lib/db')
+    const record = await db.modelPricing.findUnique({ where: { modelKey } })
+    if (record && record.enabled) {
+      return {
+        input: record.inputPrice,
+        output: record.outputPrice,
+        currency: record.currency || 'CNY',
+        source: 'db',
+      }
+    }
+  } catch {
+    // DB 查询失败（如未迁移），静默回退到硬编码
+  }
+
+  // 回退到硬编码价格（美元 × 7.2 转元）
+  const info = getModelInfo(modelKey)
+  if (info) {
+    return {
+      input: Math.round(info.pricing.input * USD_TO_CNY * 1000) / 1000,
+      output: Math.round(info.pricing.output * USD_TO_CNY * 1000) / 1000,
+      currency: 'CNY',
+      source: 'builtin',
+    }
+  }
+
+  // 自定义模型：尝试从 CustomProvider 的 models JSON 中提取价格
+  try {
+    const { db } = await import('@/lib/db')
+    const { parseCustomModel } = await import('@/lib/llm')
+    const parsed = parseCustomModel(modelKey)
+    if (parsed) {
+      const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
+      if (cp) {
+        const models = JSON.parse(cp.models || '[]') as Array<{
+          id: string; name: string; inputPrice?: number; outputPrice?: number
+        }>
+        const model = models.find((m) => m.id === parsed.modelId)
+        if (model && (model.inputPrice !== undefined || model.outputPrice !== undefined)) {
+          return {
+            input: model.inputPrice ?? 0,
+            output: model.outputPrice ?? 0,
+            currency: 'CNY',
+            source: 'db',
+          }
+        }
+      }
+    }
+  } catch {
+    // 静默失败
+  }
+
+  return null
+}
+
+// 获取所有模型价格（DB 优先 + 硬编码回退），返回 Map<modelKey, { input, output }>
+export async function getAllModelPricings(): Promise<Map<string, { input: number; output: number }>> {
+  const result = new Map<string, { input: number; output: number }>()
+
+  // 1. 先填充所有硬编码模型价格（美元 × 7.2 转元）
+  for (const m of ALL_MODELS) {
+    result.set(m.id, {
+      input: Math.round(m.pricing.input * USD_TO_CNY * 1000) / 1000,
+      output: Math.round(m.pricing.output * USD_TO_CNY * 1000) / 1000,
+    })
+  }
+
+  // 2. 用 DB 中的自定义价格覆盖（DB 优先）
+  try {
+    const { db } = await import('@/lib/db')
+    const records = await db.modelPricing.findMany({ where: { enabled: true } })
+    for (const r of records) {
+      result.set(r.modelKey, { input: r.inputPrice, output: r.outputPrice })
+    }
+
+    // 3. 自定义服务商模型价格
+    const providers = await db.customProvider.findMany({ where: { enabled: true } })
+    for (const cp of providers) {
+      const models = JSON.parse(cp.models || '[]') as Array<{
+        id: string; name: string; inputPrice?: number; outputPrice?: number
+      }>
+      for (const m of models) {
+        if (m.inputPrice !== undefined || m.outputPrice !== undefined) {
+          const modelKey = `custom:${cp.id}:${m.id}`
+          result.set(modelKey, {
+            input: m.inputPrice ?? 0,
+            output: m.outputPrice ?? 0,
+          })
+        }
+      }
+    }
+  } catch {
+    // DB 查询失败，仅返回硬编码价格
+  }
+
+  return result
+}
+
+// 计算单次运行成本（元）
+// inputTokens / outputTokens 单位：个；inputPrice / outputPrice 单位：元/百万 token
+export function calculateCost(
+  inputTokens: number,
+  outputTokens: number,
+  inputPrice: number,
+  outputPrice: number
+): number {
+  return (inputTokens / 1_000_000) * inputPrice + (outputTokens / 1_000_000) * outputPrice
 }
 
 export function formatContextWindow(n: number): string {

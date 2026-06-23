@@ -4,8 +4,9 @@
 // 服务端到服务端调用，不走 Caddy，无需 XTransformPort
 // ====================================================
 
-/** Bridge 服务地址（mini-services/matrix-bridge，端口固定 3004） */
-const BRIDGE_BASE_URL = 'http://localhost:3004'
+/** Bridge 服务地址（mini-services/matrix-bridge，端口 3004） */
+const BRIDGE_BASE_URL =
+  process.env.MATRIX_BRIDGE_URL || 'http://localhost:3004'
 
 /**
  * 调用 Matrix Bridge 的 HTTP API。

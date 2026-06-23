@@ -882,37 +882,37 @@ export function AgentsView() {
                         <SelectItem value="hermes">
                           <span className="flex items-center gap-2">
                             <span className="font-medium">Hermes Agent</span>
-                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                            <span className="text-[10px] text-emerald-600 dark:text-emerald-400">SDK 内置</span>
                           </span>
                         </SelectItem>
                         <SelectItem value="openclaw">
                           <span className="flex items-center gap-2">
                             <span className="font-medium">OpenClaw</span>
-                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                            <span className="text-[10px] text-muted-foreground">开发中</span>
                           </span>
                         </SelectItem>
                         <SelectItem value="kimi-code">
                           <span className="flex items-center gap-2">
                             <span className="font-medium">Kimi Code</span>
-                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                            <span className="text-[10px] text-muted-foreground">开发中</span>
                           </span>
                         </SelectItem>
                         <SelectItem value="minimax-code">
                           <span className="flex items-center gap-2">
                             <span className="font-medium">MiniMax Code</span>
-                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                            <span className="text-[10px] text-muted-foreground">开发中</span>
                           </span>
                         </SelectItem>
                         <SelectItem value="mimo-code">
                           <span className="flex items-center gap-2">
                             <span className="font-medium">MiMo Code</span>
-                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                            <span className="text-[10px] text-muted-foreground">开发中</span>
                           </span>
                         </SelectItem>
                         <SelectItem value="atom-code">
                           <span className="flex items-center gap-2">
                             <span className="font-medium">AtomCode</span>
-                            <span className="text-[10px] text-amber-500">需安装 CLI</span>
+                            <span className="text-[10px] text-muted-foreground">开发中</span>
                           </span>
                         </SelectItem>
                       </SelectGroup>
@@ -920,12 +920,12 @@ export function AgentsView() {
                   </Select>
                   <p className="text-[11px] text-muted-foreground">
                     {form.runtime === 'built-in' && '通用 OpenAI 兼容 LLM 运行时，支持任意 OpenAI 兼容模型（GLM/GPT/Claude/DeepSeek 等），需在设置中配置 API Key'}
-                    {form.runtime === 'hermes' && 'NousResearch Hermes Agent，内置技能学习循环/记忆/工具，需安装 hermes CLI'}
-                    {form.runtime === 'openclaw' && 'OpenClaw agent runtime，支持多模型/TaskFlows 工作流，需安装 openclaw CLI'}
-                    {form.runtime === 'kimi-code' && '月之暗面 Kimi Code CLI，终端 AI Agent，需安装 kimi CLI'}
-                    {form.runtime === 'minimax-code' && 'MiniMax MMX-CLI，支持多模态（视频/语音/音乐/编程），需安装 mmx CLI'}
-                    {form.runtime === 'mimo-code' && '小米 MiMo Code，MIT 开源，持久记忆/无限上下文/Agent 协同，需安装 mimo CLI'}
-                    {form.runtime === 'atom-code' && '开源终端 AI 编码 Agent，Claude Code 替代品，需安装 atomcode CLI'}
+                    {form.runtime === 'hermes' && 'NousResearch Hermes Agent（SDK 内置），进程内调用 LLM 实现 Hermes 风格能力：技能学习/记忆/工具/自改进，无需安装 CLI'}
+                    {form.runtime === 'openclaw' && 'OpenClaw agent runtime（开发中），支持多模型/TaskFlows 工作流，暂不可用'}
+                    {form.runtime === 'kimi-code' && '月之暗面 Kimi Code CLI（开发中），终端 AI Agent，暂不可用'}
+                    {form.runtime === 'minimax-code' && 'MiniMax MMX-CLI（开发中），支持多模态（视频/语音/音乐/编程），暂不可用'}
+                    {form.runtime === 'mimo-code' && '小米 MiMo Code（开发中），MIT 开源，持久记忆/无限上下文/Agent 协同，暂不可用'}
+                    {form.runtime === 'atom-code' && '开源终端 AI 编码 Agent（开发中），Claude Code 替代品，暂不可用'}
                   </p>
                 </div>
 

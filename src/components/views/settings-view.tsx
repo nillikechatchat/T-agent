@@ -30,6 +30,14 @@ import {
 } from '@/components/ui/select'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
   InputOTP,
   InputOTPGroup,
   InputOTPSlot,
@@ -85,6 +93,7 @@ import {
   Check,
   AlertTriangle,
   User,
+  DollarSign,
 } from 'lucide-react'
 
 // ============ 类型 ============
@@ -522,7 +531,7 @@ interface CustomProvider {
   baseUrl: string
   apiKeyMasked: string
   apiKeyConfigured: boolean
-  models: Array<{ id: string; name: string }>
+  models: Array<{ id: string; name: string; inputPrice?: number; outputPrice?: number }>
   enabled: boolean
   createdAt: string
 }
@@ -569,19 +578,40 @@ function CustomProvidersSection() {
     setFormName(p.name)
     setFormBaseUrl(p.baseUrl)
     setFormApiKey('') // 留空=不修改
-    setFormModels(p.models.map((m) => `${m.id}=${m.name}`).join('\n'))
+    // 保留价格信息：model-id=展示名=输入价格=输出价格
+    setFormModels(p.models.map((m) => {
+      let line = `${m.id}=${m.name}`
+      if (m.inputPrice !== undefined || m.outputPrice !== undefined) {
+        line += `=${m.inputPrice ?? ''}=${m.outputPrice ?? ''}`
+      }
+      return line
+    }).join('\n'))
     setDialogOpen(true)
   }
 
-  const parseModels = (text: string): Array<{ id: string; name: string }> => {
+  const parseModels = (text: string): Array<{ id: string; name: string; inputPrice?: number; outputPrice?: number }> => {
     return text
       .split(/[\n,]/)
       .map((s) => s.trim())
       .filter(Boolean)
       .map((line) => {
-        // 支持 "model-id=展示名" 或 "model-id" 两种格式
-        const [id, name] = line.split('=').map((s) => s.trim())
-        return { id, name: name || id }
+        // 支持格式：
+        //   "model-id"                          → { id, name: id }
+        //   "model-id=展示名"                    → { id, name }
+        //   "model-id=展示名=输入价格=输出价格"    → { id, name, inputPrice, outputPrice }
+        const parts = line.split('=').map((s) => s.trim())
+        const id = parts[0]
+        const name = parts[1] || id
+        const item: { id: string; name: string; inputPrice?: number; outputPrice?: number } = { id, name }
+        if (parts[2] !== undefined && parts[2] !== '') {
+          const ip = parseFloat(parts[2])
+          if (!Number.isNaN(ip)) item.inputPrice = ip
+        }
+        if (parts[3] !== undefined && parts[3] !== '') {
+          const op = parseFloat(parts[3])
+          if (!Number.isNaN(op)) item.outputPrice = op
+        }
+        return item
       })
   }
 
@@ -825,10 +855,12 @@ function CustomProvidersSection() {
               <Textarea
                 value={formModels}
                 onChange={(e) => setFormModels(e.target.value)}
-                placeholder={'gpt-4o=GPT-4o\ngpt-4o-mini=GPT-4o Mini\nclaude-3-5-sonnet=Claude 3.5 Sonnet'}
+                placeholder={'gpt-4o=GPT-4o\ngpt-4o-mini=GPT-4o Mini=10=30\nclaude-3-5-sonnet=Claude 3.5 Sonnet=21.6=105.84'}
                 className="min-h-[100px] font-mono text-xs"
               />
-              <p className="text-[10px] text-muted-foreground">每行一个，格式 <span className="font-mono">model-id=展示名</span> 或直接填 <span className="font-mono">model-id</span></p>
+              <p className="text-[10px] text-muted-foreground">
+                每行一个，格式 <span className="font-mono">model-id=展示名</span> 或 <span className="font-mono">model-id=展示名=输入价格=输出价格</span>（价格单位：元/百万 tokens）
+              </p>
             </div>
           </div>
           <DialogFooter>
@@ -1763,6 +1795,376 @@ function AccountSecuritySection() {
   )
 }
 
+// ============ 模型价格配置 ============
+interface ModelPricing {
+  id: string
+  modelKey: string
+  displayName?: string | null
+  inputPrice: number
+  outputPrice: number
+  currency: string
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+function ModelPricingSection() {
+  const [pricings, setPricings] = useState<ModelPricing[]>([])
+  const [loading, setLoading] = useState(true)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [initializing, setInitializing] = useState(false)
+  // 新增表单
+  const [formModelKey, setFormModelKey] = useState('')
+  const [formDisplayName, setFormDisplayName] = useState('')
+  const [formInputPrice, setFormInputPrice] = useState('')
+  const [formOutputPrice, setFormOutputPrice] = useState('')
+  const [saving, setSaving] = useState(false)
+  // 行内编辑
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editInput, setEditInput] = useState('')
+  const [editOutput, setEditOutput] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const data = await api<{ pricings: ModelPricing[] }>('/api/settings/model-pricing')
+      setPricings(data.pricings)
+    } catch (e) {
+      toast.error('加载模型价格失败', { description: (e as Error).message })
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const handleInitialize = async () => {
+    if (!confirm('确认将所有内置模型价格初始化到数据库？（美元 × 7.2 转人民币，已存在的记录会被覆盖）')) return
+    setInitializing(true)
+    try {
+      const data = await api<{ initialized: number }>('/api/settings/model-pricing/initialize', {
+        method: 'POST',
+      })
+      toast.success(`已初始化 ${data.initialized} 个模型价格`)
+      load()
+    } catch (e) {
+      toast.error('初始化失败', { description: (e as Error).message })
+    } finally {
+      setInitializing(false)
+    }
+  }
+
+  const handleAdd = async () => {
+    if (!formModelKey.trim()) {
+      toast.error('模型 Key 必填')
+      return
+    }
+    const inputPrice = parseFloat(formInputPrice) || 0
+    const outputPrice = parseFloat(formOutputPrice) || 0
+    setSaving(true)
+    try {
+      await api('/api/settings/model-pricing', {
+        method: 'POST',
+        body: JSON.stringify({
+          modelKey: formModelKey.trim(),
+          displayName: formDisplayName.trim() || undefined,
+          inputPrice,
+          outputPrice,
+          currency: 'CNY',
+        }),
+      })
+      toast.success(`模型「${formModelKey}」价格已添加`)
+      setDialogOpen(false)
+      setFormModelKey('')
+      setFormDisplayName('')
+      setFormInputPrice('')
+      setFormOutputPrice('')
+      load()
+    } catch (e) {
+      toast.error('添加失败', { description: (e as Error).message })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDelete = async (p: ModelPricing) => {
+    if (!confirm(`确认删除模型「${p.modelKey}」的自定义价格？删除后将回退到内置价格。`)) return
+    try {
+      await api(`/api/settings/model-pricing/${p.id}`, { method: 'DELETE' })
+      toast.success(`已删除「${p.modelKey}」价格`)
+      load()
+    } catch (e) {
+      toast.error('删除失败', { description: (e as Error).message })
+    }
+  }
+
+  const handleToggle = async (p: ModelPricing) => {
+    try {
+      await api(`/api/settings/model-pricing/${p.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: !p.enabled }),
+      })
+      toast.success(`「${p.modelKey}」已${p.enabled ? '禁用' : '启用'}`)
+      load()
+    } catch (e) {
+      toast.error('操作失败', { description: (e as Error).message })
+    }
+  }
+
+  const startEdit = (p: ModelPricing) => {
+    setEditingId(p.id)
+    setEditInput(String(p.inputPrice))
+    setEditOutput(String(p.outputPrice))
+  }
+
+  const saveEdit = async (p: ModelPricing) => {
+    const inputPrice = parseFloat(editInput) || 0
+    const outputPrice = parseFloat(editOutput) || 0
+    try {
+      await api(`/api/settings/model-pricing/${p.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ inputPrice, outputPrice }),
+      })
+      toast.success(`「${p.modelKey}」价格已更新`)
+      setEditingId(null)
+      load()
+    } catch (e) {
+      toast.error('更新失败', { description: (e as Error).message })
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="flex h-6 w-6 items-center justify-center rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              <DollarSign className="h-3.5 w-3.5" />
+            </div>
+            <div>
+              <CardTitle className="text-sm font-semibold">模型价格配置</CardTitle>
+              <CardDescription className="text-xs">
+                自定义模型价格（元 / 百万 tokens），DB 优先于内置价格（内置为美元 × 7.2 汇率）
+              </CardDescription>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleInitialize}
+              disabled={initializing}
+              className="h-7 text-[11px]"
+            >
+              {initializing ? (
+                <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+              ) : (
+                <RotateCcw className="h-3 w-3 mr-1" />
+              )}
+              初始化内置价格
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => setDialogOpen(true)}
+              className="h-7 text-[11px]"
+            >
+              <Plus className="h-3 w-3 mr-1" />
+              添加自定义价格
+            </Button>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <div className="space-y-2">
+            {[1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-10 w-full" />
+            ))}
+          </div>
+        ) : pricings.length === 0 ? (
+          <div className="text-center py-8 text-muted-foreground">
+            <DollarSign className="h-8 w-8 mx-auto mb-2 opacity-40" />
+            <p className="text-sm">暂无自定义价格配置</p>
+            <p className="text-xs mt-1">点击"初始化内置价格"将所有内置模型价格写入数据库，或手动添加</p>
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[180px]">模型 Key</TableHead>
+                <TableHead>显示名</TableHead>
+                <TableHead className="text-right">输入价格</TableHead>
+                <TableHead className="text-right">输出价格</TableHead>
+                <TableHead className="text-right">货币</TableHead>
+                <TableHead className="text-center">状态</TableHead>
+                <TableHead className="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {pricings.map((p) => (
+                <TableRow key={p.id}>
+                  <TableCell className="font-mono text-xs">{p.modelKey}</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {p.displayName || '—'}
+                  </TableCell>
+                  {editingId === p.id ? (
+                    <>
+                      <TableCell className="text-right">
+                        <Input
+                          type="number"
+                          step="0.001"
+                          value={editInput}
+                          onChange={(e) => setEditInput(e.target.value)}
+                          className="h-7 w-24 text-xs text-right"
+                        />
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Input
+                          type="number"
+                          step="0.001"
+                          value={editOutput}
+                          onChange={(e) => setEditOutput(e.target.value)}
+                          className="h-7 w-24 text-xs text-right"
+                        />
+                      </TableCell>
+                    </>
+                  ) : (
+                    <>
+                      <TableCell className="text-right tabular-nums text-xs">
+                        {p.inputPrice}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums text-xs">
+                        {p.outputPrice}
+                      </TableCell>
+                    </>
+                  )}
+                  <TableCell className="text-right text-xs text-muted-foreground">
+                    {p.currency}
+                  </TableCell>
+                  <TableCell className="text-center">
+                    <Switch
+                      checked={p.enabled}
+                      onCheckedChange={() => handleToggle(p)}
+                    />
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {editingId === p.id ? (
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => saveEdit(p)}
+                          className="h-7 px-2 text-[11px]"
+                        >
+                          <Check className="h-3 w-3" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setEditingId(null)}
+                          className="h-7 px-2 text-[11px]"
+                        >
+                          <X className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => startEdit(p)}
+                          className="h-7 px-2 text-[11px]"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleDelete(p)}
+                          className="h-7 px-2 text-[11px] text-rose-500 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+
+        {/* 添加自定义价格对话框 */}
+        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>添加自定义模型价格</DialogTitle>
+              <DialogDescription className="text-xs">
+                为模型配置自定义价格（元 / 百万 tokens）。modelKey 需与代码中使用的模型 ID 一致。
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3 py-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs">模型 Key *</Label>
+                <Input
+                  value={formModelKey}
+                  onChange={(e) => setFormModelKey(e.target.value)}
+                  placeholder="例如：glm-4.6 或 custom:xxx:model-id"
+                  className="font-mono text-xs h-8"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">显示名（可选）</Label>
+                <Input
+                  value={formDisplayName}
+                  onChange={(e) => setFormDisplayName(e.target.value)}
+                  placeholder="例如：GLM-4.6 长文本版"
+                  className="text-xs h-8"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">输入价格（元/百万）</Label>
+                  <Input
+                    type="number"
+                    step="0.001"
+                    value={formInputPrice}
+                    onChange={(e) => setFormInputPrice(e.target.value)}
+                    placeholder="0"
+                    className="text-xs h-8"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">输出价格（元/百万）</Label>
+                  <Input
+                    type="number"
+                    step="0.001"
+                    value={formOutputPrice}
+                    onChange={(e) => setFormOutputPrice(e.target.value)}
+                    placeholder="0"
+                    className="text-xs h-8"
+                  />
+                </div>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDialogOpen(false)} className="h-8 text-xs">
+                取消
+              </Button>
+              <Button onClick={handleAdd} disabled={saving} className="h-8 text-xs">
+                {saving && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
+                保存
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </CardContent>
+    </Card>
+  )
+}
+
 // ============ 主组件 ============
 export function SettingsView() {
   const { theme, setTheme } = useTheme()
@@ -2223,6 +2625,9 @@ export function SettingsView() {
 
       {/* 2.5 自定义 OpenAI 兼容服务商 */}
       <CustomProvidersSection />
+
+      {/* 2.5.1 模型价格配置（DB 自定义价格，优先于内置） */}
+      <ModelPricingSection />
 
       {/* 2.6 运行时管理（CLI 健康检查 + 测试调用） */}
       <RuntimesSection />

@@ -1,0 +1,258 @@
+// ====================================================
+// 定时任务调度器
+// 单例运行于服务端，每 60 秒检查到期任务并执行
+// 支持 cron / interval / daily / weekly 四种调度类型
+// ====================================================
+
+import { db } from '@/lib/db'
+import { hermesChat } from '@/lib/hermes'
+
+export type ScheduleType = 'none' | 'cron' | 'interval' | 'daily' | 'weekly'
+
+// ----------------------------------------------------
+// cron 表达式解析（简单实现，支持 5 段：分 时 日 月 周）
+// 每段支持：* / 数字 / a-b / */n / a,b,c
+// ----------------------------------------------------
+
+const CRON_FIELDS: Array<{ name: string; min: number; max: number }> = [
+  { name: 'minute', min: 0, max: 59 },
+  { name: 'hour', min: 0, max: 23 },
+  { name: 'day-of-month', min: 1, max: 31 },
+  { name: 'month', min: 1, max: 12 },
+  { name: 'day-of-week', min: 0, max: 6 }, // 0=周日
+]
+
+// 解析单段 cron 表达式为该字段可匹配的数值集合
+function parseCronField(field: string, min: number, max: number): Set<number> {
+  const result = new Set<number>()
+  const parts = field.split(',').map((p) => p.trim()).filter(Boolean)
+  for (const part of parts) {
+    // */n 步长
+    const stepMatch = part.match(/^\*\/(\d+)$/)
+    if (stepMatch) {
+      const step = parseInt(stepMatch[1], 10)
+      for (let v = min; v <= max; v += step) result.add(v)
+      continue
+    }
+    // a-b/n 范围步长
+    const rangeStepMatch = part.match(/^(\d+)-(\d+)\/(\d+)$/)
+    if (rangeStepMatch) {
+      const lo = parseInt(rangeStepMatch[1], 10)
+      const hi = parseInt(rangeStepMatch[2], 10)
+      const step = parseInt(rangeStepMatch[3], 10)
+      for (let v = lo; v <= hi; v += step) result.add(v)
+      continue
+    }
+    // a-b 范围
+    const rangeMatch = part.match(/^(\d+)-(\d+)$/)
+    if (rangeMatch) {
+      const lo = parseInt(rangeMatch[1], 10)
+      const hi = parseInt(rangeMatch[2], 10)
+      for (let v = lo; v <= hi; v++) result.add(v)
+      continue
+    }
+    // * 通配
+    if (part === '*') {
+      for (let v = min; v <= max; v++) result.add(v)
+      continue
+    }
+    // 具体数字
+    const num = parseInt(part, 10)
+    if (!Number.isNaN(num) && num >= min && num <= max) {
+      result.add(num)
+    }
+  }
+  return result
+}
+
+// 校验 cron 表达式格式
+export function validateCronExpression(expr: string): { valid: boolean; error?: string } {
+  const fields = expr.trim().split(/\s+/)
+  if (fields.length !== 5) {
+    return { valid: false, error: 'cron 表达式需为 5 段格式：分 时 日 月 周' }
+  }
+  for (let i = 0; i < 5; i++) {
+    const f = fields[i]
+    const cfg = CRON_FIELDS[i]
+    // 允许字符：数字 * , - /
+    if (!/^[\d*,\-/]+$/.test(f)) {
+      return { valid: false, error: `第 ${i + 1} 段（${cfg.name}）含非法字符` }
+    }
+    parseCronField(f, cfg.min, cfg.max) // 试解析
+  }
+  return { valid: true }
+}
+
+// 计算下一次 cron 触发时间（从 now 之后开始查找，最多扫描 366 天）
+function nextCronRun(cronExpr: string, from: Date): Date | null {
+  const fields = cronExpr.trim().split(/\s+/)
+  if (fields.length !== 5) return null
+  const minuteSet = parseCronField(fields[0], 0, 59)
+  const hourSet = parseCronField(fields[1], 0, 23)
+  const domSet = parseCronField(fields[2], 1, 31)
+  const monthSet = parseCronField(fields[3], 1, 12)
+  const dowSet = parseCronField(fields[4], 0, 6)
+
+  // 从 from 下一分钟开始逐分钟扫描（最多 366 天）
+  const start = new Date(from.getTime())
+  start.setSeconds(0, 0)
+  start.setMinutes(start.getMinutes() + 1)
+
+  const limit = new Date(from.getTime() + 366 * 24 * 60 * 60 * 1000)
+  const cursor = new Date(start)
+  while (cursor.getTime() <= limit.getTime()) {
+    const m = cursor.getMinutes()
+    const h = cursor.getHours()
+    const dom = cursor.getDate()
+    const mon = cursor.getMonth() + 1
+    const dow = cursor.getDay()
+    if (minuteSet.has(m) && hourSet.has(h) && domSet.has(dom) && monthSet.has(mon) && dowSet.has(dow)) {
+      return new Date(cursor)
+    }
+    cursor.setMinutes(cursor.getMinutes() + 1)
+  }
+  return null
+}
+
+// ----------------------------------------------------
+// 工具函数：根据调度类型计算下次执行时间
+// ----------------------------------------------------
+export function calculateNextRun(
+  scheduleType: ScheduleType,
+  cronExpression: string,
+  intervalMinutes: number,
+  from: Date = new Date()
+): Date | null {
+  switch (scheduleType) {
+    case 'cron': {
+      if (!cronExpression) return null
+      return nextCronRun(cronExpression, from)
+    }
+    case 'interval': {
+      if (!intervalMinutes || intervalMinutes <= 0) return null
+      return new Date(from.getTime() + intervalMinutes * 60 * 1000)
+    }
+    case 'daily': {
+      // 明天同一时间
+      const next = new Date(from.getTime() + 24 * 60 * 60 * 1000)
+      return next
+    }
+    case 'weekly': {
+      // 下周同一时间
+      const next = new Date(from.getTime() + 7 * 24 * 60 * 60 * 1000)
+      return next
+    }
+    case 'none':
+    default:
+      return null
+  }
+}
+
+// ----------------------------------------------------
+// 执行单个任务（调用 hermesChat 处理 prompt，保存结果）
+// ----------------------------------------------------
+export async function executeScheduledTask(taskId: string): Promise<{ success: boolean; reply: string; error?: string }> {
+  const task = await db.task.findUnique({ where: { id: taskId } })
+  if (!task) {
+    return { success: false, reply: '', error: '任务不存在' }
+  }
+  const prompt = task.prompt || task.title
+  try {
+    const { reply } = await hermesChat(
+      [{ role: 'user', content: prompt }],
+      { agentId: task.agentId }
+    )
+    // 保存结果，更新状态
+    await db.task.update({
+      where: { id: taskId },
+      data: {
+        result: reply.slice(0, 10000),
+        status: 'completed',
+        progress: 100,
+      },
+    })
+    return { success: true, reply }
+  } catch (e) {
+    const msg = (e as Error).message
+    await db.task.update({
+      where: { id: taskId },
+      data: {
+        result: `[定时执行失败] ${msg}`,
+        status: 'failed',
+      },
+    })
+    return { success: false, reply: '', error: msg }
+  }
+}
+
+// ----------------------------------------------------
+// 单例调度器
+// ----------------------------------------------------
+let schedulerTimer: ReturnType<typeof setInterval> | null = null
+let running = false
+
+// 检查并执行到期任务
+async function tick() {
+  if (running) return // 防止重入
+  running = true
+  try {
+    const now = new Date()
+    const dueTasks = await db.task.findMany({
+      where: {
+        scheduleEnabled: true,
+        nextRunAt: { not: null, lte: now },
+      },
+      take: 20,
+    })
+    for (const task of dueTasks) {
+      try {
+        // 先更新 lastRunAt / runCount / nextRunAt，避免重复触发
+        const nextRunAt = calculateNextRun(
+          task.scheduleType as ScheduleType,
+          task.cronExpression,
+          task.intervalMinutes,
+          now
+        )
+        await db.task.update({
+          where: { id: task.id },
+          data: {
+            lastRunAt: now,
+            runCount: { increment: 1 },
+            nextRunAt: nextRunAt,
+          },
+        })
+        // 执行任务（异步不阻塞 tick，但顺序执行避免并发冲击）
+        await executeScheduledTask(task.id)
+      } catch (e) {
+        console.error(`[scheduler] 任务 ${task.id} 执行失败:`, (e as Error).message)
+      }
+    }
+  } catch (e) {
+    console.error('[scheduler] tick 出错:', (e as Error).message)
+  } finally {
+    running = false
+  }
+}
+
+// 初始化调度器（幂等，多次调用安全）
+export function initScheduler() {
+  if (schedulerTimer) return
+  // 首次立即检查一次
+  tick().catch(() => {})
+  schedulerTimer = setInterval(() => {
+    tick().catch(() => {})
+  }, 60 * 1000)
+  if (schedulerTimer && typeof schedulerTimer.unref === 'function') {
+    schedulerTimer.unref() // 不阻止进程退出
+  }
+  console.log('[scheduler] 定时任务调度器已启动（60s 间隔）')
+}
+
+// 停止调度器
+export function stopScheduler() {
+  if (schedulerTimer) {
+    clearInterval(schedulerTimer)
+    schedulerTimer = null
+    console.log('[scheduler] 定时任务调度器已停止')
+  }
+}

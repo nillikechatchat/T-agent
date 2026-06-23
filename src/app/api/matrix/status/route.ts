@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic'
 //   3. bridge 服务本身的健康状态（是否可达）
 // 这样前端即使 bridge 未启动，也能展示用户已保存的 Matrix 配置
 export async function GET(req: NextRequest) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   // 1. 取当前用户持久化的 Matrix 凭据

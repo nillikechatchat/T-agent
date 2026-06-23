@@ -56,7 +56,7 @@ async function serializeConversationDetail(conv: {
 }
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   try {
@@ -98,7 +98,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 // PATCH /api/group-chat/[id] — 更新群聊会话
 // 请求体：{ title?, description?, agentIds? }，用于成员管理（添加/移除 agent）
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   try {
@@ -170,7 +170,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 // DELETE /api/group-chat/[id] — 删除群聊会话
 // 级联删除消息（通过 schema onDelete: Cascade）
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   try {

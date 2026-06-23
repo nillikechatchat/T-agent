@@ -78,7 +78,7 @@ async function serializeConversation(conv: {
 // GET /api/group-chat — 列出所有群聊会话
 // 返回 { conversations: [...] }，含最新一条消息预览，按 updatedAt 倒序
 export async function GET(req: NextRequest) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   try {
@@ -101,7 +101,7 @@ export async function GET(req: NextRequest) {
 // 请求体：{ title?, agentIds: string[], description? }
 // agentIds 至少 2 个，返回 { conversation: {...} }
 export async function POST(req: NextRequest) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   try {

@@ -1,0 +1,51 @@
+# ====================================================
+# Matrix 本地集成 docker-compose
+# 包含 Synapse（Matrix homeserver）+ Bridge 服务
+#
+# 使用方式：
+#   1. 首次启动 Synapse 需生成配置：
+#      docker run -it --rm \
+#        -v t-agent_synapse-data:/data \
+#        -e SYNAPSE_SERVER_NAME=localhost \
+#        -e SYNAPSE_REPORT_STATS=no \
+#        matrixdotorg/synapse:latest generate
+#   2. 启动服务：docker compose -f docker-compose.matrix.yml up -d
+#   3. 在 Synapse 注册用户后，把 access_token 配到 .env 的 MATRIX_ACCESS_TOKEN
+# ====================================================
+version: '3.8'
+
+services:
+  synapse:
+    image: matrixdotorg/synapse:latest
+    container_name: t-agent-synapse
+    ports:
+      - "8008:8008"
+    volumes:
+      - synapse-data:/data
+    environment:
+      - SYNAPSE_SERVER_NAME=localhost
+      - SYNAPSE_REPORT_STATS=no
+    # 首次启动需要生成配置：
+    # docker run -it --rm -v synapse-data:/data \
+    #   -e SYNAPSE_SERVER_NAME=localhost -e SYNAPSE_REPORT_STATS=no \
+    #   matrixdotorg/synapse:latest generate
+
+  bridge:
+    build: ./mini-services/matrix-bridge
+    container_name: t-agent-matrix-bridge
+    ports:
+      - "3004:3004"
+    environment:
+      - PLATFORM_URL=http://host.docker.internal:3000
+      - MATRIX_INCOMING_SECRET=${MATRIX_INCOMING_SECRET:-t-agent-bridge-secret}
+      - MATRIX_HOMESERVER=${MATRIX_HOMESERVER:-http://synapse:8008}
+      - MATRIX_ACCESS_TOKEN=${MATRIX_ACCESS_TOKEN:-}
+      - MATRIX_BRIDGE_PORT=3004
+    depends_on:
+      - synapse
+    volumes:
+      - matrix-bridge-data:/app/data
+
+volumes:
+  synapse-data:
+  matrix-bridge-data:

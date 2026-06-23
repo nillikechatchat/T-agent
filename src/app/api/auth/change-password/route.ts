@@ -29,7 +29,7 @@ function validatePasswordStrength(newPassword: string, username: string): string
 //       → 更新 passwordHash + lastPasswordChangeAt → 吊销其他 session
 export async function POST(req: NextRequest) {
   // 1. 验证登录
-  const sessionCheck = requireSession(req)
+  const sessionCheck = await requireSession(req)
   if (!sessionCheck.ok) return sessionCheck.response
 
   // 2. 解析请求体
@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
   // 8. 吊销其他 session（保留当前会话）
   const currentToken = req.cookies.get('t-agent-session')?.value
   if (currentToken) {
-    revokeOtherSessions(currentToken)
+    await revokeOtherSessions(currentToken)
   }
 
   return NextResponse.json({

@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 // 成功后把 matrixUserId / matrixAccessToken / matrixHomeserver 存到当前用户的 User 记录
 // 返回：bridge 的 LoginResponse（含 userId / accessToken / deviceId / homeserver）
 export async function POST(req: NextRequest) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   let body: {

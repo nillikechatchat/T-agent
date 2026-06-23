@@ -56,6 +56,8 @@ server.log
 # 数据库文件
 db/*.db
 db/*.db-journal
+prisma/db/*.db
+prisma/db/*.db-journal
 
 # 运行环境脚本（沙箱特定）
 .zscripts/
@@ -75,7 +77,10 @@ agent-ctx/
 worklog.md
 
 # mini-services（运行时服务）
-mini-services/
+# matrix-bridge 作为 Matrix 集成核心组件，纳入版本控制
+mini-services/*
+!mini-services/matrix-bridge/
+!mini-services/matrix-bridge/**
 
 # 重复配置
 next.config.ts

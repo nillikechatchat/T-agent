@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
     })
   }
 
-  const token = createSession(user.id, user.username, user.role)
+  const token = await createSession(user.id, user.username, user.role)
   const res = NextResponse.json({
     ok: true,
     user: { id: user.id, username: user.username, role: user.role },

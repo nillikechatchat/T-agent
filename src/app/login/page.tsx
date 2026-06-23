@@ -6,15 +6,16 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { Sparkles, Lock, User, ShieldCheck, Loader2 } from 'lucide-react'
+import { Sparkles, Lock, User, ShieldCheck, Loader2, KeyRound } from 'lucide-react'
 import { PLATFORM_VERSION } from '@/lib/version'
 
 export default function LoginPage() {
   const router = useRouter()
-  const [step, setStep] = useState<'login' | 'otp'>('login')
+  const [step, setStep] = useState<'login' | 'otp' | 'recover'>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [otpToken, setOtpToken] = useState('')
+  const [recoveryCode, setRecoveryCode] = useState('')
   const [userId, setUserId] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -70,6 +71,29 @@ export default function LoginPage() {
     }
   }
 
+  const handleRecover = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const res = await fetch('/api/auth/otp/recover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, recoveryCode }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || '恢复码无效')
+        return
+      }
+      router.push('/')
+      router.refresh()
+    } catch (e) {
+      setError('网络错误')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-emerald-500/5 via-teal-500/5 to-violet-500/5 p-4">
       <div className="w-full max-w-md">
@@ -84,14 +108,18 @@ export default function LoginPage() {
         <Card className="shadow-xl">
           <CardHeader>
             <CardTitle className="text-lg flex items-center gap-2">
-              {step === 'login' ? <><Lock className="h-4 w-4" /> 登录</> : <><ShieldCheck className="h-4 w-4" /> 二次验证</>}
+              {step === 'login' && <><Lock className="h-4 w-4" /> 登录</>}
+              {step === 'otp' && <><ShieldCheck className="h-4 w-4" /> 二次验证</>}
+              {step === 'recover' && <><KeyRound className="h-4 w-4" /> 恢复码登录</>}
             </CardTitle>
             <CardDescription className="text-xs">
-              {step === 'login' ? '请输入用户名和密码' : '请输入验证器 App 中的 6 位验证码'}
+              {step === 'login' && '请输入用户名和密码'}
+              {step === 'otp' && '请输入验证器 App 中的 6 位验证码'}
+              {step === 'recover' && '请输入开通二次验证时保存的恢复码'}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {step === 'login' ? (
+            {step === 'login' && (
               <>
                 <div className="space-y-1.5">
                   <Label className="text-xs flex items-center gap-1"><User className="h-3 w-3" /> 用户名</Label>
@@ -116,7 +144,9 @@ export default function LoginPage() {
                   />
                 </div>
               </>
-            ) : (
+            )}
+
+            {step === 'otp' && (
               <div className="space-y-1.5">
                 <Label className="text-xs flex items-center gap-1"><ShieldCheck className="h-3 w-3" /> 验证码</Label>
                 <Input
@@ -129,6 +159,28 @@ export default function LoginPage() {
                   autoFocus
                 />
                 <p className="text-[10px] text-muted-foreground">打开验证器 App（如 Google Authenticator）获取 6 位验证码</p>
+                <button
+                  onClick={() => { setStep('recover'); setOtpToken(''); setError('') }}
+                  className="text-[10px] text-muted-foreground hover:text-foreground underline"
+                >
+                  无法接收验证码？使用恢复码登录
+                </button>
+              </div>
+            )}
+
+            {step === 'recover' && (
+              <div className="space-y-1.5">
+                <Label className="text-xs flex items-center gap-1"><KeyRound className="h-3 w-3" /> 恢复码</Label>
+                <Input
+                  value={recoveryCode}
+                  onChange={(e) => setRecoveryCode(e.target.value.toUpperCase().slice(0, 8))}
+                  onKeyDown={(e) => e.key === 'Enter' && handleRecover()}
+                  placeholder="XXXXXXXX"
+                  className="h-12 text-center text-lg tracking-[0.3em] font-mono"
+                  maxLength={8}
+                  autoFocus
+                />
+                <p className="text-[10px] text-muted-foreground">输入开通二次验证时保存的 8 位恢复码（不区分大小写）</p>
               </div>
             )}
 
@@ -139,11 +191,11 @@ export default function LoginPage() {
             )}
 
             <Button
-              onClick={step === 'login' ? handleLogin : handleOTP}
-              disabled={loading || (step === 'login' ? (!username || !password) : otpToken.length !== 6)}
+              onClick={step === 'login' ? handleLogin : step === 'otp' ? handleOTP : handleRecover}
+              disabled={loading || (step === 'login' ? (!username || !password) : step === 'otp' ? otpToken.length !== 6 : recoveryCode.length < 4)}
               className="w-full h-10 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
             >
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : step === 'login' ? '登录' : '验证'}
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : step === 'login' ? '登录' : step === 'otp' ? '验证' : '恢复登录'}
             </Button>
 
             {step === 'login' && (
@@ -151,9 +203,9 @@ export default function LoginPage() {
                 首次启动会创建管理员 admin，密码从 ADMIN_PASSWORD 环境变量读取（不设则随机生成）
               </p>
             )}
-            {step === 'otp' && (
+            {(step === 'otp' || step === 'recover') && (
               <button
-                onClick={() => { setStep('login'); setOtpToken(''); setError('') }}
+                onClick={() => { setStep('login'); setOtpToken(''); setRecoveryCode(''); setError('') }}
                 className="w-full text-center text-[10px] text-muted-foreground hover:text-foreground"
               >
                 ← 返回登录

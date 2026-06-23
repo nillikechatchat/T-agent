@@ -16,6 +16,7 @@ import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { Switch } from '@/components/ui/switch'
 import {
   Dialog,
   DialogContent,
@@ -54,6 +55,9 @@ import {
   CheckCircle2,
   XCircle,
   PlayCircle,
+  Timer,
+  Repeat,
+  Play,
 } from 'lucide-react'
 
 interface Agent {
@@ -75,6 +79,45 @@ interface Task {
   createdAt: string
   updatedAt: string
   agent?: { id: string; name: string; type: string }
+  // 定时任务字段
+  scheduleType: string
+  cronExpression: string
+  intervalMinutes: number
+  scheduleEnabled: boolean
+  lastRunAt: string | null
+  nextRunAt: string | null
+  runCount: number
+  prompt: string
+}
+
+// 调度类型配置
+const SCHEDULE_TYPE_CONFIG: Record<string, { label: string; icon: typeof Clock; hint: string }> = {
+  cron: { label: 'Cron 表达式', icon: Clock, hint: '按 cron 表达式定时执行' },
+  interval: { label: '间隔执行', icon: Timer, hint: '按固定分钟间隔循环执行' },
+  daily: { label: '每天', icon: Repeat, hint: '按当前时间每天执行一次' },
+  weekly: { label: '每周', icon: Repeat, hint: '按当前时间每周执行一次' },
+}
+
+// 客户端预览下次执行时间（interval/daily/weekly 简单计算，cron 仅显示表达式）
+function previewNextRun(scheduleType: string, cronExpression: string, intervalMinutes: number): string {
+  const now = new Date()
+  if (scheduleType === 'interval') {
+    if (!intervalMinutes || intervalMinutes <= 0) return '请输入间隔分钟数'
+    const next = new Date(now.getTime() + intervalMinutes * 60 * 1000)
+    return next.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+  if (scheduleType === 'daily') {
+    const next = new Date(now.getTime() + 24 * 60 * 60 * 1000)
+    return `明天 ${next.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
+  }
+  if (scheduleType === 'weekly') {
+    const next = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+    return `下周 ${next.toLocaleString('zh-CN', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`
+  }
+  if (scheduleType === 'cron') {
+    return cronExpression ? `表达式：${cronExpression}（保存后由服务端计算）` : '请输入 cron 表达式'
+  }
+  return ''
 }
 
 // 看板列定义
@@ -112,15 +155,21 @@ function TaskCard({
   onEdit,
   onDelete,
   onStatusChange,
+  onRun,
+  running,
 }: {
   task: Task
   onEdit: (t: Task) => void
   onDelete: (id: string) => void
   onStatusChange: (id: string, status: string) => void
+  onRun: (id: string) => void
+  running: boolean
 }) {
   const info = getAgentTypeInfo(task.agent?.type || 'assistant')
   const dueDate = task.dueDate ? new Date(task.dueDate) : null
   const overdue = dueDate && dueDate.getTime() < Date.now() && task.status !== 'completed'
+  const nextRun = task.nextRunAt ? new Date(task.nextRunAt) : null
+  const isRunning = running
 
   return (
     <Card
@@ -154,6 +203,9 @@ function TaskCard({
             <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
               <DropdownMenuItem onClick={() => onEdit(task)}>
                 <Pencil className="h-3.5 w-3.5" /> 编辑
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onRun(task.id)}>
+                <Play className="h-3.5 w-3.5 text-emerald-500" /> 立即执行
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => onStatusChange(task.id, 'in_progress')}>
@@ -198,6 +250,30 @@ function TaskCard({
             </div>
           )}
         </div>
+
+        {/* 定时任务标识 */}
+        {task.scheduleEnabled && (
+          <div className="flex items-center justify-between gap-2 rounded-md bg-violet-500/10 px-2 py-1">
+            <div className="flex items-center gap-1.5 text-[10px] text-violet-600 dark:text-violet-400 min-w-0">
+              <Clock className="h-3 w-3 shrink-0" />
+              <span className="font-medium shrink-0">{SCHEDULE_TYPE_CONFIG[task.scheduleType]?.label || task.scheduleType}</span>
+              {nextRun && (
+                <span className="truncate text-violet-500/80 dark:text-violet-300/70">
+                  · 下次 {nextRun.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                </span>
+              )}
+            </div>
+            <button
+              onClick={(e) => { e.stopPropagation(); onRun(task.id) }}
+              disabled={isRunning}
+              className="shrink-0 rounded p-1 text-violet-600 hover:bg-violet-500/20 disabled:opacity-50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40"
+              aria-label="立即执行定时任务"
+              title="立即执行"
+            >
+              {isRunning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+            </button>
+          </div>
+        )}
 
         {/* 进度条 */}
         <div className="space-y-1">
@@ -249,6 +325,13 @@ function TaskFormDialog({
   const [progress, setProgress] = useState(editingTask?.progress ?? 0)
   const [result, setResult] = useState(editingTask?.result ?? '')
 
+  // 定时任务配置
+  const [scheduleEnabled, setScheduleEnabled] = useState(editingTask?.scheduleEnabled ?? false)
+  const [scheduleType, setScheduleType] = useState(editingTask?.scheduleType ?? 'interval')
+  const [cronExpression, setCronExpression] = useState(editingTask?.cronExpression ?? '')
+  const [intervalMinutes, setIntervalMinutes] = useState(editingTask?.intervalMinutes ?? 30)
+  const [prompt, setPrompt] = useState(editingTask?.prompt ?? '')
+
   const handleSubmit = () => {
     if (!title.trim()) {
       toast.error('请输入任务标题')
@@ -256,6 +339,14 @@ function TaskFormDialog({
     }
     if (!agentId) {
       toast.error('请选择负责智能体')
+      return
+    }
+    if (scheduleEnabled && scheduleType === 'cron' && !cronExpression.trim()) {
+      toast.error('请输入 cron 表达式')
+      return
+    }
+    if (scheduleEnabled && scheduleType === 'interval' && (!intervalMinutes || intervalMinutes <= 0)) {
+      toast.error('请输入有效的间隔分钟数')
       return
     }
     const data: Record<string, unknown> = {
@@ -270,6 +361,12 @@ function TaskFormDialog({
       data.progress = progress
       data.result = result
     }
+    // 定时任务字段（始终传递，确保编辑时能更新）
+    data.scheduleEnabled = scheduleEnabled
+    data.scheduleType = scheduleEnabled ? scheduleType : 'none'
+    data.cronExpression = scheduleEnabled ? cronExpression.trim() : ''
+    data.intervalMinutes = scheduleEnabled ? Number(intervalMinutes) || 0 : 0
+    data.prompt = scheduleEnabled ? prompt.trim() : ''
     onSubmit(data)
   }
 
@@ -362,6 +459,99 @@ function TaskFormDialog({
             </div>
           </div>
 
+          {/* 定时任务配置 */}
+          <Separator />
+          <div className="space-y-3 rounded-lg border border-violet-500/20 bg-violet-500/5 p-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 text-violet-500" />
+                <Label className="text-xs font-medium cursor-pointer">启用定时任务</Label>
+              </div>
+              <Switch checked={scheduleEnabled} onCheckedChange={setScheduleEnabled} />
+            </div>
+
+            {scheduleEnabled && (
+              <>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">调度类型</Label>
+                  <Select value={scheduleType} onValueChange={setScheduleType}>
+                    <SelectTrigger className="w-full h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="cron">Cron 表达式</SelectItem>
+                      <SelectItem value="interval">间隔执行</SelectItem>
+                      <SelectItem value="daily">每天</SelectItem>
+                      <SelectItem value="weekly">每周</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[10px] text-muted-foreground">{SCHEDULE_TYPE_CONFIG[scheduleType]?.hint}</p>
+                </div>
+
+                {/* cron 表达式输入 */}
+                {scheduleType === 'cron' && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="task-cron" className="text-xs">Cron 表达式 <span className="text-rose-500">*</span></Label>
+                    <Input
+                      id="task-cron"
+                      value={cronExpression}
+                      onChange={(e) => setCronExpression(e.target.value)}
+                      placeholder="分 时 日 月 周，例如：0 9 * * 1-5（工作日 9 点）"
+                      className="h-9 font-mono text-xs"
+                    />
+                    <p className="text-[10px] text-muted-foreground">
+                      格式：分(0-59) 时(0-23) 日(1-31) 月(1-12) 周(0-6，0=周日)，支持 * / 数字 / a-b / */n / a,b,c
+                    </p>
+                  </div>
+                )}
+
+                {/* 间隔分钟数输入 */}
+                {scheduleType === 'interval' && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="task-interval" className="text-xs">间隔分钟数 <span className="text-rose-500">*</span></Label>
+                    <Input
+                      id="task-interval"
+                      type="number"
+                      min={1}
+                      value={intervalMinutes}
+                      onChange={(e) => setIntervalMinutes(Number(e.target.value))}
+                      placeholder="例如：30 表示每 30 分钟"
+                      className="h-9"
+                    />
+                  </div>
+                )}
+
+                {/* daily / weekly 提示 */}
+                {(scheduleType === 'daily' || scheduleType === 'weekly') && (
+                  <div className="flex items-start gap-1.5 rounded-md bg-violet-500/10 px-2 py-1.5 text-[10px] text-violet-600 dark:text-violet-400">
+                    <Calendar className="h-3 w-3 mt-0.5 shrink-0" />
+                    <span>将按保存时刻的{scheduleType === 'daily' ? '每天' : '每周'}同一时间自动执行</span>
+                  </div>
+                )}
+
+                {/* 下次执行预览 */}
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <Timer className="h-3 w-3 shrink-0" />
+                  <span>预计下次执行：{previewNextRun(scheduleType, cronExpression, intervalMinutes) || '—'}</span>
+                </div>
+
+                {/* 定时执行 prompt */}
+                <div className="space-y-1.5">
+                  <Label htmlFor="task-prompt" className="text-xs">定时执行提示词</Label>
+                  <Textarea
+                    id="task-prompt"
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    placeholder="定时触发时发送给智能体的指令，例如：生成本周技术周报并总结要点"
+                    rows={2}
+                    className="resize-none text-sm"
+                  />
+                  <p className="text-[10px] text-muted-foreground">留空则使用任务标题作为提示词</p>
+                </div>
+              </>
+            )}
+          </div>
+
           {/* 编辑模式扩展字段 */}
           {isEdit && (
             <>
@@ -432,6 +622,8 @@ export function TasksView() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
+  // 正在手动执行的任务 ID
+  const [runningTaskId, setRunningTaskId] = useState<string | null>(null)
 
   // 筛选
   const [agentFilter, setAgentFilter] = useState<string>('all')
@@ -545,6 +737,27 @@ export function TasksView() {
     }
   }
 
+  // 立即执行（手动触发定时任务）
+  const handleRun = async (id: string) => {
+    setRunningTaskId(id)
+    const tid = toast.loading('正在执行任务，请稍候...')
+    try {
+      const res = await api<{ ok: boolean; reply: string; error?: string }>(`/api/tasks/${id}/run`, {
+        method: 'POST',
+      })
+      if (res.ok) {
+        toast.success('任务执行完成 ✨', { id: tid })
+      } else {
+        toast.error('执行失败：' + (res.error || '未知错误'), { id: tid })
+      }
+      load() // 刷新列表以反映最新结果与状态
+    } catch (e) {
+      toast.error('执行失败：' + (e as Error).message, { id: tid })
+    } finally {
+      setRunningTaskId(null)
+    }
+  }
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -654,6 +867,8 @@ export function TasksView() {
                           onEdit={handleEdit}
                           onDelete={handleDelete}
                           onStatusChange={handleStatusChange}
+                          onRun={handleRun}
+                          running={runningTaskId === t.id}
                         />
                       ))}
                     </div>

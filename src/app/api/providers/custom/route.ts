@@ -5,6 +5,30 @@ import { isSSRFSafe, encryptApiKey } from '@/lib/security'
 
 export const dynamic = 'force-dynamic'
 
+// 自定义服务商模型类型（含可选价格字段）
+type CustomModel = { id: string; name: string; inputPrice?: number; outputPrice?: number }
+
+// 规范化 models 数组：确保 id/name 为字符串，价格为数字或 undefined
+function normalizeModels(models: unknown): CustomModel[] {
+  if (!Array.isArray(models)) return []
+  return models
+    .filter((m): m is Record<string, unknown> => !!m && typeof m === 'object')
+    .map((m) => {
+      const item: CustomModel = {
+        id: String(m.id ?? ''),
+        name: String(m.name ?? m.id ?? ''),
+      }
+      if (typeof m.inputPrice === 'number' && !Number.isNaN(m.inputPrice)) {
+        item.inputPrice = m.inputPrice
+      }
+      if (typeof m.outputPrice === 'number' && !Number.isNaN(m.outputPrice)) {
+        item.outputPrice = m.outputPrice
+      }
+      return item
+    })
+    .filter((m) => m.id)
+}
+
 // GET /api/providers/custom — 列出所有自定义服务商（apiKey 脱敏）
 export async function GET() {
   const providers = await db.customProvider.findMany({
@@ -16,7 +40,7 @@ export async function GET() {
     baseUrl: p.baseUrl,
     apiKeyMasked: p.apiKey ? maskKey(p.apiKey) : '',
     apiKeyConfigured: !!p.apiKey,
-    models: JSON.parse(p.models || '[]') as Array<{ id: string; name: string }>,
+    models: normalizeModels(JSON.parse(p.models || '[]')),
     enabled: p.enabled,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
@@ -25,6 +49,7 @@ export async function GET() {
 }
 
 // POST /api/providers/custom — 新建自定义服务商
+// models 支持 [{ id, name, inputPrice?, outputPrice? }]，价格为元/百万 token
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
@@ -41,7 +66,7 @@ export async function POST(req: NextRequest) {
         name: String(name),
         baseUrl: String(baseUrl),
         apiKey: apiKey ? encryptApiKey(String(apiKey)) : '',
-        models: JSON.stringify(Array.isArray(models) ? models : []),
+        models: JSON.stringify(normalizeModels(models)),
         enabled: true,
       },
     })
@@ -53,7 +78,7 @@ export async function POST(req: NextRequest) {
         baseUrl: provider.baseUrl,
         apiKeyMasked: provider.apiKey ? maskKey(provider.apiKey) : '',
         apiKeyConfigured: !!provider.apiKey,
-        models: JSON.parse(provider.models || '[]'),
+        models: normalizeModels(JSON.parse(provider.models || '[]')),
         enabled: provider.enabled,
       },
     }, { status: 201 })

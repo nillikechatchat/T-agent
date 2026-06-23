@@ -45,6 +45,7 @@ interface RuntimeInfo {
   cliArgs?: string[]
   capabilities: string[]
   lastCheckedAt?: number
+  status?: 'stable' | 'development'
   help?: { command: string; args: string[]; description: string }
 }
 
@@ -153,7 +154,7 @@ export function RuntimesSection() {
               </Badge>
             </CardTitle>
             <CardDescription className="text-xs mt-1">
-              查看 CLI 运行时（Hermes/OpenClaw/Kimi/MiniMax/MiMo/AtomCode）的安装状态、版本，并测试调用
+              查看运行时（Hermes SDK 内置 / OpenClaw/Kimi/MiniMax/MiMo/AtomCode 开发中）的安装状态、版本，并测试调用
             </CardDescription>
           </div>
           <Button
@@ -195,7 +196,25 @@ export function RuntimesSection() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium text-sm">{rt.label}</span>
-                        {rt.available ? (
+                        {/* 状态标签：稳定 / 开发中 */}
+                        {rt.status === 'stable' ? (
+                          <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15 text-[10px] gap-1">
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                            稳定
+                          </Badge>
+                        ) : rt.status === 'development' ? (
+                          <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400 hover:bg-amber-500/15 text-[10px] gap-1">
+                            <Clock className="h-2.5 w-2.5" />
+                            开发中
+                          </Badge>
+                        ) : null}
+                        {/* Hermes SDK 内置标识；其他显示已安装/未安装 */}
+                        {rt.id === 'hermes' ? (
+                          <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15 text-[10px] gap-1">
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                            SDK 内置
+                          </Badge>
+                        ) : rt.available ? (
                           <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/15 text-[10px] gap-1">
                             <CheckCircle2 className="h-2.5 w-2.5" />
                             已安装
@@ -212,7 +231,8 @@ export function RuntimesSection() {
                             {rt.version}
                           </Badge>
                         )}
-                        {rt.cliCommand && (
+                        {/* Hermes 不显示 CLI 命令（SDK 内置），其他保留 */}
+                        {rt.id !== 'hermes' && rt.cliCommand && (
                           <Badge variant="outline" className="font-mono text-[10px] text-muted-foreground">
                             $ {rt.cliCommand}
                           </Badge>

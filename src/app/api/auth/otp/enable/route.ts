@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic'
 // 返回明文恢复码（仅此次返回）
 export async function POST(req: NextRequest) {
   // 1. 验证登录
-  const sessionCheck = requireSession(req)
+  const sessionCheck = await requireSession(req)
   if (!sessionCheck.ok) return sessionCheck.response
 
   // 2. 解析请求体

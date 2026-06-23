@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic'
 // 请求体：{ roomId, userId }
 // 返回：{ ok: true }
 export async function POST(req: NextRequest) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   let body: { roomId?: string; userId?: string }

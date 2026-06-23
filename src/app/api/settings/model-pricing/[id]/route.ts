@@ -1,0 +1,37 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+import { requireSession } from '@/lib/session-guard'
+
+export const dynamic = 'force-dynamic'
+
+// PATCH /api/settings/model-pricing/[id] — 更新 ModelPricing
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  const { id } = await params
+  const existing = await db.modelPricing.findUnique({ where: { id } })
+  if (!existing) return NextResponse.json({ error: '未找到' }, { status: 404 })
+
+  const body = await req.json()
+  const data: Record<string, unknown> = {}
+  if (body.modelKey !== undefined) data.modelKey = String(body.modelKey)
+  if (body.displayName !== undefined) data.displayName = String(body.displayName)
+  if (body.inputPrice !== undefined) data.inputPrice = Number(body.inputPrice) || 0
+  if (body.outputPrice !== undefined) data.outputPrice = Number(body.outputPrice) || 0
+  if (body.currency !== undefined) data.currency = String(body.currency)
+  if (body.enabled !== undefined) data.enabled = Boolean(body.enabled)
+
+  const updated = await db.modelPricing.update({ where: { id }, data })
+  return NextResponse.json({ pricing: updated })
+}
+
+// DELETE /api/settings/model-pricing/[id] — 删除 ModelPricing
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  const { id } = await params
+  await db.modelPricing.delete({ where: { id } })
+  return NextResponse.json({ ok: true })
+}

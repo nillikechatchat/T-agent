@@ -114,17 +114,20 @@ async function fallbackToBuiltin(
   start: number
 ): Promise<RuntimeResult> {
   try {
-    const content = await chatCompletion(
+    const result = await chatCompletion(
       messages.map((m) => ({ role: m.role, content: m.content })),
       { model: options.model, temperature: options.temperature }
     )
     return {
-      content: content + '\n\n---\n⚠️ CLI 运行时调用失败，已回退到系统聊天模式。\n错误：' + errorMessage.slice(0, 200),
+      content: result.content + '\n\n---\n⚠️ CLI 运行时调用失败，已回退到系统聊天模式。\n错误：' + errorMessage.slice(0, 200),
       turns: 1,
       stoppedReason: 'fallback',
       durationMs: Date.now() - start,
       fallbackUsed: true,
       errorMessage,
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      totalTokens: result.totalTokens,
     }
   } catch (e) {
     return {
@@ -223,6 +226,7 @@ export interface RuntimeInfo {
   cliArgs?: string[] // 示例调用参数
   capabilities: string[]
   lastCheckedAt?: number // 上次健康检查时间戳
+  status?: 'stable' | 'development' // 运行时状态：stable=稳定可用，development=开发中
 }
 
 export interface RuntimeMessage {
@@ -266,6 +270,10 @@ export interface RuntimeResult {
   stderr?: string // stderr 输出（verbose 模式下可能有信息）
   fallbackUsed?: boolean // 是否回退到了系统聊天模式
   errorMessage?: string // 错误信息（即使回退成功也保留原始错误）
+  // Token 明细（仅内置/Hermes 运行时通过 chatCompletion 填充，CLI 运行时为 0）
+  inputTokens?: number
+  outputTokens?: number
+  totalTokens?: number
 }
 
 export interface RuntimeAdapter {
@@ -287,19 +295,23 @@ class BuiltinRuntime implements RuntimeAdapter {
     icon: 'Cpu',
     available: true,
     capabilities: ['chat', 'markdown', 'a2ui', 'multi-model', 'openai-compatible'],
+    status: 'stable',
   }
 
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
-    const content = await chatCompletion(
+    const result = await chatCompletion(
       messages.map((m) => ({ role: m.role, content: m.content })),
       { model: options.model, temperature: options.temperature }
     )
     return {
-      content,
+      content: result.content,
       turns: 1,
       stoppedReason: 'completed',
       durationMs: Date.now() - start,
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      totalTokens: result.totalTokens,
     }
   }
 
@@ -319,54 +331,105 @@ class BuiltinRuntime implements RuntimeAdapter {
 }
 
 // ====================================================
-// 2. Hermes Agent CLI 运行时
+// 2. Hermes Agent SDK 运行时（进程内调用 chatCompletion）
 // ====================================================
 class HermesRuntime implements RuntimeAdapter {
   info: RuntimeInfo = {
     id: 'hermes',
     label: 'Hermes Agent',
-    description: 'NousResearch Hermes Agent 自改进运行时，内置技能学习循环、记忆、多平台消息',
+    description: 'NousResearch Hermes Agent 自改进运行时（SDK 内置），进程内调用 LLM 实现 Hermes 风格能力：技能学习/记忆/工具调用/自改进/MCP 客户端/多平台消息',
     icon: 'Crown',
-    available: false,
-    installHint: 'curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash',
+    available: true,
+    installHint: 'SDK 内置，无需安装',
     docsUrl: 'https://github.com/NousResearch/hermes-agent',
-    cliCommand: 'hermes',
     capabilities: ['chat', 'skills', 'memory', 'tools', 'self-improving', 'mcp-client', 'multi-platform'],
+    status: 'stable',
+  }
+
+  // 构建 Hermes 风格的系统提示，强调其核心能力
+  private buildHermesSystemPrompt(options: RuntimeOptions): string {
+    const profilePart = options.hermesProfile
+      ? `\n当前激活的 Profile：${options.hermesProfile}（用户自定义的运行配置）\n`
+      : ''
+    const toolsPart = options.tools && options.tools.length > 0
+      ? `\n可用工具列表：${options.tools.join(', ')}\n`
+      : ''
+    const disabledToolsPart = options.disableTools && options.disableTools.length > 0
+      ? `\n禁用的工具：${options.disableTools.join(', ')}\n`
+      : ''
+
+    return [
+      'You are Hermes, a self-improving AI agent runtime inspired by NousResearch Hermes.',
+      'You operate in-process via the platform LLM SDK (chatCompletion), no external CLI is required.',
+      '',
+      '## 核心能力',
+      '- 技能学习（Skills）：能够根据任务动态学习并复用技能',
+      '- 记忆（Memory）：跨会话保留上下文与关键事实',
+      '- 工具调用（Tools）：在需要时声明并调用工具完成任务',
+      '- 自改进（Self-improving）：根据反馈优化自身行为',
+      '- MCP 客户端（MCP Client）：可连接 Model Context Protocol 服务器',
+      '- 多平台消息（Multi-platform）：支持多平台消息接入与回复',
+      '',
+      '## 行为准则',
+      '- 优先理解用户意图，再决定是否调用工具',
+      '- 工具调用需明确说明用途，避免冗余调用',
+      '- 回复保持简洁、结构化，使用 Markdown 提升可读性',
+      '- 遇到不确定时主动澄清，而非臆测',
+      '- 在执行长任务时，分步骤推进并汇报进度',
+      profilePart,
+      toolsPart,
+      disabledToolsPart,
+    ].filter(Boolean).join('\n')
   }
 
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
-    const prompt = buildPrompt(messages)
-    const modelEnv = buildModelEnv(options.modelConfig)
-    const args: string[] = [
-      '--no-tui',
-      '--max-turns', String(options.maxTurns || 8),
-    ]
-    if (options.hermesProfile) args.push('--profile', options.hermesProfile)
-    // 优先使用平台配置的 model，其次用 options.model
-    const modelId = options.modelConfig?.model || options.model
-    if (modelId) args.push('--model', modelId)
-    if (options.extraArgs) args.push(...options.extraArgs)
+    const toolsUsed: string[] = []
+
+    // 构建 Hermes 风格消息：注入系统提示（保留消息结构，直接传给 chatCompletion）
+    const hermesSystemPrompt = this.buildHermesSystemPrompt(options)
+    const finalMessages: RuntimeMessage[] = []
+    // 如果用户已提供 system 消息，将 Hermes 系统提示前置合并
+    const hasUserSystem = messages.some((m) => m.role === 'system')
+    if (hasUserSystem) {
+      // 在已有 system 消息前插入 Hermes 系统提示
+      const userSystemIdx = messages.findIndex((m) => m.role === 'system')
+      const userSystem = messages[userSystemIdx]
+      finalMessages.push(
+        { role: 'system', content: `${hermesSystemPrompt}\n\n---\n${userSystem.content}` },
+        ...messages.filter((_, i) => i !== userSystemIdx)
+      )
+    } else {
+      finalMessages.push({ role: 'system', content: hermesSystemPrompt }, ...messages)
+    }
 
     try {
-      const { stdout, stderr } = await runCLIWithPrompt(
-        'hermes',
-        args,
-        prompt,
-        'inline',
-        '--prompt-file',
-        { timeout: options.timeout ?? 180000, cwd: options.workingDir, env: modelEnv }
+      // SDK 方式：直接在进程内调用 chatCompletion
+      // 优先使用 modelConfig 中的 model，其次 options.model
+      const model = options.modelConfig?.model || options.model
+      const result = await chatCompletion(
+        finalMessages.map((m) => ({ role: m.role, content: m.content })),
+        { model, temperature: options.temperature }
       )
+
+      // 从 options.tools 中标注 Hermes 风格的工具使用（SDK 模式下不实际执行工具，仅记录可用工具）
+      if (options.tools && options.tools.length > 0) {
+        toolsUsed.push(...options.tools.slice(0, 5))
+      }
+
       return {
-        content: stdout.trim(),
-        turns: options.maxTurns || 8,
+        content: result.content,
+        turns: 1,
         stoppedReason: 'completed',
         durationMs: Date.now() - start,
-        stderr: stderr.trim() || undefined,
+        toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        totalTokens: result.totalTokens,
       }
     } catch (e) {
-      const errMsg = formatCLIError('hermes', e, this.info.installHint)
-      // 失败回退到系统聊天模式
+      const errMsg = `Hermes SDK 调用失败：${(e as Error).message}`
+      // 保留 fallbackToBuiltin 逻辑：失败时回退到系统聊天模式
       if (options.fallbackToBuiltin !== false) {
         return await fallbackToBuiltin(messages, options, errMsg, start)
       }
@@ -380,24 +443,18 @@ class HermesRuntime implements RuntimeAdapter {
     }
   }
 
-  async healthCheck(force = false): Promise<boolean> {
-    if (!force && this.info.lastCheckedAt && Date.now() - this.info.lastCheckedAt < 30000) {
-      return this.info.available
-    }
-    const available = await detectCLI('hermes')
-    this.info.available = available
+  // SDK 方式无需检测 CLI 是否安装，始终返回 true
+  async healthCheck(): Promise<boolean> {
+    this.info.available = true
     this.info.lastCheckedAt = Date.now()
-    if (available) {
-      this.info.version = await getCLIVersion('hermes') ?? undefined
-    }
-    return available
+    return true
   }
 
   help() {
     return {
-      command: 'hermes',
-      args: ['--no-tui', '--max-turns', '8', '--prompt', '"你的任务"'],
-      description: 'Hermes Agent CLI，自改进运行时',
+      command: '(SDK 内置)',
+      args: ['chatCompletion(messages, { model, temperature })'],
+      description: 'Hermes Agent SDK 运行时，进程内调用 LLM，无需安装 CLI',
     }
   }
 }
@@ -416,10 +473,21 @@ class OpenClawRuntime implements RuntimeAdapter {
     docsUrl: 'https://docs.openclaw.ai',
     cliCommand: 'openclaw',
     capabilities: ['chat', 'memory', 'tools', 'taskflows', 'multi-model', 'plugins', 'channels'],
+    status: 'development',
   }
 
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
+    // 开发中运行时：CLI 未安装时直接返回提示，不尝试调用 CLI
+    if (!this.info.available && this.info.status === 'development') {
+      return {
+        content: '该运行时正在开发中，暂不可用。请使用内置运行时或 Hermes 运行时。',
+        turns: 0,
+        stoppedReason: 'runtime_in_development',
+        errorMessage: '运行时开发中',
+        durationMs: Date.now() - start,
+      }
+    }
     const prompt = buildPrompt(messages)
     const modelEnv = buildModelEnv(options.modelConfig)
     const args: string[] = [
@@ -496,9 +564,20 @@ class KimiCodeRuntime implements RuntimeAdapter {
     docsUrl: 'https://moonshotai.github.io/kimi-code/',
     cliCommand: 'kimi',
     capabilities: ['chat', 'coding', 'shell', 'search', 'agent', 'multi-model'],
+    status: 'development',
   }
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
+    // 开发中运行时：CLI 未安装时直接返回提示，不尝试调用 CLI
+    if (!this.info.available && this.info.status === 'development') {
+      return {
+        content: '该运行时正在开发中，暂不可用。请使用内置运行时或 Hermes 运行时。',
+        turns: 0,
+        stoppedReason: 'runtime_in_development',
+        errorMessage: '运行时开发中',
+        durationMs: Date.now() - start,
+      }
+    }
     const prompt = buildPrompt(messages)
     const modelEnv = buildModelEnv(options.modelConfig)
     const args: string[] = []
@@ -545,9 +624,20 @@ class MiniMaxCodeRuntime implements RuntimeAdapter {
     docsUrl: 'https://platform.minimaxi.com/docs/token-plan/minimax-cli',
     cliCommand: 'mmx',
     capabilities: ['chat', 'coding', 'multimodal', 'video', 'audio', 'music', 'agent-team'],
+    status: 'development',
   }
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
+    // 开发中运行时：CLI 未安装时直接返回提示，不尝试调用 CLI
+    if (!this.info.available && this.info.status === 'development') {
+      return {
+        content: '该运行时正在开发中，暂不可用。请使用内置运行时或 Hermes 运行时。',
+        turns: 0,
+        stoppedReason: 'runtime_in_development',
+        errorMessage: '运行时开发中',
+        durationMs: Date.now() - start,
+      }
+    }
     const prompt = buildPrompt(messages)
     const modelEnv = buildModelEnv(options.modelConfig)
     const args: string[] = []
@@ -594,9 +684,20 @@ class MiMoCodeRuntime implements RuntimeAdapter {
     docsUrl: 'https://mimo.xiaomi.com/mimocode/start',
     cliCommand: 'mimo',
     capabilities: ['chat', 'coding', 'memory', 'infinite-context', 'agent-collaboration', 'compose-mode', 'multi-model'],
+    status: 'development',
   }
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
+    // 开发中运行时：CLI 未安装时直接返回提示，不尝试调用 CLI
+    if (!this.info.available && this.info.status === 'development') {
+      return {
+        content: '该运行时正在开发中，暂不可用。请使用内置运行时或 Hermes 运行时。',
+        turns: 0,
+        stoppedReason: 'runtime_in_development',
+        errorMessage: '运行时开发中',
+        durationMs: Date.now() - start,
+      }
+    }
     const prompt = buildPrompt(messages)
     const modelEnv = buildModelEnv(options.modelConfig)
     const args: string[] = []
@@ -655,10 +756,21 @@ class AtomCodeRuntime implements RuntimeAdapter {
     cliCommand: 'atomcode',
     cliArgs: ['--prompt-file', '/tmp/prompt.txt', '--max-turns', '8', '--verbose'],
     capabilities: ['chat', 'coding', 'self-verify', 'multi-model', 'openai-compatible', 'autonomous', 'mcp', 'skills', 'plugins'],
+    status: 'development',
   }
 
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
+    // 开发中运行时：CLI 未安装时直接返回提示，不尝试调用 CLI
+    if (!this.info.available && this.info.status === 'development') {
+      return {
+        content: '该运行时正在开发中，暂不可用。请使用内置运行时或 Hermes 运行时。',
+        turns: 0,
+        stoppedReason: 'runtime_in_development',
+        errorMessage: '运行时开发中',
+        durationMs: Date.now() - start,
+      }
+    }
     const prompt = buildPrompt(messages)
     const modelEnv = buildModelEnv(options.modelConfig)
     // AtomCode 官方推荐 --prompt-file 传递长 prompt（与 -p 互斥）

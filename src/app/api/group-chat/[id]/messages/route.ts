@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { hermesChat } from '@/lib/hermes'
 import { requireSession } from '@/lib/session-guard'
+import { getModelPricing, calculateCost } from '@/lib/models'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -47,7 +48,7 @@ function buildHistoryMessages(
 // 逻辑：保存用户消息 → 依次调用每个 agent 的 hermesChat → 每个 agent 看到前面 agent 的回复 → 持久化每条回复
 // 返回 { messages: [用户消息, agent1回复, agent2回复, ...] }
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = requireSession(req)
+  const session = await requireSession(req)
   if (!session.ok) return session.response
 
   try {
@@ -154,16 +155,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         ]
 
         const start = Date.now()
+        const modelUsed = agent.model || 'glm-4.6'
         // 走 Hermes 运行时：享受记忆 + 工作流工具 + 智能体调度
-        const { reply } = await hermesChat(llmMessages, {
-          model: agent.model || 'glm-4.6',
+        const { reply, inputTokens, outputTokens, totalTokens } = await hermesChat(llmMessages, {
+          model: modelUsed,
           temperature: agent.temperature,
           agentId: agent.id,
           // 群聊暂时不传 conversationId，避免记忆系统按单聊会话处理
         })
         const duration = Date.now() - start
 
-        const tokens = Math.ceil(reply.length / 3)
+        const tokens = totalTokens || Math.ceil(reply.length / 3)
         // 6. 每个 agent 的回复保存为 GroupMessage（role=assistant, agentId=xxx）
         const assistantMsg = await db.groupMessage.create({
           data: {
@@ -172,7 +174,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             content: reply,
             agentId: agent.id,
             agentName: agent.name,
-            tokens,
+            tokens: Math.ceil(reply.length / 3),
           },
         })
 
@@ -194,15 +196,29 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           status: 'success',
         })
 
-        // 记录 agent 运行历史
+        // 计算成本（元）：使用 getModelPricing 获取价格（DB 优先）
+        let cost = 0
+        try {
+          const pricing = await getModelPricing(modelUsed)
+          if (pricing) {
+            cost = calculateCost(inputTokens, outputTokens, pricing.input, pricing.output)
+          }
+        } catch {
+          // 静默失败
+        }
+
+        // 记录 agent 运行历史（含 token 明细与成本）
         try {
           await db.agentRun.create({
             data: {
               agentId: agent.id,
               status: 'success',
               tokensUsed: tokens,
+              inputTokens,
+              outputTokens,
               duration,
-              model: agent.model || 'glm-4.6',
+              model: modelUsed,
+              cost,
             },
           })
           await db.agent.update({

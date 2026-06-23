@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
   // 5. 生成新 session（恢复码登录不要求 OTP 二次验证）
   const userAgent = req.headers.get('user-agent') || ''
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0] || ''
-  const token = createSession(user.id, user.username, user.role, { userAgent, ip })
+  const token = await createSession(user.id, user.username, user.role, { userAgent, ip })
 
   // 6. 计算剩余恢复码数量（提示用户）
   let remainingCount = 0
