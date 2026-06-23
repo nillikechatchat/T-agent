@@ -3,13 +3,13 @@
 // 所有版本号引用都应从此文件导入，避免散落不一致
 // ====================================================
 
-export const PLATFORM_VERSION = 'v7.0.0'
+export const PLATFORM_VERSION = 'v7.1.0'
 
 export const PLATFORM_INFO = {
   version: PLATFORM_VERSION,
   name: 'T-agent',
   fullName: 'T-agent · 企业级智能体管理平台',
-  description: '企业级 AI 智能体管理平台：真流式输出、CSRF 防护、速率限制、结构化日志、LRU 缓存、多租户、PostgreSQL、CI/CD、OpenAPI 文档、插件市场、WASM 沙箱。',
+  description: '企业级 AI 智能体管理平台：物理约束层、反惰性机制、54+技能生态、19个MCP预置、配置向导、CLI工具链、真流式输出、CSRF防护、多租户、PostgreSQL、CI/CD。',
   build: 'Next.js 16 · TypeScript 5 · Prisma',
   copyright: `© ${new Date().getFullYear()} T-agent`,
   features: [
@@ -43,18 +43,25 @@ export const PLATFORM_INFO = {
     '多租户基础设施（行级隔离）',
     '插件市场（6 个内置插件）',
     'WASM 工具沙箱 + 工具权限系统',
+    // v7.1.0 SCALE OS 方法论融合
+    '物理约束层（FSM 状态机 + Hook 拦截器 + 9大检测器）',
+    '反惰性机制（偷懒/暴力重试/越权/Token浪费检测）',
+    '54+ 技能生态目录（6大分类）',
+    '19 个预置 MCP 服务器目录',
+    '配置向导（7步 Onboarding Wizard）',
+    'CLI 工具链集成（8个工具 + 一键安装脚本）',
   ],
 }
 
 // 当前版本的新功能（用于 Dashboard hero badges）
 export const VERSION_HIGHLIGHTS = [
-  { label: '真流式输出', color: 'violet', isNew: true },
-  { label: 'CSRF + 速率限制', color: 'rose', isNew: true },
-  { label: '结构化日志', color: 'emerald', isNew: true },
-  { label: 'LRU 缓存层', color: 'amber', isNew: true },
-  { label: 'PostgreSQL', color: 'blue', isNew: true },
-  { label: '多租户', color: 'teal', isNew: true },
-  { label: 'CI/CD', color: 'cyan', isNew: true },
-  { label: '插件市场', color: 'fuchsia', isNew: true },
-  { label: 'WASM 沙箱', color: 'orange', isNew: true },
+  { label: '物理约束层', color: 'red', isNew: true },
+  { label: '反惰性机制', color: 'orange', isNew: true },
+  { label: '54+ 技能生态', color: 'violet', isNew: true },
+  { label: '19 MCP 预置', color: 'emerald', isNew: true },
+  { label: '配置向导', color: 'blue', isNew: true },
+  { label: 'CLI 工具链', color: 'cyan', isNew: true },
+  { label: '真流式输出', color: 'violet', isNew: false },
+  { label: '多租户', color: 'teal', isNew: false },
+  { label: 'PostgreSQL', color: 'blue', isNew: false },
 ] as const

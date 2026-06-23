@@ -4,6 +4,75 @@
 
 ---
 
+## v7.1.0（2026-06-23）🌟 SCALE OS 方法论融合
+
+本次升级学习并融合 [SCALE OS](https://scale-os.hongmaple.top/) 方法论，引入"物理约束替代提示词自律"哲学，新增 5 大模块，多线程并行开发完成。
+
+### 🔒 P0-A 物理约束层（借鉴 SCALE OS 核心哲学）
+- **`src/lib/constraint/fsm.ts`**：FSM 状态机
+  - 7 状态：idle/thinking/acting/observing/responding/error/done
+  - 合法转换映射，非法转换抛出 `IllegalTransitionError`
+  - `maxTransitions` 限制（默认 8 轮），超限抛出 `MaxTransitionsExceededError`
+- **`src/lib/constraint/hooks.ts`**：Hook 拦截器系统
+  - 7 种 Hook 类型：pre-action/post-action/pre-tool/post-tool/on-error/on-state-change/on-message
+  - 按优先级排序执行，任一返回 `allow:false` 即中止
+  - 支持同步和异步 handler
+- **`src/lib/constraint/detectors.ts`**：9 大检测器
+  - 偷懒检测、暴力重试检测、越权检测、幻觉检测、死循环检测
+  - Token浪费检测、上下文丢失检测、过早终止检测、范围蔓延检测
+- **`src/lib/constraint/index.ts`**：ConstraintEngine 约束引擎
+  - 集成 FSM + Hook + 检测器
+  - `run(action, ctx)` 流程：pre-action hook → 状态转换 → 执行 → 检测器 → post-action hook
+
+### 🧠 P0-B 技能生态扩展（4 → 54 技能）
+- **`src/lib/skills-catalog.ts`**：54 个技能定义，覆盖 6 大分类
+  - 开发生命周期（16个）：autopilot/ralph/ultrawork/team/ralplan/deep-interview 等
+  - 质量与安全（10个）：ultra-qa/ccg/security-audit/performance-profile 等
+  - 工具与平台（10个）：git-master/docker-helper/ci-cd-builder 等
+  - 创意与媒体（5个）：ui-designer/ppt-master/doc-writer 等
+  - 知识增强（8个）：learner/remember/self-improve/context-compressor 等
+  - 角色预设（5个）：architect/devops-engineer/data-scientist 等
+- 工具函数：`getAllSkills`/`searchSkills`/`getCoreSkills`/`getSkillsByCategory`
+
+### 🔌 P0-C MCP 服务器目录（19 个预置）
+- **`src/lib/mcp-catalog.ts`**：19 个 MCP 服务器，覆盖 5 大分类
+  - 数据存储（4个）：memory/filesystem/supabase/postgresql
+  - 设计开发（4个）：figma/github/context7/sequential-thinking
+  - 监控通讯（4个）：sentry/slack/email/websocket
+  - 搜索智能（4个）：brave-search/perplexity/tavily/exa
+  - 项目管理（3个）：linear/notion/jira
+- 每个服务器含安装命令、支持平台、能力标签、配置示例
+
+### ⚙️ P1-D 配置向导（Onboarding Wizard）
+- **`src/lib/wizard-config.ts`**：7 步配置流程
+  - 系统→Agent→痛点诊断→架构→技能→偏好→生成
+  - 8 个痛点检测：AI偷懒/暴力重试/幻觉/越权/上下文丢失/范围蔓延/过早终止/Token浪费
+  - 生成 AGENTS.md / CLAUDE.md / 安装脚本
+- **`src/app/api/wizard/route.ts`**：GET 返回选项，POST 生成配置
+- **`src/app/api/wizard/config/route.ts`**：POST 生成完整配置，支持下载
+
+### 🛡️ P1-E 反惰性机制 + CLI 工具链
+- **`src/lib/anti-lazy.ts`**：反惰性机制
+  - 5 维检测：偷懒/暴力重试/Token浪费/空闲/越权
+  - `analyzeBehavior()` 分析行为记录，`generateCorrection()` 生成纠正提示
+  - `createAntiLazyMiddleware()` 中间件，可接入 hermes 循环
+- **`src/lib/cli-tools.ts`**：CLI 工具链集成
+  - 8 个工具：gh/jq/rg/fd/bat（5核心必装）+ aws-cli/gcloud/sentry-cli
+  - 跨平台安装脚本（macOS brew / Linux apt / Windows winget）
+  - `detectOs()` / `checkToolInstalled()` / `getInstallScript()`
+- **`src/app/api/cli-tools/route.ts`**：CLI 工具查询和安装脚本 API
+
+### 🎯 版本号升级
+- `PLATFORM_VERSION`：v7.0.0 → **v7.1.0**
+- `VERSION_HIGHLIGHTS`：新增 6 个 SCALE OS 融合徽章
+
+### ✅ 质量验证
+- 41/41 单元测试全部通过
+- Next.js 生产构建成功（14.7s）
+- 新增 3 个 API 路由：/api/cli-tools、/api/wizard、/api/wizard/config
+
+---
+
 ## v7.0.0（2026-06-23）🎉 企业级产品里程碑
 
 本次大版本升级聚焦企业级产品能力建设，覆盖 P0-P3 共 16 项子任务，从安全防护、性能优化、可观测性、可扩展性到生态建设全方位升级。T-agent 正式从「智能体管理平台」迈向「企业级智能体管理平台」。
