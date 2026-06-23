@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import crypto from 'crypto'
 import { db } from '@/lib/db'
 import { hermesChat, HERMES_SYSTEM_PROMPT } from '@/lib/hermes'
 import { callBridge } from '@/lib/matrix-proxy'
@@ -22,16 +23,8 @@ export const maxDuration = 120
 
 /** 判断请求来源 IP 是否为 localhost */
 function isLocalhost(req: NextRequest): boolean {
-  // 优先信任 X-Forwarded-For（Caddy 转发场景），但仅当其值为 localhost 时通过
-  const xff = req.headers.get('x-forwarded-for')
-  if (xff) {
-    const first = xff.split(',')[0].trim()
-    if (first === '127.0.0.1' || first === '::1' || first === '::ffff:127.0.0.1') {
-      return true
-    }
-  }
-  // Next.js Request 没有 .ip 字段（运行时不一定填充），用连接信息兜底
-  // 在 Node.js runtime 下，next/server 提供了 req.ip（开发模式可能为 undefined）
+  // 安全策略：不信任 X-Forwarded-For（可被客户端伪造）
+  // 仅信任 Next.js 运行时提供的连接 IP
   const ip = (req as unknown as { ip?: string }).ip
   if (ip) {
     return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1'
@@ -40,14 +33,21 @@ function isLocalhost(req: NextRequest): boolean {
   return false
 }
 
-/** 校验共享密钥 header */
+/** 校验共享密钥 header（使用常量时间比较防止时序攻击） */
 function hasValidSecret(req: NextRequest): boolean {
   const expected = process.env.MATRIX_INCOMING_SECRET
   if (!expected) return false
   const provided = req.headers.get('x-matrix-bridge-secret')
   if (!provided) return false
-  // 简单比较（共享密钥场景，常量时间比较意义不大，但避免抛错）
-  return provided === expected
+  // 常量时间比较，防止时序攻击
+  try {
+    const a = Buffer.from(provided)
+    const b = Buffer.from(expected)
+    if (a.length !== b.length) return false
+    return crypto.timingSafeEqual(a, b)
+  } catch {
+    return false
+  }
 }
 
 /** 解析 GroupConversation.agentIds JSON 字符串 */

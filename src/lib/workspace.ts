@@ -155,6 +155,37 @@ export async function listFiles(agentId: string, subdir?: string): Promise<strin
 }
 
 /**
+ * 符号链接防护：解析实际路径，确保仍在工作区目录内
+ * 防止通过符号链接读取/写入工作区外的文件
+ */
+async function assertPathWithinWorkspace(fullPath: string, workspacePath: string): Promise<void> {
+  try {
+    const realPath = await fs.realpath(fullPath)
+    const realWorkspace = await fs.realpath(workspacePath)
+    if (!realPath.startsWith(realWorkspace)) {
+      throw new Error(`路径越界：解析后的路径不在工作区内`)
+    }
+  } catch (e) {
+    // 文件不存在时（首次写入），检查父目录
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+      const parentDir = path.dirname(fullPath)
+      try {
+        const realParent = await fs.realpath(parentDir)
+        const realWorkspace = await fs.realpath(workspacePath)
+        if (!realParent.startsWith(realWorkspace)) {
+          throw new Error(`路径越界：父目录不在工作区内`)
+        }
+      } catch {
+        // 父目录也不存在，允许创建（validatePath 已确保无 .. 穿越）
+      }
+    } else if ((e as Error).message?.includes('路径越界')) {
+      throw e
+    }
+    // 其他错误（如权限问题）允许通过，由后续操作处理
+  }
+}
+
+/**
  * 读取工作区文件
  * @param relativePath 相对于工作区根目录的路径
  */
@@ -162,7 +193,10 @@ export async function readFile(agentId: string, relativePath: string): Promise<s
   if (!validatePath(relativePath)) {
     throw new Error(`非法的文件路径: ${relativePath}`)
   }
-  const fullPath = path.join(getWorkspacePath(agentId), relativePath)
+  const workspacePath = getWorkspacePath(agentId)
+  const fullPath = path.join(workspacePath, relativePath)
+  // 符号链接防护：解析实际路径，确保仍在工作区内
+  await assertPathWithinWorkspace(fullPath, workspacePath)
   return fs.readFile(fullPath, 'utf-8')
 }
 
@@ -179,7 +213,10 @@ export async function writeFile(
   if (!validatePath(relativePath)) {
     throw new Error(`非法的文件路径: ${relativePath}`)
   }
-  const fullPath = path.join(getWorkspacePath(agentId), relativePath)
+  const workspacePath = getWorkspacePath(agentId)
+  const fullPath = path.join(workspacePath, relativePath)
+  // 符号链接防护
+  await assertPathWithinWorkspace(fullPath, workspacePath)
   // 确保父目录存在
   await fs.mkdir(path.dirname(fullPath), { recursive: true })
   await fs.writeFile(fullPath, content, 'utf-8')
@@ -193,7 +230,10 @@ export async function deleteFile(agentId: string, relativePath: string): Promise
   if (!validatePath(relativePath)) {
     throw new Error(`非法的文件路径: ${relativePath}`)
   }
-  const fullPath = path.join(getWorkspacePath(agentId), relativePath)
+  const workspacePath = getWorkspacePath(agentId)
+  const fullPath = path.join(workspacePath, relativePath)
+  // 符号链接防护
+  await assertPathWithinWorkspace(fullPath, workspacePath)
   try {
     await fs.unlink(fullPath)
   } catch (e) {

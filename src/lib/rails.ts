@@ -112,6 +112,7 @@ export class RailManager {
 // ====================================================
 
 // 1. SafetyRail：检测 prompt 注入，命中则中止执行
+// 仅检测 user 消息（system 消息是平台注入的，assistant 是模型输出）
 const PROMPT_INJECTION_PATTERNS = [
   /ignore\s+(previous|prior|above)\s+instructions/i,
   /disregard\s+(previous|prior|all)\s+instructions/i,
@@ -133,7 +134,9 @@ export class SafetyRail implements AgentRail {
     messages: RuntimeMessage[],
     _options: RuntimeOptions
   ): Promise<RuntimeMessage[] | null> {
-    for (const msg of messages) {
+    // 仅检测 user 消息，避免误拦截 system 提示和 assistant 回复
+    const userMessages = messages.filter((m) => m.role === 'user')
+    for (const msg of userMessages) {
       for (const pattern of PROMPT_INJECTION_PATTERNS) {
         if (pattern.test(msg.content)) {
           console.warn(
@@ -148,14 +151,14 @@ export class SafetyRail implements AgentRail {
 }
 
 // 2. TaskCompletionRail：检测回复中包含任务完成关键词时触发终止
+// 使用精确匹配，避免误判正常对话
 const COMPLETION_PATTERNS = [
-  /任务完成/,
-  /已完成/,
-  /任务已完成/,
-  /执行完毕/,
-  /DONE/i,
-  /Task\s+completed/i,
-  /all\s+done/i,
+  /\[TASK\s+DONE\]/i,
+  /\[任务完成\]/,
+  /任务已完成[。.!]/,
+  /执行完毕[。.!]/,
+  /^DONE$/im,
+  /^Task\s+completed\.?$/im,
 ]
 
 export class TaskCompletionRail implements AgentRail {

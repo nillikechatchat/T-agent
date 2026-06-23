@@ -8,6 +8,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { readFile, writeFile, listFiles, deleteFile } from '@/lib/workspace'
 import { getDefaultToolGuard } from '@/lib/tool-guard'
+import { isSSRFSafe, checkCommandSafety } from '@/lib/security'
 
 const execFileAsync = promisify(execFile)
 
@@ -153,15 +154,21 @@ const shellTool: BuiltinTool = {
     const command = String(args.command || '')
     if (!command) return { success: false, output: '', error: 'command 参数必填' }
 
-    // ToolGuard 安全检查
-    const guard = getDefaultToolGuard()
+    // 1. 安全检查：危险命令模式拦截（来自 security.ts）
+    const safetyCheck = checkCommandSafety(command)
+    if (!safetyCheck.safe) {
+      return { success: false, output: '', error: `命令被安全拦截：${safety.reason}` }
+    }
+
+    // 2. ToolGuard 规则检查（修复：必须 await）
+    const guard = await getDefaultToolGuard()
     const guardResult = await guard.check('shell', { command })
     if (guardResult.action === 'deny') {
-      return { success: false, output: '', error: `命令被安全拦截：${guardResult.reason}` }
+      return { success: false, output: '', error: `命令被 ToolGuard 拦截：${guardResult.reason}` }
     }
     if (guardResult.action === 'approve') {
-      // 审批模式：记录日志但允许执行（生产环境可接入审批流）
-      console.warn(`[ToolGuard] 需审批的命令已放行：${guardResult.reason} | 命令：${command}`)
+      // 审批模式：当前实现为拒绝并提示需人工审批（生产环境可接入审批流）
+      return { success: false, output: '', error: `命令需人工审批：${guardResult.reason || '高危操作'}` }
     }
 
     try {
@@ -250,6 +257,11 @@ const webFetchTool: BuiltinTool = {
     if (!url) return { success: false, output: '', error: 'url 参数必填' }
     if (!/^https?:\/\//i.test(url)) {
       return { success: false, output: '', error: 'URL 必须以 http:// 或 https:// 开头' }
+    }
+
+    // SSRF 防护：拒绝内网地址和云元数据地址
+    if (!isSSRFSafe(url)) {
+      return { success: false, output: '', error: 'URL 指向内网或受限地址，已被 SSRF 防护拦截' }
     }
 
     try {

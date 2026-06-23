@@ -154,6 +154,8 @@ model Message {
   tokens         Int      @default(0)
   createdAt      DateTime @default(now())
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
 }
 
 model Task {
@@ -194,6 +196,9 @@ model AgentRun {
   cost         Float    @default(0) // 本次运行成本（元）
   createdAt    DateTime @default(now())
   agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, createdAt])
+  @@index([createdAt])
 }
 
 model NewsArticle {

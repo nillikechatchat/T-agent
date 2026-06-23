@@ -48,17 +48,13 @@ async function cleanupTempFile(path: string): Promise<void> {
 
 // 通用 CLI 检测：检查命令是否存在于 PATH
 async function detectCLI(command: string): Promise<boolean> {
+  // 根据平台选择检测命令，避免不必要的失败尝试
+  const detectCmd = process.platform === 'win32' ? 'where' : 'which'
   try {
-    await execFileAsync('which', [command], { timeout: 5000 })
+    await execFileAsync(detectCmd, [command], { timeout: 5000 })
     return true
   } catch {
-    // Windows 兼容：尝试 where
-    try {
-      await execFileAsync('where', [command], { timeout: 5000 })
-      return true
-    } catch {
-      return false
-    }
+    return false
   }
 }
 
@@ -258,6 +254,8 @@ export interface RuntimeOptions {
   }
   // CLI 调用失败时是否回退到系统聊天模式（chatCompletion），默认 true
   fallbackToBuiltin?: boolean
+  // Agent ID（供 ReAct 循环中工具执行/记忆/Skills 使用）
+  agentId?: string
 }
 
 export interface RuntimeResult {
@@ -380,13 +378,20 @@ class HermesRuntime implements RuntimeAdapter {
   }
 
   // 解析 LLM 输出中的工具调用（TOOL_CALL 格式）
+  // 支持嵌套 JSON 和带连字符的工具名
   private parseToolCall(content: string): { toolName: string; args: Record<string, unknown> } | null {
     // 匹配 TOOL_CALL: <工具名>\nARGS: {JSON}
-    const match = content.match(/TOOL_CALL:\s*(\w+)\s*\n\s*ARGS:\s*(\{[\s\S]*?\})/)
+    // 工具名支持字母数字和连字符
+    const match = content.match(/TOOL_CALL:\s*([\w-]+)\s*\n\s*ARGS:\s*(\{[\s\S]*\})/)
     if (!match) return null
     try {
       const toolName = match[1].trim()
-      const args = JSON.parse(match[2])
+      // 尝试解析 JSON（从第一个 { 到最后一个 }，处理嵌套）
+      const jsonStr = match[2]
+      const firstBrace = jsonStr.indexOf('{')
+      const lastBrace = jsonStr.lastIndexOf('}')
+      if (firstBrace === -1 || lastBrace === -1) return null
+      const args = JSON.parse(jsonStr.slice(firstBrace, lastBrace + 1))
       return { toolName, args }
     } catch {
       return null
@@ -397,7 +402,7 @@ class HermesRuntime implements RuntimeAdapter {
     const start = Date.now()
     const toolsUsed: string[] = []
     const maxTurns = options.maxTurns || 8
-    const agentId = (options as RuntimeOptions & { agentId?: string }).agentId || ''
+    const agentId = options.agentId || ''
 
     // === 1. Rails beforeExecute 钩子 ===
     let railManager: import('@/lib/rails').RailManager | null = null

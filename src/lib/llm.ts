@@ -78,7 +78,7 @@ export function getProviderByModel(model: string): Provider {
   // 月之暗面 Kimi
   if (m.startsWith('moonshot-') || m.startsWith('kimi')) return 'moonshot'
   // 百度文心
-  if (m.startsWith('ernie-') || m.startsWith('ernie')) return 'ernie'
+  if (m.startsWith('ernie')) return 'ernie'
   // 科大讯飞星火（4.0Ultra, generalv3.5, generalv3, lite）
   if (m.startsWith('4.0ultra') || m.startsWith('generalv') || m === 'lite') return 'spark'
   // MiniMax
@@ -326,6 +326,7 @@ async function callOpenAICompatible(
     method: 'POST',
     headers,
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60000),
   })
   if (!res.ok) {
     const txt = await res.text()

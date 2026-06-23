@@ -399,7 +399,7 @@ export function MatrixSection() {
         description: `${result.userId}（请妥善保存 accessToken，仅显示一次）`,
       })
       // 在控制台打印 accessToken，方便用户取用（公共 homeserver 注册受限）
-      console.log('[Matrix] 新 Bot 注册成功 access_token:', result.accessToken)
+      console.log('[Matrix] 新 Bot 注册成功，access_token 已保存（不在控制台显示）')
       setShowRegisterBot(false)
       setBotUsername('')
       setBotPassword('')

@@ -80,7 +80,7 @@ export async function executeWorkflow(
   })
   if (!workflow) {
     return {
-      workflowName: name,
+      workflowName: `workflow-${workflowId}`,
       success: false,
       steps: [],
       finalOutput: '工作流不存在',
@@ -380,8 +380,7 @@ export async function hermesChat(
     extraArgs: Array.isArray(runtimeConfig.extraArgs) ? (runtimeConfig.extraArgs as string[]) : undefined,
     modelConfig,
     fallbackToBuiltin: true, // CLI 调用失败时回退到系统聊天模式（chatCompletion）
-    // 传递 agentId 供 HermesRuntime ReAct 循环使用（工具执行/记忆/Skills 需要）
-    ...((agentId ? { agentId } : {}) as Record<string, unknown>),
+    agentId, // 传递 agentId 供 HermesRuntime ReAct 循环使用（工具执行/记忆/Skills）
   }
 
   let reply = ''

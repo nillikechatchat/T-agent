@@ -548,6 +548,7 @@ class McpClientManager {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
+      signal: AbortSignal.timeout(30000),
     })
 
     if (!resp.ok) {

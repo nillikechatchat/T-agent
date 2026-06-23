@@ -62,9 +62,10 @@ export interface ShellExecOptions {
 }
 
 // 安全的环境变量：只保留必要的，移除 API Key 等敏感信息
+// 注意：DATABASE_URL 含数据库凭据，不加入白名单
 const SAFE_ENV_KEYS = new Set([
   'PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TERM',
-  'NODE_ENV', 'DATABASE_URL',
+  'NODE_ENV', 'SYSTEMROOT', 'TEMP', 'TMP', 'PATHEXT', 'USERPROFILE', 'COMSPEC',
 ])
 
 function sanitizeEnv(customEnv?: Record<string, string>): Record<string, string> {
@@ -102,12 +103,24 @@ export function validateCommand(command: string): { valid: boolean; reason?: str
 }
 
 // ============ API Key 加密存储 ============
-const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 't-agent-default-key-change-in-production'
+// 生产环境必须设置 ENCRYPTION_KEY，否则拒绝启动加密功能
+const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || ''
 const SALT = 't-agent-salt-v1'
 const KEY_LENGTH = 32
 
+function getEncryptionKey(): string {
+  if (!ENCRYPTION_KEY) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('[Security] 生产环境必须设置 ENCRYPTION_KEY 环境变量')
+    }
+    console.warn('[Security] 警告：未设置 ENCRYPTION_KEY，使用默认密钥（仅限开发环境）')
+    return 't-agent-default-key-change-in-production'
+  }
+  return ENCRYPTION_KEY
+}
+
 function deriveKey(): Buffer {
-  return scryptSync(ENCRYPTION_KEY, SALT, KEY_LENGTH)
+  return scryptSync(getEncryptionKey(), SALT, KEY_LENGTH)
 }
 
 export function encryptApiKey(plaintext: string): string {
