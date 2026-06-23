@@ -331,18 +331,18 @@ class BuiltinRuntime implements RuntimeAdapter {
 }
 
 // ====================================================
-// 2. Hermes Agent SDK 运行时（进程内调用 chatCompletion）
+// 2. Hermes Agent SDK 运行时（进程内调用 chatCompletion + ReAct 循环）
 // ====================================================
 class HermesRuntime implements RuntimeAdapter {
   info: RuntimeInfo = {
     id: 'hermes',
     label: 'Hermes Agent',
-    description: 'NousResearch Hermes Agent 自改进运行时（SDK 内置），进程内调用 LLM 实现 Hermes 风格能力：技能学习/记忆/工具调用/自改进/MCP 客户端/多平台消息',
+    description: 'NousResearch Hermes Agent 自改进运行时（SDK 内置），进程内调用 LLM 实现 Hermes 风格能力：ReAct 循环/技能学习/记忆/工具调用/自改进/MCP 客户端/多平台消息',
     icon: 'Crown',
     available: true,
     installHint: 'SDK 内置，无需安装',
     docsUrl: 'https://github.com/NousResearch/hermes-agent',
-    capabilities: ['chat', 'skills', 'memory', 'tools', 'self-improving', 'mcp-client', 'multi-platform'],
+    capabilities: ['chat', 'react-loop', 'skills', 'memory', 'tools', 'self-improving', 'mcp-client', 'multi-platform', 'rails'],
     status: 'stable',
   }
 
@@ -350,9 +350,6 @@ class HermesRuntime implements RuntimeAdapter {
   private buildHermesSystemPrompt(options: RuntimeOptions): string {
     const profilePart = options.hermesProfile
       ? `\n当前激活的 Profile：${options.hermesProfile}（用户自定义的运行配置）\n`
-      : ''
-    const toolsPart = options.tools && options.tools.length > 0
-      ? `\n可用工具列表：${options.tools.join(', ')}\n`
       : ''
     const disabledToolsPart = options.disableTools && options.disableTools.length > 0
       ? `\n禁用的工具：${options.disableTools.join(', ')}\n`
@@ -363,6 +360,7 @@ class HermesRuntime implements RuntimeAdapter {
       'You operate in-process via the platform LLM SDK (chatCompletion), no external CLI is required.',
       '',
       '## 核心能力',
+      '- ReAct 循环：通过 Reason→Act→Observe 迭代完成复杂任务',
       '- 技能学习（Skills）：能够根据任务动态学习并复用技能',
       '- 记忆（Memory）：跨会话保留上下文与关键事实',
       '- 工具调用（Tools）：在需要时声明并调用工具完成任务',
@@ -377,22 +375,60 @@ class HermesRuntime implements RuntimeAdapter {
       '- 遇到不确定时主动澄清，而非臆测',
       '- 在执行长任务时，分步骤推进并汇报进度',
       profilePart,
-      toolsPart,
       disabledToolsPart,
     ].filter(Boolean).join('\n')
+  }
+
+  // 解析 LLM 输出中的工具调用（TOOL_CALL 格式）
+  private parseToolCall(content: string): { toolName: string; args: Record<string, unknown> } | null {
+    // 匹配 TOOL_CALL: <工具名>\nARGS: {JSON}
+    const match = content.match(/TOOL_CALL:\s*(\w+)\s*\n\s*ARGS:\s*(\{[\s\S]*?\})/)
+    if (!match) return null
+    try {
+      const toolName = match[1].trim()
+      const args = JSON.parse(match[2])
+      return { toolName, args }
+    } catch {
+      return null
+    }
   }
 
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
     const toolsUsed: string[] = []
+    const maxTurns = options.maxTurns || 8
+    const agentId = (options as RuntimeOptions & { agentId?: string }).agentId || ''
 
-    // 构建 Hermes 风格消息：注入系统提示（保留消息结构，直接传给 chatCompletion）
+    // === 1. Rails beforeExecute 钩子 ===
+    let railManager: import('@/lib/rails').RailManager | null = null
+    try {
+      const { createDefaultRailManager } = await import('@/lib/rails')
+      railManager = createDefaultRailManager({
+        safety: true,
+        taskCompletion: true,
+        tokenLimit: true,
+        logging: false,
+      })
+      const beforeResult = await railManager.runBeforeExecute(messages, options)
+      if (!beforeResult.proceed) {
+        return {
+          content: '⚠️ 请求被安全 Rail 拦截（检测到潜在 prompt 注入或违规内容）',
+          turns: 0,
+          stoppedReason: 'rail_blocked',
+          durationMs: Date.now() - start,
+          errorMessage: 'Rail beforeExecute 拦截',
+        }
+      }
+      messages = beforeResult.messages
+    } catch (e) {
+      console.warn('[HermesRuntime] Rails 初始化失败，继续执行:', (e as Error).message)
+    }
+
+    // === 2. 构建 Hermes 风格消息 ===
     const hermesSystemPrompt = this.buildHermesSystemPrompt(options)
     const finalMessages: RuntimeMessage[] = []
-    // 如果用户已提供 system 消息，将 Hermes 系统提示前置合并
     const hasUserSystem = messages.some((m) => m.role === 'system')
     if (hasUserSystem) {
-      // 在已有 system 消息前插入 Hermes 系统提示
       const userSystemIdx = messages.findIndex((m) => m.role === 'system')
       const userSystem = messages[userSystemIdx]
       finalMessages.push(
@@ -403,33 +439,133 @@ class HermesRuntime implements RuntimeAdapter {
       finalMessages.push({ role: 'system', content: hermesSystemPrompt }, ...messages)
     }
 
+    // === 3. 注入 Skills 上下文 ===
     try {
-      // SDK 方式：直接在进程内调用 chatCompletion
-      // 优先使用 modelConfig 中的 model，其次 options.model
-      const model = options.modelConfig?.model || options.model
-      const result = await chatCompletion(
-        finalMessages.map((m) => ({ role: m.role, content: m.content })),
-        { model, temperature: options.temperature }
-      )
+      const { getAgentSkills, buildSkillsContext } = await import('@/lib/skills')
+      if (agentId) {
+        const skills = await getAgentSkills(agentId)
+        if (skills.length > 0) {
+          const skillsContext = buildSkillsContext(skills)
+          if (skillsContext) {
+            finalMessages[0] = {
+              role: 'system',
+              content: finalMessages[0].content + skillsContext,
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[HermesRuntime] Skills 加载失败:', (e as Error).message)
+    }
 
-      // 从 options.tools 中标注 Hermes 风格的工具使用（SDK 模式下不实际执行工具，仅记录可用工具）
-      if (options.tools && options.tools.length > 0) {
-        toolsUsed.push(...options.tools.slice(0, 5))
+    // === 4. 注入工具说明 ===
+    try {
+      const { buildToolsPrompt } = await import('@/lib/tools')
+      const toolsPrompt = buildToolsPrompt(options.tools)
+      if (toolsPrompt) {
+        finalMessages[0] = {
+          role: 'system',
+          content: finalMessages[0].content + toolsPrompt,
+        }
+      }
+    } catch (e) {
+      console.warn('[HermesRuntime] 工具提示构建失败:', (e as Error).message)
+    }
+
+    // === 5. ReAct 循环：Reason → Act → Observe ===
+    const model = options.modelConfig?.model || options.model
+    let totalInputTokens = 0
+    let totalOutputTokens = 0
+    let totalTokens = 0
+    const conversationHistory = [...finalMessages]
+
+    try {
+      for (let turn = 0; turn < maxTurns; turn++) {
+        // Reason: 调用 LLM
+        const result = await chatCompletion(
+          conversationHistory.map((m) => ({ role: m.role, content: m.content })),
+          { model, temperature: options.temperature }
+        )
+        totalInputTokens += result.inputTokens
+        totalOutputTokens += result.outputTokens
+        totalTokens += result.totalTokens
+
+        // Act: 检查是否有工具调用
+        const toolCall = this.parseToolCall(result.content)
+
+        if (!toolCall) {
+          // 无工具调用 → 最终回复
+          let finalContent = result.content
+
+          // Rails afterExecute 钩子
+          if (railManager) {
+            const railResult = await railManager.runAfterExecute(messages, {
+              content: finalContent,
+              turns: turn + 1,
+              inputTokens: totalInputTokens,
+              outputTokens: totalOutputTokens,
+              totalTokens,
+            })
+            finalContent = railResult.content
+          }
+
+          return {
+            content: finalContent,
+            turns: turn + 1,
+            stoppedReason: 'completed',
+            durationMs: Date.now() - start,
+            toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+            inputTokens: totalInputTokens,
+            outputTokens: totalOutputTokens,
+            totalTokens,
+          }
+        }
+
+        // 有工具调用 → 执行工具
+        toolsUsed.push(toolCall.toolName)
+        const { executeTool } = await import('@/lib/tools')
+        const toolResult = await executeTool(agentId, toolCall.toolName, toolCall.args)
+
+        // Rails shouldTerminate 检查
+        if (railManager) {
+          const shouldTerminate = await railManager.runShouldTerminate(
+            conversationHistory,
+            { content: toolResult.output, turns: turn + 1, totalTokens }
+          )
+          if (shouldTerminate) {
+            return {
+              content: `任务循环被 Rail 终止（已完成 ${turn + 1} 轮）。\n\n${toolResult.output}`,
+              turns: turn + 1,
+              stoppedReason: 'rail_terminated',
+              durationMs: Date.now() - start,
+              toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+              inputTokens: totalInputTokens,
+              outputTokens: totalOutputTokens,
+              totalTokens,
+            }
+          }
+        }
+
+        // Observe: 将工具结果加入对话历史
+        conversationHistory.push(
+          { role: 'assistant', content: result.content },
+          { role: 'user', content: `[工具执行结果] ${toolCall.toolName}:\n${toolResult.success ? toolResult.output : `错误：${toolResult.error}`}` }
+        )
       }
 
+      // 达到最大轮次
       return {
-        content: result.content,
-        turns: 1,
-        stoppedReason: 'completed',
+        content: `⚠️ 已达到最大 ReAct 循环轮次（${maxTurns}），以下是最后一轮的工具调用记录：\n\n使用工具：${toolsUsed.join(', ') || '无'}`,
+        turns: maxTurns,
+        stoppedReason: 'max_turns_reached',
         durationMs: Date.now() - start,
         toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
-        inputTokens: result.inputTokens,
-        outputTokens: result.outputTokens,
-        totalTokens: result.totalTokens,
+        inputTokens: totalInputTokens,
+        outputTokens: totalOutputTokens,
+        totalTokens,
       }
     } catch (e) {
       const errMsg = `Hermes SDK 调用失败：${(e as Error).message}`
-      // 保留 fallbackToBuiltin 逻辑：失败时回退到系统聊天模式
       if (options.fallbackToBuiltin !== false) {
         return await fallbackToBuiltin(messages, options, errMsg, start)
       }
@@ -439,6 +575,9 @@ class HermesRuntime implements RuntimeAdapter {
         stoppedReason: 'error',
         durationMs: Date.now() - start,
         errorMessage: errMsg,
+        inputTokens: totalInputTokens,
+        outputTokens: totalOutputTokens,
+        totalTokens,
       }
     }
   }
@@ -452,9 +591,9 @@ class HermesRuntime implements RuntimeAdapter {
 
   help() {
     return {
-      command: '(SDK 内置)',
-      args: ['chatCompletion(messages, { model, temperature })'],
-      description: 'Hermes Agent SDK 运行时，进程内调用 LLM，无需安装 CLI',
+      command: '(SDK 内置 + ReAct)',
+      args: ['chatCompletion(messages, { model, temperature }) + ReAct loop'],
+      description: 'Hermes Agent SDK 运行时，进程内调用 LLM + ReAct 循环 + Rails + Skills + 工具',
     }
   }
 }

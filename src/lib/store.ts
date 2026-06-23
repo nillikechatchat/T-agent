@@ -12,6 +12,7 @@ export type ViewKey =
   | 'compare'
   | 'memory'
   | 'skills'
+  | 'platform'
   | 'settings'
 
 interface AppState {

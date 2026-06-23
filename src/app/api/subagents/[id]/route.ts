@@ -1,0 +1,58 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { requireSession } from '@/lib/session-guard'
+import { getSubagentTask, executeSubagentTask, cancelSubagentTask } from '@/lib/subagent'
+
+export const dynamic = 'force-dynamic'
+
+// 获取子智能体任务详情
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { id } = await params
+    const task = await getSubagentTask(id)
+    if (!task) {
+      return NextResponse.json({ error: '子智能体任务不存在' }, { status: 404 })
+    }
+    return NextResponse.json({ task })
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
+}
+
+// 执行 / 重新执行子智能体任务
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { id } = await params
+
+    // 校验任务是否存在
+    const task = await getSubagentTask(id)
+    if (!task) {
+      return NextResponse.json({ error: '子智能体任务不存在' }, { status: 404 })
+    }
+
+    // 执行（或重新执行）子智能体任务
+    const result = await executeSubagentTask(id)
+    return NextResponse.json({ taskId: id, result })
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
+}
+
+// 取消子智能体任务
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { id } = await params
+    await cancelSubagentTask(id)
+    return NextResponse.json({ ok: true })
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
+}

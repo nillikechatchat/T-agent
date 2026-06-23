@@ -57,6 +57,8 @@ model Agent {
   tags         String   @default("") // comma-separated
   successRate  Float    @default(95.0)
   totalRuns    Int      @default(0)
+  parentId     String   @default("") // 父智能体 ID（子智能体功能）
+  workspaceDir String   @default("") // 独立工作区目录路径
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   conversations Conversation[]
@@ -65,6 +67,7 @@ model Agent {
   versions     AgentVersion[]
   memories     Memory[]
   dreams       Dream[]
+  agentSkills  AgentSkill[]
 }
 
 // 记忆模块：存储智能体的短期/长期记忆
@@ -328,4 +331,117 @@ model GroupMessage {
   createdAt            DateTime @default(now())
 
   @@index([groupConversationId, createdAt])
+}
+
+// ====================================================
+// 阶段 2: Skills 系统（可插拔能力包）
+// ====================================================
+model Skill {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String   @default("")
+  content     String   // SKILL.md 内容（提示词模板/行为指南）
+  tools       String   @default("[]") // JSON: 关联的工具名列表
+  tags        String   @default("") // 逗号分隔标签
+  category    String   @default("general") // general, coding, research, creative, productivity
+  enabled     Boolean  @default(true)
+  isBuiltin   Boolean  @default(false) // 是否内置技能
+  version     String   @default("1.0.0")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  agents      AgentSkill[]
+}
+
+// Agent ↔ Skill 多对多关联
+model AgentSkill {
+  id        String   @id @default(cuid())
+  agentId   String
+  skillId   String
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  skill     Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, skillId])
+  @@index([agentId])
+  @@index([skillId])
+}
+
+// ====================================================
+// 阶段 2: MCP 服务器配置
+// ====================================================
+model McpServer {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String   @default("")
+  transport   String   @default("stdio") // stdio, http, sse
+  command     String   @default("") // stdio 模式的命令
+  args        String   @default("[]") // JSON: stdio 模式的参数列表
+  url         String   @default("") // http/sse 模式的 URL
+  env         String   @default("{}") // JSON: 环境变量
+  enabled     Boolean  @default(true)
+  autoConnect Boolean  @default(false) // 是否启动时自动连接
+  status      String   @default("disconnected") // disconnected, connecting, connected, error
+  lastError   String   @default("")
+  tools       String   @default("[]") // JSON: 已发现的工具列表
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// ====================================================
+// 阶段 2: ToolGuard 安全规则
+// ====================================================
+model ToolGuardRule {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String   @default("")
+  toolName    String   // 匹配的工具名（支持通配符 *）
+  pattern     String   // 参数匹配正则表达式
+  action      String   @default("deny") // deny, approve, log
+  reason      String   @default("") // 拦截原因
+  enabled     Boolean  @default(true)
+  priority    Int      @default(100) // 优先级（数字越小越先匹配）
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// ====================================================
+// 阶段 3: 任务循环控制（follow_up/steer/abort）
+// ====================================================
+model TaskLoop {
+  id          String   @id @default(cuid())
+  agentId     String
+  conversationId String @default("")
+  status      String   @default("idle") // idle, running, paused, aborted, completed
+  initialInput String  @default("")
+  followUpQueue String @default("[]") // JSON: 待处理的 follow_up 消息
+  steeringQueue String @default("[]") // JSON: 待处理的 steer 消息
+  currentTurn Int      @default(0)
+  maxTurns    Int      @default(20)
+  result      String   @default("")
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([agentId, status])
+  @@index([conversationId])
+}
+
+// ====================================================
+// 阶段 3: 子智能体任务记录
+// ====================================================
+model SubagentTask {
+  id          String   @id @default(cuid())
+  parentAgentId String
+  childAgentId String
+  task        String   // 分配的任务描述
+  status      String   @default("pending") // pending, running, completed, failed
+  result      String   @default("")
+  conversationId String @default("")
+  createdAt   DateTime @default(now())
+  completedAt DateTime?
+
+  @@index([parentAgentId, status])
+  @@index([childAgentId, status])
 }

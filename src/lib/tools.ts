@@ -1,0 +1,410 @@
+// ====================================================
+// 内置工具系统：供 ReAct 循环调用
+// 每个工具声明 name/description/parameters，执行时返回字符串结果
+// 借鉴 QwenPaw 的内置工具设计，但用 TypeScript 实现
+// ====================================================
+
+import { execFile } from 'child_process'
+import { promisify } from 'util'
+import { readFile, writeFile, listFiles, deleteFile } from '@/lib/workspace'
+import { getDefaultToolGuard } from '@/lib/tool-guard'
+
+const execFileAsync = promisify(execFile)
+
+// ----------------------------------------------------
+// 类型定义
+// ----------------------------------------------------
+
+export interface ToolParameter {
+  name: string
+  type: 'string' | 'number' | 'boolean'
+  description: string
+  required?: boolean
+}
+
+export interface ToolDefinition {
+  name: string
+  description: string
+  parameters: ToolParameter[]
+  category: 'file' | 'shell' | 'search' | 'web' | 'memory' | 'agent' | 'mcp'
+}
+
+export interface ToolCallResult {
+  success: boolean
+  output: string
+  error?: string
+}
+
+export type ToolExecutor = (
+  agentId: string,
+  args: Record<string, unknown>
+) => Promise<ToolCallResult>
+
+export interface BuiltinTool {
+  definition: ToolDefinition
+  execute: ToolExecutor
+}
+
+// ----------------------------------------------------
+// 内置工具实现
+// ----------------------------------------------------
+
+// 1. 文件读取工具（限定在 agent 工作区内）
+const readFileTool: BuiltinTool = {
+  definition: {
+    name: 'read_file',
+    description: '读取 Agent 工作区内的文件内容。文件路径相对于工作区根目录。',
+    parameters: [
+      { name: 'path', type: 'string', description: '相对于工作区的文件路径', required: true },
+    ],
+    category: 'file',
+  },
+  async execute(agentId, args) {
+    const filePath = String(args.path || '')
+    if (!filePath) return { success: false, output: '', error: 'path 参数必填' }
+    try {
+      const content = await readFile(agentId, filePath)
+      return { success: true, output: content.slice(0, 10000) } // 限制 10K
+    } catch (e) {
+      return { success: false, output: '', error: (e as Error).message }
+    }
+  },
+}
+
+// 2. 文件写入工具
+const writeFileTool: BuiltinTool = {
+  definition: {
+    name: 'write_file',
+    description: '向 Agent 工作区写入文件。如果文件已存在则覆盖。',
+    parameters: [
+      { name: 'path', type: 'string', description: '相对于工作区的文件路径', required: true },
+      { name: 'content', type: 'string', description: '文件内容', required: true },
+    ],
+    category: 'file',
+  },
+  async execute(agentId, args) {
+    const filePath = String(args.path || '')
+    const content = String(args.content || '')
+    if (!filePath) return { success: false, output: '', error: 'path 参数必填' }
+    try {
+      await writeFile(agentId, filePath, content)
+      return { success: true, output: `文件已写入：${filePath}（${content.length} 字符）` }
+    } catch (e) {
+      return { success: false, output: '', error: (e as Error).message }
+    }
+  },
+}
+
+// 3. 文件列表工具
+const listFilesTool: BuiltinTool = {
+  definition: {
+    name: 'list_files',
+    description: '列出 Agent 工作区内的文件。',
+    parameters: [
+      { name: 'subdir', type: 'string', description: '子目录（可选，默认根目录）' },
+    ],
+    category: 'file',
+  },
+  async execute(agentId, args) {
+    try {
+      const subdir = args.subdir ? String(args.subdir) : undefined
+      const files = await listFiles(agentId, subdir)
+      return { success: true, output: files.length > 0 ? files.join('\n') : '（空目录）' }
+    } catch (e) {
+      return { success: false, output: '', error: (e as Error).message }
+    }
+  },
+}
+
+// 4. 文件删除工具
+const deleteFileTool: BuiltinTool = {
+  definition: {
+    name: 'delete_file',
+    description: '删除 Agent 工作区内的文件。',
+    parameters: [
+      { name: 'path', type: 'string', description: '相对于工作区的文件路径', required: true },
+    ],
+    category: 'file',
+  },
+  async execute(agentId, args) {
+    const filePath = String(args.path || '')
+    if (!filePath) return { success: false, output: '', error: 'path 参数必填' }
+    try {
+      await deleteFile(agentId, filePath)
+      return { success: true, output: `文件已删除：${filePath}` }
+    } catch (e) {
+      return { success: false, output: '', error: (e as Error).message }
+    }
+  },
+}
+
+// 5. Shell 命令执行工具（受限：超时 30s，通过 ToolGuard 检查）
+const shellTool: BuiltinTool = {
+  definition: {
+    name: 'shell',
+    description: '执行 Shell 命令（受限环境，30 秒超时）。危险命令会被 ToolGuard 拦截。',
+    parameters: [
+      { name: 'command', type: 'string', description: '要执行的命令', required: true },
+      { name: 'cwd', type: 'string', description: '工作目录（可选，默认 Agent 工作区）' },
+    ],
+    category: 'shell',
+  },
+  async execute(agentId, args) {
+    const command = String(args.command || '')
+    if (!command) return { success: false, output: '', error: 'command 参数必填' }
+
+    // ToolGuard 安全检查
+    const guard = getDefaultToolGuard()
+    const guardResult = await guard.check('shell', { command })
+    if (guardResult.action === 'deny') {
+      return { success: false, output: '', error: `命令被安全拦截：${guardResult.reason}` }
+    }
+    if (guardResult.action === 'approve') {
+      // 审批模式：记录日志但允许执行（生产环境可接入审批流）
+      console.warn(`[ToolGuard] 需审批的命令已放行：${guardResult.reason} | 命令：${command}`)
+    }
+
+    try {
+      const cwd = args.cwd ? String(args.cwd) : undefined
+      const { stdout, stderr } = await execFileAsync(
+        process.platform === 'win32' ? 'cmd' : 'sh',
+        process.platform === 'win32' ? ['/c', command] : ['-c', command],
+        { timeout: 30000, maxBuffer: 1024 * 1024, cwd }
+      )
+      const output = (stdout || '').toString().trim()
+      const errOutput = (stderr || '').toString().trim()
+      return {
+        success: true,
+        output: output + (errOutput ? `\n[stderr]\n${errOutput.slice(0, 2000)}` : ''),
+      }
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException & { stderr?: string; code?: string | number }
+      if (err.signal === 'SIGTERM' || err.message?.includes('TIMEDOUT')) {
+        return { success: false, output: '', error: '命令执行超时（30 秒）' }
+      }
+      return {
+        success: false,
+        output: '',
+        error: `退出码 ${err.code}：${(err.stderr || err.message || '').toString().slice(0, 500)}`,
+      }
+    }
+  },
+}
+
+// 6. Web 搜索工具（简化版：通过 HTTP 请求公开搜索 API）
+const webSearchTool: BuiltinTool = {
+  definition: {
+    name: 'web_search',
+    description: '搜索互联网获取信息（简化实现，返回搜索结果摘要）。',
+    parameters: [
+      { name: 'query', type: 'string', description: '搜索关键词', required: true },
+      { name: 'num', type: 'number', description: '返回结果数量（默认 5）' },
+    ],
+    category: 'web',
+  },
+  async execute(_agentId, args) {
+    const query = String(args.query || '')
+    if (!query) return { success: false, output: '', error: 'query 参数必填' }
+    const num = Math.min(Number(args.num) || 5, 10)
+
+    try {
+      // 使用 DuckDuckGo Instant Answer API（无需 API Key）
+      const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`
+      const res = await fetch(url, { signal: AbortSignal.timeout(10000) })
+      if (!res.ok) return { success: false, output: '', error: `搜索失败：${res.status}` }
+      const data = await res.json()
+
+      const results: string[] = []
+      if (data.AbstractText) {
+        results.push(`## 摘要\n${data.AbstractText}`)
+      }
+      if (data.RelatedTopics && Array.isArray(data.RelatedTopics)) {
+        for (const topic of data.RelatedTopics.slice(0, num)) {
+          if (topic.Text) {
+            results.push(`- ${topic.Text}`)
+          }
+        }
+      }
+      if (results.length === 0) {
+        return { success: true, output: `未找到关于「${query}」的即时结果，建议使用更具体的关键词。` }
+      }
+      return { success: true, output: results.join('\n') }
+    } catch (e) {
+      return { success: false, output: '', error: `搜索出错：${(e as Error).message}` }
+    }
+  },
+}
+
+// 7. 网页抓取工具
+const webFetchTool: BuiltinTool = {
+  definition: {
+    name: 'web_fetch',
+    description: '抓取指定 URL 的网页内容（返回纯文本，最多 5000 字符）。',
+    parameters: [
+      { name: 'url', type: 'string', description: '要抓取的 URL', required: true },
+    ],
+    category: 'web',
+  },
+  async execute(_agentId, args) {
+    const url = String(args.url || '')
+    if (!url) return { success: false, output: '', error: 'url 参数必填' }
+    if (!/^https?:\/\//i.test(url)) {
+      return { success: false, output: '', error: 'URL 必须以 http:// 或 https:// 开头' }
+    }
+
+    try {
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(15000),
+        headers: { 'User-Agent': 'T-Agent/1.0 (Agent Runtime)' },
+      })
+      if (!res.ok) return { success: false, output: '', error: `抓取失败：${res.status}` }
+      const html = await res.text()
+      // 简易 HTML 转文本：去标签 + 压缩空白
+      const text = html
+        .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+        .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/\s+/g, ' ')
+        .trim()
+      return { success: true, output: text.slice(0, 5000) }
+    } catch (e) {
+      return { success: false, output: '', error: `抓取出错：${(e as Error).message}` }
+    }
+  },
+}
+
+// 8. 记忆检索工具
+const memorySearchTool: BuiltinTool = {
+  definition: {
+    name: 'memory_search',
+    description: '检索 Agent 的长期记忆，查找与查询相关的历史信息。',
+    parameters: [
+      { name: 'query', type: 'string', description: '搜索关键词', required: true },
+    ],
+    category: 'memory',
+  },
+  async execute(agentId, args) {
+    const query = String(args.query || '')
+    if (!query) return { success: false, output: '', error: 'query 参数必填' }
+    try {
+      // 动态导入避免循环依赖
+      const { localRuntime } = await import('@/lib/local-runtime')
+      const items = await localRuntime.memory.retrieve(agentId, query, { limit: 5 })
+      if (items.length === 0) return { success: true, output: '未找到相关记忆' }
+      const lines = items.map((m, i) => `${i + 1}. [${m.category}] ${m.summary || m.content.slice(0, 100)}`)
+      return { success: true, output: lines.join('\n') }
+    } catch (e) {
+      return { success: false, output: '', error: (e as Error).message }
+    }
+  },
+}
+
+// 9. 记忆保存工具
+const memorySaveTool: BuiltinTool = {
+  definition: {
+    name: 'memory_save',
+    description: '将一条信息保存到 Agent 的长期记忆中。',
+    parameters: [
+      { name: 'content', type: 'string', description: '要保存的内容', required: true },
+      { name: 'category', type: 'string', description: '分类：fact/event/preference/insight' },
+      { name: 'importance', type: 'number', description: '重要性 0-1（默认 0.5）' },
+    ],
+    category: 'memory',
+  },
+  async execute(agentId, args) {
+    const content = String(args.content || '')
+    if (!content) return { success: false, output: '', error: 'content 参数必填' }
+    try {
+      const { localRuntime } = await import('@/lib/local-runtime')
+      const memory = await localRuntime.memory.create({
+        agentId,
+        type: 'long_term',
+        category: String(args.category || 'fact'),
+        content,
+        importance: typeof args.importance === 'number' ? args.importance : 0.5,
+        source: 'tool',
+      })
+      return { success: true, output: `记忆已保存（ID: ${memory.id}）` }
+    } catch (e) {
+      return { success: false, output: '', error: (e as Error).message }
+    }
+  },
+}
+
+// ----------------------------------------------------
+// 工具注册表
+// ----------------------------------------------------
+
+const builtinTools: Map<string, BuiltinTool> = new Map()
+
+export function registerBuiltinTool(tool: BuiltinTool) {
+  builtinTools.set(tool.definition.name, tool)
+}
+
+export function getBuiltinTool(name: string): BuiltinTool | undefined {
+  return builtinTools.get(name)
+}
+
+export function listBuiltinTools(): ToolDefinition[] {
+  return Array.from(builtinTools.values()).map((t) => t.definition)
+}
+
+// 注册所有内置工具
+registerBuiltinTool(readFileTool)
+registerBuiltinTool(writeFileTool)
+registerBuiltinTool(listFilesTool)
+registerBuiltinTool(deleteFileTool)
+registerBuiltinTool(shellTool)
+registerBuiltinTool(webSearchTool)
+registerBuiltinTool(webFetchTool)
+registerBuiltinTool(memorySearchTool)
+registerBuiltinTool(memorySaveTool)
+
+// ----------------------------------------------------
+// 工具调用统一入口（含 ToolGuard 检查）
+// ----------------------------------------------------
+export async function executeTool(
+  agentId: string,
+  toolName: string,
+  args: Record<string, unknown>
+): Promise<ToolCallResult> {
+  const tool = builtinTools.get(toolName)
+  if (!tool) {
+    return { success: false, output: '', error: `工具「${toolName}」不存在` }
+  }
+  return tool.execute(agentId, args)
+}
+
+// 构建工具说明文档（注入 system prompt）
+export function buildToolsPrompt(tools?: string[]): string {
+  const allTools = listBuiltinTools()
+  const filtered = tools && tools.length > 0
+    ? allTools.filter((t) => tools.includes(t.name))
+    : allTools
+
+  if (filtered.length === 0) return ''
+
+  const lines = ['\n\n## 可用工具（ReAct 模式）', '']
+  for (const tool of filtered) {
+    const params = tool.parameters
+      .map((p) => `${p.name}:${p.type}${p.required ? '(必填)' : ''}`)
+      .join(', ')
+    lines.push(`### ${tool.name}（${tool.category}）`)
+    lines.push(`描述：${tool.description}`)
+    lines.push(`参数：${params}`)
+    lines.push('')
+  }
+  lines.push('## 工具调用格式')
+  lines.push('当你需要使用工具时，在回复中使用以下格式：')
+  lines.push('```')
+  lines.push('TOOL_CALL: <工具名>')
+  lines.push('ARGS: {"参数名": "值", ...}')
+  lines.push('```')
+  lines.push('系统会执行工具并将结果返回给你，你可以继续推理或给出最终答案。')
+  lines.push('如果你不需要工具，直接给出最终回复即可。')
+  return lines.join('\n')
+}

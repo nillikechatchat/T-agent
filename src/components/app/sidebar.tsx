@@ -21,6 +21,7 @@ import {
   X,
   GitCompare,
   Brain,
+  Boxes,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -49,6 +50,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'feed', label: '最新动态', icon: Newspaper, desc: 'AI 资讯与论文聚合' },
   { key: 'usage', label: '用量分析', icon: BarChart3, desc: '运行数据与成本分析' },
   { key: 'skills', label: 'Skill 市场', icon: Sparkles, desc: '技能与 MCP 配置', isNew: true },
+  { key: 'platform', label: 'Agent 平台', icon: Boxes, desc: 'ReAct/Skills/MCP/ToolGuard/子智能体', isNew: true },
   { key: 'settings', label: '设置', icon: Settings, desc: '平台配置' },
 ]
 

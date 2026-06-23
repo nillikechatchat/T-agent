@@ -16,6 +16,7 @@ import { MemoryView } from '@/components/views/memory-view'
 import { FeedView } from '@/components/views/feed-view'
 import { UsageView } from '@/components/views/usage-view'
 import { SkillsView } from '@/components/views/skills-view'
+import { AgentPlatformView } from '@/components/views/agent-platform-view'
 import { AgentDetailPanel } from '@/components/app/agent-detail-panel'
 import { CommandPalette } from '@/components/app/command-palette'
 import { cn } from '@/lib/utils'
@@ -49,6 +50,7 @@ export default function Home() {
               {view === 'feed' && <FeedView />}
               {view === 'usage' && <UsageView />}
               {view === 'skills' && <SkillsView />}
+              {view === 'platform' && <AgentPlatformView />}
               {view === 'settings' && <SettingsView />}
             </div>
           )}

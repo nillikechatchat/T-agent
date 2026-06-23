@@ -1,0 +1,49 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
+import { requireSession } from '@/lib/session-guard'
+import { getDefaultToolGuard } from '@/lib/tool-guard'
+
+export const dynamic = 'force-dynamic'
+
+// DELETE /api/tool-guard/rules/[id] — 删除指定规则
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { id } = await params
+    const guard = await getDefaultToolGuard()
+    await guard.removeRule(id)
+    return NextResponse.json({ ok: true })
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
+}
+
+// PATCH /api/tool-guard/rules/[id] — 更新指定规则
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { id } = await params
+    const existing = await db.toolGuardRule.findUnique({ where: { id } })
+    if (!existing) return NextResponse.json({ error: '未找到该规则' }, { status: 404 })
+
+    const body = await req.json()
+    const data: Record<string, unknown> = {}
+    if (body.name !== undefined) data.name = String(body.name)
+    if (body.description !== undefined) data.description = String(body.description)
+    if (body.toolName !== undefined) data.toolName = String(body.toolName)
+    if (body.pattern !== undefined) data.pattern = String(body.pattern)
+    if (body.action !== undefined) data.action = String(body.action)
+    if (body.reason !== undefined) data.reason = String(body.reason)
+    if (body.enabled !== undefined) data.enabled = Boolean(body.enabled)
+    if (body.priority !== undefined) data.priority = Number(body.priority)
+
+    const rule = await db.toolGuardRule.update({ where: { id }, data })
+    return NextResponse.json({ rule })
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
+}
