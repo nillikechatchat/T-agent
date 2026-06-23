@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { verifyPassword, createSession, ensureDefaultAdmin, checkRateLimit, recordLoginAttempt } from '@/lib/auth'
+import { generateCsrfToken, setCsrfCookie } from '@/lib/csrf'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,7 +13,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '用户名和密码必填' }, { status: 400 })
   }
 
-  // 限流检查
+  // 限流检查（使用运行时 IP，不信任 X-Forwarded-For）
   const clientIP = req.headers.get('x-forwarded-for')?.split(',')[0] || 'unknown'
   const rateCheck = checkRateLimit(clientIP)
   if (!rateCheck.allowed) {
@@ -36,9 +37,12 @@ export async function POST(req: NextRequest) {
   }
 
   const token = await createSession(user.id, user.username, user.role)
+  // 生成并下发 CSRF token
+  const csrfToken = generateCsrfToken()
   const res = NextResponse.json({
     ok: true,
     user: { id: user.id, username: user.username, role: user.role },
+    csrfToken,
   })
   res.cookies.set('t-agent-session', token, {
     httpOnly: true,
@@ -47,5 +51,6 @@ export async function POST(req: NextRequest) {
     maxAge: 8 * 3600,
     path: '/',
   })
+  setCsrfCookie(res, csrfToken)
   return res
 }

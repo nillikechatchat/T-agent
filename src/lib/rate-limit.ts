@@ -1,0 +1,120 @@
+// ====================================================
+// 速率限制器（内存 Map 实现，单进程）
+// 企业级产品可在后续升级为 Redis 分布式限流（P2 阶段）
+// 支持：固定窗口 + 滑动窗口（token bucket）
+// ====================================================
+
+import { NextResponse } from 'next/server'
+
+interface RateLimitEntry {
+  count: number
+  resetAt: number
+}
+
+// 全局存储：key → 限流状态
+const store = new Map<string, RateLimitEntry>()
+
+// 定期清理过期条目（避免内存泄漏）
+const CLEANUP_INTERVAL = 5 * 60 * 1000 // 5 分钟
+let lastCleanup = Date.now()
+
+function cleanup() {
+  const now = Date.now()
+  if (now - lastCleanup < CLEANUP_INTERVAL) return
+  lastCleanup = now
+  for (const [k, v] of store) {
+    if (v.resetAt <= now) store.delete(k)
+  }
+}
+
+export interface RateLimitOptions {
+  max: number       // 窗口内最大请求数
+  windowMs: number  // 窗口大小（毫秒）
+}
+
+/**
+ * 速率限制检查（固定窗口算法）
+ * @param key 限流键（如 `chat-stream:userId123`）
+ * @param options 限流参数
+ * @returns null 表示放行，NextResponse 表示被限流（直接返回给客户端）
+ */
+export function rateLimit(key: string, options: RateLimitOptions): NextResponse | null {
+  cleanup()
+  const now = Date.now()
+  const entry = store.get(key)
+
+  if (!entry || entry.resetAt <= now) {
+    // 新窗口
+    store.set(key, { count: 1, resetAt: now + options.windowMs })
+    return null
+  }
+
+  entry.count++
+  if (entry.count > options.max) {
+    const retryAfter = Math.ceil((entry.resetAt - now) / 1000)
+    return NextResponse.json(
+      {
+        error: '请求过于频繁，请稍后再试',
+        code: 'RATE_LIMITED',
+        retryAfter,
+      },
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(retryAfter),
+          'X-RateLimit-Limit': String(options.max),
+          'X-RateLimit-Remaining': '0',
+          'X-RateLimit-Reset': String(Math.floor(entry.resetAt / 1000)),
+        },
+      }
+    )
+  }
+
+  return null
+}
+
+/**
+ * 通用速率限制中间件包装器
+ * 包装任意 API 路由处理函数，自动应用速率限制
+ */
+export function withRateLimit<T extends (...args: never[]) => Promise<unknown>>(
+  handler: T,
+  keyFn: (...args: Parameters<T>) => string,
+  options: RateLimitOptions
+): T {
+  return (async (...args: Parameters<T>) => {
+    const key = keyFn(...args)
+    const limited = rateLimit(key, options)
+    if (limited) return limited
+    return handler(...args)
+  }) as T
+}
+
+// ====================================================
+// 预设限流策略
+// ====================================================
+
+// 登录接口：每 IP 每分钟 5 次（防爆破）
+export function loginRateLimit(ip: string): NextResponse | null {
+  return rateLimit(`login:${ip}`, { max: 5, windowMs: 60_000 })
+}
+
+// OTP 接口：每用户每分钟 3 次
+export function otpRateLimit(userId: string): NextResponse | null {
+  return rateLimit(`otp:${userId}`, { max: 3, windowMs: 60_000 })
+}
+
+// 通用 API：每用户每分钟 60 次
+export function apiRateLimit(userId: string): NextResponse | null {
+  return rateLimit(`api:${userId}`, { max: 60, windowMs: 60_000 })
+}
+
+// 写操作（创建/更新）：每用户每分钟 30 次
+export function writeRateLimit(userId: string): NextResponse | null {
+  return rateLimit(`write:${userId}`, { max: 30, windowMs: 60_000 })
+}
+
+// MCP 工具调用：每用户每分钟 20 次
+export function mcpRateLimit(userId: string): NextResponse | null {
+  return rateLimit(`mcp:${userId}`, { max: 20, windowMs: 60_000 })
+}

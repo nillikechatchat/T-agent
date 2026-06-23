@@ -6,6 +6,9 @@
 
 import { db } from '@/lib/db'
 import { hermesChat } from '@/lib/hermes'
+import { createNamedLogger } from '@/lib/logger'
+
+const logger = createNamedLogger('scheduler')
 
 export type ScheduleType = 'none' | 'cron' | 'interval' | 'daily' | 'weekly'
 
@@ -78,12 +81,26 @@ export function validateCronExpression(expr: string): { valid: boolean; error?: 
     if (!/^[\d*,\-/]+$/.test(f)) {
       return { valid: false, error: `第 ${i + 1} 段（${cfg.name}）含非法字符` }
     }
-    parseCronField(f, cfg.min, cfg.max) // 试解析
+    // 范围校验：解析后检查是否有值落在合法范围外
+    const parsed = parseCronField(f, cfg.min, cfg.max)
+    if (parsed.size === 0 && f !== '*') {
+      return { valid: false, error: `第 ${i + 1} 段（${cfg.name}）无有效值` }
+    }
+    // 检查原始数字是否超范围（parseCronField 会静默忽略超范围数字）
+    const numTokens = f.match(/\d+/g) || []
+    for (const tok of numTokens) {
+      const num = parseInt(tok, 10)
+      if (num < cfg.min || num > cfg.max) {
+        return { valid: false, error: `第 ${i + 1} 段（${cfg.name}）值 ${num} 超出范围 [${cfg.min}, ${cfg.max}]` }
+      }
+    }
   }
   return { valid: true }
 }
 
-// 计算下一次 cron 触发时间（从 now 之后开始查找，最多扫描 366 天）
+// 计算下一次 cron 触发时间（字段级跳跃算法，避免逐分钟扫描）
+// 算法：从 from 的下一分钟开始，逐字段（月→日→时→分）检查匹配
+// 不匹配时跳到下一个可能匹配的时间点，大幅减少迭代次数
 function nextCronRun(cronExpr: string, from: Date): Date | null {
   const fields = cronExpr.trim().split(/\s+/)
   if (fields.length !== 5) return null
@@ -93,24 +110,70 @@ function nextCronRun(cronExpr: string, from: Date): Date | null {
   const monthSet = parseCronField(fields[3], 1, 12)
   const dowSet = parseCronField(fields[4], 0, 6)
 
-  // 从 from 下一分钟开始逐分钟扫描（最多 366 天）
-  const start = new Date(from.getTime())
-  start.setSeconds(0, 0)
-  start.setMinutes(start.getMinutes() + 1)
+  // 从 from 下一分钟开始
+  const cursor = new Date(from.getTime())
+  cursor.setSeconds(0, 0)
+  cursor.setMinutes(cursor.getMinutes() + 1)
 
-  const limit = new Date(from.getTime() + 366 * 24 * 60 * 60 * 1000)
-  const cursor = new Date(start)
-  while (cursor.getTime() <= limit.getTime()) {
-    const m = cursor.getMinutes()
-    const h = cursor.getHours()
-    const dom = cursor.getDate()
+  // 最多扫描 366 天（防止无效 cron 导致死循环）
+  const limitTime = from.getTime() + 366 * 24 * 60 * 60 * 1000
+  let iterations = 0
+  const MAX_ITERATIONS = 5000 // 安全上限
+
+  while (cursor.getTime() <= limitTime && iterations < MAX_ITERATIONS) {
+    iterations++
+
+    // 检查月份
     const mon = cursor.getMonth() + 1
-    const dow = cursor.getDay()
-    if (minuteSet.has(m) && hourSet.has(h) && domSet.has(dom) && monthSet.has(mon) && dowSet.has(dow)) {
-      return new Date(cursor)
+    if (!monthSet.has(mon)) {
+      // 跳到下一个月的第一天 0:00
+      cursor.setMonth(cursor.getMonth() + 1, 1)
+      cursor.setHours(0, 0, 0, 0)
+      continue
     }
-    cursor.setMinutes(cursor.getMinutes() + 1)
+
+    // 检查日（day-of-month 和 day-of-week 的处理遵循 cron 标准）
+    const dom = cursor.getDate()
+    const dow = cursor.getDay()
+    // cron 标准：如果 dom 和 dow 都不是 *，则任一匹配即可；如果都是 *，则都匹配
+    const domIsWildcard = fields[2] === '*'
+    const dowIsWildcard = fields[4] === '*'
+    const dayMatches = domIsWildcard && dowIsWildcard
+      ? true // 都是 *，总是匹配
+      : domIsWildcard
+        ? dowSet.has(dow)
+        : dowIsWildcard
+          ? domSet.has(dom)
+          : domSet.has(dom) || dowSet.has(dow) // 都指定了，任一匹配
+
+    if (!dayMatches) {
+      // 跳到下一天的 0:00
+      cursor.setDate(cursor.getDate() + 1)
+      cursor.setHours(0, 0, 0, 0)
+      continue
+    }
+
+    // 检查小时
+    const h = cursor.getHours()
+    if (!hourSet.has(h)) {
+      // 跳到下一小时
+      cursor.setHours(cursor.getHours() + 1, 0, 0, 0)
+      continue
+    }
+
+    // 检查分钟
+    const m = cursor.getMinutes()
+    if (!minuteSet.has(m)) {
+      // 跳到下一分钟
+      cursor.setMinutes(cursor.getMinutes() + 1, 0, 0)
+      continue
+    }
+
+    // 所有字段都匹配
+    return new Date(cursor)
   }
+
+  logger.warn('cron 触发时间计算超时', { cronExpr, iterations })
   return null
 }
 
@@ -224,11 +287,11 @@ async function tick() {
         // 执行任务（异步不阻塞 tick，但顺序执行避免并发冲击）
         await executeScheduledTask(task.id)
       } catch (e) {
-        console.error(`[scheduler] 任务 ${task.id} 执行失败:`, (e as Error).message)
+        logger.error('任务执行失败', { taskId: task.id, error: (e as Error).message })
       }
     }
   } catch (e) {
-    console.error('[scheduler] tick 出错:', (e as Error).message)
+    logger.error('tick 出错', { error: (e as Error).message })
   } finally {
     running = false
   }
@@ -245,7 +308,7 @@ export function initScheduler() {
   if (schedulerTimer && typeof schedulerTimer.unref === 'function') {
     schedulerTimer.unref() // 不阻止进程退出
   }
-  console.log('[scheduler] 定时任务调度器已启动（60s 间隔）')
+  logger.info('定时任务调度器已启动', { interval: '60s' })
 }
 
 // 停止调度器
@@ -253,6 +316,6 @@ export function stopScheduler() {
   if (schedulerTimer) {
     clearInterval(schedulerTimer)
     schedulerTimer = null
-    console.log('[scheduler] 定时任务调度器已停止')
+    logger.info('定时任务调度器已停止')
   }
 }

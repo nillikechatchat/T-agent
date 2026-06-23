@@ -1,17 +1,22 @@
 import { NextRequest } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { db } from '@/lib/db'
-import { hermesChat } from '@/lib/hermes'
+import { hermesChatStream } from '@/lib/hermes'
 import { getModelPricing, calculateCost } from '@/lib/models'
+import { rateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
-// SSE 流式输出 LLM 回复
+// SSE 真流式输出 LLM 回复
 // body: { content: string }（用户消息）
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+
+  // 速率限制：每用户每分钟 20 条消息
+  const limited = rateLimit(`chat-stream:${session.userId}`, { max: 20, windowMs: 60_000 })
+  if (limited) return limited
 
   const { id } = await params
   const body = await req.json()
@@ -29,7 +34,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           return
         }
 
-        // 1. 校验会话是否存在
+        // 1. 校验会话
         const conversation = await db.conversation.findUnique({
           where: { id },
           include: { agent: true },
@@ -49,14 +54,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           },
         })
 
-        // 3. 获取会话历史消息
+        // 3. 获取历史消息
         const history = await db.message.findMany({
           where: { conversationId: id },
           orderBy: { createdAt: 'asc' },
           take: 20,
         })
 
-        // 构建 LLM 消息（使用 agent 的 systemPrompt 作为基础，Hermes 运行时会在其上叠加记忆+工作流）
         const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
           { role: 'system', content: conversation.agent.systemPrompt },
           ...history.map((m) => ({
@@ -68,48 +72,68 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const start = Date.now()
         const modelUsed = conversation.agent.model || 'glm-4.6'
 
-        // 4. 调用 hermesChat 执行任务
-        const { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens } = await hermesChat(llmMessages, {
+        // 4. 真流式调用 hermesChatStream
+        let fullReply = ''
+        let inputTokens = 0
+        let outputTokens = 0
+        let totalTokens = 0
+        let workflowsExecuted: Array<{
+          workflowName: string
+          success: boolean
+          steps: Array<{ length: number }>
+          totalTokens: number
+          totalDuration: number
+        }> = []
+
+        for await (const chunk of hermesChatStream(llmMessages, {
           temperature: conversation.agent.temperature,
           model: modelUsed,
           agentId: conversation.agentId,
           conversationId: id,
-        })
+        })) {
+          if (chunk.type === 'token' && chunk.content) {
+            fullReply += chunk.content
+            send({ type: 'token', content: chunk.content })
+          } else if (chunk.type === 'done') {
+            inputTokens = chunk.usage?.inputTokens ?? 0
+            outputTokens = chunk.usage?.outputTokens ?? 0
+            totalTokens = chunk.usage?.totalTokens ?? 0
+            if (chunk.workflowsExecuted) {
+              workflowsExecuted = chunk.workflowsExecuted as typeof workflowsExecuted
+              // 发送工具调用通知
+              for (const wf of workflowsExecuted) {
+                send({
+                  type: 'tool_call',
+                  tool: 'workflow',
+                  args: {
+                    workflowName: wf.workflowName,
+                    success: wf.success,
+                    steps: wf.steps.length,
+                    totalTokens: wf.totalTokens,
+                    totalDuration: wf.totalDuration,
+                  },
+                })
+              }
+            }
+          } else if (chunk.type === 'error') {
+            send({ type: 'error', message: chunk.error })
+            return
+          }
+        }
+
         const duration = Date.now() - start
 
-        // 5. 发送工具调用通知（工作流执行）
-        for (const wf of workflowsExecuted) {
-          send({
-            type: 'tool_call',
-            tool: 'workflow',
-            args: {
-              workflowName: wf.workflowName,
-              success: wf.success,
-              steps: wf.steps.length,
-              totalTokens: wf.totalTokens,
-              totalDuration: wf.totalDuration,
-            },
-          })
-        }
-
-        // 6. 简化：hermesChat 完成后分段发送文本片段
-        // 按段落切分，模拟流式 token 输出
-        const chunkSize = 40
-        for (let i = 0; i < reply.length; i += chunkSize) {
-          send({ type: 'token', content: reply.slice(i, i + chunkSize) })
-        }
-
-        // 7. 保存助手回复
+        // 5. 保存助手回复
         const assistantMsg = await db.message.create({
           data: {
             conversationId: id,
             role: 'assistant',
-            content: reply,
-            tokens: Math.ceil(reply.length / 3),
+            content: fullReply,
+            tokens: Math.ceil(fullReply.length / 3),
           },
         })
 
-        // 8. 计算成本（元）：使用 getModelPricing 获取价格（DB 优先）
+        // 6. 计算成本
         let cost = 0
         try {
           const pricing = await getModelPricing(modelUsed)
@@ -120,8 +144,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           // 静默失败
         }
 
-        // 9. 记录运行（含 token 明细与成本）
-        const failed = reply.startsWith('抱歉，调用模型时出错')
+        // 7. 记录运行
+        const failed = fullReply.startsWith('抱歉') && fullReply.includes('出错')
         await db.agentRun.create({
           data: {
             agentId: conversation.agentId,
@@ -142,8 +166,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
         await db.conversation.update({ where: { id }, data: { updatedAt: new Date() } })
 
-        // 10. 发送完成事件
-        send({ type: 'done', reply, tokens: totalTokens })
+        // 8. 发送完成事件
+        send({ type: 'done', reply: fullReply, tokens: totalTokens })
       } catch (e) {
         send({ type: 'error', message: (e as Error).message })
       } finally {
@@ -157,6 +181,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no', // 禁用 Nginx 缓冲，确保真流式
     },
   })
 }

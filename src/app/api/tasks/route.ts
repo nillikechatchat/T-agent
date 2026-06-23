@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { calculateNextRun, initScheduler, validateCronExpression } from '@/lib/scheduler'
+import { parsePagination, buildPaginatedResponse } from '@/lib/pagination'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,6 +11,34 @@ export async function GET(req: NextRequest) {
 
   const agentId = req.nextUrl.searchParams.get('agentId')
   const status = req.nextUrl.searchParams.get('status')
+
+  // 检查是否请求分页（有 page 参数时启用分页）
+  const hasPagination = req.nextUrl.searchParams.has('page') || req.nextUrl.searchParams.has('p')
+
+  if (hasPagination) {
+    const pagination = parsePagination(req)
+    const [tasks, total] = await Promise.all([
+      db.task.findMany({
+        where: {
+          ...(agentId ? { agentId } : {}),
+          ...(status ? { status } : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+        include: { agent: true },
+        skip: pagination.skip,
+        take: pagination.take,
+      }),
+      db.task.count({
+        where: {
+          ...(agentId ? { agentId } : {}),
+          ...(status ? { status } : {}),
+        },
+      }),
+    ])
+    return NextResponse.json(buildPaginatedResponse(tasks, total, pagination))
+  }
+
+  // 兼容旧接口（无分页）
   const tasks = await db.task.findMany({
     where: {
       ...(agentId ? { agentId } : {}),

@@ -1,0 +1,133 @@
+# ====================================================
+# T-agent CI/CD Pipeline
+# 触发条件：push 到 main/develop 分支，或 Pull Request
+# 流程：安装依赖 → 代码检查 → 单元测试 → 构建 → （可选）部署
+# ====================================================
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+# 同一分支的新推送取消旧的运行
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ====================================================
+  # 代码质量检查 + 测试
+  # ====================================================
+  test:
+    name: Test & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: 安装依赖
+        run: npm ci --legacy-peer-deps
+
+      - name: 生成 Prisma Client
+        run: npx prisma generate
+        env:
+          DATABASE_URL: 'file:./prisma/test.db'
+
+      - name: 初始化测试数据库
+        run: npx prisma db push --force-reset
+        env:
+          DATABASE_URL: 'file:./prisma/test.db'
+
+      - name: 单元测试
+        run: npm test
+        env:
+          DATABASE_URL: 'file:./prisma/test.db'
+          NODE_ENV: 'test'
+
+      - name: 上传测试覆盖率
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-coverage
+          path: coverage/
+          retention-days: 7
+
+  # ====================================================
+  # 构建验证
+  # ====================================================
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: 安装依赖
+        run: npm ci --legacy-peer-deps
+
+      - name: 生成 Prisma Client
+        run: npx prisma generate
+        env:
+          DATABASE_URL: 'file:./prisma/dev.db'
+
+      - name: 构建
+        run: npm run build
+        env:
+          DATABASE_URL: 'file:./prisma/dev.db'
+          NEXT_TELEMETRY_DISABLED: '1'
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: |
+            .next/standalone
+            .next/static
+            public
+          retention-days: 3
+
+  # ====================================================
+  # 安全审计（每周一运行）
+  # ====================================================
+  security:
+    name: Security Audit
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: 安装依赖
+        run: npm ci --legacy-peer-deps
+
+      - name: 依赖安全审计
+        run: npm audit --audit-level=high --omit=dev || true
+        continue-on-error: true
+
+      - name: 检查敏感信息泄露
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true

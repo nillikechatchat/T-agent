@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { ALL_MODELS } from '@/lib/models'
+import { LRUCache } from '@/lib/cache'
 
 // ====================================================
 // 通用多厂商模型路由：所有厂商统一走 OpenAI 兼容接口
@@ -36,14 +37,16 @@ interface ProviderConfig {
   baseUrl: string
 }
 
-// 缓存配置，避免每次请求都查库（5分钟过期）
-let configCache: { data: Map<string, ProviderConfig>; ts: number } | null = null
-const CACHE_TTL = 5 * 60 * 1000
+// 缓存配置，避免每次请求都查库（5分钟过期，使用 LRU 缓存层）
+const providerConfigCache = new LRUCache<string, Map<string, ProviderConfig>>({
+  maxSize: 10,
+  defaultTtl: 5 * 60 * 1000,
+})
 
 async function loadProviderConfigs(): Promise<Map<string, ProviderConfig>> {
-  if (configCache && Date.now() - configCache.ts < CACHE_TTL) {
-    return configCache.data
-  }
+  const cached = providerConfigCache.get('configs')
+  if (cached) return cached
+
   const settings = await db.setting.findMany({
     where: { category: 'provider' },
   })
@@ -57,13 +60,13 @@ async function loadProviderConfigs(): Promise<Map<string, ProviderConfig>> {
     if (field === 'apiKey') cfg.apiKey = s.value
     else cfg.baseUrl = s.value
   }
-  configCache = { data: map, ts: Date.now() }
+  providerConfigCache.set('configs', map)
   return map
 }
 
 // 清除缓存（设置更新后调用）
 export function invalidateProviderConfigCache() {
-  configCache = null
+  providerConfigCache.clear()
 }
 
 // 根据 model id 判断厂商
@@ -485,6 +488,252 @@ export async function chatCompletion(
 
   // 兜底
   return callZAI(messages, { model, temperature })
+}
+
+// ====================================================
+// 流式输出：streamChatCompletion
+// 真流式 SSE 透传，逐 token yield
+// 最后 yield 一个 { type: 'done', usage } 事件携带 token 统计
+// ====================================================
+export interface StreamChunk {
+  type: 'token' | 'done' | 'error'
+  content?: string
+  usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
+  error?: string
+}
+
+// OpenAI 兼容接口的流式实现（适用于所有 OPENAI_COMPATIBLE_PROVIDERS + ZAI + custom）
+async function* streamOpenAICompatible(
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: Provider }
+): AsyncGenerator<StreamChunk> {
+  const baseUrl = options.baseUrl.replace(/\/$/, '')
+  const url = `${baseUrl}/chat/completions`
+  const body: Record<string, unknown> = {
+    model: options.model,
+    messages,
+    temperature: options.temperature ?? 0.7,
+    stream: true,
+    stream_options: { include_usage: true }, // 请求 usage 统计
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${options.apiKey}`,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(120000),
+  })
+  if (!res.ok) {
+    const txt = await res.text()
+    throw new Error(`${options.provider || options.baseUrl} 流式调用失败 (${res.status}): ${txt.slice(0, 300)}`)
+  }
+  if (!res.body) throw new Error('响应无 body')
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let inputTokens = 0
+  let outputTokens = 0
+  let totalTokens = 0
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      // SSE 以 \n\n 分隔事件
+      const events = buffer.split('\n\n')
+      buffer = events.pop() || '' // 保留最后未完整的块
+      for (const evt of events) {
+        const lines = evt.split('\n')
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith('data:')) continue
+          const data = trimmed.slice(5).trim()
+          if (data === '[DONE]') continue
+          try {
+            const json = JSON.parse(data)
+            // 内容增量
+            const delta = json.choices?.[0]?.delta?.content
+            if (delta) yield { type: 'token', content: delta }
+            // usage 统计（最后一帧）
+            if (json.usage) {
+              inputTokens = json.usage.prompt_tokens ?? 0
+              outputTokens = json.usage.completion_tokens ?? 0
+              totalTokens = json.usage.total_tokens ?? (inputTokens + outputTokens)
+            }
+          } catch {
+            // 忽略解析错误的帧
+          }
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  yield { type: 'done', usage: { inputTokens, outputTokens, totalTokens } }
+}
+
+// Anthropic 流式
+async function* streamAnthropic(
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  options: { model: string; temperature?: number; apiKey: string; baseUrl: string }
+): AsyncGenerator<StreamChunk> {
+  const systemMsg = messages.find((m) => m.role === 'system')
+  const chatMessages = messages.filter((m) => m.role !== 'system')
+  const url = `${options.baseUrl.replace(/\/$/, '')}/v1/messages`
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': options.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: options.model,
+      max_tokens: 4096,
+      system: systemMsg?.content,
+      messages: chatMessages.map((m) => ({ role: m.role, content: m.content })),
+      temperature: options.temperature ?? 0.7,
+      stream: true,
+    }),
+    signal: AbortSignal.timeout(120000),
+  })
+  if (!res.ok) {
+    const txt = await res.text()
+    throw new Error(`Anthropic 流式调用失败 (${res.status}): ${txt.slice(0, 300)}`)
+  }
+  if (!res.body) throw new Error('响应无 body')
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let inputTokens = 0
+  let outputTokens = 0
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const events = buffer.split('\n\n')
+      buffer = events.pop() || ''
+      for (const evt of events) {
+        const lines = evt.split('\n')
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith('data:')) continue
+          const data = trimmed.slice(5).trim()
+          try {
+            const json = JSON.parse(data)
+            if (json.type === 'content_block_delta' && json.delta?.text) {
+              yield { type: 'token', content: json.delta.text }
+            }
+            if (json.type === 'message_delta' && json.usage) {
+              outputTokens = json.usage.output_tokens ?? outputTokens
+            }
+            if (json.type === 'message_start' && json.message?.usage) {
+              inputTokens = json.message.usage.input_tokens ?? 0
+            }
+          } catch {
+            // 忽略
+          }
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  yield { type: 'done', usage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens } }
+}
+
+// 统一流式入口：根据 model 自动路由
+export async function* streamChatCompletion(
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  options: { model?: string; temperature?: number } = {}
+): AsyncGenerator<StreamChunk> {
+  let model = options.model
+  if (!model) {
+    const defaultModel = await getDefaultModel()
+    if (defaultModel) {
+      model = defaultModel.model
+    } else {
+      yield { type: 'error', error: '未配置任何可用的模型' }
+      return
+    }
+  }
+  const provider = getProviderByModel(model)
+  const temperature = options.temperature ?? 0.7
+
+  // ZAI
+  if (provider === 'zai') {
+    const settings = await db.setting.findMany({ where: { key: { startsWith: 'provider.zai.' } } })
+    const cfg: Record<string, string> = {}
+    for (const s of settings) {
+      const m = s.key.match(/^provider\.zai\.(\w+)$/)
+      if (m) cfg[m[1]] = s.value
+    }
+    const apiKey = cfg.apiKey || process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY || ''
+    const baseUrl = (cfg.baseUrl || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/$/, '')
+    if (!apiKey) {
+      yield { type: 'error', error: '智谱 GLM 未配置 API Key' }
+      return
+    }
+    yield* streamOpenAICompatible(messages, { model: model || 'glm-4.6', temperature, apiKey, baseUrl, provider: 'zai' })
+    return
+  }
+
+  // 自定义服务商
+  if (provider === 'custom') {
+    const parsed = parseCustomModel(model)
+    if (!parsed) {
+      yield { type: 'error', error: `自定义模型格式错误：${model}` }
+      return
+    }
+    const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
+    if (!cp || !cp.enabled || !cp.apiKey) {
+      yield { type: 'error', error: `自定义服务商不可用` }
+      return
+    }
+    yield* streamOpenAICompatible(messages, { model: parsed.modelId, temperature, apiKey: cp.apiKey, baseUrl: cp.baseUrl, provider: 'custom' })
+    return
+  }
+
+  // 其他厂商
+  const configs = await loadProviderConfigs()
+  const cfg = configs.get(provider)
+  if (!cfg || !cfg.apiKey) {
+    yield { type: 'error', error: `模型 ${model} 需要配置 ${provider} 厂商的 API Key` }
+    return
+  }
+
+  if (provider === 'anthropic') {
+    yield* streamAnthropic(messages, { model, temperature, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl })
+    return
+  }
+
+  // Google Gemini 暂不支持流式（走非流式兜底）
+  if (provider === 'google') {
+    const result = await callGoogle(messages, { model, temperature, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl })
+    // 分段 yield 模拟流式
+    const chunkSize = 40
+    for (let i = 0; i < result.content.length; i += chunkSize) {
+      yield { type: 'token', content: result.content.slice(i, i + chunkSize) }
+    }
+    yield { type: 'done', usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, totalTokens: result.totalTokens } }
+    return
+  }
+
+  if (OPENAI_COMPATIBLE_PROVIDERS.has(provider)) {
+    yield* streamOpenAICompatible(messages, { model, temperature, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, provider })
+    return
+  }
+
+  // 兜底
+  yield { type: 'error', error: `不支持的模型：${model}` }
 }
 
 // webSearch 已移除 ZAI SDK 依赖

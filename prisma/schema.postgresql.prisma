@@ -1,0 +1,405 @@
+// ====================================================
+// Prisma Schema for PostgreSQL（生产环境使用）
+// 使用方法：
+// 1. 设置 DATABASE_URL=postgresql://user:pass@host:5432/tagent
+// 2. 复制此文件为 prisma/schema.prisma（替换 SQLite 版本）
+// 3. 运行 npx prisma generate && npx prisma db push
+//
+// 与 SQLite 版本的差异：
+// - provider 改为 postgresql
+// - 所有 String @default("") 保持不变（PostgreSQL 支持）
+// - 添加了 @db.Text 注解（可选，用于长文本字段）
+// - JSON 字段使用 Json 类型（PostgreSQL 原生支持）
+// ====================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 以下模型与 SQLite 版本完全一致
+// Prisma 会自动处理类型映射
+
+model User {
+  id                    String   @id @default(cuid())
+  username              String   @unique
+  passwordHash          String
+  otpSecret             String   @default("")
+  otpEnabled            Boolean  @default(false)
+  otpRecoveryCodes      String   @default("[]")
+  otpEnabledAt          DateTime?
+  lastPasswordChangeAt  DateTime?
+  matrixUserId          String   @default("")
+  matrixAccessToken     String   @default("")
+  matrixHomeserver      String   @default("")
+  role                  String   @default("admin")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  sessions              Session[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userAgent String   @default("")
+  ip        String   @default("")
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Agent {
+  id           String   @id @default(cuid())
+  name         String
+  description  String   @default("")
+  type         String   @default("assistant")
+  systemPrompt String   @default("")
+  model        String   @default("glm-4.6")
+  temperature  Float    @default(0.7)
+  status       String   @default("active")
+  runtime      String   @default("built-in")
+  runtimeConfig String  @default("{}")
+  avatar       String   @default("")
+  capabilities String   @default("")
+  tags         String   @default("")
+  successRate  Float    @default(95.0)
+  totalRuns    Int      @default(0)
+  parentId     String   @default("")
+  workspaceDir String   @default("")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  conversations Conversation[]
+  tasks        Task[]
+  runs         AgentRun[]
+  versions     AgentVersion[]
+  memories     Memory[]
+  dreams       Dream[]
+  agentSkills  AgentSkill[]
+}
+
+model Memory {
+  id          String   @id @default(cuid())
+  agentId     String
+  type        String   @default("short_term")
+  category    String   @default("general")
+  content     String
+  summary     String   @default("")
+  importance  Float    @default(0.5)
+  accessCount Int      @default(0)
+  decay       Float    @default(1.0)
+  source      String   @default("conversation")
+  sourceId    String   @default("")
+  tags        String   @default("")
+  metadata    String   @default("{}")
+  createdAt   DateTime @default(now())
+  lastAccessed DateTime @default(now())
+  consolidated Boolean  @default(false)
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  @@index([agentId, type])
+  @@index([agentId, importance])
+  @@index([agentId, lastAccessed])
+}
+
+model Dream {
+  id          String   @id @default(cuid())
+  agentId     String
+  type        String   @default("consolidation")
+  status      String   @default("pending")
+  inputMemories String @default("[]")
+  outputInsights String @default("[]")
+  summary     String   @default("")
+  newMemories Int      @default(0)
+  consolidated Int     @default(0)
+  forgotten   Int      @default(0)
+  duration    Int      @default(0)
+  model       String   @default("glm-4.6")
+  createdAt   DateTime @default(now())
+  completedAt DateTime?
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  @@index([agentId, status])
+  @@index([agentId, createdAt])
+}
+
+model AgentVersion {
+  id           String   @id @default(cuid())
+  agentId      String
+  version      Int
+  name         String
+  description  String   @default("")
+  systemPrompt String   @default("")
+  model        String   @default("glm-4.6")
+  temperature  Float    @default(0.7)
+  capabilities String   @default("")
+  tags         String   @default("")
+  config       String   @default("{}")
+  note         String   @default("")
+  createdAt    DateTime @default(now())
+  agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+}
+
+model Conversation {
+  id        String    @id @default(cuid())
+  agentId   String
+  title     String    @default("New Conversation")
+  pinned    Boolean   @default(false)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  messages  Message[]
+}
+
+model Message {
+  id             String   @id @default(cuid())
+  conversationId String
+  role           String
+  content        String
+  tokens         Int      @default(0)
+  createdAt      DateTime @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  @@index([conversationId, createdAt])
+}
+
+model Task {
+  id              String   @id @default(cuid())
+  agentId         String
+  title           String
+  description     String   @default("")
+  status          String   @default("pending")
+  priority        String   @default("medium")
+  progress        Int      @default(0)
+  result          String   @default("")
+  dueDate         DateTime?
+  scheduleType    String   @default("none")
+  cronExpression  String   @default("")
+  intervalMinutes Int      @default(0)
+  scheduleEnabled Boolean  @default(false)
+  lastRunAt       DateTime?
+  nextRunAt       DateTime?
+  runCount        Int      @default(0)
+  prompt          String   @default("")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  @@index([scheduleEnabled, nextRunAt])
+}
+
+model AgentRun {
+  id           String   @id @default(cuid())
+  agentId      String
+  status       String   @default("success")
+  tokensUsed   Int      @default(0)
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  duration     Int      @default(0)
+  model        String   @default("glm-4.6")
+  cost         Float    @default(0)
+  createdAt    DateTime @default(now())
+  agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  @@index([agentId, createdAt])
+  @@index([createdAt])
+}
+
+model NewsArticle {
+  id          String   @id @default(cuid())
+  title       String
+  url         String
+  snippet     String   @default("")
+  source      String   @default("")
+  category    String   @default("general")
+  publishedAt DateTime?
+  fetchedAt   DateTime @default(now())
+  urlUnique   String   @unique
+}
+
+model Paper {
+  id          String   @id @default(cuid())
+  title       String
+  authors     String   @default("")
+  abstract    String   @default("")
+  url         String   @unique
+  tags        String   @default("")
+  publishedAt DateTime?
+  fetchedAt   DateTime @default(now())
+  saved       Boolean  @default(false)
+}
+
+model Workflow {
+  id          String   @id @default(cuid())
+  name        String   @default("未命名工作流")
+  description String   @default("")
+  nodes       WorkflowNode[]
+  edges       WorkflowEdge[]
+  runs        WorkflowRun[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model WorkflowRun {
+  id          String   @id @default(cuid())
+  workflowId  String?
+  workflowName String  @default("未命名工作流")
+  input       String   @default("")
+  finalOutput String   @default("")
+  steps       String   @default("[]")
+  success     Boolean  @default(false)
+  totalSteps  Int      @default(0)
+  successSteps Int     @default(0)
+  failedSteps Int      @default(0)
+  totalTokens Int      @default(0)
+  totalDuration Int    @default(0)
+  nodeCount   Int      @default(0)
+  edgeCount   Int      @default(0)
+  createdAt   DateTime @default(now())
+  workflow    Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+}
+
+model WorkflowNode {
+  id         String   @id @default(cuid())
+  workflowId String
+  agentId    String
+  agentName  String
+  agentType  String
+  x          Float    @default(0)
+  y          Float    @default(0)
+  config     String   @default("{}")
+  workflow   Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+}
+
+model WorkflowEdge {
+  id         String   @id @default(cuid())
+  workflowId String
+  fromNodeId String
+  toNodeId   String
+  workflow   Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+}
+
+model Setting {
+  key       String   @id
+  value     String   @default("")
+  category  String   @default("general")
+  secret    Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+}
+
+model CustomProvider {
+  id        String   @id @default(cuid())
+  name      String
+  baseUrl   String
+  apiKey    String
+  models    String   @default("[]")
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ModelPricing {
+  id          String   @id @default(cuid())
+  modelKey    String   @unique
+  displayName String   @default("")
+  inputPrice  Float    @default(0)
+  outputPrice Float    @default(0)
+  currency    String   @default("CNY")
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model GroupConversation {
+  id            String   @id @default(cuid())
+  title         String   @default("群聊")
+  description   String   @default("")
+  agentIds      String
+  createdBy     String   @default("")
+  matrixRoomId  String   @default("")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  messages      GroupMessage[]
+  @@index([createdBy])
+}
+
+model GroupMessage {
+  id                   String   @id @default(cuid())
+  groupConversationId  String
+  groupConversation    GroupConversation @relation(fields: [groupConversationId], references: [id], onDelete: Cascade)
+  role                 String
+  content              String
+  agentId              String   @default("")
+  agentName            String   @default("")
+  tokens               Int      @default(0)
+  createdAt            DateTime @default(now())
+  @@index([groupConversationId, createdAt])
+}
+
+model Skill {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String   @default("")
+  content     String
+  tools       String   @default("[]")
+  tags        String   @default("")
+  category    String   @default("general")
+  enabled     Boolean  @default(true)
+  isBuiltin   Boolean  @default(false)
+  version     String   @default("1.0.0")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  agents      AgentSkill[]
+}
+
+model AgentSkill {
+  id        String   @id @default(cuid())
+  agentId   String
+  skillId   String
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  skill     Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  @@unique([agentId, skillId])
+  @@index([agentId])
+  @@index([skillId])
+}
+
+model McpServer {
+  id          String   @id @default(cuid())
+  name        String
+  transport   String   @default("stdio")
+  command     String   @default("")
+  args        String   @default("[]")
+  env         String   @default("{}")
+  url         String   @default("")
+  enabled     Boolean  @default(true)
+  autoConnect Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model ToolGuardRule {
+  id          String   @id @default(cuid())
+  pattern     String
+  action      String   @default("deny")
+  params      String   @default("{}")
+  description String   @default("")
+  enabled     Boolean  @default(true)
+  isBuiltin   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model TaskLoop {
+  id          String   @id @default(cuid())
+  agentId     String
+  status      String   @default("idle")
+  followUp    String   @default("")
+  maxTurns    Int      @default(10)
+  currentTurn Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  @@index([agentId, status])
+}
