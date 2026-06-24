@@ -165,7 +165,11 @@ export async function isModelAvailable(model: string): Promise<boolean> {
     const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
     return !!(cp && cp.enabled && cp.apiKey)
   }
-  return isProviderConfigured(provider)
+  // 内置 provider 已配置则可用
+  if (await isProviderConfigured(provider)) return true
+  // 回退：检查自定义服务商是否提供了该模型
+  const customProvider = await findCustomProviderForModel(model)
+  return !!customProvider
 }
 
 // 解析自定义模型 ID：custom:{providerId}:{modelId} → { providerId, modelId }
@@ -180,6 +184,35 @@ export function parseCustomModel(modelId: string): { providerId: string; modelId
   const modelPart = rest.slice(colonIdx + 1)
   if (!providerId || !modelPart) return null
   return { providerId, modelId: modelPart }
+}
+
+// 查找自定义服务商中提供了指定模型 ID 的服务商（用于内置 provider 未配置时的回退）
+// 例如：用户在商汤（自定义服务商）配置了 deepseek-chat 模型，但未配置内置 deepseek provider
+export async function findCustomProviderForModel(modelId: string): Promise<{
+  providerId: string
+  providerName: string
+  baseUrl: string
+  apiKey: string
+  modelId: string // 实际传给 API 的模型 ID
+} | null> {
+  const providers = await db.customProvider.findMany({ where: { enabled: true } })
+  for (const p of providers) {
+    if (!p.apiKey) continue
+    try {
+      const models = JSON.parse(p.models || '[]') as Array<{ id: string; name?: string }>
+      const found = models.find((m) => m.id === modelId)
+      if (found) {
+        return {
+          providerId: p.id,
+          providerName: p.name,
+          baseUrl: p.baseUrl,
+          apiKey: p.apiKey,
+          modelId: found.id,
+        }
+      }
+    } catch {}
+  }
+  return null
 }
 
 // 获取所有自定义服务商（供前端展示模型列表）
@@ -468,7 +501,18 @@ export async function chatCompletion(
   const configs = await loadProviderConfigs()
   const cfg = configs.get(provider)
   if (!cfg || !cfg.apiKey) {
-    throw new Error(`模型 ${model} 需要配置 ${provider} 厂商的 API Key，请在「设置 → 厂商配置」中填写`)
+    // 回退：查找自定义服务商是否提供了该模型（如商汤提供 deepseek-chat）
+    const customProvider = await findCustomProviderForModel(model)
+    if (customProvider) {
+      return callOpenAICompatible(messages, {
+        model: customProvider.modelId,
+        temperature,
+        apiKey: customProvider.apiKey,
+        baseUrl: customProvider.baseUrl,
+        provider: 'custom',
+      })
+    }
+    throw new Error(`模型 ${model} 需要配置 ${provider} 厂商的 API Key，请在「设置 → 厂商配置」中填写，或在自定义服务商中添加该模型`)
   }
 
   // Anthropic 专用接口
@@ -706,7 +750,19 @@ export async function* streamChatCompletion(
   const configs = await loadProviderConfigs()
   const cfg = configs.get(provider)
   if (!cfg || !cfg.apiKey) {
-    yield { type: 'error', error: `模型 ${model} 需要配置 ${provider} 厂商的 API Key` }
+    // 回退：查找自定义服务商是否提供了该模型（如商汤提供 deepseek-chat）
+    const customProvider = await findCustomProviderForModel(model)
+    if (customProvider) {
+      yield* streamOpenAICompatible(messages, {
+        model: customProvider.modelId,
+        temperature,
+        apiKey: customProvider.apiKey,
+        baseUrl: customProvider.baseUrl,
+        provider: 'custom',
+      })
+      return
+    }
+    yield { type: 'error', error: `模型 ${model} 需要配置 ${provider} 厂商的 API Key，或在自定义服务商中添加该模型` }
     return
   }
 
