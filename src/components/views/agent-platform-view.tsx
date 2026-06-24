@@ -499,7 +499,7 @@ function McpTab() {
     try {
       await api('/api/mcp/connect', {
         method: 'POST',
-        body: JSON.stringify({ serverName: s.name }),
+        body: JSON.stringify({ id: s.id }),
       })
       toast.success(`「${s.name}」已连接`)
       load()
@@ -515,7 +515,7 @@ function McpTab() {
     try {
       await api('/api/mcp/disconnect', {
         method: 'POST',
-        body: JSON.stringify({ serverName: s.name }),
+        body: JSON.stringify({ id: s.id }),
       })
       toast.success(`「${s.name}」已断开`)
       load()

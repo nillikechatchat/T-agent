@@ -237,11 +237,10 @@ export function SkillsView() {
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  // ---------- MCP 状态（保持原有逻辑） ----------
-  const [mcpServers, setMcpServers] = useState<Array<{ id: string; name: string; url: string; command: string; enabled: boolean }>>([
-    { id: '1', name: 'filesystem', url: 'npx @anthropic-ai/mcp-filesystem', command: 'npx', enabled: false },
-  ])
+  // ---------- MCP 状态（调用真实 API 持久化） ----------
+  const [mcpServers, setMcpServers] = useState<Array<{ id: string; name: string; url: string; command: string; enabled: boolean }>>([])
   const [newMcp, setNewMcp] = useState({ name: '', url: '', command: '' })
+  const [mcpLoading, setMcpLoading] = useState(false)
 
   // ----------------------------------------------------
   // 数据加载
@@ -411,21 +410,70 @@ export function SkillsView() {
   }
 
   // ----------------------------------------------------
-  // MCP 操作（保持原有逻辑）
+  // MCP 操作（调用真实 API 持久化）
   // ----------------------------------------------------
 
-  const addMcp = () => {
+  // 加载 MCP 服务器列表
+  const loadMcpServers = useCallback(async () => {
+    setMcpLoading(true)
+    try {
+      const res = await api<{ servers: Array<{ id: string; name: string; url: string; command: string; enabled: boolean }> }>('/api/mcp/servers')
+      setMcpServers(res.servers || [])
+    } catch (e) {
+      toast.error('加载 MCP 服务器失败', { description: (e as Error).message })
+    } finally {
+      setMcpLoading(false)
+    }
+  }, [])
+
+  // 组件挂载时加载 MCP 服务器
+  useEffect(() => {
+    loadMcpServers()
+  }, [loadMcpServers])
+
+  const addMcp = async () => {
     if (!newMcp.name.trim() || !newMcp.url.trim()) return
-    setMcpServers([...mcpServers, { id: Date.now().toString(), ...newMcp, enabled: true }])
-    setNewMcp({ name: '', url: '', command: '' })
+    try {
+      await api('/api/mcp/servers', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newMcp.name.trim(),
+          command: newMcp.command.trim() || 'npx',
+          url: newMcp.url.trim(),
+          transport: 'stdio',
+          enabled: true,
+        }),
+      })
+      setNewMcp({ name: '', url: '', command: '' })
+      toast.success(`MCP 服务器「${newMcp.name}」已添加`)
+      loadMcpServers()
+    } catch (e) {
+      toast.error('添加 MCP 服务器失败', { description: (e as Error).message })
+    }
   }
 
-  const toggleMcp = (id: string) => {
-    setMcpServers(mcpServers.map(s => s.id === id ? { ...s, enabled: !s.enabled } : s))
+  const toggleMcp = async (id: string) => {
+    const server = mcpServers.find((s) => s.id === id)
+    if (!server) return
+    try {
+      await api(`/api/mcp/servers/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: !server.enabled }),
+      })
+      loadMcpServers()
+    } catch (e) {
+      toast.error('切换状态失败', { description: (e as Error).message })
+    }
   }
 
-  const deleteMcp = (id: string) => {
-    setMcpServers(mcpServers.filter(s => s.id !== id))
+  const deleteMcp = async (id: string) => {
+    try {
+      await api(`/api/mcp/servers/${id}`, { method: 'DELETE' })
+      toast.success('已删除')
+      loadMcpServers()
+    } catch (e) {
+      toast.error('删除失败', { description: (e as Error).message })
+    }
   }
 
   // ----------------------------------------------------

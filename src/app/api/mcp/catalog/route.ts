@@ -1,0 +1,57 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { requireSession } from '@/lib/session-guard'
+import {
+  getAllMcpServers,
+  getMcpServersByCategory,
+  searchMcpServers,
+  getActiveMcpServers,
+  MCP_STATS,
+  MCP_CATEGORY_LABELS,
+  type McpCategory,
+} from '@/lib/mcp-catalog'
+
+export const dynamic = 'force-dynamic'
+
+// GET /api/mcp/catalog — 返回 MCP 服务器预置目录
+// 查询参数：
+//   ?category=<category>  按分类筛选
+//   ?q=<keyword>          关键词搜索
+//   ?active=true          仅返回 active 状态的服务器
+//   ?stats=true           仅返回统计数据
+export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { searchParams } = new URL(req.url)
+    const category = searchParams.get('category') as McpCategory | null
+    const q = searchParams.get('q')
+    const onlyActive = searchParams.get('active') === 'true'
+    const onlyStats = searchParams.get('stats') === 'true'
+
+    // 仅返回统计数据
+    if (onlyStats) {
+      return NextResponse.json({ stats: MCP_STATS, categories: MCP_CATEGORY_LABELS })
+    }
+
+    let servers
+    if (q) {
+      servers = searchMcpServers(q)
+    } else if (category && MCP_CATEGORY_LABELS[category]) {
+      servers = getMcpServersByCategory(category)
+    } else if (onlyActive) {
+      servers = getActiveMcpServers()
+    } else {
+      servers = getAllMcpServers()
+    }
+
+    return NextResponse.json({
+      servers,
+      total: servers.length,
+      categories: MCP_CATEGORY_LABELS,
+      stats: MCP_STATS,
+    })
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
+}

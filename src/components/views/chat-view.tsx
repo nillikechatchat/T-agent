@@ -425,9 +425,25 @@ export function ChatView() {
   }
 
   // 计算 @ 提及候选列表
+  // 单聊模式：工作流 + 全部智能体
+  // 群聊模式：仅当前群聊中的智能体（支持智能体之间 @ 对话）
   const mentionCandidates = useMemo(() => {
     if (!mentionQuery) return []
     const q = mentionQuery.toLowerCase()
+    // 群聊模式：只显示当前群聊的智能体
+    if (groupMode && currentGroupConv) {
+      return currentGroupConv.agents
+        .filter((a) => a.name.toLowerCase().includes(q))
+        .slice(0, 8)
+        .map((a) => ({
+          id: a.id,
+          name: a.name,
+          description: `${a.type} · 群聊成员`,
+          nodeCount: 0,
+          kind: 'agent' as const,
+        }))
+    }
+    // 单聊模式：工作流 + 全部智能体
     const wfs = mentionable.workflows
       .filter((w) => w.name.toLowerCase().includes(q))
       .slice(0, 4)
@@ -437,7 +453,7 @@ export function ChatView() {
       .slice(0, 3)
       .map((a) => ({ ...a, kind: 'agent' as const }))
     return [...wfs, ...ags]
-  }, [mentionQuery, mentionable])
+  }, [mentionQuery, mentionable, groupMode, currentGroupConv])
 
   // 处理输入变化，检测 @ 提及
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -1436,11 +1452,13 @@ export function ChatView() {
               </div>
             )}
             <div className="relative">
-              {/* @ 提及选择器（仅单聊） */}
-              {!groupMode && mentionQuery !== null && mentionCandidates.length > 0 && (
+              {/* @ 提及选择器（单聊：工作流+智能体；群聊：仅群聊成员智能体） */}
+              {mentionQuery !== null && mentionCandidates.length > 0 && (
                 <div className="absolute bottom-full left-0 right-0 mb-1 rounded-lg border border-border bg-popover shadow-lg overflow-hidden z-20 max-h-60 overflow-y-auto scrollbar-thin">
                   <div className="px-2 py-1 text-[10px] text-muted-foreground border-b border-border bg-muted/30">
-                    @ 提及工作流或智能体（↑↓ 选择 · Enter 确认 · Esc 取消）
+                    {groupMode
+                      ? '@ 提及群聊智能体（仅被 @ 的智能体回复 · ↑↓ 选择 · Enter 确认 · Esc 取消）'
+                      : '@ 提及工作流或智能体（↑↓ 选择 · Enter 确认 · Esc 取消）'}
                   </div>
                   {mentionCandidates.map((c, i) => (
                     <button
@@ -1483,8 +1501,8 @@ export function ChatView() {
                 onChange={handleInputChange}
                 onKeyDown={handleKeyDown}
                 placeholder={groupMode
-                  ? `向「${currentGroupConv?.title ?? '群聊'}」发送消息…  ${currentGroupConv ? `(${currentGroupConv.agents.length} 个智能体将依次回复)` : ''}  (Enter 发送)`
-                  : `向 ${currentAgent.name} 发送消息…  @提及工作流  /快捷指令  (Enter 发送)`
+                  ? `向「${currentGroupConv?.title ?? '群聊'}」发送消息…  @提及智能体（仅被@的回复，无@则全部回复）  (Enter 发送)`
+                  : `向 ${currentAgent?.name ?? '助手'} 发送消息…  @提及工作流  /快捷指令  (Enter 发送)`
                 }
                 rows={2}
                 disabled={sending}

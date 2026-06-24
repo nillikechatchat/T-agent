@@ -47,8 +47,13 @@ export async function POST(req: NextRequest) {
     }
 
     // 将优化提示词追加到智能体的 systemPrompt
+    // 去重：先移除旧的「# 优化方向指导」段落，再追加新的，避免多次应用导致膨胀
+    const baseSystemPrompt = (agent.systemPrompt || '').replace(
+      /\n\n# 优化方向指导[\s\S]*?(?=\n\n# |$)|\n\n# 优化方向指导[\s\S]*$/g,
+      ''
+    ).trimEnd()
     const optimizationSection = `\n\n# 优化方向指导\n${optimizationPrompts.join('\n\n')}`
-    const newSystemPrompt = (agent.systemPrompt || '') + optimizationSection
+    const newSystemPrompt = baseSystemPrompt + optimizationSection
 
     await db.agent.update({
       where: { id: agentId },

@@ -11,6 +11,7 @@ import {
   AGENT_TYPES,
   DEFAULT_SYSTEM_PROMPTS,
   getAgentTypeInfo,
+  OPTIMIZATION_DIRECTIONS,
   type AgentType,
 } from '@/lib/agents'
 import {
@@ -1058,6 +1059,34 @@ export function AgentsView() {
                   placeholder="定义智能体的角色、风格与约束"
                 />
               </div>
+
+              {/* 已应用的优化方向（从 systemPrompt 解析，只读展示） */}
+              {(() => {
+                // 从 systemPrompt 中解析已应用的优化方向
+                const appliedDirs = OPTIMIZATION_DIRECTIONS.filter((d) =>
+                  form.systemPrompt.includes(`## 优化方向：${d.label}`)
+                )
+                if (appliedDirs.length === 0) return null
+                return (
+                  <div className="space-y-1.5">
+                    <Label className="flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      已应用优化方向
+                      <Badge variant="outline" className="h-4 text-[10px] px-1.5 font-normal">{appliedDirs.length} 个</Badge>
+                    </Label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {appliedDirs.map((d) => (
+                        <Badge key={d.key} variant="outline" className={cn('h-5 text-[10px] px-2', d.color)}>
+                          {d.label}
+                        </Badge>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      可在「记忆与做梦」视图的一键优化功能中调整优化方向
+                    </p>
+                  </div>
+                )
+              })()}
 
               {/* 技能选择（仅编辑模式） */}
               {editingId && (

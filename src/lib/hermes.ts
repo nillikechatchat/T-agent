@@ -110,9 +110,20 @@ export async function hermesChat(
     }
   }
 
-  // 3. 构建最终系统提示
+  // 3. 构建最终系统提示（含记忆 + 工作流 + 技能上下文）
   const baseSystemPrompt = messages.find((m) => m.role === 'system')?.content || HERMES_SYSTEM_PROMPT
-  const fullSystemPrompt = baseSystemPrompt + memoryContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
+  // 加载智能体关联的技能上下文（built-in 运行时也生效，不再仅依赖 HermesRuntime）
+  let skillsContext = ''
+  if (agentId) {
+    try {
+      const { getAgentSkills, buildSkillsContext } = await import('@/lib/skills')
+      const skills = await getAgentSkills(agentId)
+      skillsContext = buildSkillsContext(skills)
+    } catch {
+      // 技能加载失败不阻塞对话
+    }
+  }
+  const fullSystemPrompt = baseSystemPrompt + memoryContext + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
 
   // 4. 构建运行时消息
   const runtimeMessages: RuntimeMessage[] = [
@@ -231,9 +242,20 @@ export async function* hermesChatStream(
     }
   }
 
-  // 3. 构建最终系统提示
+  // 3. 构建最终系统提示（含记忆 + 工作流 + 技能上下文）
   const baseSystemPrompt = messages.find((m) => m.role === 'system')?.content || HERMES_SYSTEM_PROMPT
-  const fullSystemPrompt = baseSystemPrompt + memoryContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
+  // 加载智能体关联的技能上下文（built-in 运行时也生效）
+  let skillsContext = ''
+  if (agentId) {
+    try {
+      const { getAgentSkills, buildSkillsContext } = await import('@/lib/skills')
+      const skills = await getAgentSkills(agentId)
+      skillsContext = buildSkillsContext(skills)
+    } catch {
+      // 技能加载失败不阻塞对话
+    }
+  }
+  const fullSystemPrompt = baseSystemPrompt + memoryContext + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
 
   // 4. 构建 LLM 消息
   const runtimeMessages: RuntimeMessage[] = [

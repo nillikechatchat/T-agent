@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
-import { updateSkill, deleteSkill, type SkillInput } from '@/lib/skills'
+import { updateSkill, deleteSkill, rowToSkill, type SkillInput } from '@/lib/skills'
 
 export const dynamic = 'force-dynamic'
 
-// GET /api/skills/[id] — 返回单个技能详情
+// GET /api/skills/[id] — 返回单个技能详情（使用 rowToSkill 保证 tags/tools 格式一致）
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
@@ -14,7 +14,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params
     const skill = await db.skill.findUnique({ where: { id } })
     if (!skill) return NextResponse.json({ error: '未找到' }, { status: 404 })
-    return NextResponse.json({ skill })
+    return NextResponse.json({ skill: rowToSkill(skill) })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 })
   }

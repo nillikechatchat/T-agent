@@ -3,12 +3,19 @@ import { db } from '@/lib/db'
 import { hermesChat } from '@/lib/hermes'
 import { requireSession } from '@/lib/session-guard'
 import { getModelPricing, calculateCost } from '@/lib/models'
+import { createNamedLogger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
+const logger = createNamedLogger('group-chat')
+
 // 上下文窗口：最近 N 条消息注入 LLM
 const CONTEXT_WINDOW = 20
+// 链式 @ 触发最大深度（防止死循环）
+const MAX_MENTION_CHAIN = 5
+// 单次回复最大 token（控制群聊篇幅）
+const MAX_REPLY_AGENTS = 10
 
 // 安全解析 agentIds JSON 字符串
 function parseAgentIds(raw: string): string[] {
@@ -38,15 +45,118 @@ function buildHistoryMessages(
       return { role: 'user' as const, content: m.content }
     }
     // assistant：标注归属 agent，方便其他 agent 区分
-    const prefix = m.agentName ? `[${m.agentName}]` : '[助手]'
+    const prefix = m.agentName ? `@${m.agentName}` : '@助手'
     return { role: 'assistant' as const, content: `${prefix} ${m.content}` }
   })
 }
 
+// 解析文本中 @ 提及的智能体名称，返回匹配到的 agent 列表
+// 支持 @名称 格式（名称含中文/英文/数字）
+function parseMentions(
+  text: string,
+  agents: Array<{ id: string; name: string }>
+): Array<{ id: string; name: string }> {
+  const mentioned: Array<{ id: string; name: string }> = []
+  // 按名称长度降序排列，优先匹配长名称（避免"张三"匹配到"张三丰"的子串）
+  const sortedAgents = [...agents].sort((a, b) => b.name.length - a.name.length)
+  const matchedIds = new Set<string>()
+
+  for (const agent of sortedAgents) {
+    // 转义正则特殊字符
+    const escapedName = agent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // 匹配 @名称（名称后需是空格、标点或行尾，避免部分匹配）
+    const regex = new RegExp(`@${escapedName}(?=[\\s,，。.！!？?；;:：]|$)`, 'g')
+    if (regex.test(text) && !matchedIds.has(agent.id)) {
+      mentioned.push({ id: agent.id, name: agent.name })
+      matchedIds.add(agent.id)
+    }
+  }
+  return mentioned
+}
+
+// 调用单个智能体并保存回复
+async function callAgentAndSave(
+  agent: { id: string; name: string; type: string; systemPrompt: string; model: string; temperature: number },
+  groupSystemPromptExtra: string,
+  contextMessages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  groupConversationId: string,
+  allAgents: Array<{ id: string; name: string }>
+): Promise<{ reply: string; inputTokens: number; outputTokens: number; totalTokens: number; mentionedAgents: Array<{ id: string; name: string }> }> {
+  // 群聊系统提示：共享记忆 + @ 规则
+  const groupSystemPrompt = `${agent.systemPrompt || `你是${agent.name}。`}
+
+你正在参与一个多智能体群聊。群聊中的所有消息对所有智能体共享可见。
+- 你可以看到所有智能体的历史回复（标注为 @智能体名），这是群聊的共享记忆。
+- 如果你想让某个智能体回应，请在回复中使用 @智能体名 提及它。
+- 简洁回复（200字以内），突出你的专长领域（${agent.type}）。
+- 如有需要可使用 Markdown 排版。
+${groupSystemPromptExtra}`
+
+  const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: groupSystemPrompt },
+    ...contextMessages,
+  ]
+
+  const start = Date.now()
+  const modelUsed = agent.model || 'glm-4.6'
+  const { reply, inputTokens, outputTokens, totalTokens } = await hermesChat(llmMessages, {
+    model: modelUsed,
+    temperature: agent.temperature,
+    agentId: agent.id,
+  })
+  const duration = Date.now() - start
+
+  // 保存回复
+  await db.groupMessage.create({
+    data: {
+      groupConversationId,
+      role: 'assistant',
+      content: reply,
+      agentId: agent.id,
+      agentName: agent.name,
+      tokens: Math.ceil(reply.length / 3),
+    },
+  })
+
+  // 记录运行历史
+  try {
+    let cost = 0
+    const pricing = await getModelPricing(modelUsed)
+    if (pricing) {
+      cost = calculateCost(inputTokens, outputTokens, pricing.input, pricing.output)
+    }
+    await db.agentRun.create({
+      data: {
+        agentId: agent.id,
+        status: 'success',
+        tokensUsed: totalTokens || Math.ceil(reply.length / 3),
+        inputTokens,
+        outputTokens,
+        duration,
+        model: modelUsed,
+        cost,
+      },
+    })
+    await db.agent.update({
+      where: { id: agent.id },
+      data: { totalRuns: { increment: 1 } },
+    })
+  } catch {
+    // 静默失败
+  }
+
+  // 解析回复中 @ 的其他智能体
+  const mentionedAgents = parseMentions(reply, allAgents.filter((a) => a.id !== agent.id))
+
+  return { reply, inputTokens, outputTokens, totalTokens, mentionedAgents }
+}
+
 // POST /api/group-chat/[id]/messages — 发送消息触发群聊
 // 请求体：{ content }
-// 逻辑：保存用户消息 → 依次调用每个 agent 的 hermesChat → 每个 agent 看到前面 agent 的回复 → 持久化每条回复
-// 返回 { messages: [用户消息, agent1回复, agent2回复, ...] }
+// 逻辑：
+//   1. 解析用户消息中的 @提及，只调用被 @ 的智能体（无 @ 则所有智能体依次回复）
+//   2. 智能体回复后解析其 @提及，链式触发被 @ 的智能体（最大深度 MAX_MENTION_CHAIN）
+//   3. 群聊记忆所有智能体共享（通过 contextMessages 注入完整历史）
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
@@ -68,7 +178,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: '群聊不存在' }, { status: 404 })
     }
 
-    // 2. 获取会话的所有 agent（按 agentIds 顺序，确保稳定）
+    // 2. 获取会话的所有 agent
     const agentIds = parseAgentIds(conversation.agentIds)
     if (agentIds.length < 2) {
       return NextResponse.json(
@@ -85,11 +195,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         { status: 400 }
       )
     }
-    // 按 agentIds 顺序排列
     const agentMap = new Map(agents.map((a) => [a.id, a]))
     const orderedAgents = agentIds
       .map((aid) => agentMap.get(aid))
       .filter((a): a is NonNullable<typeof a> => !!a)
+
+    // 所有智能体信息（用于 @ 解析）
+    const allAgentInfos = orderedAgents.map((a) => ({ id: a.id, name: a.name }))
 
     // 3. 保存用户消息
     const userMessage = await db.groupMessage.create({
@@ -101,7 +213,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       },
     })
 
-    // 4. 构建上下文：取最近 CONTEXT_WINDOW 条消息（包含刚插入的 user 消息）
+    // 4. 构建共享上下文：取最近 CONTEXT_WINDOW 条消息（含刚插入的 user 消息）
     const totalCount = await db.groupMessage.count({ where: { groupConversationId: id } })
     const skip = Math.max(0, totalCount - CONTEXT_WINDOW)
     const recentMessages = await db.groupMessage.findMany({
@@ -120,118 +232,86 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       }))
     )
 
-    // 5. 依次调用每个 agent 的 hermesChat
-    // 每个 agent 看到前面 agent 的回复（通过 contextMessages 不断追加）
+    // 5. 解析用户消息中的 @ 提及，确定首批回复的智能体
+    const userMentions = parseMentions(content, allAgentInfos)
+    // 首批回复的智能体：被 @ 的；如果没有 @ 任何智能体，则所有智能体依次回复
+    let queue: Array<{ id: string; name: string }> = userMentions.length > 0
+      ? userMentions
+      : allAgentInfos
+
+    // 6. 依次调用智能体，支持链式 @ 触发
     const contextMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [
       ...historyMessages,
     ]
 
     const replies: Array<{
       id: string
-      groupConversationId: string
       role: string
       content: string
       agentId: string
       agentName: string
       tokens: number
-      createdAt: Date
+      createdAt: string
       status: 'success' | 'failed'
       error?: string
     }> = []
 
-    for (const agent of orderedAgents) {
+    const repliedAgentIds = new Set<string>() // 已回复的智能体（避免重复）
+    let chainDepth = 0
+
+    while (queue.length > 0 && chainDepth < MAX_MENTION_CHAIN && replies.length < MAX_REPLY_AGENTS) {
+      const current = queue.shift()!
+      chainDepth++
+
+      // 跳过已回复的智能体
+      if (repliedAgentIds.has(current.id)) continue
+      const agent = agentMap.get(current.id)
+      if (!agent) continue
+
+      repliedAgentIds.add(current.id)
+
       try {
-        // 为每个 agent 定制系统提示：群聊上下文 + agent 自身 prompt
-        const groupSystemPrompt = `${agent.systemPrompt || `你是${agent.name}。`}
-
-你正在参与一个多智能体群聊。多个 AI 智能体将依次回复用户的问题。
-- 你可以看到前面智能体的回复（标注为 [智能体名]），请在此基础上补充新的观点或提供不同的视角，避免简单重复。
-- 简洁回复（200字以内），突出你的专长领域（${agent.type}）。
-- 如有需要可使用 Markdown 排版。`
-
-        const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-          { role: 'system', content: groupSystemPrompt },
-          ...contextMessages,
-        ]
-
-        const start = Date.now()
-        const modelUsed = agent.model || 'glm-4.6'
-        // 走 Hermes 运行时：享受记忆 + 工作流工具 + 智能体调度
-        const { reply, inputTokens, outputTokens, totalTokens } = await hermesChat(llmMessages, {
-          model: modelUsed,
-          temperature: agent.temperature,
-          agentId: agent.id,
-          // 群聊暂时不传 conversationId，避免记忆系统按单聊会话处理
-        })
-        const duration = Date.now() - start
-
-        const tokens = totalTokens || Math.ceil(reply.length / 3)
-        // 6. 每个 agent 的回复保存为 GroupMessage（role=assistant, agentId=xxx）
-        const assistantMsg = await db.groupMessage.create({
-          data: {
-            groupConversationId: id,
-            role: 'assistant',
-            content: reply,
-            agentId: agent.id,
-            agentName: agent.name,
-            tokens: Math.ceil(reply.length / 3),
+        const result = await callAgentAndSave(
+          {
+            id: agent.id,
+            name: agent.name,
+            type: agent.type,
+            systemPrompt: agent.systemPrompt,
+            model: agent.model,
+            temperature: agent.temperature,
           },
-        })
+          '', // 额外提示（可扩展）
+          contextMessages,
+          id,
+          allAgentInfos
+        )
 
-        // 追加到 context，供下一个 agent 参考
+        // 追加到共享上下文
         contextMessages.push({
           role: 'assistant',
-          content: `[${agent.name}] ${reply}`,
+          content: `@${agent.name} ${result.reply}`,
         })
 
         replies.push({
-          id: assistantMsg.id,
-          groupConversationId: assistantMsg.groupConversationId,
-          role: assistantMsg.role,
-          content: assistantMsg.content,
-          agentId: assistantMsg.agentId,
-          agentName: assistantMsg.agentName,
-          tokens: assistantMsg.tokens,
-          createdAt: assistantMsg.createdAt,
+          id: `reply-${agent.id}-${Date.now()}`,
+          role: 'assistant',
+          content: result.reply,
+          agentId: agent.id,
+          agentName: agent.name,
+          tokens: Math.ceil(result.reply.length / 3),
+          createdAt: new Date().toISOString(),
           status: 'success',
         })
 
-        // 计算成本（元）：使用 getModelPricing 获取价格（DB 优先）
-        let cost = 0
-        try {
-          const pricing = await getModelPricing(modelUsed)
-          if (pricing) {
-            cost = calculateCost(inputTokens, outputTokens, pricing.input, pricing.output)
+        // 链式触发：将智能体 @ 的其他智能体加入队列
+        for (const mentioned of result.mentionedAgents) {
+          if (!repliedAgentIds.has(mentioned.id) && !queue.some((q) => q.id === mentioned.id)) {
+            queue.push(mentioned)
           }
-        } catch {
-          // 静默失败
-        }
-
-        // 记录 agent 运行历史（含 token 明细与成本）
-        try {
-          await db.agentRun.create({
-            data: {
-              agentId: agent.id,
-              status: 'success',
-              tokensUsed: tokens,
-              inputTokens,
-              outputTokens,
-              duration,
-              model: modelUsed,
-              cost,
-            },
-          })
-          await db.agent.update({
-            where: { id: agent.id },
-            data: { totalRuns: { increment: 1 } },
-          })
-        } catch {
-          // 静默失败：运行记录写入失败不影响主流程
         }
       } catch (e) {
         const errMsg = (e as Error).message || '调用失败'
-        // 失败时也保存一条系统消息，便于用户看到错误信息
-        const failedMsg = await db.groupMessage.create({
+        await db.groupMessage.create({
           data: {
             groupConversationId: id,
             role: 'assistant',
@@ -241,24 +321,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             tokens: 0,
           },
         })
-
-        contextMessages.push({
-          role: 'assistant',
-          content: `[${agent.name}] 调用失败：${errMsg}`,
-        })
-
         replies.push({
-          id: failedMsg.id,
-          groupConversationId: failedMsg.groupConversationId,
-          role: failedMsg.role,
-          content: failedMsg.content,
-          agentId: failedMsg.agentId,
-          agentName: failedMsg.agentName,
-          tokens: failedMsg.tokens,
-          createdAt: failedMsg.createdAt,
+          id: `reply-${agent.id}-err-${Date.now()}`,
+          role: 'assistant',
+          content: `⚠️ ${agent.name} 调用失败：${errMsg}`,
+          agentId: agent.id,
+          agentName: agent.name,
+          tokens: 0,
+          createdAt: new Date().toISOString(),
           status: 'failed',
           error: errMsg,
         })
+        logger.error('智能体调用失败', { agentId: agent.id, error: errMsg })
       }
     }
 
@@ -268,7 +342,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       data: { updatedAt: new Date() },
     })
 
-    // 8. 返回完整消息序列：[用户消息, agent1回复, agent2回复, ...]
+    // 8. 返回完整消息序列
     return NextResponse.json({
       messages: [
         {
@@ -281,24 +355,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           tokens: userMessage.tokens,
           createdAt: userMessage.createdAt,
         },
-        ...replies.map((r) => ({
-          id: r.id,
-          groupConversationId: r.groupConversationId,
-          role: r.role,
-          content: r.content,
-          agentId: r.agentId,
-          agentName: r.agentName,
-          tokens: r.tokens,
-          createdAt: r.createdAt,
-          status: r.status,
-          error: r.error,
-        })),
+        ...replies,
       ],
-      totalAgents: orderedAgents.length,
+      totalAgents: replies.length,
       successAgents: replies.filter((r) => r.status === 'success').length,
+      userMentions: userMentions.map((m) => m.name),
     })
   } catch (e) {
-    console.error('POST /api/group-chat/[id]/messages error:', e)
+    logger.error('群聊消息发送失败', { error: (e as Error).message })
     return NextResponse.json({ error: '群聊消息发送失败' }, { status: 500 })
   }
 }
