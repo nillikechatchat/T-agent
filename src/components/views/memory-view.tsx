@@ -34,6 +34,14 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
   Brain,
   Moon,
   Search,
@@ -46,6 +54,7 @@ import {
   Plus,
   Filter,
   Zap,
+  Loader2,
   Eye,
   CheckCircle2,
   XCircle,
@@ -346,21 +355,21 @@ export function MemoryView() {
           <StatCard
             icon={Database}
             label="总记忆"
-            value={stats.totalMemories}
-            sub={`短期 ${stats.shortTermMemories} · 长期 ${stats.longTermMemories}`}
+            value={stats.totalMemories ?? 0}
+            sub={`短期 ${stats.shortTermMemories ?? 0} · 长期 ${stats.longTermMemories ?? 0}`}
             color="emerald"
           />
           <StatCard
             icon={TrendingUp}
             label="平均重要性"
-            value={`${(stats.avgImportance * 100).toFixed(0)}%`}
-            sub={stats.preferences > 0 ? `${stats.preferences} 条偏好` : '暂无偏好'}
+            value={`${((stats.avgImportance ?? 0) * 100).toFixed(0)}%`}
+            sub={(stats.preferences ?? 0) > 0 ? `${stats.preferences} 条偏好` : '暂无偏好'}
             color="cyan"
           />
           <StatCard
             icon={Moon}
             label="做梦次数"
-            value={stats.totalDreams}
+            value={stats.totalDreams ?? 0}
             sub={stats.lastDreamAt ? `上次: ${formatRelativeTime(stats.lastDreamAt)}` : '尚未做梦'}
             color="violet"
           />
@@ -522,13 +531,13 @@ export function MemoryView() {
                         <div
                           className={cn(
                             'h-full rounded-full transition-all',
-                            m.importance >= 0.8 ? 'bg-emerald-500' : m.importance >= 0.5 ? 'bg-amber-500' : 'bg-muted-foreground'
+                            (m.importance ?? 0) >= 0.8 ? 'bg-emerald-500' : (m.importance ?? 0) >= 0.5 ? 'bg-amber-500' : 'bg-muted-foreground'
                           )}
-                          style={{ width: `${m.importance * 100}%` }}
+                          style={{ width: `${(m.importance ?? 0) * 100}%` }}
                         />
                       </div>
                       <span className="text-[9px] tabular-nums text-muted-foreground shrink-0">
-                        {(m.importance * 100).toFixed(0)}%
+                        {((m.importance ?? 0) * 100).toFixed(0)}%
                       </span>
                     </div>
                     {/* 元信息 */}
@@ -537,8 +546,8 @@ export function MemoryView() {
                         <Clock className="h-2.5 w-2.5" />
                         {formatRelativeTime(m.createdAt)}
                       </span>
-                      <span>访问 {m.accessCount} 次</span>
-                      <span>衰减 {(m.decay * 100).toFixed(0)}%</span>
+                      <span>访问 {m.accessCount ?? 0} 次</span>
+                      <span>衰减 {((m.decay ?? 0) * 100).toFixed(0)}%</span>
                     </div>
                     {m.tags && (
                       <div className="mt-1.5 flex flex-wrap gap-1">
@@ -779,6 +788,11 @@ function OptimizationTab({ agentId }: { agentId: string | null }) {
   } | null>(null)
   const [loading, setLoading] = useState(true)
 
+  // 一键优化状态
+  const [optimizeOpen, setOptimizeOpen] = useState(false)
+  const [selectedDirections, setSelectedDirections] = useState<Set<string>>(new Set())
+  const [optimizing, setOptimizing] = useState(false)
+
   useEffect(() => {
     let cancelled = false
     api<typeof data>(`/api/optimization/directions${agentId ? `?agentId=${agentId}` : ''}`)
@@ -788,6 +802,28 @@ function OptimizationTab({ agentId }: { agentId: string | null }) {
     return () => { cancelled = true }
   }, [agentId])
 
+  // 一键优化处理
+  const handleOptimize = async () => {
+    if (!agentId || selectedDirections.size === 0) return
+    setOptimizing(true)
+    try {
+      const res = await api<{ applied: Array<{ direction: string; action: string; result: string }>; message: string }>(
+        '/api/optimization/apply',
+        {
+          method: 'POST',
+          body: JSON.stringify({ agentId, directions: Array.from(selectedDirections) }),
+        }
+      )
+      toast.success(res.message)
+      setOptimizeOpen(false)
+      setSelectedDirections(new Set())
+    } catch (e) {
+      toast.error('优化失败', { description: (e as Error).message })
+    } finally {
+      setOptimizing(false)
+    }
+  }
+
   if (loading) {
     return <div className="space-y-2">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-32" />)}</div>
   }
@@ -795,6 +831,17 @@ function OptimizationTab({ agentId }: { agentId: string | null }) {
   if (!data) {
     return <Card className="border-dashed"><CardContent className="py-12 text-center text-sm text-muted-foreground">加载优化方向失败</CardContent></Card>
   }
+
+  // 优化方向颜色映射
+  const directionColorClass = (color: string) => cn(
+    'text-xs px-1.5 py-0.5 rounded font-medium',
+    color === 'violet' && 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
+    color === 'emerald' && 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+    color === 'cyan' && 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
+    color === 'amber' && 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+    color === 'teal' && 'bg-teal-500/10 text-teal-600 dark:text-teal-400',
+    color === 'rose' && 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
+  )
 
   return (
     <div className="space-y-4">
@@ -811,6 +858,35 @@ function OptimizationTab({ agentId }: { agentId: string | null }) {
           {agentId && '，结合该智能体的记忆与做梦生成个性化建议'}
         </p>
       </div>
+
+      {/* 一键优化 */}
+      <Card className="border-emerald-500/20 bg-emerald-500/5">
+        <CardContent className="p-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
+                <Zap className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="text-sm font-semibold">一键优化智能体</div>
+                <div className="text-[10px] text-muted-foreground">将优化方向指导注入智能体系统提示词</div>
+              </div>
+            </div>
+            <Button
+              onClick={() => setOptimizeOpen(true)}
+              disabled={!agentId}
+              className="bg-gradient-to-br from-emerald-500 to-teal-600 text-white"
+              size="sm"
+            >
+              <Zap className="h-3.5 w-3.5 mr-1" />
+              一键优化
+            </Button>
+          </div>
+          {!agentId && (
+            <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-2">请先在顶部选择一个智能体</p>
+          )}
+        </CardContent>
+      </Card>
 
       {/* 个性化建议（如果有 agentId） */}
       {data.agentAdvice && data.agentAdvice.length > 0 && (
@@ -903,6 +979,45 @@ function OptimizationTab({ agentId }: { agentId: string | null }) {
           </CardContent>
         </Card>
       )}
+
+      {/* 一键优化对话框 */}
+      <Dialog open={optimizeOpen} onOpenChange={(open) => !optimizing && setOptimizeOpen(open)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>一键优化智能体</DialogTitle>
+            <DialogDescription>选择要应用的优化方向，将注入到智能体的系统提示词中</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 max-h-60 overflow-y-auto">
+            {data.directions.filter((d) => d.count > 0).map((d) => (
+              <label key={d.direction} className="flex items-center gap-2 p-2 rounded-lg border hover:bg-muted/50 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedDirections.has(d.direction)}
+                  onChange={(e) => {
+                    const next = new Set(selectedDirections)
+                    if (e.target.checked) next.add(d.direction)
+                    else next.delete(d.direction)
+                    setSelectedDirections(next)
+                  }}
+                  className="rounded"
+                />
+                <span className={directionColorClass(d.color)}>{d.label}</span>
+                <span className="text-[10px] text-muted-foreground">{d.count} 篇相关</span>
+              </label>
+            ))}
+            {data.directions.filter((d) => d.count > 0).length === 0 && (
+              <p className="text-xs text-muted-foreground text-center py-4">暂无可应用的优化方向</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setOptimizeOpen(false)} disabled={optimizing}>取消</Button>
+            <Button size="sm" onClick={handleOptimize} disabled={optimizing || selectedDirections.size === 0} className="bg-emerald-600 text-white">
+              {optimizing ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Zap className="h-3.5 w-3.5 mr-1" />}
+              应用优化
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

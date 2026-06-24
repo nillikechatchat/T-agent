@@ -35,7 +35,7 @@ function formatTime(iso: string | null): string {
   return `${day}天前`
 }
 
-export function FeedView() {
+export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
   const [items, setItems] = useState<FeedItem[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -96,30 +96,32 @@ export function FeedView() {
   return (
     <div className="space-y-6">
       {/* Hero */}
-      <div className="relative overflow-hidden rounded-2xl border border-border bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-transparent p-6">
-        <div className="bg-grid absolute inset-0 opacity-40" />
-        <div className="relative space-y-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
-              <Sparkles className="h-3 w-3 mr-1" /> v3.3.0
-            </Badge>
-            <Badge variant="outline" className="font-normal">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 mr-1.5 pulse-ring" />
-              数据已同步
-            </Badge>
-          </div>
-          <h2 className="text-2xl font-bold tracking-tight">最新动态</h2>
-          <p className="text-sm text-muted-foreground max-w-xl">
-            汇聚 AI 资讯与学术论文，实时追踪前沿动态。数据源：aihot.virxact.com
-          </p>
-          <div className="flex gap-2 pt-1">
-            <Button onClick={() => fetchFeed(true)} disabled={refreshing} variant="outline" size="sm">
-              <RefreshCw className={cn('h-3.5 w-3.5 mr-1.5', refreshing && 'animate-spin')} />
-              刷新
-            </Button>
+      {!hideHeader && (
+        <div className="relative overflow-hidden rounded-2xl border border-border bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-transparent p-6">
+          <div className="bg-grid absolute inset-0 opacity-40" />
+          <div className="relative space-y-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
+                <Sparkles className="h-3 w-3 mr-1" /> v3.3.0
+              </Badge>
+              <Badge variant="outline" className="font-normal">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 mr-1.5 pulse-ring" />
+                数据已同步
+              </Badge>
+            </div>
+            <h2 className="text-2xl font-bold tracking-tight">最新动态</h2>
+            <p className="text-sm text-muted-foreground max-w-xl">
+              汇聚 AI 资讯与学术论文，实时追踪前沿动态。数据源：aihot.virxact.com
+            </p>
+            <div className="flex gap-2 pt-1">
+              <Button onClick={() => fetchFeed(true)} disabled={refreshing} variant="outline" size="sm">
+                <RefreshCw className={cn('h-3.5 w-3.5 mr-1.5', refreshing && 'animate-spin')} />
+                刷新
+              </Button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* 搜索 + Tabs */}
       <div className="flex flex-col sm:flex-row gap-2">

@@ -251,7 +251,13 @@ export function SkillsView() {
     setLoadingSkills(true)
     try {
       const res = await api<{ skills: Skill[] }>('/api/skills')
-      setSkills(res.skills)
+      // 防御性处理：确保 tags/tools 总是数组（兼容旧数据）
+      const safe = (res.skills || []).map((s) => ({
+        ...s,
+        tags: Array.isArray(s.tags) ? s.tags : [],
+        tools: Array.isArray(s.tools) ? s.tools : [],
+      }))
+      setSkills(safe)
     } catch (e) {
       toast.error('加载技能失败', { description: (e as Error).message })
     } finally {

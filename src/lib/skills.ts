@@ -354,9 +354,12 @@ export function buildSkillsContext(skills: Skill[]): string {
 
 /**
  * 初始化内置技能
+ * 1. 初始化 4 个原有内置技能（已有完整 content）
+ * 2. 从 skills-catalog 初始化核心技能（仅 core 优先级）
  * 若 DB 中不存在则创建，已存在则跳过（不覆盖用户修改）
  */
 export async function initBuiltinSkills(): Promise<void> {
+  // 1. 初始化 4 个原有内置技能（已有完整 content）
   for (const def of BUILTIN_SKILLS) {
     const existing = await db.skill.findUnique({ where: { name: def.name } })
     if (existing) continue
@@ -374,6 +377,37 @@ export async function initBuiltinSkills(): Promise<void> {
         version: '1.0.0',
       },
     })
+  }
+
+  // 2. 从 skills-catalog 初始化核心技能（仅 core 优先级）
+  // skills-catalog 加载失败不影响原有逻辑
+  try {
+    const { getCoreSkills } = await import('@/lib/skills-catalog')
+    const coreSkills = getCoreSkills()
+    for (const cat of coreSkills) {
+      // 跳过已存在的（4 个原有技能）
+      const existing = await db.skill.findUnique({ where: { name: cat.name } })
+      if (existing) continue
+
+      await db.skill.create({
+        data: {
+          name: cat.name,
+          description: cat.description,
+          // 目录技能没有完整 content，用触发条件 + 描述构造一个简易内容
+          content: cat.trigger ? `> 触发条件：${cat.trigger}\n\n${cat.description}` : cat.description,
+          tools: JSON.stringify([]),
+          tags: (cat.tags || []).join(','),
+          // 目录技能统一用 general 分类
+          category: 'general',
+          enabled: true,
+          isBuiltin: true,
+          version: '1.0.0',
+        },
+      })
+    }
+  } catch (e) {
+    // skills-catalog 加载失败不影响原有逻辑
+    console.error('从目录初始化核心技能失败:', e)
   }
 }
 
@@ -442,7 +476,7 @@ export async function deleteSkill(id: string): Promise<void> {
 // ----------------------------------------------------
 
 /** 将 DB 行转换为业务层 Skill 对象 */
-function rowToSkill(row: {
+export function rowToSkill(row: {
   id: string
   name: string
   description: string

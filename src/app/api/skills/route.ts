@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
-import { createSkill, type SkillInput } from '@/lib/skills'
+import { createSkill, rowToSkill, type SkillInput } from '@/lib/skills'
 
 export const dynamic = 'force-dynamic'
 
 // GET /api/skills — 返回所有技能，支持 ?enabled=true 过滤
+// 注意：DB 中 tags/tools 是字符串（逗号分隔/JSON），需通过 rowToSkill 转换为数组
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
@@ -18,10 +19,12 @@ export async function GET(req: NextRequest) {
     if (enabledParam === 'true') where.enabled = true
     else if (enabledParam === 'false') where.enabled = false
 
-    const skills = await db.skill.findMany({
+    const rows = await db.skill.findMany({
       where,
       orderBy: [{ isBuiltin: 'desc' }, { name: 'asc' }],
     })
+    // 转换为前端期望的格式（tags/tools 为数组）
+    const skills = rows.map(rowToSkill)
     return NextResponse.json({ skills })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 })

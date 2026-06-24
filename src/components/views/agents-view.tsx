@@ -195,6 +195,62 @@ export function AgentsView() {
   const [batchLoading, setBatchLoading] = useState(false)
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
 
+  // 技能选择（仅编辑模式）
+  interface SkillItem {
+    id: string
+    name: string
+    description: string
+    category: string
+    isBuiltin: boolean
+    enabled: boolean
+  }
+  const [allSkills, setAllSkills] = useState<SkillItem[]>([])
+  const [assignedSkillIds, setAssignedSkillIds] = useState<Set<string>>(new Set())
+  const [skillToggling, setSkillToggling] = useState<string | null>(null)
+
+  // 加载所有可用技能
+  useEffect(() => {
+    api<{ skills: SkillItem[] }>('/api/skills')
+      .then((res) => setAllSkills(res.skills || []))
+      .catch(() => {})
+  }, [])
+
+  // 加载指定智能体已关联的技能
+  const loadAssignedSkills = useCallback(async (agentId: string) => {
+    try {
+      const res = await api<{ skills: SkillItem[] }>(`/api/agents/${agentId}/skills`)
+      setAssignedSkillIds(new Set((res.skills || []).map((s) => s.id)))
+    } catch {
+      setAssignedSkillIds(new Set())
+    }
+  }, [])
+
+  // 切换技能关联
+  const handleToggleSkill = async (skillId: string) => {
+    if (!editingId) return
+    setSkillToggling(skillId)
+    try {
+      const next = new Set(assignedSkillIds)
+      if (next.has(skillId)) {
+        await api(`/api/agents/${editingId}/skills?skillId=${skillId}`, { method: 'DELETE' })
+        next.delete(skillId)
+        toast.success('已取消关联技能')
+      } else {
+        await api(`/api/agents/${editingId}/skills`, {
+          method: 'POST',
+          body: JSON.stringify({ skillId }),
+        })
+        next.add(skillId)
+        toast.success('已关联技能')
+      }
+      setAssignedSkillIds(next)
+    } catch (e) {
+      toast.error('技能关联失败', { description: (e as Error).message })
+    } finally {
+      setSkillToggling(null)
+    }
+  }
+
   // 加载数据
   const loadAgents = useCallback(async () => {
     setLoading(true)
@@ -276,6 +332,7 @@ export function AgentsView() {
   const openCreate = () => {
     setEditingId(null)
     setForm(EMPTY_FORM)
+    setAssignedSkillIds(new Set())
     setFormOpen(true)
   }
 
@@ -293,6 +350,8 @@ export function AgentsView() {
       tags: agent.tags,
       systemPrompt: agent.systemPrompt,
     })
+    // 加载该智能体已关联的技能
+    loadAssignedSkills(agent.id)
     setFormOpen(true)
   }
 
@@ -1044,6 +1103,74 @@ export function AgentsView() {
                   placeholder="定义智能体的角色、风格与约束"
                 />
               </div>
+
+              {/* 技能选择（仅编辑模式） */}
+              {editingId && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="flex items-center gap-1.5">
+                      <Layers className="h-3.5 w-3.5" />
+                      技能配置
+                    </Label>
+                    <Badge variant="outline" className="h-4 text-[10px] px-1.5 font-normal">
+                      已选 {assignedSkillIds.size} / {allSkills.length}
+                    </Badge>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    为智能体关联技能，关联后技能内容会注入到运行时上下文。未关联则默认加载所有启用技能。
+                  </p>
+                  {allSkills.length === 0 ? (
+                    <div className="rounded-md border border-dashed border-border p-3 text-center text-[11px] text-muted-foreground">
+                      暂无可用技能，请先初始化内置技能
+                    </div>
+                  ) : (
+                    <div className="max-h-48 overflow-y-auto rounded-md border border-border divide-y divide-border">
+                      {allSkills.map((skill) => {
+                        const checked = assignedSkillIds.has(skill.id)
+                        const toggling = skillToggling === skill.id
+                        return (
+                          <label
+                            key={skill.id}
+                            className={cn(
+                              'flex items-start gap-2 p-2 cursor-pointer transition-colors',
+                              checked ? 'bg-emerald-500/5' : 'hover:bg-muted/50',
+                              toggling && 'opacity-60 pointer-events-none'
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleSkill(skill.id)}
+                              className="mt-0.5 rounded border-input"
+                              disabled={toggling}
+                            />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-medium truncate">{skill.name}</span>
+                                {skill.isBuiltin && (
+                                  <Badge className="h-3.5 text-[9px] px-1 bg-violet-500/10 text-violet-600 dark:text-violet-400 border-0">
+                                    内置
+                                  </Badge>
+                                )}
+                                {!skill.enabled && (
+                                  <Badge className="h-3.5 text-[9px] px-1 bg-muted text-muted-foreground border-0">
+                                    已禁用
+                                  </Badge>
+                                )}
+                              </div>
+                              {skill.description && (
+                                <p className="text-[10px] text-muted-foreground line-clamp-1 mt-0.5">
+                                  {skill.description}
+                                </p>
+                              )}
+                            </div>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </ScrollArea>
 

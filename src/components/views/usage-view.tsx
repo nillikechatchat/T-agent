@@ -28,7 +28,7 @@ function fmtCost(n: number): string {
   return '免费'
 }
 
-export function UsageView() {
+export function UsageView({ hideHeader = false }: { hideHeader?: boolean }) {
   const [data, setData] = useState<any>(null)
   const [costData, setCostData] = useState<any>(null)
   const [loading, setLoading] = useState(true)
@@ -42,17 +42,19 @@ export function UsageView() {
     ]).then(([a, c]) => { setData(a); setCostData(c) }).finally(() => setLoading(false))
   }, [])
 
-  if (loading) return <div className="space-y-6"><Skeleton className="h-9 w-48" /><div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{Array.from({length:4}).map((_,i)=><Skeleton key={i} className="h-24"/>)}</div><Skeleton className="h-64"/></div>
+  if (loading) return <div className="space-y-6">{!hideHeader && <Skeleton className="h-9 w-48" />}<div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{Array.from({length:4}).map((_,i)=><Skeleton key={i} className="h-24"/>)}</div><Skeleton className="h-64"/></div>
   if (!data) return <Card className="border-dashed"><CardContent className="py-16 text-center text-sm text-muted-foreground">加载失败</CardContent></Card>
 
   const ov = data.overview
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <h2 className="text-2xl font-bold tracking-tight">用量分析</h2>
-        <p className="text-sm text-muted-foreground">运行数据、Token 消耗与成本分析</p>
-      </div>
+      {!hideHeader && (
+        <div className="space-y-1">
+          <h2 className="text-2xl font-bold tracking-tight">用量分析</h2>
+          <p className="text-sm text-muted-foreground">运行数据、Token 消耗与成本分析</p>
+        </div>
+      )}
 
       {/* 概览统计 */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
