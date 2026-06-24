@@ -203,11 +203,11 @@ export function MemoryView() {
     setLoadingDreams(true)
     try {
       const [memRes, statsRes, dreamRes] = await Promise.all([
-        api<{ items: MemoryItem[]; total: number }>(`/api/agents/${selectedAgentId}/memories?limit=100${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}${typeFilter !== 'all' ? `&type=${typeFilter}` : ''}`),
+        api<{ memories: MemoryItem[]; total: number }>(`/api/agents/${selectedAgentId}/memories?limit=100${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}${typeFilter !== 'all' ? `&type=${typeFilter}` : ''}`),
         api<{ stats: RuntimeStats }>(`/api/agents/${selectedAgentId}/runtime-stats`).catch(() => ({ stats: null })),
         api<{ dreams: DreamItem[] }>(`/api/agents/${selectedAgentId}/dreams`).catch(() => ({ dreams: [] })),
       ])
-      setMemories(memRes.items || [])
+      setMemories(memRes.memories || [])
       setStats(statsRes.stats)
       setDreams(dreamRes.dreams || [])
     } catch (e) {

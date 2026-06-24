@@ -195,7 +195,7 @@ export function AgentsView() {
   const [batchLoading, setBatchLoading] = useState(false)
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
 
-  // 技能选择（仅编辑模式）
+  // 技能选择（新建和编辑模式均可用）
   interface SkillItem {
     id: string
     name: string
@@ -226,28 +226,35 @@ export function AgentsView() {
   }, [])
 
   // 切换技能关联
+  // 编辑模式：立即调 API；新建模式：仅本地切换，保存时批量关联
   const handleToggleSkill = async (skillId: string) => {
-    if (!editingId) return
-    setSkillToggling(skillId)
-    try {
-      const next = new Set(assignedSkillIds)
-      if (next.has(skillId)) {
-        await api(`/api/agents/${editingId}/skills?skillId=${skillId}`, { method: 'DELETE' })
-        next.delete(skillId)
-        toast.success('已取消关联技能')
-      } else {
-        await api(`/api/agents/${editingId}/skills`, {
-          method: 'POST',
-          body: JSON.stringify({ skillId }),
-        })
-        next.add(skillId)
-        toast.success('已关联技能')
+    const next = new Set(assignedSkillIds)
+    if (next.has(skillId)) {
+      next.delete(skillId)
+    } else {
+      next.add(skillId)
+    }
+    setAssignedSkillIds(next)
+
+    // 编辑模式：立即同步到后端
+    if (editingId) {
+      setSkillToggling(skillId)
+      try {
+        if (!next.has(skillId)) {
+          await api(`/api/agents/${editingId}/skills?skillId=${skillId}`, { method: 'DELETE' })
+        } else {
+          await api(`/api/agents/${editingId}/skills`, {
+            method: 'POST',
+            body: JSON.stringify({ skillId }),
+          })
+        }
+      } catch (e) {
+        // 回滚
+        setAssignedSkillIds(assignedSkillIds)
+        toast.error('技能关联失败', { description: (e as Error).message })
+      } finally {
+        setSkillToggling(null)
       }
-      setAssignedSkillIds(next)
-    } catch (e) {
-      toast.error('技能关联失败', { description: (e as Error).message })
-    } finally {
-      setSkillToggling(null)
     }
   }
 
@@ -332,7 +339,14 @@ export function AgentsView() {
   const openCreate = () => {
     setEditingId(null)
     setForm(EMPTY_FORM)
-    setAssignedSkillIds(new Set())
+    // 默认勾选 5 个核心技能（等 allSkills 加载后匹配）
+    const DEFAULT_SKILL_NAMES = ['task-planning', 'deep-research', 'summarizer', 'remember', 'code-review']
+    const defaultIds = new Set(
+      allSkills
+        .filter((s) => DEFAULT_SKILL_NAMES.includes(s.name))
+        .map((s) => s.id)
+    )
+    setAssignedSkillIds(defaultIds)
     setFormOpen(true)
   }
 
@@ -400,10 +414,22 @@ export function AgentsView() {
         })
         toast.success('智能体已更新')
       } else {
-        await api('/api/agents', {
+        const res = await api<{ agent: { id: string } }>('/api/agents', {
           method: 'POST',
           body: JSON.stringify(payload),
         })
+        // 新建后批量关联选中的技能
+        const newAgentId = res.agent.id
+        if (assignedSkillIds.size > 0) {
+          await Promise.all(
+            Array.from(assignedSkillIds).map((skillId) =>
+              api(`/api/agents/${newAgentId}/skills`, {
+                method: 'POST',
+                body: JSON.stringify({ skillId }),
+              }).catch(() => {})
+            )
+          )
+        }
         toast.success('智能体已创建')
       }
       setFormOpen(false)
@@ -1088,8 +1114,8 @@ export function AgentsView() {
                 )
               })()}
 
-              {/* 技能选择（仅编辑模式） */}
-              {editingId && (
+              {/* 技能选择（新建和编辑模式均可用） */}
+              {(
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <Label className="flex items-center gap-1.5">

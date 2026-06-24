@@ -1501,7 +1501,7 @@ export function ChatView() {
                 onChange={handleInputChange}
                 onKeyDown={handleKeyDown}
                 placeholder={groupMode
-                  ? `向「${currentGroupConv?.title ?? '群聊'}」发送消息…  @提及智能体（仅被@的回复，无@则全部回复）  (Enter 发送)`
+                  ? `向「${currentGroupConv?.title ?? '群聊'}」发送消息…  必须 @智能体名 指定回复者（未被@不响应）  (Enter 发送)`
                   : `向 ${currentAgent?.name ?? '助手'} 发送消息…  @提及工作流  /快捷指令  (Enter 发送)`
                 }
                 rows={2}

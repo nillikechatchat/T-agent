@@ -82,12 +82,13 @@ async function callAgentAndSave(
   groupConversationId: string,
   allAgents: Array<{ id: string; name: string }>
 ): Promise<{ reply: string; inputTokens: number; outputTokens: number; totalTokens: number; mentionedAgents: Array<{ id: string; name: string }> }> {
-  // 群聊系统提示：共享记忆 + @ 规则
+  // 群聊系统提示：共享记忆 + 严格 @ 规则
   const groupSystemPrompt = `${agent.systemPrompt || `你是${agent.name}。`}
 
 你正在参与一个多智能体群聊。群聊中的所有消息对所有智能体共享可见。
 - 你可以看到所有智能体的历史回复（标注为 @智能体名），这是群聊的共享记忆。
-- 如果你想让某个智能体回应，请在回复中使用 @智能体名 提及它。
+- **严格规则**：只有被用户或其他智能体 @ 的智能体才会回复，未被 @ 的智能体禁止响应。
+- 如果你想让某个智能体回应，请在回复中使用 @智能体名 提及它（链式触发）。
 - 简洁回复（200字以内），突出你的专长领域（${agent.type}）。
 - 如有需要可使用 Markdown 排版。
 ${groupSystemPromptExtra}`
@@ -233,11 +234,41 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     )
 
     // 5. 解析用户消息中的 @ 提及，确定首批回复的智能体
+    // 严格 @ 规则：只有被 @ 的智能体才回复，没有被 @ 的智能体禁止响应
     const userMentions = parseMentions(content, allAgentInfos)
-    // 首批回复的智能体：被 @ 的；如果没有 @ 任何智能体，则所有智能体依次回复
-    let queue: Array<{ id: string; name: string }> = userMentions.length > 0
-      ? userMentions
-      : allAgentInfos
+    if (userMentions.length === 0) {
+      // 用户没有 @ 任何智能体：返回提示，不触发任何智能体回复
+      return NextResponse.json({
+        messages: [
+          {
+            id: userMessage.id,
+            groupConversationId: userMessage.groupConversationId,
+            role: userMessage.role,
+            content: userMessage.content,
+            agentId: userMessage.agentId,
+            agentName: userMessage.agentName,
+            tokens: userMessage.tokens,
+            createdAt: userMessage.createdAt,
+          },
+          {
+            id: `hint-${Date.now()}`,
+            groupConversationId: id,
+            role: 'assistant',
+            content: '💡 群聊中请使用 **@智能体名** 指定要回复的智能体。没有被 @ 的智能体不会响应。',
+            agentId: '',
+            agentName: '系统提示',
+            tokens: 0,
+            createdAt: new Date().toISOString(),
+            status: 'success',
+          },
+        ],
+        totalAgents: 0,
+        successAgents: 0,
+        userMentions: [],
+      })
+    }
+    // 首批回复的智能体：仅被 @ 的
+    let queue: Array<{ id: string; name: string }> = userMentions
 
     // 6. 依次调用智能体，支持链式 @ 触发
     const contextMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [
