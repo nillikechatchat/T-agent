@@ -13,14 +13,10 @@ const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
   agents: { title: '智能体管理', subtitle: '创建、配置与编排智能体' },
   chat: { title: '智能体对话', subtitle: '与智能体进行多轮交互' },
   tasks: { title: '任务编排', subtitle: '任务分配、跟踪与执行' },
-  templates: { title: '模板市场', subtitle: '一键部署智能体模板' },
   workflows: { title: '工作流编排', subtitle: '多智能体协作画布' },
-  compare: { title: '智能体对比', subtitle: '多智能体能力横向对比' },
-  memory: { title: '记忆与做梦', subtitle: '智能体记忆模块与做梦管理' },
-  feed: { title: '最新动态', subtitle: 'AI 资讯与论文聚合' },
-  usage: { title: '用量分析', subtitle: '运行数据与成本分析' },
-  platform: { title: 'Agent 平台', subtitle: 'ReAct/Skills/MCP/ToolGuard/子智能体' },
-  settings: { title: '平台设置', subtitle: '系统配置与偏好' },
+  skills: { title: '技能市场', subtitle: '技能与模板管理' },
+  analytics: { title: '数据中心', subtitle: '用量分析与资讯动态' },
+  settings: { title: '平台设置', subtitle: '系统配置与平台偏好' },
 }
 
 export function Header() {
@@ -79,7 +75,7 @@ export function Header() {
         <NotificationsPopover />
 
         <Button
-          onClick={() => setView('templates')}
+          onClick={() => setView('skills')}
           className="h-9 gap-1.5 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white shadow-sm shrink-0"
         >
           <Sparkles className="h-4 w-4" />

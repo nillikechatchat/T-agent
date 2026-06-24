@@ -29,6 +29,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { AgentPlatformView } from './agent-platform-view'
 import {
   Table,
   TableBody,
@@ -2168,6 +2170,7 @@ function ModelPricingSection() {
 // ============ 主组件 ============
 export function SettingsView() {
   const { theme, setTheme } = useTheme()
+  const [settingsTab, setSettingsTab] = useState<'system' | 'platform'>('system')
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -2442,6 +2445,14 @@ export function SettingsView() {
         </p>
       </div>
 
+      {/* 子标签切换：系统设置 / 平台配置 */}
+      <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as 'system' | 'platform')}>
+        <TabsList>
+          <TabsTrigger value="system">系统设置</TabsTrigger>
+          <TabsTrigger value="platform">平台配置</TabsTrigger>
+        </TabsList>
+
+      <TabsContent value="system" className="space-y-5">
       {/* 1. 通用设置 */}
       <Card>
         <CardHeader className="pb-3">
@@ -2916,8 +2927,16 @@ export function SettingsView() {
           </div>
         </CardContent>
       </Card>
+      </TabsContent>
 
-      {/* 底部固定操作栏（sticky） */}
+      {/* 平台配置标签：Agent 平台（ReAct/Skills/MCP/ToolGuard/子智能体） */}
+      <TabsContent value="platform">
+        <AgentPlatformView />
+      </TabsContent>
+      </Tabs>
+
+      {/* 底部固定操作栏（sticky） — 仅系统设置标签显示 */}
+      {settingsTab === 'system' && (
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-border/60 bg-background/80 backdrop-blur-md">
         <div className="mx-auto max-w-4xl px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs">
@@ -2961,6 +2980,7 @@ export function SettingsView() {
           </div>
         </div>
       </div>
+      )}
     </div>
   )
 }

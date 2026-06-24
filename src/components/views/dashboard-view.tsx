@@ -27,6 +27,9 @@ import {
   Workflow,
   MessageSquare,
   BookOpen,
+  Server,
+  XCircle,
+  Settings as SettingsIcon,
 } from 'lucide-react'
 import {
   Area,
@@ -85,19 +88,35 @@ interface Agent {
   createdAt: string
 }
 
+// Matrix bridge 状态（精简版，仅用于 Dashboard 指示器）
+interface MatrixStatusBrief {
+  ok: boolean
+  bridgeOnline: boolean
+  bridgeStatus: { connected: boolean; userId: string; homeserver: string } | null
+  homeserverConfigured: boolean
+  accessTokenConfigured: boolean
+}
+
 const PIE_COLORS = ['#10b981', '#06b6d4', '#8b5cf6', '#f59e0b', '#ec4899', '#14b8a6']
 
 export function DashboardView() {
   const { setView, setSelectedAgentId } = useAppStore()
   const [data, setData] = useState<AnalyticsData | null>(null)
   const [agents, setAgents] = useState<Agent[]>([])
+  const [matrixStatus, setMatrixStatus] = useState<MatrixStatusBrief | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    Promise.all([api<AnalyticsData>('/api/analytics'), api<{ agents: Agent[] }>('/api/agents')])
-      .then(([a, b]) => {
+    Promise.all([
+      api<AnalyticsData>('/api/analytics'),
+      api<{ agents: Agent[] }>('/api/agents'),
+      // Matrix 状态失败不阻断 Dashboard 加载
+      api<MatrixStatusBrief>('/api/matrix/status').catch(() => null),
+    ])
+      .then(([a, b, m]) => {
         setData(a)
         setAgents(b.agents)
+        setMatrixStatus(m)
       })
       .finally(() => setLoading(false))
   }, [])
@@ -197,7 +216,7 @@ export function DashboardView() {
           </div>
           <div className="flex flex-wrap gap-2">
             <Button
-              onClick={() => setView('templates')}
+              onClick={() => setView('skills')}
               className="bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
             >
               <LayoutTemplate className="h-4 w-4 mr-1.5" />
@@ -215,9 +234,9 @@ export function DashboardView() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
           { icon: MessageSquare, label: '智能体对话', desc: '多轮交互', view: 'chat' as const, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
-          { icon: LayoutTemplate, label: '模板市场', desc: '一键部署', view: 'templates' as const, color: 'text-violet-500', bg: 'bg-violet-500/10' },
+          { icon: LayoutTemplate, label: '模板市场', desc: '一键部署', view: 'skills' as const, color: 'text-violet-500', bg: 'bg-violet-500/10' },
           { icon: Workflow, label: '工作流编排', desc: '可视化协作', view: 'workflows' as const, color: 'text-teal-500', bg: 'bg-teal-500/10' },
-          { icon: BookOpen, label: '论文检索', desc: '前沿研究', view: 'papers' as const, color: 'text-cyan-500', bg: 'bg-cyan-500/10' },
+          { icon: BookOpen, label: '论文检索', desc: '前沿研究', view: 'analytics' as const, color: 'text-cyan-500', bg: 'bg-cyan-500/10' },
         ].map((q) => {
           const Icon = q.icon
           return (
@@ -238,6 +257,77 @@ export function DashboardView() {
           )
         })}
       </div>
+
+      {/* Matrix Bridge 状态指示器（离线时显示启动指引，在线时显示连接状态） */}
+      {matrixStatus && (
+        <div
+          className={cn(
+            'flex items-center gap-3 rounded-xl border p-3 transition-colors',
+            matrixStatus.bridgeOnline
+              ? matrixStatus.bridgeStatus?.connected
+                ? 'border-emerald-500/30 bg-emerald-500/[0.04]'
+                : 'border-amber-500/30 bg-amber-500/[0.04]'
+              : 'border-rose-500/30 bg-rose-500/[0.04]'
+          )}
+        >
+          <div
+            className={cn(
+              'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
+              matrixStatus.bridgeOnline
+                ? matrixStatus.bridgeStatus?.connected
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                  : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+            )}
+          >
+            {matrixStatus.bridgeOnline ? (
+              matrixStatus.bridgeStatus?.connected ? (
+                <CheckCircle2 className="h-4.5 w-4.5" />
+              ) : (
+                <Server className="h-4.5 w-4.5" />
+              )
+            ) : (
+              <XCircle className="h-4.5 w-4.5" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-sm font-medium">Matrix Bridge</span>
+              {matrixStatus.bridgeOnline ? (
+                matrixStatus.bridgeStatus?.connected ? (
+                  <Badge className="h-5 text-[10px] px-1.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
+                    已连接
+                  </Badge>
+                ) : (
+                  <Badge className="h-5 text-[10px] px-1.5 bg-amber-500/15 text-amber-600 dark:text-amber-400 border-0">
+                    在线 · 未登录
+                  </Badge>
+                )
+              ) : (
+                <Badge className="h-5 text-[10px] px-1.5 bg-rose-500/15 text-rose-600 dark:text-rose-400 border-0">
+                  离线
+                </Badge>
+              )}
+            </div>
+            <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+              {matrixStatus.bridgeOnline
+                ? matrixStatus.bridgeStatus?.connected
+                  ? `已登录：${matrixStatus.bridgeStatus.userId}`
+                  : 'Bridge 已启动，请在设置中登录 Matrix 账号'
+                : 'Bridge 服务未启动，运行 docker-compose -f docker-compose.matrix.yml up -d 启动'}
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setView('settings')}
+            className="h-8 shrink-0 text-xs text-emerald-600 dark:text-emerald-400"
+          >
+            <SettingsIcon className="h-3.5 w-3.5 mr-1" />
+            前往设置
+          </Button>
+        </div>
+      )}
 
       {/* Stat cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

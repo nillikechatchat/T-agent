@@ -7,7 +7,6 @@ import {
   LayoutDashboard,
   Bot,
   MessageSquare,
-  Newspaper,
   CheckSquare,
   BarChart3,
   Settings,
@@ -16,12 +15,8 @@ import {
   Zap,
   Moon,
   Sun,
-  LayoutTemplate,
   Workflow,
   X,
-  GitCompare,
-  Brain,
-  Boxes,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -36,21 +31,23 @@ interface NavItem {
   desc: string
   badge?: string
   isNew?: boolean
+  group: string // 分组标识，用于渲染分组分隔
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { key: 'dashboard', label: '仪表盘', icon: LayoutDashboard, desc: '总览平台运行状态' },
-  { key: 'agents', label: '智能体', icon: Bot, desc: '创建与管理智能体' },
-  { key: 'chat', label: '对话', icon: MessageSquare, desc: '与智能体实时对话' },
-  { key: 'tasks', label: '任务', icon: CheckSquare, desc: '任务编排与跟踪' },
-  { key: 'templates', label: '模板市场', icon: LayoutTemplate, desc: '智能体模板库', isNew: true },
-  { key: 'workflows', label: '工作流编排', icon: Workflow, desc: '多智能体协作画布', isNew: true },
-  { key: 'compare', label: '智能体对比', icon: GitCompare, desc: '多智能体能力横向对比' },
-  { key: 'memory', label: '记忆与做梦', icon: Brain, desc: '记忆模块与做梦管理', isNew: true },
-  { key: 'feed', label: '最新动态', icon: Newspaper, desc: 'AI 资讯与论文聚合' },
-  { key: 'usage', label: '用量分析', icon: BarChart3, desc: '运行数据与成本分析' },
-  { key: 'platform', label: 'Agent 平台', icon: Boxes, desc: 'ReAct/Skills/MCP/ToolGuard/子智能体', isNew: true },
-  { key: 'settings', label: '设置', icon: Settings, desc: '平台配置' },
+  // 核心功能区
+  { key: 'dashboard', label: '仪表盘', icon: LayoutDashboard, desc: '总览平台运行状态', group: '核心' },
+  { key: 'agents', label: '智能体', icon: Bot, desc: '创建与管理智能体', group: '核心' },
+  { key: 'chat', label: '对话', icon: MessageSquare, desc: '与智能体实时对话', group: '核心' },
+  { key: 'tasks', label: '任务', icon: CheckSquare, desc: '任务编排与跟踪', group: '核心' },
+  // 编排区
+  { key: 'workflows', label: '工作流', icon: Workflow, desc: '多智能体协作画布', group: '编排' },
+  // 生态区
+  { key: 'skills', label: '技能市场', icon: Sparkles, desc: '技能与模板管理', group: '生态', isNew: true },
+  // 分析区
+  { key: 'analytics', label: '数据中心', icon: BarChart3, desc: '用量分析与资讯动态', group: '分析', isNew: true },
+  // 系统
+  { key: 'settings', label: '设置', icon: Settings, desc: '平台与系统配置', group: '系统' },
 ]
 
 function SidebarContent() {
@@ -90,51 +87,64 @@ function SidebarContent() {
         {/* Nav */}
         <nav className="flex-1 overflow-y-auto scrollbar-thin px-2 py-3">
           <div className="space-y-1">
-            {NAV_ITEMS.map((item) => {
+            {NAV_ITEMS.map((item, idx) => {
               const active = view === item.key
               const Icon = item.icon
+              // 当分组变化时渲染分组标题（首项除外）
+              const showGroupHeader = idx > 0 && NAV_ITEMS[idx - 1].group !== item.group
               return (
-                <Tooltip key={item.key}>
-                  <TooltipTrigger asChild>
-                    <button
-                      onClick={() => setView(item.key)}
-                      className={cn(
-                        'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200',
-                        active
-                          ? 'bg-sidebar-accent text-sidebar-accent-foreground shadow-sm shadow-emerald-500/10'
-                          : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground hover:translate-x-0.5',
-                        sidebarCollapsed && 'justify-center'
-                      )}
-                    >
-                      {active && (
-                        <>
-                          <span className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-gradient-to-b from-emerald-500 to-teal-600 transition-all duration-300" />
-                          <span className="absolute inset-0 rounded-lg bg-gradient-to-r from-emerald-500/5 to-teal-500/5 pointer-events-none" />
-                        </>
-                      )}
-                      <Icon className={cn('h-[18px] w-[18px] shrink-0 transition-transform duration-200', active && 'text-emerald-500 scale-110 group-hover:scale-110')} />
-                      {!sidebarCollapsed && (
-                        <>
-                          <span className="truncate flex-1 text-left">{item.label}</span>
-                          {item.isNew && (
-                            <Badge className="h-4 text-[9px] px-1 py-0 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
-                              NEW
-                            </Badge>
-                          )}
-                        </>
-                      )}
-                    </button>
-                  </TooltipTrigger>
-                  {sidebarCollapsed && (
-                    <TooltipContent side="right" className="flex flex-col gap-0.5">
-                      <span className="font-medium flex items-center gap-1.5">
-                        {item.label}
-                        {item.isNew && <span className="text-[9px] text-emerald-500">NEW</span>}
-                      </span>
-                      <span className="text-xs text-muted-foreground">{item.desc}</span>
-                    </TooltipContent>
+                <div key={item.key}>
+                  {showGroupHeader && (
+                    sidebarCollapsed ? (
+                      <div className="my-2 mx-3 border-t border-sidebar-border/60" />
+                    ) : (
+                      <div className="px-3 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                        {item.group}
+                      </div>
+                    )
                   )}
-                </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        onClick={() => setView(item.key)}
+                        className={cn(
+                          'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200',
+                          active
+                            ? 'bg-sidebar-accent text-sidebar-accent-foreground shadow-sm shadow-emerald-500/10'
+                            : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground hover:translate-x-0.5',
+                          sidebarCollapsed && 'justify-center'
+                        )}
+                      >
+                        {active && (
+                          <>
+                            <span className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-gradient-to-b from-emerald-500 to-teal-600 transition-all duration-300" />
+                            <span className="absolute inset-0 rounded-lg bg-gradient-to-r from-emerald-500/5 to-teal-500/5 pointer-events-none" />
+                          </>
+                        )}
+                        <Icon className={cn('h-[18px] w-[18px] shrink-0 transition-transform duration-200', active && 'text-emerald-500 scale-110 group-hover:scale-110')} />
+                        {!sidebarCollapsed && (
+                          <>
+                            <span className="truncate flex-1 text-left">{item.label}</span>
+                            {item.isNew && (
+                              <Badge className="h-4 text-[9px] px-1 py-0 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
+                                NEW
+                              </Badge>
+                            )}
+                          </>
+                        )}
+                      </button>
+                    </TooltipTrigger>
+                    {sidebarCollapsed && (
+                      <TooltipContent side="right" className="flex flex-col gap-0.5">
+                        <span className="font-medium flex items-center gap-1.5">
+                          {item.label}
+                          {item.isNew && <span className="text-[9px] text-emerald-500">NEW</span>}
+                        </span>
+                        <span className="text-xs text-muted-foreground">{item.desc}</span>
+                      </TooltipContent>
+                    )}
+                  </Tooltip>
+                </div>
               )
             })}
           </div>

@@ -64,6 +64,9 @@ import {
   LogIn,
   AlertTriangle,
   ServerCog,
+  Terminal,
+  Check,
+  Play,
 } from 'lucide-react'
 
 // ====================================================
@@ -76,6 +79,7 @@ interface MatrixStatus {
   savedHomeserver: string
   hasSavedCredentials: boolean
   bridgeReachable: boolean
+  bridgeOnline: boolean // bridge 服务是否在线（bridgeReachable 的语义别名）
   bridgeStatus: {
     ok: boolean
     connected: boolean
@@ -85,6 +89,10 @@ interface MatrixStatus {
     message: string
   } | null
   bridgeError: string | null
+  // 配置检测详情
+  homeserverConfigured: boolean
+  accessTokenConfigured: boolean
+  autoLoginEnabled: boolean
 }
 
 interface MatrixRoom {
@@ -153,6 +161,10 @@ export function MatrixSection() {
   const [botCustomHomeserver, setBotCustomHomeserver] = useState('')
   const [botDisplayName, setBotDisplayName] = useState('')
   const [registeringBot, setRegisteringBot] = useState(false)
+
+  // --- 启动指引 ---
+  const [commandCopied, setCommandCopied] = useState(false)
+  const STARTUP_COMMAND = 'docker-compose -f docker-compose.matrix.yml up -d'
 
   // --- 数据加载 ---
   const loadStatus = useCallback(async () => {
@@ -415,6 +427,20 @@ export function MatrixSection() {
     }
   }
 
+  /** 复制 bridge 启动命令到剪贴板 */
+  const handleCopyStartupCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(STARTUP_COMMAND)
+      setCommandCopied(true)
+      setTimeout(() => setCommandCopied(false), 2000)
+      toast.success('启动命令已复制', {
+        description: '请在项目根目录的终端中执行',
+      })
+    } catch {
+      toast.error('复制失败，请手动选择命令复制')
+    }
+  }
+
   // --- 状态徽章计算 ---
   const statusBadge = (() => {
     if (loadingStatus) {
@@ -502,6 +528,79 @@ export function MatrixSection() {
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {/* ============ Bridge 离线启动指引（仅 bridge 不可达时显示） ============ */}
+        {!loadingStatus && status && !status.bridgeOnline && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/[0.06] p-3 space-y-2.5">
+            <div className="flex items-start gap-2">
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                <AlertTriangle className="h-3.5 w-3.5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                  Matrix Bridge 服务未启动
+                </div>
+                <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80 mt-0.5">
+                  Bridge 是独立的 Docker 服务（端口 3004），需在项目根目录手动启动后才能使用 Matrix 功能。
+                </p>
+              </div>
+            </div>
+            {/* 启动命令 + 一键启动按钮（复制命令到剪贴板，因 bridge 是独立 Docker 服务无法从 Web 直接启动） */}
+            <div className="flex items-center gap-2">
+              <div className="flex-1 flex items-center gap-1.5 rounded-md bg-amber-950/10 dark:bg-amber-950/30 border border-amber-500/20 px-2.5 py-1.5 font-mono text-[11px] text-amber-800 dark:text-amber-200 overflow-x-auto">
+                <Terminal className="h-3 w-3 shrink-0 opacity-70" />
+                <span className="whitespace-nowrap">{STARTUP_COMMAND}</span>
+              </div>
+              <Button
+                size="sm"
+                onClick={handleCopyStartupCommand}
+                className="h-8 shrink-0 gap-1 text-[11px] bg-gradient-to-br from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white"
+                title="复制启动命令到剪贴板（Bridge 是独立 Docker 服务，需在终端手动执行）"
+              >
+                {commandCopied ? (
+                  <Check className="h-3 w-3" />
+                ) : (
+                  <Play className="h-3 w-3" />
+                )}
+                {commandCopied ? '已复制' : '一键启动'}
+              </Button>
+            </div>
+            {/* 配置检测 + 操作按钮 */}
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <div className="flex items-center gap-1.5 text-[10px] text-amber-700/70 dark:text-amber-300/70">
+                <span>配置检测：</span>
+                <span className={cn('inline-flex items-center gap-0.5', status.homeserverConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500')}>
+                  {status.homeserverConfigured ? <Check className="h-2.5 w-2.5" /> : <XCircle className="h-2.5 w-2.5" />}
+                  Homeserver
+                </span>
+                <span className={cn('inline-flex items-center gap-0.5', status.accessTokenConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500')}>
+                  {status.accessTokenConfigured ? <Check className="h-2.5 w-2.5" /> : <XCircle className="h-2.5 w-2.5" />}
+                  Token
+                </span>
+                {status.autoLoginEnabled && (
+                  <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
+                    <Check className="h-2.5 w-2.5" />
+                    自动登录
+                  </span>
+                )}
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => loadStatus()}
+                disabled={loadingStatus}
+                className="h-7 ml-auto gap-1 text-[11px]"
+              >
+                {loadingStatus ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3 w-3" />
+                )}
+                重新检测
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* ============ Section 1: 连接状态 ============ */}
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -844,7 +943,8 @@ export function MatrixSection() {
           <div>
             <strong>架构说明：</strong>
             前端不直接访问 Matrix Bridge（端口 3004）；所有请求通过平台后端 /api/matrix/* 转发。
-            Bridge 服务须先启动：<code className="font-mono bg-muted px-1 rounded">cd mini-services/matrix-bridge && npm install && npm run dev</code>
+            Bridge 服务须先启动：<code className="font-mono bg-muted px-1 rounded">docker-compose -f docker-compose.matrix.yml up -d</code>
+            （或使用脚本 <code className="font-mono bg-muted px-1 rounded">scripts/start-matrix.sh</code>）
           </div>
         </div>
       </CardContent>

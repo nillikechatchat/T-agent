@@ -9,13 +9,9 @@ import { AgentsView } from '@/components/views/agents-view'
 import { ChatView } from '@/components/views/chat-view'
 import { TasksView } from '@/components/views/tasks-view'
 import { SettingsView } from '@/components/views/settings-view'
-import { TemplatesView } from '@/components/views/templates-view'
+import { SkillsView } from '@/components/views/skills-view'
+import { AnalyticsView } from '@/components/views/analytics-view'
 import { WorkflowsView } from '@/components/views/workflows-view'
-import { CompareView } from '@/components/views/compare-view'
-import { MemoryView } from '@/components/views/memory-view'
-import { FeedView } from '@/components/views/feed-view'
-import { UsageView } from '@/components/views/usage-view'
-import { AgentPlatformView } from '@/components/views/agent-platform-view'
 import { AgentDetailPanel } from '@/components/app/agent-detail-panel'
 import { CommandPalette } from '@/components/app/command-palette'
 import { ErrorBoundary, ViewErrorBoundary } from '@/components/error-boundary'
@@ -45,17 +41,13 @@ export default function Home() {
             ) : (
               <div key={view} className={cn('mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 view-fade-in')}>
                 <ViewErrorBoundary name={view}>
-                  {view === 'dashboard' && <DashboardView />}
-                  {view === 'agents' && <AgentsView />}
-                  {view === 'tasks' && <TasksView />}
-                  {view === 'templates' && <TemplatesView />}
-                  {view === 'compare' && <CompareView />}
-                  {view === 'memory' && <MemoryView />}
-                  {view === 'feed' && <FeedView />}
-                  {view === 'usage' && <UsageView />}
-                  {view === 'platform' && <AgentPlatformView />}
-                  {view === 'settings' && <SettingsView />}
-                </ViewErrorBoundary>
+                {view === 'dashboard' && <DashboardView />}
+                {view === 'agents' && <AgentsView />}
+                {view === 'tasks' && <TasksView />}
+                {view === 'skills' && <SkillsView />}
+                {view === 'analytics' && <AnalyticsView />}
+                {view === 'settings' && <SettingsView />}
+              </ViewErrorBoundary>
               </div>
             )}
           </main>

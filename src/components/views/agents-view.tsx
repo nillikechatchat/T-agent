@@ -37,6 +37,9 @@ import { Slider } from '@/components/ui/slider'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { EmptyState } from '@/components/ui/feedback'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { CompareView } from './compare-view'
+import { MemoryView } from './memory-view'
 import {
   Dialog,
   DialogContent,
@@ -169,6 +172,8 @@ const EMPTY_FORM: AgentForm = {
 // ====================================================
 export function AgentsView() {
   const { setView, setSelectedAgentId, setDetailAgentId } = useAppStore()
+
+  const [agentsTab, setAgentsTab] = useState<'list' | 'compare' | 'memory'>('list')
 
   const [agents, setAgents] = useState<Agent[]>([])
   const [loading, setLoading] = useState(true)
@@ -527,6 +532,15 @@ export function AgentsView() {
         </div>
       </div>
 
+      {/* 子标签切换：智能体列表 / 对比 / 记忆 */}
+      <Tabs value={agentsTab} onValueChange={(v) => setAgentsTab(v as 'list' | 'compare' | 'memory')}>
+        <TabsList>
+          <TabsTrigger value="list">智能体列表</TabsTrigger>
+          <TabsTrigger value="compare">智能体对比</TabsTrigger>
+          <TabsTrigger value="memory">记忆与做梦</TabsTrigger>
+        </TabsList>
+
+      <TabsContent value="list" className="space-y-6">
       {/* 类型筛选标签 */}
       <div className="flex flex-wrap items-center gap-2">
         {filterTabs.map((tab) => {
@@ -676,6 +690,18 @@ export function AgentsView() {
           </div>
         </div>
       )}
+      </TabsContent>
+
+      {/* 智能体对比标签 */}
+      <TabsContent value="compare">
+        <CompareView />
+      </TabsContent>
+
+      {/* 记忆与做梦标签 */}
+      <TabsContent value="memory">
+        <MemoryView />
+      </TabsContent>
+      </Tabs>
 
       {/* 批量删除确认 */}
       <AlertDialog open={batchDeleteOpen} onOpenChange={setBatchDeleteOpen}>
