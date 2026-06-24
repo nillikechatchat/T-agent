@@ -35,7 +35,6 @@ import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import { Slider } from '@/components/ui/slider'
 import { Skeleton } from '@/components/ui/skeleton'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { EmptyState } from '@/components/ui/feedback'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CompareView } from './compare-view'
@@ -788,8 +787,8 @@ export function AgentsView() {
 
       {/* 新建/编辑 弹窗 */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-hidden flex flex-col gap-4">
+          <DialogHeader className="shrink-0">
             <DialogTitle>{editingId ? '编辑智能体' : '新建智能体'}</DialogTitle>
             <DialogDescription>
               {editingId
@@ -798,8 +797,8 @@ export function AgentsView() {
             </DialogDescription>
           </DialogHeader>
 
-          <ScrollArea className="flex-1 -mx-6 px-6">
-            <div className="space-y-4 pr-2">
+          <div className="flex-1 overflow-y-auto pr-1 -mr-1 min-h-0">
+            <div className="space-y-4">
               {/* 名称 */}
               <div className="space-y-1.5">
                 <Label htmlFor="agent-name">名称</Label>
@@ -1128,9 +1127,9 @@ export function AgentsView() {
                 </div>
               )}
             </div>
-          </ScrollArea>
+          </div>
 
-          <DialogFooter className="border-t pt-4">
+          <DialogFooter className="border-t pt-4 shrink-0">
             <Button variant="outline" onClick={() => setFormOpen(false)} disabled={saving}>
               取消
             </Button>
