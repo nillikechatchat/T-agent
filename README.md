@@ -8,7 +8,7 @@
 
 *借鉴 [SCALE OS](https://scale-os.hongmaple.top/) 方法论，以"物理约束替代提示词自律"为核心哲学*
 
-[![Version](https://img.shields.io/badge/version-v7.1.0-emerald?style=flat-square&logo=semver)](https://gitcode.com/u012823422/T-agent)
+[![Version](https://img.shields.io/badge/version-v7.1.2-emerald?style=flat-square&logo=semver)](https://gitcode.com/u012823422/T-agent)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square&logo=opensourceinitiative)](https://gitcode.com/u012823422/T-agent)
 [![Build](https://img.shields.io/badge/build-passing-brightgreen?style=flat-square&logo=githubactions)](https://gitcode.com/u012823422/T-agent)
 [![Tests](https://img.shields.io/badge/tests-41%2F41-brightgreen?style=flat-square&logo=vitest)](https://gitcode.com/u012823422/T-agent)
@@ -299,7 +299,9 @@ bun run db:reset         # 重置
 | v6.0.0 | ReAct 循环 + Rails + Skills + MCP + ToolGuard | ✅ |
 | v6.1.0 | 7 个 Critical 安全修复 + 12 个 High 修复 | ✅ |
 | v7.0.0 | 企业级产品里程碑（16 项子任务） | ✅ |
-| **v7.1.0** | **SCALE OS 方法论融合（物理约束 + 反惰性 + 生态）** | ✅ |
+| v7.1.0 | SCALE OS 方法论融合（物理约束 + 反惰性 + 生态） | ✅ |
+| v7.1.1 | CSRF 自动下发 + 菜单 12→8 + 技能上传 + Matrix 增强 | ✅ |
+| **v7.1.2** | **tags 修复 + NaN 修复 + 一键优化 + 数据中心现代化 UI + 配置精简** | ✅ |
 | v7.2.0 | 前端 UI 升级（配置向导界面 + 技能市场界面） | 🔜 |
 | v8.0.0 | 分布式部署 + Kubernetes + Prometheus 监控 | 📋 |
 
@@ -342,6 +344,6 @@ MIT License © 2025-2026 T-agent
 [🐛 Issues](https://gitcode.com/u012823422/T-agent/issues) · 
 [💬 Discussions](https://gitcode.com/u012823422/T-agent/discussions)
 
-**Built with ❤️ and AI · Powered by T-agent v7.1.0**
+**Built with ❤️ and AI · Powered by T-agent v7.1.2**
 
 </div>

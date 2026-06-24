@@ -161,4 +161,4 @@ POST /api/skills/initialize
 
 ---
 
-*Powered by T-agent v7.1.0 · 借鉴 SCALE OS 技能生态*
+*Powered by T-agent v7.1.2 · 借鉴 SCALE OS 技能生态*

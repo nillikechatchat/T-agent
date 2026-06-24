@@ -220,4 +220,4 @@ POST   /api/mcp/call             # 调用工具
 
 ---
 
-*Powered by T-agent v7.1.0 · 对标 SCALE OS MCP 生态*
+*Powered by T-agent v7.1.2 · 对标 SCALE OS MCP 生态*

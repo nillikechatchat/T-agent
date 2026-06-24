@@ -4,6 +4,40 @@
 
 ---
 
+## v7.1.2（2026-06-23）🔧 体验优化与 Bug 修复
+
+### 🐛 Bug 修复
+- **技能市场 tags 报错**：`/api/skills` GET 路由使用 `rowToSkill()` 转换，确保 tags/tools 为数组；前端防御性 `Array.isArray()` 处理
+- **记忆/做梦 NaN 问题**：`memory-view.tsx` 所有数值字段（avgImportance/importance/decay/accessCount）添加 `?? 0` 空值兜底
+- **CSRF 大面积报错**：`proxy.ts` 重写，已登录但无 CSRF cookie 时自动生成并下发，跳过首次校验
+
+### ✨ 新功能
+- **一键优化**：`/api/optimization/apply` API + 优化方向选择对话框，将优化指导注入智能体 systemPrompt
+- **技能上传**：`/api/skills/upload` 支持 .json/.yaml/.md 文件上传；`/api/skills/catalog` 返回技能目录
+- **智能体技能选择**：编辑弹窗新增"技能配置"区域，checkbox 切换关联
+- **默认加载内置技能**：`initBuiltinSkills()` 扩展，从 skills-catalog 加载所有 core 优先级技能
+- **数据中心现代化 UI**：Hero 渐变背景 + 4 KPI 卡片（SVG sparkline 趋势线）+ Tab 复用
+
+### 🎨 优化
+- **菜单 12→8**：合并为分组式菜单（核心/编排/生态/分析/系统）
+- **智能体配置精简**：运行时从 7 个减到 2 个（移除 5 个"开发中"选项），合并"能力标签"和"业务标签"为单个"标签"字段
+- **Matrix 状态增强**：Dashboard 状态卡片 + 启动脚本 + .env 配置说明
+- **版本号同步**：所有文档统一为 v7.1.2
+
+---
+
+## v7.1.1（2026-06-23）🔒 CSRF 修复 + 菜单重设计
+
+### 🐛 Bug 修复
+- **CSRF 自动下发**：proxy.ts 重写，已登录用户缺少 CSRF cookie 时自动生成并下发，跳过当前请求校验，彻底解决大面积 403 报错
+
+### ✨ 新功能
+- **菜单 12→8**：侧边栏合并为 8 个分组式菜单
+- **技能上传**：支持 .json/.yaml/.md 文件上传 + 从目录安装
+- **Matrix 状态增强**：状态检测 + Dashboard 卡片 + 启动脚本
+
+---
+
 ## v7.1.0（2026-06-23）🌟 SCALE OS 方法论融合
 
 本次升级学习并融合 [SCALE OS](https://scale-os.hongmaple.top/) 方法论，引入"物理约束替代提示词自律"哲学，新增 5 大模块，多线程并行开发完成。

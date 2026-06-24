@@ -339,6 +339,8 @@ export function AgentsView() {
   // 打开编辑弹窗
   const openEdit = (agent: Agent) => {
     setEditingId(agent.id)
+    // 合并 capabilities 和 tags（向后兼容：优先 tags，为空则用 capabilities）
+    const mergedTags = agent.tags || agent.capabilities || ''
     setForm({
       name: agent.name,
       description: agent.description,
@@ -346,8 +348,8 @@ export function AgentsView() {
       model: agent.model || 'glm-4.6',
       temperature: agent.temperature,
       runtime: (agent as Agent & { runtime?: string }).runtime || 'built-in',
-      capabilities: agent.capabilities,
-      tags: agent.tags,
+      capabilities: mergedTags,
+      tags: mergedTags,
       systemPrompt: agent.systemPrompt,
     })
     // 加载该智能体已关联的技能
@@ -945,7 +947,7 @@ export function AgentsView() {
                   )}
                 </div>
 
-                {/* 运行时选择 */}
+                {/* 运行时选择（仅保留可用选项，避免迷惑） */}
                 <div className="space-y-1.5">
                   <Label className="flex items-center gap-1.5">
                     <Cpu className="h-3.5 w-3.5" />
@@ -970,47 +972,12 @@ export function AgentsView() {
                             <span className="text-[10px] text-emerald-600 dark:text-emerald-400">SDK 内置</span>
                           </span>
                         </SelectItem>
-                        <SelectItem value="openclaw">
-                          <span className="flex items-center gap-2">
-                            <span className="font-medium">OpenClaw</span>
-                            <span className="text-[10px] text-muted-foreground">开发中</span>
-                          </span>
-                        </SelectItem>
-                        <SelectItem value="kimi-code">
-                          <span className="flex items-center gap-2">
-                            <span className="font-medium">Kimi Code</span>
-                            <span className="text-[10px] text-muted-foreground">开发中</span>
-                          </span>
-                        </SelectItem>
-                        <SelectItem value="minimax-code">
-                          <span className="flex items-center gap-2">
-                            <span className="font-medium">MiniMax Code</span>
-                            <span className="text-[10px] text-muted-foreground">开发中</span>
-                          </span>
-                        </SelectItem>
-                        <SelectItem value="mimo-code">
-                          <span className="flex items-center gap-2">
-                            <span className="font-medium">MiMo Code</span>
-                            <span className="text-[10px] text-muted-foreground">开发中</span>
-                          </span>
-                        </SelectItem>
-                        <SelectItem value="atom-code">
-                          <span className="flex items-center gap-2">
-                            <span className="font-medium">AtomCode</span>
-                            <span className="text-[10px] text-muted-foreground">开发中</span>
-                          </span>
-                        </SelectItem>
                       </SelectGroup>
                     </SelectContent>
                   </Select>
                   <p className="text-[11px] text-muted-foreground">
                     {form.runtime === 'built-in' && '通用 OpenAI 兼容 LLM 运行时，支持任意 OpenAI 兼容模型（GLM/GPT/Claude/DeepSeek 等），需在设置中配置 API Key'}
-                    {form.runtime === 'hermes' && 'NousResearch Hermes Agent（SDK 内置），进程内调用 LLM 实现 Hermes 风格能力：技能学习/记忆/工具/自改进，无需安装 CLI'}
-                    {form.runtime === 'openclaw' && 'OpenClaw agent runtime（开发中），支持多模型/TaskFlows 工作流，暂不可用'}
-                    {form.runtime === 'kimi-code' && '月之暗面 Kimi Code CLI（开发中），终端 AI Agent，暂不可用'}
-                    {form.runtime === 'minimax-code' && 'MiniMax MMX-CLI（开发中），支持多模态（视频/语音/音乐/编程），暂不可用'}
-                    {form.runtime === 'mimo-code' && '小米 MiMo Code（开发中），MIT 开源，持久记忆/无限上下文/Agent 协同，暂不可用'}
-                    {form.runtime === 'atom-code' && '开源终端 AI 编码 Agent（开发中），Claude Code 替代品，暂不可用'}
+                    {form.runtime === 'hermes' && 'Hermes Agent（SDK 内置），进程内调用 LLM，支持技能学习/记忆/工具/自改进，无需安装 CLI'}
                   </p>
                 </div>
 
@@ -1040,18 +1007,18 @@ export function AgentsView() {
                 </div>
               </div>
 
-              {/* 能力标签 */}
+              {/* 标签（合并原"能力标签"和"业务标签"，避免迷惑） */}
               <div className="space-y-1.5">
-                <Label htmlFor="agent-caps">能力 (英文逗号分隔)</Label>
+                <Label htmlFor="agent-tags">标签</Label>
                 <Input
-                  id="agent-caps"
-                  value={form.capabilities}
-                  onChange={(e) => setForm({ ...form, capabilities: e.target.value })}
-                  placeholder="如：代码生成,代码审查,调试,重构"
+                  id="agent-tags"
+                  value={form.tags}
+                  onChange={(e) => setForm({ ...form, tags: e.target.value, capabilities: e.target.value })}
+                  placeholder="如：代码生成,代码审查,研发,后端"
                 />
-                {form.capabilities.trim() && (
+                {form.tags.trim() && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    {form.capabilities
+                    {form.tags
                       .split(/[,，]/)
                       .map((s) => s.trim())
                       .filter(Boolean)
@@ -1066,17 +1033,6 @@ export function AgentsView() {
                       ))}
                   </div>
                 )}
-              </div>
-
-              {/* 标签 */}
-              <div className="space-y-1.5">
-                <Label htmlFor="agent-tags">业务标签 (英文逗号分隔)</Label>
-                <Input
-                  id="agent-tags"
-                  value={form.tags}
-                  onChange={(e) => setForm({ ...form, tags: e.target.value })}
-                  placeholder="如：研发,后端,核心"
-                />
               </div>
 
               {/* 系统提示词 */}

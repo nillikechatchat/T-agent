@@ -3,7 +3,7 @@
 // 所有版本号引用都应从此文件导入，避免散落不一致
 // ====================================================
 
-export const PLATFORM_VERSION = 'v7.1.0'
+export const PLATFORM_VERSION = 'v7.1.2'
 
 export const PLATFORM_INFO = {
   version: PLATFORM_VERSION,
@@ -61,6 +61,8 @@ export const VERSION_HIGHLIGHTS = [
   { label: '19 MCP 预置', color: 'emerald', isNew: true },
   { label: '配置向导', color: 'blue', isNew: true },
   { label: 'CLI 工具链', color: 'cyan', isNew: true },
+  { label: '技能上传', color: 'amber', isNew: true },
+  { label: '一键优化', color: 'teal', isNew: true },
   { label: '真流式输出', color: 'violet', isNew: false },
   { label: '多租户', color: 'teal', isNew: false },
   { label: 'PostgreSQL', color: 'blue', isNew: false },

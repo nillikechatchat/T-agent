@@ -278,4 +278,4 @@ Agent：codex-cli
 
 ---
 
-*Powered by T-agent v7.1.0 · 借鉴 SCALE OS 配置器*
+*Powered by T-agent v7.1.2 · 借鉴 SCALE OS 配置器*
