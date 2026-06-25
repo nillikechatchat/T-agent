@@ -29,8 +29,23 @@ import {
 } from '@/lib/memory-context'
 import { buildKnowledgeContext } from '@/lib/knowledge'
 import { FALLBACK_MODEL } from '@/lib/constants'
+import { initAgentConfigFiles } from '@/lib/agent-config'
+import { piEvolve, isPiAgent } from '@/lib/pi-evolution'
 
 const logger = createNamedLogger('hermes')
+
+/**
+ * 如果是 pi-agent，触发自我进化
+ */
+async function piEvolveIfPi(
+  agentId: string,
+  userMessage: string,
+  assistantReply: string
+): Promise<void> {
+  const isPi = await isPiAgent(agentId)
+  if (!isPi) return
+  await piEvolve(agentId, userMessage, assistantReply)
+}
 
 export const HERMES_SYSTEM_PROMPT = `你是 Hermes 主管智能体，本平台的底座运行时。你具备以下核心能力：
 
@@ -205,7 +220,9 @@ export async function hermesChat(
     try {
       const { ensureWorkspace } = await import('@/lib/workspace')
       const wsPath = await ensureWorkspace(agentId)
-      fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。`
+      // 初始化智能体配置文件（人格/规则/能力等）
+      await initAgentConfigFiles(agentId)
+      fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）`
     } catch {
       // 工作空间初始化失败不阻塞对话
     }
@@ -293,6 +310,13 @@ export async function hermesChat(
     )
   }
 
+  // 10. pi-agent 自我进化（不阻塞回复）
+  if (agentId && conversationId && lastUserMsg && reply) {
+    piEvolveIfPi(agentId, lastUserMsg.content, reply).catch((e) =>
+      logger.warn('Pi 进化失败', { agentId, error: (e as Error).message })
+    )
+  }
+
   return { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens }
 }
 
@@ -369,7 +393,9 @@ export async function* hermesChatStream(
     try {
       const { ensureWorkspace } = await import('@/lib/workspace')
       const wsPath = await ensureWorkspace(agentId)
-      fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。`
+      // 初始化智能体配置文件（人格/规则/能力等）
+      await initAgentConfigFiles(agentId)
+      fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）`
     } catch {
       // 工作空间初始化失败不阻塞对话
     }
@@ -491,6 +517,13 @@ export async function* hermesChatStream(
     if (agentId && conversationId && fullReply) {
       extractTasksFromReply(agentId, conversationId, fullReply).catch((e) =>
         logger.error('异步任务提取失败', { agentId, conversationId, error: (e as Error).message })
+      )
+    }
+
+    // pi-agent 自我进化（异步，不阻塞）
+    if (agentId && lastUserMsg && fullReply) {
+      piEvolveIfPi(agentId, lastUserMsg.content, fullReply).catch((e) =>
+        logger.warn('Pi 进化失败', { agentId, error: (e as Error).message })
       )
     }
   } catch (e) {

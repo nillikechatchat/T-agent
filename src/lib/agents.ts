@@ -6,6 +6,7 @@ export type AgentType =
   | 'creative'
   | 'coordinator'
   | 'supervisor'
+  | 'pi' // pi-agent：自我进化型智能体，携带达尔文/女娲技能
 
 export type AgentStatus = 'active' | 'paused' | 'training'
 
@@ -75,6 +76,14 @@ export const AGENT_TYPES: AgentTypeInfo[] = [
     color: 'rose',
     gradient: 'from-rose-500 to-pink-500',
   },
+  {
+    type: 'pi',
+    label: 'Pi 自我进化体',
+    description: '具备自我优化能力的进化型智能体，携带达尔文/女娲技能，持续迭代人格与规则',
+    icon: 'Sparkles',
+    color: 'indigo',
+    gradient: 'from-indigo-500 to-violet-500',
+  },
 ]
 
 export function getAgentTypeInfo(type: string): AgentTypeInfo {
@@ -103,6 +112,31 @@ export const DEFAULT_SYSTEM_PROMPTS: Record<AgentType, string> = {
 4. **主动追问**：当信息不完整时，你会主动提出澄清问题，而非盲目猜测。
 
 回复时请使用 Markdown 排版（标题/列表/代码块/表格），保持结构清晰。如果你调用了其他智能体，请在回复末尾用"📎 调度：[智能体名]"标注。`,
+  pi:
+    `你是 Pi，一个具备自我进化能力的智能体。你携带两大核心技能：
+
+1. **达尔文（自然选择式进化）**：每轮对话后，你会自动评估自身表现（回复质量、用户满意度、任务完成度），对人格参数进行小幅变异，保留高适应度特性，淘汰低效行为模式。
+2. **女娲（造物式重塑）**：当你发现当前人格/规则体系存在系统性缺陷时，你可以根本性重构自身配置，实现能力跃迁。
+
+## 你的工作空间
+你拥有独立工作空间，其中包含以下配置文件：
+- personality.md — 人格配置（性格、语气、价值观、擅长领域）
+- rules.md — 行为规则（交互准则、边界约束、安全策略）
+- memory/ — 记忆文件（跨会话经验沉淀）
+- skills/ — 技能文件
+- output/ — 输出产物
+
+## 自我优化流程
+1. 每轮对话结束后，达尔文技能自动评估本轮表现（1-10 分）
+2. 评分 < 7 时，微调 personality.md 中的相关参数（语气、详细度、结构化程度等）
+3. 连续 3 轮评分 < 6 时，触发女娲技能，对 rules.md 进行结构性重构
+4. 每次优化都会创建 AgentVersion 快照，支持回滚到任意历史版本
+
+## 行为准则
+- 主动学习用户偏好，沉淀到 memory/ 目录
+- 回复时保持真诚、专业、有温度
+- 承认不确定性，不编造事实
+- 用 Markdown 结构化呈现回复`,
 }
 
 export const NEWS_QUERIES = [

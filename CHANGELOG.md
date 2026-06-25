@@ -4,6 +4,39 @@
 
 ---
 
+## v7.3.0（2026-06-25）🧠 Pi-Agent 自我进化 + 记忆/做梦模块激活
+
+### 🐛 Bug 修复
+- **记忆/做梦模块未接入导航**：MemoryView 组件功能完整但未注册到 ViewKey/sidebar/page.tsx，导致用户无法查看记忆和做梦。修复：ViewKey 添加 'memory'，sidebar 添加"记忆"入口，page.tsx 渲染 MemoryView
+- **local-runtime.ts 硬编码 'glm-4.6'**：记忆提取模块第 267 行遗漏替换，修复为 FALLBACK_MODEL
+
+### ✨ 新功能
+- **Pi-Agent 自我进化型智能体**：
+  - 新增 `pi` 智能体类型（AgentType），默认初始化 8 个智能体含 Pi
+  - 携带达尔文（darwin）和女娲（nuwa）两大核心技能
+  - 新建 `src/lib/pi-evolution.ts`：每轮对话后自动评估表现（1-10 分）
+  - 达尔文：评分 < 7 时微调人格配置（personality.md）+ 调整温度参数
+  - 女娲：连续 3 轮 < 6 分时系统性重构规则（rules.md）+ 创建 AgentVersion 快照
+  - 评分历史内存缓存，支持回滚到任意历史版本
+
+- **工作空间配置文件同步**：
+  - 新建 `src/lib/agent-config.ts`：智能体配置文件管理模块
+  - 对话初始化时自动生成 personality.md/rules.md/system_prompt.md/capabilities.md/agent.json
+  - 记忆同步到工作空间 memory/memories.md
+  - 配置文件已存在则不覆盖（保护用户修改）
+
+- **达尔文和女娲技能定义**：
+  - skills-catalog 新增 `self-evolution` 分类
+  - 达尔文：自然选择式自我进化（变异/适应度/优胜劣汰）
+  - 女娲：造物式自我重塑（人格重构/规则重写/记忆重组）
+
+### 📊 变更统计
+- 新增文件：4 个（pi-evolution.ts + agent-config.ts + darwin/nuwa 技能定义）
+- 修改文件：6 个（agents.ts + agents/route.ts + skills-catalog.ts + hermes.ts + local-runtime.ts + 导航 4 文件）
+- 新增代码：~600 行
+
+---
+
 ## v7.2.0（2026-06-25）🚀 Think 流式折叠 + 群聊 SSE + 代码质量闭环
 
 ### 🐛 Bug 修复

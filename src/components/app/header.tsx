@@ -17,6 +17,7 @@ const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
   skills: { title: '技能市场', subtitle: '技能与模板管理' },
   knowledge: { title: '知识库', subtitle: '文档管理与智能体调用' },
   workspace: { title: '工作空间', subtitle: '文件预览与在线编辑' },
+  memory: { title: '记忆与做梦', subtitle: '查看智能体记忆、触发做梦、管理记忆条目' },
   analytics: { title: '数据中心', subtitle: '用量分析与资讯动态' },
   settings: { title: '平台设置', subtitle: '系统配置与平台偏好' },
   users: { title: '用户管理', subtitle: '用户账号与权限管理' },

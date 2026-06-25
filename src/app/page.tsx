@@ -14,6 +14,7 @@ import { AnalyticsView } from '@/components/views/analytics-view'
 import { WorkflowsView } from '@/components/views/workflows-view'
 import { KnowledgeView } from '@/components/views/knowledge-view'
 import { WorkspaceView } from '@/components/views/workspace-view'
+import { MemoryView } from '@/components/views/memory-view'
 import { UsersView } from '@/components/views/users-view'
 import { AgentDetailPanel } from '@/components/app/agent-detail-panel'
 import { CommandPalette } from '@/components/app/command-palette'
@@ -50,6 +51,7 @@ export default function Home() {
                 {view === 'skills' && <SkillsView />}
                 {view === 'knowledge' && <KnowledgeView />}
                 {view === 'workspace' && <WorkspaceView />}
+                {view === 'memory' && <MemoryView />}
                 {view === 'analytics' && <AnalyticsView />}
                 {view === 'settings' && <SettingsView />}
                 {view === 'users' && <UsersView />}

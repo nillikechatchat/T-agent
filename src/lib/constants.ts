@@ -74,4 +74,4 @@ export const MESSAGE_HISTORY_LIMIT = 20
 /**
  * 应用版本号（与 CHANGELOG.md 保持同步）
  */
-export const APP_VERSION = '7.2.0'
+export const APP_VERSION = '7.3.0'

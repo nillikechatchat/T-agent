@@ -17,6 +17,7 @@ export type SkillCategory =
   | 'creative-media' // 创意与媒体
   | 'knowledge' // 知识增强
   | 'role-preset' // 角色预设
+  | 'self-evolution' // 自我进化（pi-agent 专属）
 
 /** 技能定义：目录中每一条技能的元数据 */
 export interface SkillDefinition {
@@ -888,6 +889,41 @@ const SKILLS_CATALOG: SkillDefinition[] = [
     installCommand: 'trae skill install tech-lead',
     capabilities: ['技术决策', '团队协作', '质量把控', '风险预判'],
   },
+
+  // ==================================================
+  // 七、自我进化（self-evolution）—— pi-agent 专属核心技能
+  // ==================================================
+
+  {
+    id: 'skill-darwin',
+    name: 'darwin',
+    displayName: '达尔文',
+    description: '自然选择式自我进化技能。模拟生物进化机制，对智能体的人格、规则、策略进行变异、适应性评估与优胜劣汰，保留高适应度特性，淘汰低效行为模式。每次对话后自动评估自身表现，迭代优化人格配置文件，实现持续自我提升。',
+    category: 'self-evolution',
+    priority: 'core',
+    source: 'builtin',
+    author: 'T-agent Team',
+    tags: ['自我进化', '自然选择', '变异', '适应度', '人格优化', 'pi-agent'],
+    trigger: '当智能体完成一轮对话后，自动评估表现并迭代优化人格/规则配置',
+    installCommand: 'trae skill install darwin',
+    capabilities: ['表现评估', '策略变异', '适应度打分', '优胜劣汰', '人格迭代', '配置快照'],
+    enabled: true,
+  },
+  {
+    id: 'skill-nuwa',
+    name: 'nuwa',
+    displayName: '女娲',
+    description: '造物式自我重塑技能。借鉴女娲造人神话，赋予智能体重塑自身人格、规则与记忆结构的能力。可基于对话反馈和任务经验，重新构造更优的人格模型、规则体系和记忆组织方式，实现根本性的自我重构与能力跃迁。',
+    category: 'self-evolution',
+    priority: 'core',
+    source: 'builtin',
+    author: 'T-agent Team',
+    tags: ['自我重塑', '造物', '人格重构', '规则重写', '记忆重组', 'pi-agent'],
+    trigger: '当智能体发现当前人格/规则体系存在系统性缺陷，需要根本性重构时',
+    installCommand: 'trae skill install nuwa',
+    capabilities: ['人格重构', '规则重写', '记忆重组', '能力跃迁', '结构优化', '版本回滚'],
+    enabled: true,
+  },
 ]
 
 // ----------------------------------------------------
@@ -963,6 +999,7 @@ const CATEGORY_COUNTS: Record<SkillCategory, number> = {
   'creative-media': 0,
   knowledge: 0,
   'role-preset': 0,
+  'self-evolution': 0,
 }
 
 /** 各优先级的技能数量 */

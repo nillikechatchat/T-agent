@@ -264,7 +264,7 @@ class MemoryModule {
       ]
 
       const result = await chatCompletion(extractPrompt, {
-        model: 'glm-4.6',
+        model: FALLBACK_MODEL,
         temperature: 0.3,
       })
 
