@@ -1,16 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { calculateNextRun, validateCronExpression } from '@/lib/scheduler'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const body = await req.json()
 
   // 先读取当前任务，用于合并调度配置后重算 nextRunAt
   const current = await db.task.findUnique({ where: { id } })
   if (!current) return NextResponse.json({ error: '任务不存在' }, { status: 404 })
+
+  // 校验所有权：admin 可改任何任务，普通用户只能改自己创建的
+  if (session.role !== 'admin' && current.createdBy !== session.userId) {
+    return NextResponse.json({ error: '无权操作' }, { status: 403 })
+  }
 
   // 合并调度相关字段
   const scheduleType = body.scheduleType !== undefined ? (body.scheduleType as string) : current.scheduleType
@@ -60,8 +70,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   return NextResponse.json({ task })
 }
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
+
+  // 校验所有权：admin 可删任何任务，普通用户只能删自己创建的
+  const existing = await db.task.findUnique({ where: { id } })
+  if (!existing) return NextResponse.json({ error: '任务不存在' }, { status: 404 })
+  if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+    return NextResponse.json({ error: '无权操作' }, { status: 403 })
+  }
+
   await db.task.delete({ where: { id } })
   return NextResponse.json({ ok: true })
 }

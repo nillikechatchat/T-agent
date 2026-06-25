@@ -69,6 +69,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: '群聊不存在' }, { status: 404 })
     }
 
+    // 校验所有权：admin 可查任何群聊，普通用户只能查自己创建的
+    if (session.role !== 'admin' && conversation.createdBy !== session.userId) {
+      return NextResponse.json({ error: '无权查看' }, { status: 403 })
+    }
+
     const messages = await db.groupMessage.findMany({
       where: { groupConversationId: id },
       orderBy: { createdAt: 'asc' },
@@ -109,6 +114,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const existing = await db.groupConversation.findUnique({ where: { id } })
     if (!existing) {
       return NextResponse.json({ error: '群聊不存在' }, { status: 404 })
+    }
+
+    // 校验所有权：admin 可改任何群聊，普通用户只能改自己创建的
+    if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+      return NextResponse.json({ error: '无权操作' }, { status: 403 })
     }
 
     // 准备更新数据
@@ -179,6 +189,11 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const existing = await db.groupConversation.findUnique({ where: { id } })
     if (!existing) {
       return NextResponse.json({ error: '群聊不存在' }, { status: 404 })
+    }
+
+    // 校验所有权：admin 可删任何群聊，普通用户只能删自己创建的
+    if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+      return NextResponse.json({ error: '无权操作' }, { status: 403 })
     }
 
     await db.groupConversation.delete({ where: { id } })

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { DEFAULT_SYSTEM_PROMPTS, AGENT_TYPES } from '@/lib/agents'
+import { requireSession } from '@/lib/session-guard'
+import { getDefaultModel } from '@/lib/llm'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,13 +22,24 @@ async function ensureDefaultAgents() {
   const count = await db.agent.count()
   if (count > 0) return
 
+  // 获取全局默认模型，失败时回退到 'glm-4.6'
+  let defaultModel = 'glm-4.6'
+  try {
+    const modelConfig = await getDefaultModel()
+    if (modelConfig?.model) {
+      defaultModel = modelConfig.model
+    }
+  } catch {
+    // 获取默认模型失败，使用回退值
+  }
+
   await db.agent.createMany({
     data: DEFAULT_AGENTS.map((a) => ({
       name: a.name,
       description: a.description,
       type: a.type,
       systemPrompt: DEFAULT_SYSTEM_PROMPTS[a.type as keyof typeof DEFAULT_SYSTEM_PROMPTS] || '你是一个智能助手。',
-      model: 'glm-4.6',
+      model: defaultModel,
       temperature: a.temperature,
       runtime: 'built-in',
       runtimeConfig: '{}',
@@ -39,11 +52,21 @@ async function ensureDefaultAgents() {
   })
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   // 数据库为空时自动初始化默认智能体
   await ensureDefaultAgents()
 
+  // admin 可见所有，普通用户只能看自己的 + 系统默认的（createdBy 为空字符串）
+  const where = session.role === 'admin'
+    ? {}
+    : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }
+
   const agents = await db.agent.findMany({
+    where,
     orderBy: { createdAt: 'asc' },
     include: { _count: { select: { tasks: true, conversations: true } } },
   })
@@ -51,6 +74,10 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   try {
     const body = await req.json()
     const { name, description, type = 'assistant', systemPrompt, temperature, capabilities, tags, model, runtime, runtimeConfig } = body
@@ -74,6 +101,7 @@ export async function POST(req: NextRequest) {
         status: 'active',
         successRate: 95.0,
         totalRuns: 0,
+        createdBy: session.userId,
       },
     })
     return NextResponse.json({ agent })

@@ -16,6 +16,7 @@ export interface CreateKnowledgeInput {
   source?: string // manual/upload/api
   sourceUrl?: string
   agentId?: string
+  createdBy?: string // 创建者用户 ID（用于用户隔离）
 }
 
 // 更新知识库条目时的输入类型（所有字段可选）
@@ -36,6 +37,7 @@ export interface ListKnowledgeParams {
   category?: string
   search?: string
   status?: string
+  createdByFilter?: Array<Record<string, unknown>> // 用户隔离 OR 条件
 }
 
 // 计算字数：中文按字计算，整体取字符数
@@ -70,7 +72,7 @@ function computeSummary(content: string): string {
 // 列出知识库条目（支持分类筛选与搜索）
 // ====================================================
 export async function listKnowledge(params: ListKnowledgeParams = {}) {
-  const { category, search, status } = params
+  const { category, search, status, createdByFilter } = params
   // 构建 where 条件
   const where: Record<string, unknown> = {}
   if (category && category !== 'all') {
@@ -82,15 +84,26 @@ export async function listKnowledge(params: ListKnowledgeParams = {}) {
     // 默认只查 active
     where.status = 'active'
   }
+
+  // 收集需要 AND 的 OR 条件（搜索 + 用户隔离），避免多个 OR 字段冲突
+  const andConditions: Record<string, unknown>[] = []
   if (search && search.trim()) {
     const q = search.trim()
-    where.OR = [
-      { title: { contains: q } },
-      { description: { contains: q } },
-      { content: { contains: q } },
-      { tags: { contains: q } },
-      { summary: { contains: q } },
-    ]
+    andConditions.push({
+      OR: [
+        { title: { contains: q } },
+        { description: { contains: q } },
+        { content: { contains: q } },
+        { tags: { contains: q } },
+        { summary: { contains: q } },
+      ],
+    })
+  }
+  if (createdByFilter && createdByFilter.length > 0) {
+    andConditions.push({ OR: createdByFilter })
+  }
+  if (andConditions.length > 0) {
+    where.AND = andConditions
   }
 
   const items = await db.knowledgeBase.findMany({
@@ -125,6 +138,7 @@ export async function createKnowledge(data: CreateKnowledgeInput) {
       wordCount: computeWordCount(content),
       status: 'active',
       agentId: data.agentId || null,
+      createdBy: data.createdBy || '',
     },
   })
   return item

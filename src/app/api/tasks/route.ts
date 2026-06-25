@@ -2,38 +2,45 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { calculateNextRun, initScheduler, validateCronExpression } from '@/lib/scheduler'
 import { parsePagination, buildPaginatedResponse } from '@/lib/pagination'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   // 幂等初始化调度器（服务端运行，多次调用安全）
   try { initScheduler() } catch {}
 
   const agentId = req.nextUrl.searchParams.get('agentId')
   const status = req.nextUrl.searchParams.get('status')
 
+  // admin 可见所有，普通用户只能看自己的 + 系统默认的（createdBy 为空字符串）
+  const createdByFilter = session.role === 'admin'
+    ? {}
+    : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }
+
   // 检查是否请求分页（有 page 参数时启用分页）
   const hasPagination = req.nextUrl.searchParams.has('page') || req.nextUrl.searchParams.has('p')
 
   if (hasPagination) {
     const pagination = parsePagination(req)
+    const where = {
+      ...(agentId ? { agentId } : {}),
+      ...(status ? { status } : {}),
+      ...createdByFilter,
+    }
     const [tasks, total] = await Promise.all([
       db.task.findMany({
-        where: {
-          ...(agentId ? { agentId } : {}),
-          ...(status ? { status } : {}),
-        },
+        where,
         orderBy: { createdAt: 'desc' },
         include: { agent: true },
         skip: pagination.skip,
         take: pagination.take,
       }),
-      db.task.count({
-        where: {
-          ...(agentId ? { agentId } : {}),
-          ...(status ? { status } : {}),
-        },
-      }),
+      db.task.count({ where }),
     ])
     return NextResponse.json(buildPaginatedResponse(tasks, total, pagination))
   }
@@ -43,6 +50,7 @@ export async function GET(req: NextRequest) {
     where: {
       ...(agentId ? { agentId } : {}),
       ...(status ? { status } : {}),
+      ...createdByFilter,
     },
     orderBy: { createdAt: 'desc' },
     include: { agent: true },
@@ -52,6 +60,10 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const body = await req.json()
   const { agentId, title, description, priority, dueDate } = body
   if (!agentId || !title) return NextResponse.json({ error: 'agentId 和 title 必填' }, { status: 400 })
@@ -92,6 +104,7 @@ export async function POST(req: NextRequest) {
       scheduleEnabled,
       prompt,
       nextRunAt,
+      createdBy: session.userId,
     },
   })
   return NextResponse.json({ task })

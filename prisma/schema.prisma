@@ -12,16 +12,19 @@ datasource db {
 model User {
   id                    String   @id @default(cuid())
   username              String   @unique
+  email                 String   @default("") // 邮箱（可选，用于找回密码）
   passwordHash          String
   otpSecret             String   @default("")
   otpEnabled            Boolean  @default(false)
   otpRecoveryCodes      String   @default("[]") // JSON 数组：bcrypt hash 后的恢复码
   otpEnabledAt          DateTime? // OTP 启用时间（审计用）
   lastPasswordChangeAt  DateTime? // 最后修改密码时间
+  lastLoginAt           DateTime? // 最后登录时间
   matrixUserId          String   @default("") // Matrix 用户 ID（如 @t-agent-bot:matrix.org）
   matrixAccessToken     String   @default("") // Matrix access token（加密存储）
   matrixHomeserver      String   @default("") // Matrix homeserver URL
-  role                  String   @default("admin")
+  role                  String   @default("user") // admin, user, viewer
+  status                String   @default("active") // active, disabled
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
   sessions              Session[]
@@ -59,6 +62,7 @@ model Agent {
   totalRuns    Int      @default(0)
   parentId     String   @default("") // 父智能体 ID（子智能体功能）
   workspaceDir String   @default("") // 独立工作区目录路径
+  createdBy    String   @default("") // 创建者用户 ID（空字符串表示系统默认）
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   conversations Conversation[]
@@ -68,6 +72,8 @@ model Agent {
   memories     Memory[]
   dreams       Dream[]
   agentSkills  AgentSkill[]
+
+  @@index([createdBy])
 }
 
 // 记忆模块：存储智能体的短期/长期记忆
@@ -140,10 +146,13 @@ model Conversation {
   agentId   String
   title     String    @default("New Conversation")
   pinned    Boolean   @default(false)
+  createdBy String    @default("") // 创建者用户 ID
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
   messages  Message[]
+
+  @@index([createdBy])
 }
 
 model Message {
@@ -177,11 +186,13 @@ model Task {
   nextRunAt       DateTime? // 下次执行时间
   runCount        Int      @default(0) // 已执行次数
   prompt          String   @default("") // 定时执行时的输入提示
+  createdBy       String   @default("") // 创建者用户 ID
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
 
   @@index([scheduleEnabled, nextRunAt])
+  @@index([createdBy])
 }
 
 model AgentRun {
@@ -229,11 +240,14 @@ model Workflow {
   id          String   @id @default(cuid())
   name        String   @default("未命名工作流")
   description String   @default("")
+  createdBy   String   @default("") // 创建者用户 ID
   nodes       WorkflowNode[]
   edges       WorkflowEdge[]
   runs        WorkflowRun[]
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
+  @@index([createdBy])
 }
 
 // 工作流执行历史记录
@@ -468,10 +482,12 @@ model KnowledgeBase {
   wordCount   Int      @default(0)
   status      String   @default("active") // active/archived
   agentId     String?  // 关联的智能体（可选）
+  createdBy   String   @default("") // 创建者用户 ID
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   @@index([category])
   @@index([status])
   @@index([agentId])
+  @@index([createdBy])
 }

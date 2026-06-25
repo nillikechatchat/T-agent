@@ -19,7 +19,12 @@ export async function GET(req: NextRequest) {
     const search = searchParams.get('search') || undefined
     const status = searchParams.get('status') || undefined
 
-    const items = await listKnowledge({ category, search, status })
+    // admin 可见所有，普通用户只能看自己的 + 系统默认的（createdBy 为空字符串）
+    const createdByFilter = session.role === 'admin'
+      ? undefined
+      : [{ createdBy: session.userId }, { createdBy: '' }]
+
+    const items = await listKnowledge({ category, search, status, createdByFilter })
     return NextResponse.json({ items, total: items.length })
   } catch (e) {
     return NextResponse.json(
@@ -59,6 +64,7 @@ export async function POST(req: NextRequest) {
       source: source || 'manual',
       sourceUrl: sourceUrl || '',
       agentId: agentId || '',
+      createdBy: session.userId,
     })
     return NextResponse.json({ item }, { status: 201 })
   } catch (e) {

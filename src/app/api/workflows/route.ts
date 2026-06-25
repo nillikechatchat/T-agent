@@ -1,12 +1,23 @@
 import { db } from '@/lib/db'
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 // GET /api/workflows — 列出所有工作流（含节点/边计数）
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   try {
+    // admin 可见所有，普通用户只能看自己的 + 系统默认的（createdBy 为空字符串）
+    const where = session.role === 'admin'
+      ? {}
+      : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }
+
     const workflows = await db.workflow.findMany({
+      where,
       orderBy: { updatedAt: 'desc' },
       include: {
         _count: {
@@ -33,15 +44,20 @@ export async function GET() {
 }
 
 // POST /api/workflows — 创建工作流（含节点和边）
-export async function POST(request: Request) {
+export async function POST(req: NextRequest) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   try {
-    const body = await request.json()
+    const body = await req.json()
     const { name, description, nodes = [], edges = [] } = body
 
     const workflow = await db.workflow.create({
       data: {
         name: name ?? '未命名工作流',
         description: description ?? '',
+        createdBy: session.userId,
         nodes: {
           createMany: {
             data: nodes.map(

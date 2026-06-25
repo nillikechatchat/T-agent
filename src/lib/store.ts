@@ -11,6 +11,7 @@ export type ViewKey =
   | 'workspace'   // 工作空间（文件预览编辑）
   | 'analytics'   // 合并原 feed + usage（用量分析 + 最新动态）
   | 'settings'    // 合并原 platform（系统设置 + 平台配置）
+  | 'users'       // 用户管理（账号与权限管理）
 
 interface AppState {
   view: ViewKey

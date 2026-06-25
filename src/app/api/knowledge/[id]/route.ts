@@ -19,6 +19,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!item) {
       return NextResponse.json({ error: '未找到该知识库条目' }, { status: 404 })
     }
+
+    // admin 可查任何条目，普通用户只能查自己创建的或系统默认的（createdBy 为空字符串）
+    if (session.role !== 'admin' && item.createdBy !== session.userId && item.createdBy !== '') {
+      return NextResponse.json({ error: '无权查看' }, { status: 403 })
+    }
+
     return NextResponse.json({ item })
   } catch (e) {
     return NextResponse.json(
@@ -47,6 +53,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: '未找到该知识库条目' }, { status: 404 })
     }
 
+    // 校验所有权：admin 可改任何条目，普通用户只能改自己创建的
+    if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+      return NextResponse.json({ error: '无权操作' }, { status: 403 })
+    }
+
     const item = await updateKnowledge(id, body)
     return NextResponse.json({ item })
   } catch (e) {
@@ -72,6 +83,11 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const existing = await getKnowledge(id)
     if (!existing) {
       return NextResponse.json({ error: '未找到该知识库条目' }, { status: 404 })
+    }
+
+    // 校验所有权：admin 可删任何条目，普通用户只能删自己创建的
+    if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+      return NextResponse.json({ error: '无权操作' }, { status: 403 })
     }
 
     await deleteKnowledge(id)

@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const agent = await db.agent.findUnique({
     where: { id },
@@ -14,11 +19,29 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     },
   })
   if (!agent) return NextResponse.json({ error: '未找到' }, { status: 404 })
+
+  // admin 可查任何智能体，普通用户只能查自己创建的或系统默认的（createdBy 为空字符串）
+  if (session.role !== 'admin' && agent.createdBy !== session.userId && agent.createdBy !== '') {
+    return NextResponse.json({ error: '无权查看' }, { status: 403 })
+  }
+
   return NextResponse.json({ agent })
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
+
+  // 校验所有权：admin 可改任何智能体，普通用户只能改自己创建的
+  const existing = await db.agent.findUnique({ where: { id } })
+  if (!existing) return NextResponse.json({ error: '未找到' }, { status: 404 })
+  if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+    return NextResponse.json({ error: '无权操作' }, { status: 403 })
+  }
+
   const body = await req.json()
 
   // 配置字段变更时，先保存当前配置为版本快照
@@ -83,8 +106,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   return NextResponse.json({ agent })
 }
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
+
+  // 校验所有权：admin 可删任何智能体，普通用户只能删自己创建的
+  const existing = await db.agent.findUnique({ where: { id } })
+  if (!existing) return NextResponse.json({ error: '未找到' }, { status: 404 })
+  if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+    return NextResponse.json({ error: '无权操作' }, { status: 403 })
+  }
+
   await db.agent.delete({ where: { id } })
   return NextResponse.json({ ok: true })
 }

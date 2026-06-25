@@ -19,6 +19,7 @@ import {
   X,
   FolderOpen,
   BookOpen,
+  Users,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'

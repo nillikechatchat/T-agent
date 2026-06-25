@@ -27,6 +27,7 @@ import {
   extractTasksFromReply,
   scheduleMemoryExtraction
 } from '@/lib/memory-context'
+import { buildKnowledgeContext } from '@/lib/knowledge'
 
 const logger = createNamedLogger('hermes')
 
@@ -123,7 +124,19 @@ export async function hermesChat(
       // 技能加载失败不阻塞对话
     }
   }
-  const fullSystemPrompt = baseSystemPrompt + memoryContext + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
+  let fullSystemPrompt = baseSystemPrompt + memoryContext + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
+
+  // 加载知识库上下文（失败时静默忽略，不阻塞对话）
+  if (agentId && lastUserMsg) {
+    try {
+      const knowledgeContext = await buildKnowledgeContext(agentId, lastUserMsg.content)
+      if (knowledgeContext) {
+        fullSystemPrompt = `${fullSystemPrompt}\n\n## 知识库参考\n${knowledgeContext}`
+      }
+    } catch {
+      // 知识库加载失败不阻塞对话
+    }
+  }
 
   // 4. 构建运行时消息
   const runtimeMessages: RuntimeMessage[] = [
@@ -255,7 +268,19 @@ export async function* hermesChatStream(
       // 技能加载失败不阻塞对话
     }
   }
-  const fullSystemPrompt = baseSystemPrompt + memoryContext + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
+  let fullSystemPrompt = baseSystemPrompt + memoryContext + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
+
+  // 加载知识库上下文（失败时静默忽略，不阻塞对话）
+  if (agentId && lastUserMsg) {
+    try {
+      const knowledgeContext = await buildKnowledgeContext(agentId, lastUserMsg.content)
+      if (knowledgeContext) {
+        fullSystemPrompt = `${fullSystemPrompt}\n\n## 知识库参考\n${knowledgeContext}`
+      }
+    } catch {
+      // 知识库加载失败不阻塞对话
+    }
+  }
 
   // 4. 构建 LLM 消息
   const runtimeMessages: RuntimeMessage[] = [

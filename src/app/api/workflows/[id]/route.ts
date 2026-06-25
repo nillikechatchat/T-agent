@@ -1,13 +1,18 @@
 import { db } from '@/lib/db'
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 // GET /api/workflows/[id] — 获取工作流详情（含节点和边）
 export async function GET(
-  _request: Request,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   try {
     const { id } = await params
     const workflow = await db.workflow.findUnique({
@@ -19,6 +24,11 @@ export async function GET(
       return NextResponse.json({ error: '工作流不存在' }, { status: 404 })
     }
 
+    // admin 可查任何工作流，普通用户只能查自己创建的或系统默认的（createdBy 为空字符串）
+    if (session.role !== 'admin' && workflow.createdBy !== session.userId && workflow.createdBy !== '') {
+      return NextResponse.json({ error: '无权查看' }, { status: 403 })
+    }
+
     return NextResponse.json({ workflow })
   } catch (error) {
     console.error('GET /api/workflows/[id] error:', error)
@@ -28,18 +38,27 @@ export async function GET(
 
 // PATCH /api/workflows/[id] — 更新工作流（名称/描述/替换节点和边）
 export async function PATCH(
-  request: Request,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   try {
     const { id } = await params
-    const body = await request.json()
+    const body = await req.json()
     const { name, description, nodes, edges } = body
 
     // 检查工作流是否存在
     const existing = await db.workflow.findUnique({ where: { id } })
     if (!existing) {
       return NextResponse.json({ error: '工作流不存在' }, { status: 404 })
+    }
+
+    // 校验所有权：admin 可改任何工作流，普通用户只能改自己创建的
+    if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+      return NextResponse.json({ error: '无权操作' }, { status: 403 })
     }
 
     // 如果包含 nodes 或 edges，需要在事务中替换
@@ -108,15 +127,24 @@ export async function PATCH(
 
 // DELETE /api/workflows/[id] — 删除工作流（级联删除节点和边）
 export async function DELETE(
-  _request: Request,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   try {
     const { id } = await params
 
     const existing = await db.workflow.findUnique({ where: { id } })
     if (!existing) {
       return NextResponse.json({ error: '工作流不存在' }, { status: 404 })
+    }
+
+    // 校验所有权：admin 可删任何工作流，普通用户只能删自己创建的
+    if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+      return NextResponse.json({ error: '无权操作' }, { status: 403 })
     }
 
     await db.workflow.delete({ where: { id } })

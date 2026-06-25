@@ -516,7 +516,7 @@ export function ChatView() {
         return
       }
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       // 群聊模式调用 handleGroupSend，单聊模式调用 handleSend
       if (groupMode) {
