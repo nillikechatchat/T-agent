@@ -118,8 +118,10 @@ interface Message {
   id: string
   role: string
   content: string
+  thinking?: string
   tokens?: number
   createdAt: string
+  isStreaming?: boolean
 }
 
 // ---------- 群聊类型 ----------
@@ -157,12 +159,14 @@ interface GroupMessage {
   groupConversationId: string
   role: string
   content: string
+  thinking?: string
   agentId: string
   agentName: string
   tokens: number
   createdAt: string
   status?: 'success' | 'failed'
   error?: string
+  isStreaming?: boolean
 }
 
 // ---------- 图标映射 ----------
@@ -397,27 +401,80 @@ export function ChatView() {
       content,
       createdAt: new Date().toISOString(),
     }
-    setMessages((prev) => [...prev, optimisticUser])
+    // 流式助手消息占位
+    const optimisticAssistant: Message = {
+      id: `tmp-assistant-${Date.now()}`,
+      role: 'assistant',
+      content: '',
+      thinking: '',
+      createdAt: new Date().toISOString(),
+      isStreaming: true,
+    }
+    setMessages((prev) => [...prev, optimisticUser, optimisticAssistant])
     setInput('')
     setSending(true)
 
     try {
-      const res = await api<{ userMessage: Message; assistantMessage: Message }>(
-        `/api/conversations/${currentConv.id}/messages`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ content }),
+      // 使用流式接口（SSE）
+      const res = await fetch(`/api/conversations/${currentConv.id}/messages/stream`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ content }),
+      })
+
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+
+      const reader = res.body!.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      const assistantId = optimisticAssistant.id
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const events = buffer.split('\n\n')
+        buffer = events.pop() || ''
+        for (const evt of events) {
+          const line = evt.trim()
+          if (!line.startsWith('data:')) continue
+          const data = line.slice(5).trim()
+          try {
+            const json = JSON.parse(data)
+            if (json.type === 'thinking') {
+              // 追加思考内容
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId ? { ...m, thinking: (m.thinking || '') + json.content } : m
+              ))
+            } else if (json.type === 'token') {
+              // 追加回复内容
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId ? { ...m, content: m.content + json.content } : m
+              ))
+            } else if (json.type === 'done') {
+              // 完成：标记为非流式，更新 id
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId ? { ...m, isStreaming: false, tokens: json.tokens } : m
+              ))
+            } else if (json.type === 'error') {
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId ? { ...m, content: `抱歉，出错了：${json.message}`, isStreaming: false } : m
+              ))
+              toast.error('回复失败', { description: json.message })
+            }
+          } catch {}
         }
-      )
-      // 替换乐观消息为真实消息
-      setMessages((prev) => [...prev.filter((m) => m.id !== optimisticUser.id), res.userMessage, res.assistantMessage])
-      // 刷新会话列表（消息数 / 时间会变化）
+      }
+
+      // 刷新会话列表
       if (currentAgent) {
         loadConversations(currentAgent.id)
       }
     } catch (e) {
       // 移除乐观消息
-      setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id))
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id && m.id !== optimisticAssistant.id))
       toast.error('发送失败', { description: (e as Error).message })
     } finally {
       setSending(false)
@@ -1401,7 +1458,7 @@ export function ChatView() {
                     <MessageBubble key={msg.id} message={msg} agentName={currentAgent.name} agentType={currentAgent.type} />
                   ))
                 )}
-                {sending && <TypingIndicator agentName={currentAgent.name} agentType={currentAgent.type} />}
+                {sending && !messages.some(m => m.isStreaming) && <TypingIndicator agentName={currentAgent.name} agentType={currentAgent.type} />}
                 <div ref={messagesEndRef} />
               </div>
             </ScrollArea>
@@ -2047,7 +2104,7 @@ function GroupMessageBubble({
                 : 'bg-muted text-foreground rounded-tl-sm border border-border/50'
           )}
         >
-          {isUser ? message.content : <MessageContent content={message.content} />}
+          {isUser ? message.content : <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} />}
         </div>
       </div>
     </div>
@@ -2190,7 +2247,7 @@ function MessageBubble({
               : 'bg-muted text-foreground rounded-tl-sm border border-border/50'
           )}
         >
-          {isUser ? message.content : <MessageContent content={message.content} />}
+          {isUser ? message.content : <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} />}
         </div>
       </div>
     </div>

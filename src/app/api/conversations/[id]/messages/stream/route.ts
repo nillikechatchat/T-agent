@@ -74,6 +74,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
         // 4. 真流式调用 hermesChatStream
         let fullReply = ''
+        let fullThinking = ''
         let inputTokens = 0
         let outputTokens = 0
         let totalTokens = 0
@@ -94,6 +95,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           if (chunk.type === 'token' && chunk.content) {
             fullReply += chunk.content
             send({ type: 'token', content: chunk.content })
+          } else if (chunk.type === 'thinking' && chunk.content) {
+            fullThinking += chunk.content
+            send({ type: 'thinking', content: chunk.content })
           } else if (chunk.type === 'done') {
             inputTokens = chunk.usage?.inputTokens ?? 0
             outputTokens = chunk.usage?.outputTokens ?? 0
@@ -167,7 +171,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         await db.conversation.update({ where: { id }, data: { updatedAt: new Date() } })
 
         // 8. 发送完成事件
-        send({ type: 'done', reply: fullReply, tokens: totalTokens })
+        send({ type: 'done', reply: fullReply, thinking: fullThinking, tokens: totalTokens })
       } catch (e) {
         send({ type: 'error', message: (e as Error).message })
       } finally {

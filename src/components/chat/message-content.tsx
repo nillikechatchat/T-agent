@@ -1,9 +1,8 @@
 'use client'
 
-// 消息内容渲染：支持 Markdown 排版 + a2ui 富 UI 卡片
-// a2ui 协议：LLM 可在回复中输出 ```a2ui 代码块，内含 JSON，前端渲染为交互式卡片
+// 消息内容渲染：支持 Markdown 排版 + a2ui 富 UI 卡片 + think 思考折叠 + 信息图渲染
 
-import { useMemo } from 'react'
+import { useMemo, useState, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
@@ -17,6 +16,9 @@ import {
   ListTodo,
   TrendingUp,
   Calendar,
+  ChevronDown,
+  Brain,
+  Loader2,
 } from 'lucide-react'
 
 // a2ui 卡片类型
@@ -130,7 +132,169 @@ function parseA2UI(jsonStr: string): A2UICard | null {
   return null
 }
 
-export function MessageContent({ content }: { content: string }) {
+// ====================================================
+// 思考过程折叠组件
+// ====================================================
+function ThinkingBlock({ thinking, isStreaming }: { thinking: string; isStreaming?: boolean }) {
+  const [collapsed, setCollapsed] = useState(false)
+  const [wasStreaming, setWasStreaming] = useState(isStreaming)
+
+  // 流式输出完成后自动折叠
+  useEffect(() => {
+    if (wasStreaming && !isStreaming) {
+      setCollapsed(true)
+    }
+    setWasStreaming(isStreaming)
+  }, [isStreaming, wasStreaming])
+
+  if (!thinking || thinking.trim() === '') return null
+
+  return (
+    <div className="mb-2 rounded-lg border border-violet-500/20 bg-violet-500/5 overflow-hidden">
+      <button
+        onClick={() => setCollapsed(!collapsed)}
+        className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left hover:bg-violet-500/10 transition-colors"
+      >
+        {isStreaming ? (
+          <Loader2 className="h-3 w-3 text-violet-500 animate-spin shrink-0" />
+        ) : (
+          <Brain className="h-3 w-3 text-violet-500 shrink-0" />
+        )}
+        <span className="text-[11px] font-medium text-violet-600 dark:text-violet-400">
+          {isStreaming ? '思考中…' : '思考过程'}
+        </span>
+        <ChevronDown className={cn(
+          'h-3 w-3 text-muted-foreground transition-transform ml-auto',
+          collapsed && '-rotate-90'
+        )} />
+      </button>
+      {!collapsed && (
+        <div className="px-2.5 pb-2 pt-0.5">
+          <div className="text-[11px] text-muted-foreground italic leading-relaxed whitespace-pre-wrap font-mono">
+            {thinking}
+            {isStreaming && <span className="typing-cursor" />}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ====================================================
+// 信息图渲染组件（Mermaid 风格的简易图表）
+// ====================================================
+function ChartRenderer({ code, language }: { code: string; language: string }) {
+  // 解析简易图表语法：```chart\n{ type: "bar", ... }\n```
+  try {
+    const data = JSON.parse(code)
+    if (data.type === 'bar' && Array.isArray(data.data)) {
+      const maxVal = Math.max(...data.data.map((d: { value: number }) => d.value), 1)
+      return (
+        <div className="my-2 rounded-lg border border-border bg-background/50 p-3">
+          {data.title && <div className="text-xs font-semibold mb-2">{data.title}</div>}
+          <div className="space-y-1.5">
+            {data.data.map((d: { label: string; value: number }, i: number) => (
+              <div key={i} className="flex items-center gap-2">
+                <span className="text-[10px] text-muted-foreground w-20 shrink-0 truncate">{d.label}</span>
+                <div className="flex-1 h-4 bg-muted/50 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all"
+                    style={{ width: `${(d.value / maxVal) * 100}%` }}
+                  />
+                </div>
+                <span className="text-[10px] font-mono tabular-nums w-10 text-right">{d.value}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )
+    }
+    if (data.type === 'pie' && Array.isArray(data.data)) {
+      const total = data.data.reduce((s: number, d: { value: number }) => s + d.value, 0) || 1
+      const colors = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899']
+      let acc = 0
+      return (
+        <div className="my-2 rounded-lg border border-border bg-background/50 p-3">
+          {data.title && <div className="text-xs font-semibold mb-2">{data.title}</div>}
+          <div className="flex items-center gap-3">
+            <svg viewBox="0 0 36 36" className="w-20 h-20 shrink-0">
+              {data.data.map((d: { label: string; value: number }, i: number) => {
+                const pct = d.value / total
+                const dashArray = `${pct * 100} ${100 - pct * 100}`
+                const dashOffset = -acc * 100
+                acc += pct
+                return (
+                  <circle
+                    key={i}
+                    cx="18" cy="18" r="15.915"
+                    fill="none"
+                    stroke={colors[i % colors.length]}
+                    strokeWidth="3"
+                    strokeDasharray={dashArray}
+                    strokeDashoffset={dashOffset}
+                    transform="rotate(-90 18 18)"
+                  />
+                )
+              })}
+            </svg>
+            <div className="space-y-1">
+              {data.data.map((d: { label: string; value: number }, i: number) => (
+                <div key={i} className="flex items-center gap-1.5 text-[10px]">
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: colors[i % colors.length] }} />
+                  <span className="text-muted-foreground">{d.label}</span>
+                  <span className="font-mono">{d.value} ({Math.round(d.value / total * 100)}%)</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )
+    }
+    if (data.type === 'line' && Array.isArray(data.data)) {
+      const maxVal = Math.max(...data.data.map((d: { value: number }) => d.value), 1)
+      const points = data.data.map((d: { value: number }, i: number) =>
+        `${(i / (data.data.length - 1)) * 100},${100 - (d.value / maxVal) * 90}`
+      ).join(' ')
+      return (
+        <div className="my-2 rounded-lg border border-border bg-background/50 p-3">
+          {data.title && <div className="text-xs font-semibold mb-2">{data.title}</div>}
+          <svg viewBox="0 0 100 100" className="w-full h-24" preserveAspectRatio="none">
+            <polyline
+              points={points}
+              fill="none"
+              stroke="#10b981"
+              strokeWidth="2"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+          <div className="flex justify-between mt-1">
+            {data.data.map((d: { label: string }, i: number) => (
+              <span key={i} className="text-[9px] text-muted-foreground">{d.label}</span>
+            ))}
+          </div>
+        </div>
+      )
+    }
+  } catch {}
+  // 解析失败，回退为代码块
+  return (
+    <SyntaxHighlighter
+      style={oneDark as Record<string, React.CSSProperties>}
+      language={language}
+      PreTag="div"
+      customStyle={{ margin: '8px 0', borderRadius: '8px', fontSize: '11px', maxWidth: '100%', overflow: 'auto' }}
+    >
+      {code}
+    </SyntaxHighlighter>
+  )
+}
+
+// ====================================================
+// 主组件
+// ====================================================
+export function MessageContent({ content, thinking, isStreaming }: { content: string; thinking?: string; isStreaming?: boolean }) {
   // 预处理：提取 a2ui 代码块，分割为 Markdown 段落和 a2ui 卡片
   const segments = useMemo(() => {
     const parts: Array<{ type: 'markdown' | 'a2ui'; content: string; card?: A2UICard }> = []
@@ -157,6 +321,10 @@ export function MessageContent({ content }: { content: string }) {
 
   return (
     <div className="space-y-0">
+      {/* 思考过程折叠块 */}
+      <ThinkingBlock thinking={thinking || ''} isStreaming={isStreaming} />
+
+      {/* 内容渲染 */}
       {segments.map((seg, i) => {
         if (seg.type === 'a2ui' && seg.card) {
           return <A2UICardView key={i} card={seg.card} />
@@ -176,10 +344,18 @@ export function MessageContent({ content }: { content: string }) {
                     </code>
                   )
                 }
+                const lang = match?.[1] || 'text'
+                const codeStr = String(children).replace(/\n$/, '')
+
+                // 信息图渲染：chart 语言
+                if (lang === 'chart') {
+                  return <ChartRenderer code={codeStr} language={lang} />
+                }
+
                 return (
                   <SyntaxHighlighter
                     style={oneDark as Record<string, React.CSSProperties>}
-                    language={match?.[1] || 'text'}
+                    language={lang}
                     PreTag="div"
                     customStyle={{
                       margin: '8px 0',
@@ -189,7 +365,7 @@ export function MessageContent({ content }: { content: string }) {
                       overflow: 'auto',
                     }}
                   >
-                    {String(children).replace(/\n$/, '')}
+                    {codeStr}
                   </SyntaxHighlighter>
                 )
               },
@@ -220,6 +396,25 @@ export function MessageContent({ content }: { content: string }) {
               a({ href, children }) {
                 return <a href={href} target="_blank" rel="noopener noreferrer" className="text-emerald-600 dark:text-emerald-400 underline underline-offset-2 hover:opacity-80">{children}</a>
               },
+              img({ src, alt }) {
+                return (
+                  <img
+                    src={typeof src === 'string' ? src : ''}
+                    alt={alt || ''}
+                    loading="lazy"
+                    className="max-w-full rounded-lg my-2 cursor-pointer hover:opacity-90 transition-opacity"
+                    onClick={(e) => {
+                      // 点击放大
+                      const img = e.currentTarget
+                      if (img.style.maxWidth === '100%') {
+                        img.style.maxWidth = 'none'
+                      } else {
+                        img.style.maxWidth = '100%'
+                      }
+                    }}
+                  />
+                )
+              },
               table({ children }) {
                 return <div className="overflow-x-auto my-2"><table className="w-full text-[11px] border-collapse">{children}</table></div>
               },
@@ -241,6 +436,9 @@ export function MessageContent({ content }: { content: string }) {
           </ReactMarkdown>
         )
       })}
+
+      {/* 流式输出时的打字光标 */}
+      {isStreaming && content && <span className="typing-cursor" />}
     </div>
   )
 }

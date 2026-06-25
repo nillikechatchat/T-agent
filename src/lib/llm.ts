@@ -540,7 +540,7 @@ export async function chatCompletion(
 // 最后 yield 一个 { type: 'done', usage } 事件携带 token 统计
 // ====================================================
 export interface StreamChunk {
-  type: 'token' | 'done' | 'error'
+  type: 'token' | 'thinking' | 'done' | 'error'
   content?: string
   usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
   error?: string
@@ -600,6 +600,9 @@ async function* streamOpenAICompatible(
           if (data === '[DONE]') continue
           try {
             const json = JSON.parse(data)
+            // 思考链增量（GLM/DeepSeek 等模型在 reasoning_content 中返回）
+            const reasoningDelta = json.choices?.[0]?.delta?.reasoning_content
+            if (reasoningDelta) yield { type: 'thinking', content: reasoningDelta }
             // 内容增量
             const delta = json.choices?.[0]?.delta?.content
             if (delta) yield { type: 'token', content: delta }

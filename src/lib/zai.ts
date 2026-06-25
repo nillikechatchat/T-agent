@@ -30,7 +30,6 @@ export async function chatCompletion(
     model,
     messages,
     temperature: options.temperature ?? 0.7,
-    thinking: { type: 'disabled' },
   })
   return completion.choices[0]?.message?.content ?? ''
 }
