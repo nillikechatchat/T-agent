@@ -4,6 +4,34 @@
 
 ---
 
+## v7.2.0（2026-06-25）🚀 Think 流式折叠 + 群聊 SSE + 代码质量闭环
+
+### 🐛 Bug 修复
+- **Think 思考折叠无效**：`hermes.ts` 的 `hermesChatStream` 未透传 `thinking` chunk，导致前端 `ThinkingBlock` 收不到思考内容。修复：流式循环新增 `thinking` 分支，`done` 事件携带 `fullThinking`，返回类型扩展
+- **静默吞错**：6 处后端 `.catch(() => {})` 改为带 `createNamedLogger` 上下文日志（hermes/auth/memory-context/scheduler），不再静默忽略错误
+
+### ✨ 新功能
+- **群聊 SSE 流式输出**：新建 `/api/group-chat/[id]/messages/stream` 路由，支持 `agent_start`/`thinking`/`token`/`agent_done`/`done` 事件协议。前端 `handleGroupSend` 从非流式改为 `fetch + ReadableStream` 消费 SSE，群聊也支持打字机效果和 think 折叠
+- **新闻/论文收录知识库**：`news-view.tsx` 和 `papers-view.tsx` 新增"收录到知识库"按钮，调用 `POST /api/knowledge` 保存为 `category=news/paper`，支持 loading 状态和 toast 反馈
+- **全局常量集中管理**：新建 `src/lib/constants.ts`，定义 `FALLBACK_MODEL`/`MAX_TOKENS`/`MAX_FILE_SIZE`/`CONTEXT_WINDOW` 等 15 个常量
+
+### 🔒 系统约束
+- **文件上传 5MB 限制**：知识库、工作空间、技能上传 3 个 POST 路由统一添加 `content-length` 头检查 + `file.size` 检查，超限返回 413
+- **LLM max_tokens 上限**：`MAX_TOKENS=4096` 常量应用到所有 LLM 调用（OpenAI 兼容接口非流式/流式 + Anthropic 非流式/流式），控制成本防止输出失控
+- **硬编码模型消除**：26 处 `'glm-4.6'` 替换为 `FALLBACK_MODEL` 常量（14 个文件），避免散落的魔法字符串
+
+### 🎨 代码质量
+- **chat-view.tsx 拆分**：2456 行 → 1495 行（减少 39%），拆分出 6 个子模块（types/constants/conversation-sidebar/chat-input/group-chat-parts/message-parts）
+- **单元测试补全**：新增 4 个测试文件（constants/llm/hermes/group-chat），75 个新测试，总计 116 个测试全部通过
+
+### 📊 变更统计
+- 新增文件：12 个（constants.ts + group-chat stream 路由 + 6 个子组件 + 4 个测试文件）
+- 修改文件：20+ 个
+- 新增代码：~2000 行
+- 测试覆盖：41 → 116（+182%）
+
+---
+
 ## v7.1.2（2026-06-23）🔧 体验优化与 Bug 修复
 
 ### 🐛 Bug 修复

@@ -136,7 +136,7 @@ export async function POST(req: NextRequest) {
         ]
 
         const reply = await chatCompletion(messages, {
-          model: agent.model || 'glm-4.6',
+          model: agent.model || FALLBACK_MODEL,
           temperature: node.config?.temperature ?? agent.temperature,
         })
 

@@ -8,10 +8,10 @@
 
 *借鉴 [SCALE OS](https://scale-os.hongmaple.top/) 方法论，以"物理约束替代提示词自律"为核心哲学*
 
-[![Version](https://img.shields.io/badge/version-v7.1.2-emerald?style=flat-square&logo=semver)](https://gitcode.com/u012823422/T-agent)
+[![Version](https://img.shields.io/badge/version-v7.2.0-emerald?style=flat-square&logo=semver)](https://gitcode.com/u012823422/T-agent)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square&logo=opensourceinitiative)](https://gitcode.com/u012823422/T-agent)
 [![Build](https://img.shields.io/badge/build-passing-brightgreen?style=flat-square&logo=githubactions)](https://gitcode.com/u012823422/T-agent)
-[![Tests](https://img.shields.io/badge/tests-41%2F41-brightgreen?style=flat-square&logo=vitest)](https://gitcode.com/u012823422/T-agent)
+[![Tests](https://img.shields.io/badge/tests-116%2F116-brightgreen?style=flat-square&logo=vitest)](https://gitcode.com/u012823422/T-agent)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?style=flat-square&logo=typescript)](https://www.typescriptlang.org)
 [![Prisma](https://img.shields.io/badge/Prisma-6-teal?style=flat-square&logo=prisma)](https://www.prisma.io)
@@ -239,7 +239,7 @@ T-agent/
 ├── prisma/
 │   ├── schema.prisma                 # SQLite Schema
 │   └── schema.postgresql.prisma      # PostgreSQL Schema
-├── tests/                            # 单元测试（41 个）
+├── tests/                            # 单元测试（116 个）
 ├── .github/workflows/ci.yml          # CI/CD 流水线
 ├── mini-services/matrix-bridge/      # Matrix 协议桥接
 ├── Dockerfile                        # Docker 构建
@@ -286,7 +286,7 @@ bun run db:reset         # 重置
 | MCP 服务器 | 19 | 5 大分类，预置安装命令 |
 | CLI 工具 | 8 | 5 核心 + 3 可选 |
 | 检测器 | 9 | 偷懒/暴力重试/越权/幻觉/死循环等 |
-| 单元测试 | 41 | 覆盖核心模块 |
+| 单元测试 | 116 | 覆盖核心模块 |
 | LLM 厂商 | 15+ | OpenAI/Anthropic/Google/百度/阿里等 |
 
 ---
@@ -302,7 +302,7 @@ bun run db:reset         # 重置
 | v7.1.0 | SCALE OS 方法论融合（物理约束 + 反惰性 + 生态） | ✅ |
 | v7.1.1 | CSRF 自动下发 + 菜单 12→8 + 技能上传 + Matrix 增强 | ✅ |
 | **v7.1.2** | **tags 修复 + NaN 修复 + 一键优化 + 数据中心现代化 UI + 配置精简** | ✅ |
-| v7.2.0 | 前端 UI 升级（配置向导界面 + 技能市场界面） | 🔜 |
+| **v7.2.0** | **Think 流式折叠 + 群聊 SSE + 常量集中 + 文件限制 + 代码拆分 + 测试补全** | ✅ |
 | v8.0.0 | 分布式部署 + Kubernetes + Prometheus 监控 | 📋 |
 
 ---
@@ -344,6 +344,6 @@ MIT License © 2025-2026 T-agent
 [🐛 Issues](https://gitcode.com/u012823422/T-agent/issues) · 
 [💬 Discussions](https://gitcode.com/u012823422/T-agent/discussions)
 
-**Built with ❤️ and AI · Powered by T-agent v7.1.2**
+**Built with ❤️ and AI · Powered by T-agent v7.2.0**
 
 </div>

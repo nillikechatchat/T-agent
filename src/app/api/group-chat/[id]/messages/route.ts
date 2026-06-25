@@ -99,7 +99,7 @@ ${groupSystemPromptExtra}`
   ]
 
   const start = Date.now()
-  const modelUsed = agent.model || 'glm-4.6'
+  const modelUsed = agent.model || FALLBACK_MODEL
   const { reply, inputTokens, outputTokens, totalTokens } = await hermesChat(llmMessages, {
     model: modelUsed,
     temperature: agent.temperature,

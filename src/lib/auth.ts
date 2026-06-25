@@ -3,6 +3,9 @@ import { db } from '@/lib/db'
 import { randomBytes, timingSafeEqual } from 'crypto'
 import * as OTPAuth from 'otpauth'
 import bcrypt from 'bcryptjs'
+import { createNamedLogger } from '@/lib/logger'
+
+const logger = createNamedLogger('auth')
 
 // ============ 恢复码（OTP Recovery Codes） ============
 // 每条恢复码：8 位 base32（去除易混淆字符 0/O/1/I/L）
@@ -199,7 +202,9 @@ export async function getSession(token: string | null | undefined): Promise<Sess
   if (cached) {
     if (Date.now() > cached.expiresAt) {
       sessionCache.delete(token)
-      db.session.delete({ where: { token } }).catch(() => {})
+      db.session.delete({ where: { token } }).catch((e) =>
+        logger.warn('清理过期 session 失败', { error: (e as Error).message })
+      )
       return null
     }
     return cached

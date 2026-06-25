@@ -61,7 +61,7 @@ export async function GET() {
   }>()
 
   for (const r of runs) {
-    const modelKey = r.model || 'glm-4.6'
+    const modelKey = r.model || FALLBACK_MODEL
     const pricing = await getPricing(modelKey)
     const priceInput = pricing?.input ?? 0
     const priceOutput = pricing?.output ?? 0
@@ -117,7 +117,7 @@ export async function GET() {
     let dayInputTokens = 0
     let dayOutputTokens = 0
     for (const r of dayRuns) {
-      const pricing = await getPricing(r.model || 'glm-4.6')
+      const pricing = await getPricing(r.model || FALLBACK_MODEL)
       const priceInput = pricing?.input ?? 0
       const priceOutput = pricing?.output ?? 0
       const { inputTokens, outputTokens } = resolveTokens(r)

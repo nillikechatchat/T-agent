@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import { db } from '@/lib/db'
 import { hermesChat, HERMES_SYSTEM_PROMPT } from '@/lib/hermes'
 import { callBridge } from '@/lib/matrix-proxy'
+import { FALLBACK_MODEL } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -150,7 +151,7 @@ async function processIncomingMessage(msg: {
   // 4.1 关联 agent：优先通过 matrixRoomId 找 GroupConversation
   let agentId: string | undefined
   let agentName: string = 'T-agent'
-  let agentModel: string = 'glm-4.6'
+  let agentModel: string = FALLBACK_MODEL
   let agentTemperature: number = 0.7
   let agentSystemPrompt: string = ''
   let conversationId: string | undefined
@@ -169,7 +170,7 @@ async function processIncomingMessage(msg: {
       if (agent) {
         agentId = agent.id
         agentName = agent.name
-        agentModel = agent.model || 'glm-4.6'
+        agentModel = agent.model || FALLBACK_MODEL
         agentTemperature = agent.temperature
         agentSystemPrompt = agent.systemPrompt
       }
@@ -185,7 +186,7 @@ async function processIncomingMessage(msg: {
     if (defaultAgent) {
       agentId = defaultAgent.id
       agentName = defaultAgent.name
-      agentModel = defaultAgent.model || 'glm-4.6'
+      agentModel = defaultAgent.model || FALLBACK_MODEL
       agentTemperature = defaultAgent.temperature
       agentSystemPrompt = defaultAgent.systemPrompt
     }

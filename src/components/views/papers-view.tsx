@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, useCallback } from 'react'
+import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { matchOptimizationDirections, getOptimizationDirection } from '@/lib/agents'
@@ -23,6 +24,8 @@ import {
   Clock,
   Bookmark,
   Users,
+  BookmarkPlus,
+  Loader2,
 } from 'lucide-react'
 
 // 论文数据结构
@@ -326,11 +329,35 @@ function PaperCard({
   onToggleSave: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [saving, setSaving] = useState(false)
   const tags = paper.tags ? paper.tags.split(',').map((t) => t.trim()).filter(Boolean) : []
   const source = getSourceKind(paper.url)
   const isArxiv = source === 'arxiv'
   const abstractLong = (paper.abstract?.length || 0) > 220
   const optDirections = matchOptimizationDirections(`${paper.title} ${paper.abstract} ${paper.tags}`)
+
+  // 收录到知识库
+  const saveToKnowledge = useCallback(async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await api<{ item: { id: string } }>('/api/knowledge', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: paper.title,
+          content: paper.abstract || paper.title,
+          category: 'paper',
+          source: paper.authors || SOURCE_LABEL[source],
+          sourceUrl: paper.url,
+        }),
+      })
+      toast.success('已收录到知识库')
+    } catch (e) {
+      toast.error('收录失败', { description: (e as Error).message })
+    } finally {
+      setSaving(false)
+    }
+  }, [paper, source, saving])
 
   return (
     <Card className="group relative overflow-hidden hover:shadow-lg hover:border-emerald-500/40 transition-all">
@@ -445,6 +472,21 @@ function PaperCard({
               title={saved ? '取消收藏' : '收藏论文'}
             >
               {saved ? <Star className="h-4 w-4 fill-current" /> : <StarOff className="h-4 w-4" />}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={saveToKnowledge}
+              disabled={saving}
+              className="h-9 w-9 rounded-lg text-muted-foreground hover:bg-accent hover:text-emerald-600 dark:hover:text-emerald-400"
+              aria-label="收录到知识库"
+              title="收录到知识库"
+            >
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <BookmarkPlus className="h-4 w-4" />
+              )}
             </Button>
             <Button
               variant="ghost"

@@ -49,7 +49,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   ]
 
   const start = Date.now()
-  const modelUsed = conversation.agent.model || 'glm-4.6'
+  const modelUsed = conversation.agent.model || FALLBACK_MODEL
   // 经由 Hermes 运行时调用（底座：记忆 + 工作流工具 + 智能体调度）
   const { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens } = await hermesChat(llmMessages, {
     temperature: conversation.agent.temperature,

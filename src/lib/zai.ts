@@ -1,4 +1,5 @@
 import ZAI from 'z-ai-web-dev-sdk'
+import { FALLBACK_MODEL } from '@/lib/constants'
 
 let zaiInstance: Awaited<ReturnType<typeof ZAI.create>> | null = null
 
@@ -25,7 +26,7 @@ export async function chatCompletion(
   options: { temperature?: number; model?: string } = {}
 ) {
   const zai = await getZAI()
-  const model = options.model || 'glm-4.6'
+  const model = options.model || FALLBACK_MODEL
   const completion = await zai.chat.completions.create({
     model,
     messages,

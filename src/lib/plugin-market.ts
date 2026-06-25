@@ -274,7 +274,7 @@ export async function installPlugin(pluginId: string, agentId?: string): Promise
             description: plugin.description,
             type: plugin.installConfig.agentType as string,
             systemPrompt: plugin.installConfig.systemPrompt as string,
-            model: 'glm-4.6',
+            model: FALLBACK_MODEL,
             temperature: 0.7,
             status: 'active',
             runtime: 'built-in',

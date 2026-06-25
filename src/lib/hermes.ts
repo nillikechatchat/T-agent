@@ -28,6 +28,7 @@ import {
   scheduleMemoryExtraction
 } from '@/lib/memory-context'
 import { buildKnowledgeContext } from '@/lib/knowledge'
+import { FALLBACK_MODEL } from '@/lib/constants'
 
 const logger = createNamedLogger('hermes')
 
@@ -67,7 +68,7 @@ export async function hermesChat(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: HermesOptions = {}
 ): Promise<{ reply: string; workflowsExecuted: WorkflowExecutionResult[]; inputTokens: number; outputTokens: number; totalTokens: number }> {
-  const { model = 'glm-4.6', temperature = 0.7, agentId, conversationId } = options
+  const { model = FALLBACK_MODEL, temperature = 0.7, agentId, conversationId } = options
 
   // 查询 agent 的运行时配置
   let runtimeType: RuntimeType = 'built-in'
@@ -208,7 +209,9 @@ export async function hermesChat(
 
   // 8. 异步从助手回复中提取任务（不阻塞回复）
   if (agentId && conversationId && reply) {
-    extractTasksFromReply(agentId, conversationId, reply).catch(() => {})
+    extractTasksFromReply(agentId, conversationId, reply).catch((e) =>
+      logger.error('异步任务提取失败', { agentId, conversationId, error: (e as Error).message })
+    )
   }
 
   return { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens }
@@ -221,8 +224,8 @@ export async function hermesChat(
 export async function* hermesChatStream(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: HermesOptions = {}
-): AsyncGenerator<StreamChunk & { workflowsExecuted?: WorkflowExecutionResult[] }> {
-  const { model = 'glm-4.6', temperature = 0.7, agentId, conversationId } = options
+): AsyncGenerator<StreamChunk & { workflowsExecuted?: WorkflowExecutionResult[]; thinking?: string }> {
+  const { model = FALLBACK_MODEL, temperature = 0.7, agentId, conversationId } = options
 
   // 1. 构建记忆上下文
   let memoryContext = ''
@@ -352,11 +355,16 @@ export async function* hermesChatStream(
   // 5. built-in 运行时：真流式
   try {
     let fullReply = ''
+    let fullThinking = ''
     let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     for await (const chunk of streamChatCompletion(runtimeMessages, { model, temperature })) {
       if (chunk.type === 'token' && chunk.content) {
         fullReply += chunk.content
         yield { type: 'token', content: chunk.content }
+      } else if (chunk.type === 'thinking' && chunk.content) {
+        // 透传思考链内容，前端 ThinkingBlock 流式渲染
+        fullThinking += chunk.content
+        yield { type: 'thinking', content: chunk.content }
       } else if (chunk.type === 'done' && chunk.usage) {
         usage = chunk.usage
       } else if (chunk.type === 'error') {
@@ -372,7 +380,7 @@ export async function* hermesChatStream(
       fullReply += tail
     }
 
-    yield { type: 'done', usage, workflowsExecuted }
+    yield { type: 'done', usage, workflowsExecuted, thinking: fullThinking }
 
     // 异步记忆提取
     if (agentId && conversationId && lastUserMsg) {
@@ -380,7 +388,9 @@ export async function* hermesChatStream(
     }
     // 异步任务提取
     if (agentId && conversationId && fullReply) {
-      extractTasksFromReply(agentId, conversationId, fullReply).catch(() => {})
+      extractTasksFromReply(agentId, conversationId, fullReply).catch((e) =>
+        logger.error('异步任务提取失败', { agentId, conversationId, error: (e as Error).message })
+      )
     }
   } catch (e) {
     yield { type: 'error', error: (e as Error).message }

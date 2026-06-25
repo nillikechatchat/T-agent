@@ -301,9 +301,9 @@ async function tick() {
 export function initScheduler() {
   if (schedulerTimer) return
   // 首次立即检查一次
-  tick().catch(() => {})
+  tick().catch((e) => logger.error('调度器首次 tick 失败', { error: (e as Error).message }))
   schedulerTimer = setInterval(() => {
-    tick().catch(() => {})
+    tick().catch((e) => logger.error('调度器 tick 失败', { error: (e as Error).message }))
   }, 60 * 1000)
   if (schedulerTimer && typeof schedulerTimer.unref === 'function') {
     schedulerTimer.unref() // 不阻止进程退出

@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, useCallback } from 'react'
+import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { matchOptimizationDirections, getOptimizationDirection } from '@/lib/agents'
@@ -20,6 +21,8 @@ import {
   Inbox,
   Clock,
   Zap,
+  BookmarkPlus,
+  Loader2,
 } from 'lucide-react'
 
 // 资讯文章数据结构
@@ -268,6 +271,31 @@ function NewsCard({ article }: { article: NewsArticle }) {
   const cat = CATEGORY_CONFIG[article.category] || CATEGORY_CONFIG.news
   const domain = getDomain(article.url)
   const optDirections = matchOptimizationDirections(`${article.title} ${article.snippet}`)
+  const [saving, setSaving] = useState(false)
+
+  // 收录到知识库
+  const saveToKnowledge = useCallback(async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await api<{ item: { id: string } }>('/api/knowledge', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: article.title,
+          content: article.snippet || article.title,
+          category: 'news',
+          source: article.source || domain,
+          sourceUrl: article.url,
+        }),
+      })
+      toast.success('已收录到知识库')
+    } catch (e) {
+      toast.error('收录失败', { description: (e as Error).message })
+    } finally {
+      setSaving(false)
+    }
+  }, [article, domain, saving])
+
   return (
     <Card className="group relative overflow-hidden hover:shadow-lg hover:border-emerald-500/40 transition-all">
       <div className={cn('absolute left-0 top-0 h-full w-0.5', cat.dot)} />
@@ -339,15 +367,33 @@ function NewsCard({ article }: { article: NewsArticle }) {
             <span className={cn('h-2 w-2 rounded-full shrink-0', cat.dot)} />
             <span className="truncate">{domain}</span>
           </div>
-          <a
-            href={article.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
-          >
-            阅读原文
-            <ExternalLink className="h-3 w-3" />
-          </a>
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={saveToKnowledge}
+              disabled={saving}
+              className="h-7 px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-emerald-600 dark:hover:text-emerald-400"
+              aria-label="收录到知识库"
+              title="收录到知识库"
+            >
+              {saving ? (
+                <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+              ) : (
+                <BookmarkPlus className="h-3 w-3 mr-1" />
+              )}
+              {saving ? '收录中…' : '收录'}
+            </Button>
+            <a
+              href={article.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
+            >
+              阅读原文
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
         </div>
       </CardContent>
     </Card>

@@ -23,7 +23,7 @@ async function ensureDefaultAgents() {
   if (count > 0) return
 
   // 获取全局默认模型，失败时回退到 'glm-4.6'
-  let defaultModel = 'glm-4.6'
+  let defaultModel = FALLBACK_MODEL
   try {
     const modelConfig = await getDefaultModel()
     if (modelConfig?.model) {
@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
         description,
         type,
         systemPrompt: systemPrompt || DEFAULT_SYSTEM_PROMPTS[type as keyof typeof DEFAULT_SYSTEM_PROMPTS] || '你是一个智能助手。',
-        model: model || 'glm-4.6',
+        model: model || FALLBACK_MODEL,
         temperature: typeof temperature === 'number' ? temperature : 0.7,
         runtime: runtime || 'built-in',
         runtimeConfig: runtimeConfig ? (typeof runtimeConfig === 'string' ? runtimeConfig : JSON.stringify(runtimeConfig)) : '{}',

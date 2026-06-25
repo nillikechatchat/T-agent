@@ -1,40 +1,23 @@
 'use client'
 
 // 智能体对话视图：左侧会话列表 + 右侧聊天主区
+// 子组件已拆分至 src/components/chat/ 目录
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
-import { getAgentTypeInfo, type AgentType } from '@/lib/agents'
+import { getAgentTypeInfo } from '@/lib/agents'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Textarea } from '@/components/ui/textarea'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { MessageContent } from '@/components/chat/message-content'
 import {
   EmptyState,
   ErrorState,
   LoadingState,
-  SectionSkeleton,
 } from '@/components/ui/feedback'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/use-mobile'
 import {
   AlertDialog,
@@ -54,155 +37,43 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   Plus,
-  MessageSquare,
-  Send,
   Trash2,
   Bot,
-  Sparkles,
-  Search,
-  Code2,
-  BarChart3,
-  Network,
-  Crown,
-  Eraser,
-  ArrowRight,
-  Clock,
-  Hash,
-  Paperclip,
-  Globe,
-  FileText,
-  X,
-  CheckSquare,
   Users,
+  CheckSquare,
   Loader2,
   Settings,
-  MoreVertical,
-  AlertTriangle,
   PanelLeft,
 } from 'lucide-react'
-
-// ---------- 类型定义 ----------
-interface Agent {
-  id: string
-  name: string
-  description: string
-  type: string
-  systemPrompt: string
-  temperature: number
-  status: string
-}
-
-interface Conversation {
-  id: string
-  title: string
-  agentId: string
-  createdAt: string
-  updatedAt: string
-  agent?: Agent
-  _count?: { messages: number }
-}
-
-interface Message {
-  id: string
-  role: string
-  content: string
-  thinking?: string
-  tokens?: number
-  createdAt: string
-  isStreaming?: boolean
-}
-
-// ---------- 群聊类型 ----------
-interface GroupAgent {
-  id: string
-  name: string
-  type: string
-  avatar: string | null
-  status: string
-}
-
-interface GroupConversation {
-  id: string
-  title: string
-  description: string
-  agentIds: string[]
-  agents: GroupAgent[]
-  createdBy: string
-  matrixRoomId: string
-  messageCount: number
-  createdAt: string
-  updatedAt: string
-  lastMessage: {
-    id: string
-    role: string
-    content: string
-    agentId: string
-    agentName: string
-    createdAt: string
-  } | null
-}
-
-interface GroupMessage {
-  id: string
-  groupConversationId: string
-  role: string
-  content: string
-  thinking?: string
-  agentId: string
-  agentName: string
-  tokens: number
-  createdAt: string
-  status?: 'success' | 'failed'
-  error?: string
-  isStreaming?: boolean
-}
-
-// ---------- 图标映射 ----------
-const TYPE_ICON_MAP: Record<string, typeof Bot> = {
-  Bot,
-  Search,
-  Code2,
-  BarChart3,
-  Sparkles,
-  Network,
-  Crown,
-}
-
-// ---------- 建议提示词 ----------
-const SUGGESTIONS: Record<AgentType, string[]> = {
-  assistant: ['帮我规划今天的工作清单', '用通俗的话解释一下量子计算', '写一段简洁的自我介绍'],
-  researcher: ['近一年 LLM Agent 有哪些关键进展？', '对比 ReAct 与 Tree-of-Thought', '推荐 5 篇多智能体协作论文'],
-  coder: ['用 TypeScript 写一个防抖函数', '解释 React useEffect 闭包陷阱', '帮我重构这段回调地狱代码'],
-  analyst: ['分析近 14 天运行趋势', '哪些智能体成功率最低？', '给出本周任务完成率洞察'],
-  creative: ['为一款智能体平台写 slogan', '构思 3 个产品宣传文案', '设计一个 hero banner 概念'],
-  coordinator: ['拆解"上线一个新功能"为子任务', '协调多个智能体完成周报', '规划下一次产品发布流程'],
-  supervisor: ['帮我规划一个完整的智能体项目，并记住我的偏好', '协调多个智能体帮我调研并总结多智能体系统', '追踪我的任务进度，主动提醒未完成项'],
-}
-
-// ---------- 时间格式化 ----------
-function formatTime(iso: string): string {
-  const d = new Date(iso)
-  const now = new Date()
-  const diff = now.getTime() - d.getTime()
-  const day = 24 * 60 * 60 * 1000
-  if (diff < 60 * 1000) return '刚刚'
-  if (diff < 60 * 60 * 1000) return `${Math.floor(diff / 60000)} 分钟前`
-  if (diff < day) return `${Math.floor(diff / 3600000)} 小时前`
-  if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`
-  return `${d.getMonth() + 1}/${d.getDate()}`
-}
+import { ConversationSidebar } from '@/components/chat/conversation-sidebar'
+import { ChatInput } from '@/components/chat/chat-input'
+import {
+  GroupMessageBubble,
+  GroupTypingIndicator,
+  EmptyGroupChat,
+} from '@/components/chat/group-chat-parts'
+import {
+  MessageBubble,
+  TypingIndicator,
+  EmptyChat,
+  EmptyMessages,
+} from '@/components/chat/message-parts'
+import { TYPE_ICON_MAP } from '@/components/chat/constants'
+import type {
+  Agent,
+  Conversation,
+  Message,
+  GroupConversation,
+  GroupMessage,
+  Mentionable,
+  MentionCandidate,
+  UploadedFile,
+} from '@/components/chat/types'
 
 // ====================================================
 // 主视图
@@ -234,14 +105,15 @@ export function ChatView() {
 
   const [input, setInput] = useState('')
   const [deleteConvId, setDeleteConvId] = useState<string | null>(null)
-  const [mentionable, setMentionable] = useState<{ workflows: Array<{ id: string; name: string; description: string; nodeCount: number; type: 'workflow' }>; agents: Array<{ id: string; name: string; type: string; description: string; kind: 'agent' }> }>({ workflows: [], agents: [] })
+  const [mentionable, setMentionable] = useState<Mentionable>({ workflows: [], agents: [] })
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
   const [deleting, setDeleting] = useState(false)
 
   // 文件上传 + 联网检索 + 快捷指令
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const [uploadedFile, setUploadedFile] = useState<{ name: string; size: number; content: string } | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const [uploadedFile, setUploadedFile] = useState<UploadedFile | null>(null)
   const [webSearchEnabled, setWebSearchEnabled] = useState(false)
 
   // 群聊模式（持久化）
@@ -271,7 +143,6 @@ export function ChatView() {
   const [deletingGroup, setDeletingGroup] = useState(false)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   // 当前选中的智能体（store 优先，否则取第一个）
   const currentAgent = useMemo(() => {
@@ -289,7 +160,7 @@ export function ChatView() {
       .catch((e) => toast.error('加载智能体失败', { description: (e as Error).message }))
       .finally(() => setLoadingAgents(false))
     // 加载可 @ 提及的工作流+智能体
-    api<{ workflows: Array<{ id: string; name: string; description: string; nodeCount: number; type: 'workflow' }>; agents: Array<{ id: string; name: string; type: string; description: string; kind: 'agent' }> }>('/api/conversations/mentionable')
+    api<Mentionable>('/api/conversations/mentionable')
       .then(setMentionable)
       .catch(() => {})
   }, [])
@@ -484,7 +355,7 @@ export function ChatView() {
   // 计算 @ 提及候选列表
   // 单聊模式：工作流 + 全部智能体
   // 群聊模式：仅当前群聊中的智能体（支持智能体之间 @ 对话）
-  const mentionCandidates = useMemo(() => {
+  const mentionCandidates = useMemo<MentionCandidate[]>(() => {
     if (!mentionQuery) return []
     const q = mentionQuery.toLowerCase()
     // 群聊模式：只显示当前群聊的智能体
@@ -760,7 +631,7 @@ export function ChatView() {
     }
   }
 
-  // 群聊发送消息（持久化版本）
+  // 群聊发送消息（SSE 流式版本）
   const handleGroupSend = async (overrideContent?: string) => {
     const content = (overrideContent ?? input).trim()
     if (!content || !selectedGroupConvId || sending) return
@@ -780,30 +651,104 @@ export function ChatView() {
     setInput('')
     setSending(true)
 
+    // 当前流式占位消息的 id（每个 agent_start 会创建一个新的占位）
+    let currentAgentMsgId: string | null = null
+    let totalAgents = 0
+    let successAgents = 0
+
     try {
-      const res = await api<{
-        messages: GroupMessage[]
-        totalAgents: number
-        successAgents: number
-      }>(`/api/group-chat/${selectedGroupConvId}/messages`, {
+      // 使用流式接口（SSE）
+      const res = await fetch(`/api/group-chat/${selectedGroupConvId}/messages/stream`, {
         method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({ content }),
       })
-      // 替换乐观消息为真实消息序列（用户消息 + 各 agent 回复）
-      setGroupMessages((prev) => [
-        ...prev.filter((m) => m.id !== optimisticUser.id),
-        ...res.messages,
-      ])
+
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+
+      const reader = res.body!.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const events = buffer.split('\n\n')
+        buffer = events.pop() || ''
+        for (const evt of events) {
+          const line = evt.trim()
+          if (!line.startsWith('data:')) continue
+          const data = line.slice(5).trim()
+          try {
+            const json = JSON.parse(data)
+            if (json.type === 'agent_start') {
+              // 创建新的流式占位消息
+              currentAgentMsgId = `tmp-g-agent-${json.agentId}-${Date.now()}`
+              const placeholder: GroupMessage = {
+                id: currentAgentMsgId,
+                groupConversationId: selectedGroupConvId,
+                role: 'assistant',
+                content: '',
+                thinking: '',
+                agentId: json.agentId,
+                agentName: json.agentName,
+                tokens: 0,
+                createdAt: new Date().toISOString(),
+                isStreaming: true,
+              }
+              setGroupMessages((prev) => [...prev, placeholder])
+            } else if (json.type === 'thinking' && currentAgentMsgId) {
+              // 追加思考内容到当前流式消息
+              setGroupMessages((prev) => prev.map((m) =>
+                m.id === currentAgentMsgId ? { ...m, thinking: (m.thinking || '') + json.content } : m
+              ))
+            } else if (json.type === 'token' && currentAgentMsgId) {
+              // 追加回复内容到当前流式消息
+              setGroupMessages((prev) => prev.map((m) =>
+                m.id === currentAgentMsgId ? { ...m, content: m.content + json.content } : m
+              ))
+            } else if (json.type === 'agent_done' && currentAgentMsgId) {
+              // 单个智能体回复完成：标记为非流式，更新 tokens
+              setGroupMessages((prev) => prev.map((m) =>
+                m.id === currentAgentMsgId ? { ...m, isStreaming: false, tokens: json.tokens ?? 0 } : m
+              ))
+              currentAgentMsgId = null
+            } else if (json.type === 'done') {
+              // 全部完成
+              totalAgents = json.totalAgents ?? 0
+              successAgents = json.successAgents ?? 0
+            } else if (json.type === 'error') {
+              // 错误：标记当前流式消息为完成并显示错误
+              if (currentAgentMsgId) {
+                setGroupMessages((prev) => prev.map((m) =>
+                  m.id === currentAgentMsgId
+                    ? { ...m, content: m.content || `抱歉，出错了：${json.message}`, isStreaming: false }
+                    : m
+                ))
+                currentAgentMsgId = null
+              }
+              toast.error('群聊回复失败', { description: json.message })
+            }
+          } catch {}
+        }
+      }
+
       // 刷新会话列表（最新消息预览 / 时间会变化）
       loadGroupConversations()
       if (currentGroupConv) {
         setCurrentGroupConv({ ...currentGroupConv, updatedAt: new Date().toISOString() })
       }
-      if (res.successAgents < res.totalAgents) {
-        toast.warning(`部分智能体回复失败（${res.successAgents}/${res.totalAgents}）`)
+      if (successAgents < totalAgents && totalAgents > 0) {
+        toast.warning(`部分智能体回复失败（${successAgents}/${totalAgents}）`)
       }
     } catch (e) {
-      setGroupMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id))
+      // 移除残留的流式占位消息
+      if (currentAgentMsgId) {
+        setGroupMessages((prev) => prev.filter((m) => m.id !== currentAgentMsgId))
+      }
       toast.error('群聊发送失败', { description: (e as Error).message })
     } finally {
       setSending(false)
@@ -971,250 +916,38 @@ export function ChatView() {
   const agentInfo = getAgentTypeInfo(currentAgent.type)
   const AgentIcon = TYPE_ICON_MAP[agentInfo.icon] ?? Bot
 
-  // ============ 侧边栏内容（桌面 aside / 移动 Sheet 共用） ============
-  const renderSidebarContent = () => (
-    <>
-      {/* 模式切换：单聊 / 群聊 */}
-      <div className="p-3 border-b border-border">
-        <div
-          className="flex items-center gap-1 rounded-lg border border-border bg-muted/30 p-0.5"
-          role="tablist"
-          aria-label="对话模式切换"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={!groupMode}
-            onClick={() => setGroupMode(false)}
-            className={cn('flex-1 flex items-center justify-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40',
-              !groupMode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground')}
-          >
-            <Bot className="h-3 w-3" /> 单智能体
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={groupMode}
-            onClick={() => setGroupMode(true)}
-            className={cn('flex-1 flex items-center justify-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40',
-              groupMode ? 'bg-violet-500 text-white' : 'text-muted-foreground hover:text-foreground')}
-          >
-            <Users className="h-3 w-3" /> 群聊
-          </button>
-        </div>
-      </div>
-
-      {/* 单聊模式：智能体选择 + 会话列表 */}
-      {!groupMode && (
-      <div className="p-3 border-b border-border space-y-2">
-        <Select value={currentAgent.id} onValueChange={handleAgentChange}>
-          <SelectTrigger className="h-9" aria-label="选择智能体">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {agents.map((a) => {
-              const info = getAgentTypeInfo(a.type)
-              const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
-              return (
-                <SelectItem key={a.id} value={a.id}>
-                  <span className="inline-flex items-center gap-2">
-                    <span
-                      className={cn(
-                        'flex h-4 w-4 items-center justify-center rounded bg-gradient-to-br text-white',
-                        info.gradient
-                      )}
-                    >
-                      <Icon className="h-2.5 w-2.5" />
-                    </span>
-                    <span className="truncate">{a.name}</span>
-                  </span>
-                </SelectItem>
-              )
-            })}
-          </SelectContent>
-        </Select>
-
-        <Button
-          onClick={handleNewConversation}
-          size="sm"
-          className="w-full h-8 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-        >
-          <Plus className="h-3.5 w-3.5 mr-1" />
-          新建会话
-        </Button>
-      </div>
-      )}
-
-      {/* 群聊模式：新建群聊按钮 */}
-      {groupMode && (
-        <div className="p-3 border-b border-border">
-          <Button
-            onClick={() => setShowCreateGroup(true)}
-            size="sm"
-            className="w-full h-8 bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white focus-visible:ring-2 focus-visible:ring-violet-500/40"
-          >
-            <Plus className="h-3.5 w-3.5 mr-1" />
-            新建群聊
-          </Button>
-        </div>
-      )}
-
-        {/* 会话列表（单智能体 / 群聊 条件渲染） */}
-        <div className="flex-1 min-h-0">
-          <ScrollArea className="h-full">
-            {groupMode ? (
-              /* 群聊会话列表 */
-              loadingGroupConvs ? (
-                <SectionSkeleton rows={4} className="p-3" />
-              ) : groupConversations.length === 0 ? (
-                <EmptyState
-                  compact
-                  icon={<Users className="h-6 w-6" />}
-                  title="暂无群聊"
-                  description="点击上方按钮新建一个群聊，邀请多个智能体协作"
-                  action={
-                    <Button
-                      size="sm"
-                      onClick={() => setShowCreateGroup(true)}
-                      className="h-7 gap-1 bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white focus-visible:ring-2 focus-visible:ring-violet-500/40"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      新建群聊
-                    </Button>
-                  }
-                />
-              ) : (
-                <div className="p-2 space-y-1">
-                  {groupConversations.map((conv) => (
-                    <GroupConvCard
-                      key={conv.id}
-                      conv={conv}
-                      active={conv.id === selectedGroupConvId}
-                      onSelect={() => {
-                        setSelectedGroupConvId(conv.id)
-                        setMobileSidebarOpen(false)
-                      }}
-                      onDelete={() => setDeleteGroupConvId(conv.id)}
-                      onManage={() => handleOpenManageGroup(conv)}
-                    />
-                  ))}
-                </div>
-              )
-            ) : loadingConvs ? (
-              <SectionSkeleton rows={4} className="p-3" />
-            ) : conversations.length === 0 ? (
-              <EmptyState
-                compact
-                icon={<MessageSquare className="h-6 w-6" />}
-                title="暂无会话"
-                description="点击下方按钮开始一段新对话"
-                action={
-                  <Button
-                    size="sm"
-                    onClick={handleNewConversation}
-                    className="h-7 gap-1 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    新建会话
-                  </Button>
-                }
-              />
-            ) : (
-              <div className="p-2 space-y-1">
-                {conversations.map((conv) => {
-                  const active = conv.id === selectedConversationId
-                  return (
-                    <div
-                      key={conv.id}
-                      onClick={() => {
-                        setSelectedConversationId(conv.id)
-                        setMobileSidebarOpen(false)
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          setSelectedConversationId(conv.id)
-                          setMobileSidebarOpen(false)
-                        }
-                      }}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`打开会话 ${conv.title}`}
-                      className={cn(
-                        'group relative w-full rounded-lg border p-2.5 text-left cursor-pointer transition-all outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40',
-                        active
-                          ? 'border-emerald-500/50 bg-emerald-500/10'
-                          : 'border-transparent hover:border-border hover:bg-accent/50'
-                      )}
-                    >
-                      <div className="flex items-start gap-2">
-                        <div
-                          className={cn(
-                            'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded bg-gradient-to-br text-white',
-                            agentInfo.gradient
-                          )}
-                        >
-                          <AgentIcon className="h-3 w-3" />
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <p className="text-xs font-medium truncate">{conv.title}</p>
-                          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
-                            <span className="inline-flex items-center gap-0.5">
-                              <Hash className="h-2.5 w-2.5" />
-                              {conv._count?.messages ?? 0}
-                            </span>
-                            <span className="inline-flex items-center gap-0.5">
-                              <Clock className="h-2.5 w-2.5" />
-                              {formatTime(conv.updatedAt)}
-                            </span>
-                          </div>
-                        </div>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setDeleteConvId(conv.id)
-                          }}
-                          className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive rounded p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-destructive/40"
-                          aria-label={`删除会话 ${conv.title}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </ScrollArea>
-        </div>
-    </>
-  )
-
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-4 h-[calc(100vh-9rem)]">
-      {/* ============ 左侧栏（桌面） ============ */}
-      <aside className="hidden lg:flex flex-col rounded-xl border border-border bg-card/50 overflow-hidden">
-        {renderSidebarContent()}
-      </aside>
-
-      {/* ============ 左侧栏（移动端抽屉） ============ */}
-      <Sheet open={isMobile && mobileSidebarOpen} onOpenChange={setMobileSidebarOpen}>
-        <SheetContent
-          side="left"
-          className="w-[85%] max-w-xs p-0 flex flex-col gap-0"
-          aria-describedby="mobile-sidebar-desc"
-        >
-          <SheetHeader className="sr-only">
-            <SheetTitle>会话列表</SheetTitle>
-            <SheetDescription id="mobile-sidebar-desc">
-              选择一个会话或新建对话，点击任一会话即可关闭抽屉
-            </SheetDescription>
-          </SheetHeader>
-          <div className="flex flex-col flex-1 overflow-hidden bg-card/50">
-            {renderSidebarContent()}
-          </div>
-        </SheetContent>
-      </Sheet>
+      {/* ============ 左侧栏 ============ */}
+      <ConversationSidebar
+        groupMode={groupMode}
+        onModeChange={setGroupMode}
+        agents={agents}
+        currentAgent={currentAgent}
+        onAgentChange={handleAgentChange}
+        onNewConversation={handleNewConversation}
+        conversations={conversations}
+        loadingConvs={loadingConvs}
+        selectedConversationId={selectedConversationId}
+        onSelectConversation={(id) => {
+          setSelectedConversationId(id)
+          setMobileSidebarOpen(false)
+        }}
+        onDeleteConversation={setDeleteConvId}
+        groupConversations={groupConversations}
+        loadingGroupConvs={loadingGroupConvs}
+        selectedGroupConvId={selectedGroupConvId}
+        onSelectGroupConversation={(id) => {
+          setSelectedGroupConvId(id)
+          setMobileSidebarOpen(false)
+        }}
+        onDeleteGroupConversation={setDeleteGroupConvId}
+        onManageGroup={handleOpenManageGroup}
+        onCreateGroup={() => setShowCreateGroup(true)}
+        isMobile={isMobile}
+        mobileSidebarOpen={mobileSidebarOpen}
+        onMobileSidebarOpenChange={setMobileSidebarOpen}
+      />
 
       {/* ============ 右侧主区 ============ */}
       <section className="flex flex-col rounded-xl border border-border bg-card/30 overflow-hidden">
@@ -1467,194 +1200,29 @@ export function ChatView() {
 
         {/* 底部输入区 */}
         {(currentConv || (groupMode && currentGroupConv)) && (
-          <footer className="border-t border-border p-3 bg-card/60">
-            {/* 已上传文件展示（仅单聊） */}
-            {!groupMode && uploadedFile && (
-              <div className="mb-2 flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-1.5">
-                <FileText className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span className="text-xs truncate flex-1">{uploadedFile.name}</span>
-                <span className="text-[10px] text-muted-foreground shrink-0">{(uploadedFile.size / 1024).toFixed(1)}KB</span>
-                <button
-                  onClick={() => setUploadedFile(null)}
-                  className="text-muted-foreground hover:text-rose-500 rounded p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40"
-                  aria-label={`移除已上传文件 ${uploadedFile.name}`}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            )}
-            {/* 快捷指令栏（仅单聊） */}
-            {!groupMode && (
-              <div
-                className="mb-1.5 flex items-center gap-1 overflow-x-auto sm:flex-wrap sm:overflow-visible scrollbar-thin"
-                role="toolbar"
-                aria-label="快捷指令"
-              >
-                {[
-                  { cmd: 'search', label: '/搜索', icon: Search },
-                  { cmd: 'summarize', label: '/总结', icon: Hash },
-                  { cmd: 'translate', label: '/翻译', icon: Hash },
-                  { cmd: 'code', label: '/代码', icon: Hash },
-                  { cmd: 'analyze', label: '/分析', icon: Hash },
-                  { cmd: 'brainstorm', label: '/头脑风暴', icon: Hash },
-                  { cmd: 'task', label: '/建任务', icon: CheckSquare },
-                ].map(({ cmd, label, icon: Icon }) => (
-                  <button
-                    key={cmd}
-                    type="button"
-                    onClick={() => handleQuickCommand(cmd)}
-                    disabled={sending}
-                    aria-label={`快捷指令 ${label}`}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/30 px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-                  >
-                    <Icon className="h-2.5 w-2.5" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="relative">
-              {/* @ 提及选择器（单聊：工作流+智能体；群聊：仅群聊成员智能体） */}
-              {mentionQuery !== null && mentionCandidates.length > 0 && (
-                <div className="absolute bottom-full left-0 right-0 mb-1 rounded-lg border border-border bg-popover shadow-lg overflow-hidden z-20 max-h-60 overflow-y-auto scrollbar-thin">
-                  <div className="px-2 py-1 text-[10px] text-muted-foreground border-b border-border bg-muted/30">
-                    {groupMode
-                      ? '@ 提及群聊智能体（仅被 @ 的智能体回复 · ↑↓ 选择 · Enter 确认 · Esc 取消）'
-                      : '@ 提及工作流或智能体（↑↓ 选择 · Enter 确认 · Esc 取消）'}
-                  </div>
-                  {mentionCandidates.map((c, i) => (
-                    <button
-                      key={c.id + i}
-                      type="button"
-                      onMouseDown={(e) => { e.preventDefault(); insertMention(c.name) }}
-                      onClick={(e) => { e.preventDefault(); insertMention(c.name) }}
-                      className={cn(
-                        'flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors',
-                        i === mentionIndex ? 'bg-emerald-500/10' : 'hover:bg-muted/60'
-                      )}
-                    >
-                      <div className={cn(
-                        'flex h-6 w-6 shrink-0 items-center justify-center rounded text-[10px] font-bold',
-                        c.kind === 'workflow' ? 'bg-violet-500/10 text-violet-600 dark:text-violet-400' : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                      )}>
-                        {c.kind === 'workflow' ? 'WF' : <Bot className="h-3 w-3" />}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-medium truncate">{c.name}</span>
-                          <span className={cn(
-                            'text-[9px] px-1 rounded shrink-0',
-                            c.kind === 'workflow' ? 'bg-violet-500/10 text-violet-600 dark:text-violet-400' : 'bg-muted text-muted-foreground'
-                          )}>
-                            {c.kind === 'workflow' ? '工作流' : '智能体'}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-muted-foreground truncate">
-                          {c.kind === 'workflow' ? `${c.nodeCount} 节点 · ${c.description || '多智能体协作'}` : c.description}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-              <Textarea
-                ref={textareaRef}
-                value={input}
-                onChange={handleInputChange}
-                onKeyDown={handleKeyDown}
-                placeholder={groupMode
-                  ? `向「${currentGroupConv?.title ?? '群聊'}」发送消息…  必须 @智能体名 指定回复者（未被@不响应）  (Enter 发送)`
-                  : `向 ${currentAgent?.name ?? '助手'} 发送消息…  @提及工作流  /快捷指令  (Enter 发送)`
-                }
-                rows={2}
-                disabled={sending}
-                aria-label="消息输入框"
-                className="min-h-[56px] max-h-32 resize-none pr-20 sm:pr-28 text-sm"
-              />
-              <div className="absolute right-2 bottom-2 flex items-center gap-1">
-                {/* 文件上传（仅单聊） */}
-                {!groupMode && (
-                  <>
-                    <input
-                      type="file"
-                      ref={fileInputRef}
-                      className="hidden"
-                      onChange={handleFileUpload}
-                      accept=".txt,.md,.json,.csv,.tsv,.xml,.yaml,.yml,.js,.ts,.py,.go,.rs,.java,.c,.cpp,.h,.sh,.sql,.html,.css,image/*,.pdf"
-                    />
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 w-7 p-0 text-muted-foreground focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={sending}
-                      aria-label="上传文件"
-                      title="上传文件"
-                    >
-                      <Paperclip className="h-3.5 w-3.5" />
-                    </Button>
-                    {/* 联网检索 */}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className={cn('h-7 w-7 p-0 focus-visible:ring-2 focus-visible:ring-emerald-500/40', webSearchEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground')}
-                      onClick={() => setWebSearchEnabled(!webSearchEnabled)}
-                      disabled={sending}
-                      aria-label={webSearchEnabled ? '关闭联网检索' : '开启联网检索'}
-                      aria-pressed={webSearchEnabled}
-                      title={webSearchEnabled ? '联网检索已开启' : '点击开启联网检索'}
-                    >
-                      <Globe className="h-3.5 w-3.5" />
-                    </Button>
-                  </>
-                )}
-                {input && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 w-7 p-0 text-muted-foreground focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-                    onClick={handleClearInput}
-                    disabled={sending}
-                    aria-label="清空输入"
-                  >
-                    <Eraser className="h-3.5 w-3.5" />
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  onClick={() => groupMode ? handleGroupSend() : handleSend()}
-                  disabled={!input.trim() || sending || (groupMode && !currentGroupConv)}
-                  aria-label="发送消息"
-                  className={cn(
-                    'h-7 text-white focus-visible:ring-2 focus-visible:ring-emerald-500/40',
-                    groupMode
-                      ? 'bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700'
-                      : 'bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700'
-                  )}
-                >
-                  <Send className="h-3.5 w-3.5 mr-1" />
-                  发送
-                </Button>
-              </div>
-            </div>
-            <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted-foreground">
-              <span className="flex items-center gap-2 min-w-0">
-                <span className="shrink-0">Enter 发送 · Shift+Enter 换行</span>
-                {groupMode ? (
-                  <span className="text-violet-600 dark:text-violet-400 shrink-0 hidden sm:inline">· 群聊模式：智能体依次回复</span>
-                ) : (
-                  <>
-                    <span className="text-emerald-600 dark:text-emerald-400 shrink-0 hidden sm:inline">· @工作流</span>
-                    <span className="text-cyan-600 dark:text-cyan-400 shrink-0 hidden sm:inline">· /指令</span>
-                    <span className="text-violet-600 dark:text-violet-400 shrink-0 hidden md:inline">· 创建任务</span>
-                    <span className="text-amber-600 dark:text-amber-400 shrink-0 hidden md:inline">· 📎文件上传</span>
-                    {webSearchEnabled && <span className="text-violet-600 dark:text-violet-400 shrink-0">· 🌐联网</span>}
-                  </>
-                )}
-              </span>
-              <span className="tabular-nums shrink-0">{input.length} 字</span>
-            </div>
-          </footer>
+          <ChatInput
+            groupMode={groupMode}
+            sending={sending}
+            input={input}
+            onInputChange={handleInputChange}
+            onKeyDown={handleKeyDown}
+            onClearInput={handleClearInput}
+            onSend={() => (groupMode ? handleGroupSend() : handleSend())}
+            textareaRef={textareaRef}
+            fileInputRef={fileInputRef}
+            mentionQuery={mentionQuery}
+            mentionCandidates={mentionCandidates}
+            mentionIndex={mentionIndex}
+            onInsertMention={insertMention}
+            uploadedFile={uploadedFile}
+            onFileUpload={handleFileUpload}
+            onClearUploadedFile={() => setUploadedFile(null)}
+            webSearchEnabled={webSearchEnabled}
+            onToggleWebSearch={() => setWebSearchEnabled(!webSearchEnabled)}
+            onQuickCommand={handleQuickCommand}
+            currentAgent={currentAgent}
+            currentGroupConv={currentGroupConv}
+          />
         )}
       </section>
 
@@ -1921,462 +1489,6 @@ export function ChatView() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
-  )
-}
-
-// ====================================================
-// 群聊会话卡片（左侧栏列表项）
-// ====================================================
-function GroupConvCard({
-  conv,
-  active,
-  onSelect,
-  onDelete,
-  onManage,
-}: {
-  conv: GroupConversation
-  active: boolean
-  onSelect: () => void
-  onDelete: () => void
-  onManage: () => void
-}) {
-  return (
-    <div
-      onClick={onSelect}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onSelect()
-        }
-      }}
-      role="button"
-      tabIndex={0}
-      aria-label={`打开群聊 ${conv.title}（${conv.agents.length} 个智能体，${conv.messageCount} 条消息）`}
-      className={cn(
-        'group relative w-full rounded-lg border p-2.5 text-left cursor-pointer transition-all outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40',
-        active
-          ? 'border-violet-500/50 bg-violet-500/10'
-          : 'border-transparent hover:border-border hover:bg-accent/50'
-      )}
-    >
-      <div className="flex items-start gap-2">
-        {/* 重叠 agent 头像组 */}
-        <div className="mt-0.5 flex shrink-0 -space-x-1.5" aria-hidden="true">
-          {conv.agents.length === 0 ? (
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-muted text-muted-foreground ring-1 ring-background">
-              <Users className="h-3 w-3" />
-            </span>
-          ) : (
-            <>
-              {conv.agents.slice(0, 3).map((a, i) => {
-                const info = getAgentTypeInfo(a.type)
-                const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
-                return (
-                  <span
-                    key={a.id}
-                    className={cn(
-                      'flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br text-white ring-1 ring-background',
-                      info.gradient
-                    )}
-                    style={{ zIndex: 10 - i }}
-                    title={a.name}
-                  >
-                    <Icon className="h-3 w-3" />
-                  </span>
-                )
-              })}
-              {conv.agents.length > 3 && (
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-muted text-[10px] text-muted-foreground ring-1 ring-background">
-                  +{conv.agents.length - 3}
-                </span>
-              )}
-            </>
-          )}
-        </div>
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="text-xs font-medium truncate">{conv.title}</p>
-          {conv.lastMessage ? (
-            <p className="text-[10px] text-muted-foreground truncate">
-              <span className="text-foreground/60">
-                {conv.lastMessage.role === 'user' ? '你' : conv.lastMessage.agentName}:
-              </span>{' '}
-              {conv.lastMessage.content}
-            </p>
-          ) : (
-            <p className="text-[10px] text-muted-foreground italic truncate">暂无消息</p>
-          )}
-          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
-            <span className="inline-flex items-center gap-0.5">
-              <MessageSquare className="h-2.5 w-2.5" />
-              {conv.messageCount}
-            </span>
-            <span className="inline-flex items-center gap-0.5">
-              <Clock className="h-2.5 w-2.5" />
-              {formatTime(conv.updatedAt)}
-            </span>
-          </div>
-        </div>
-        {/* 更多操作下拉 */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              onClick={(e) => e.stopPropagation()}
-              className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-foreground p-0.5 shrink-0 rounded outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40 focus-visible:opacity-100"
-              aria-label={`更多操作：${conv.title}`}
-            >
-              <MoreVertical className="h-3.5 w-3.5" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-            <DropdownMenuItem onClick={onManage}>
-              <Settings className="h-3.5 w-3.5" />
-              管理 / 重命名
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={onDelete}>
-              <Trash2 className="h-3.5 w-3.5" />
-              删除群聊
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </div>
-  )
-}
-
-// ====================================================
-// 群聊消息气泡
-// ====================================================
-function GroupMessageBubble({
-  message,
-  agentType,
-}: {
-  message: GroupMessage
-  agentType: string
-}) {
-  const isUser = message.role === 'user'
-  const isFailed = message.status === 'failed' || message.content.startsWith('⚠️')
-  const info = getAgentTypeInfo(agentType)
-  const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
-  // 头像首字母（agent 名首字）
-  const initial = message.agentName ? message.agentName.charAt(0).toUpperCase() : '?'
-
-  return (
-    <div className={cn('flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')}>
-      <Avatar className="h-7 w-7 shrink-0 shadow-sm">
-        {isUser ? (
-          <AvatarFallback className="bg-muted text-muted-foreground text-[10px]">你</AvatarFallback>
-        ) : (
-          <AvatarFallback
-            className={cn(
-              'bg-gradient-to-br text-white text-[10px] font-semibold',
-              info.gradient
-            )}
-          >
-            {initial}
-          </AvatarFallback>
-        )}
-      </Avatar>
-      <div className={cn('max-w-[78%] space-y-1', isUser && 'items-end')}>
-        <div
-          className={cn(
-            'text-[10px] text-muted-foreground px-1 flex items-center gap-1.5',
-            isUser ? 'justify-end' : 'justify-start'
-          )}
-        >
-          {!isUser && (
-            <span className={cn('flex h-3 w-3 items-center justify-center rounded-full bg-gradient-to-br text-white', info.gradient)}>
-              <Icon className="h-2 w-2" />
-            </span>
-          )}
-          <span>{isUser ? '你' : message.agentName}</span>
-          {message.createdAt && <span>· {formatTime(message.createdAt)}</span>}
-          {isFailed && <AlertTriangle className="h-2.5 w-2.5 text-rose-500" />}
-        </div>
-        <div
-          className={cn(
-            'rounded-xl px-3 py-2 text-sm break-words',
-            isUser
-              ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white rounded-tr-sm whitespace-pre-wrap'
-              : isFailed
-                ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/30 rounded-tl-sm'
-                : 'bg-muted text-foreground rounded-tl-sm border border-border/50'
-          )}
-        >
-          {isUser ? message.content : <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} />}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ====================================================
-// 群聊打字指示器
-// ====================================================
-function GroupTypingIndicator({ agents }: { agents: GroupAgent[] }) {
-  return (
-    <div className="flex flex-col gap-2 stagger-in">
-      <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground px-1">
-        <Loader2 className="h-3 w-3 animate-spin text-violet-500" />
-        <span>{agents.length} 个智能体正在依次思考…</span>
-      </div>
-      <div className="flex gap-2.5">
-        <Avatar className="h-7 w-7 shrink-0">
-          <AvatarFallback className="bg-muted">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-          </AvatarFallback>
-        </Avatar>
-        <div className="space-y-1">
-          <div className="text-[10px] text-muted-foreground px-1">智能体</div>
-          <div className="rounded-xl rounded-tl-sm border border-border/50 bg-muted px-3 py-2.5 flex items-center gap-1">
-            <span className="h-1.5 w-1.5 rounded-full bg-violet-500 animate-bounce [animation-delay:-0.3s]" />
-            <span className="h-1.5 w-1.5 rounded-full bg-violet-500 animate-bounce [animation-delay:-0.15s]" />
-            <span className="h-1.5 w-1.5 rounded-full bg-violet-500 animate-bounce" />
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ====================================================
-// 群聊空状态（未选择/无群聊时）
-// ====================================================
-function EmptyGroupChat({
-  hasConversations,
-  onCreate,
-}: {
-  hasConversations: boolean
-  onCreate: () => void
-}) {
-  return (
-    <div className="flex h-full items-center justify-center p-6">
-      <div className="w-full max-w-md space-y-6 text-center">
-        <div className="space-y-3">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow-lg">
-            <Users className="h-8 w-8" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold">多智能体群聊</h3>
-            <p className="text-xs text-muted-foreground">
-              {hasConversations
-                ? '从左侧选择一个群聊会话，或新建一个'
-                : '创建你的第一个群聊，多个智能体将依次回复你'}
-            </p>
-          </div>
-        </div>
-        <Button
-          onClick={onCreate}
-          className="bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white"
-        >
-          <Plus className="h-4 w-4 mr-1" />
-          新建群聊
-        </Button>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-left">
-          {[
-            { title: '多视角对比', desc: '同一问题，多个智能体从不同专业角度给出回复' },
-            { title: '上下文感知', desc: '后发言的智能体能看到前面智能体的回复，避免重复' },
-            { title: '持久化存储', desc: '所有消息存入数据库，随时回看历史' },
-          ].map((f, i) => (
-            <div key={i} className="rounded-lg border border-border bg-card/40 p-2.5 text-[10px]">
-              <p className="font-semibold mb-1">{f.title}</p>
-              <p className="text-muted-foreground leading-relaxed">{f.desc}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ====================================================
-// 单条消息气泡
-// ====================================================
-function MessageBubble({
-  message,
-  agentName,
-  agentType,
-}: {
-  message: Message
-  agentName: string
-  agentType: string
-}) {
-  const isUser = message.role === 'user'
-  const info = getAgentTypeInfo(agentType)
-  const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
-
-  return (
-    <div className={cn('flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')}>
-      {/* 头像 */}
-      <Avatar className="h-7 w-7 shrink-0 shadow-sm">
-        {isUser ? (
-          <AvatarFallback className="bg-muted text-muted-foreground text-[10px]">
-            你
-          </AvatarFallback>
-        ) : (
-          <AvatarFallback
-            className={cn(
-              'bg-gradient-to-br text-white text-[10px]',
-              info.gradient
-            )}
-          >
-            <Icon className="h-3.5 w-3.5" />
-          </AvatarFallback>
-        )}
-      </Avatar>
-
-      {/* 气泡 */}
-      <div className={cn('max-w-[78%] space-y-1', isUser && 'items-end')}>
-        <div
-          className={cn(
-            'text-[10px] text-muted-foreground px-1',
-            isUser ? 'text-right' : 'text-left'
-          )}
-        >
-          {isUser ? '你' : agentName}
-          {message.createdAt && (
-            <span className="ml-1.5">· {formatTime(message.createdAt)}</span>
-          )}
-        </div>
-        <div
-          className={cn(
-            'rounded-xl px-3 py-2 text-sm break-words',
-            isUser
-              ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white rounded-tr-sm whitespace-pre-wrap'
-              : 'bg-muted text-foreground rounded-tl-sm border border-border/50'
-          )}
-        >
-          {isUser ? message.content : <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} />}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ====================================================
-// 打字指示器
-// ====================================================
-function TypingIndicator({
-  agentName,
-  agentType,
-}: {
-  agentName: string
-  agentType: string
-}) {
-  const info = getAgentTypeInfo(agentType)
-  const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
-  return (
-    <div className="flex gap-2.5">
-      <Avatar className="h-7 w-7 shrink-0 shadow-sm">
-        <AvatarFallback
-          className={cn('bg-gradient-to-br text-white', info.gradient)}
-        >
-          <Icon className="h-3.5 w-3.5" />
-        </AvatarFallback>
-      </Avatar>
-      <div className="space-y-1">
-        <div className="text-[10px] text-muted-foreground px-1">{agentName} 正在思考…</div>
-        <div className="rounded-xl rounded-tl-sm border border-border/50 bg-muted px-3 py-2.5 flex items-center gap-1">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.3s]" />
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.15s]" />
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce" />
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ====================================================
-// 未选会话时的欢迎区
-// ====================================================
-function EmptyChat({
-  agentName,
-  agentType,
-  onPick,
-}: {
-  agentName: string
-  agentType: string
-  onPick: (text: string) => void
-}) {
-  const info = getAgentTypeInfo(agentType)
-  const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
-  const suggestions = SUGGESTIONS[agentType as AgentType] ?? SUGGESTIONS.assistant
-
-  return (
-    <div className="flex h-full items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-md space-y-6 text-center">
-        <div className="space-y-3">
-          <div
-            className={cn(
-              'mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br text-white shadow-lg',
-              info.gradient
-            )}
-            aria-hidden="true"
-          >
-            <Icon className="h-8 w-8" />
-          </div>
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold">与 {agentName} 开始对话</h3>
-            <p className="text-xs text-muted-foreground">{info.description}</p>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <p className="text-[11px] uppercase tracking-wide text-muted-foreground">建议提示词</p>
-          <div className="grid gap-2">
-            {suggestions.map((s, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => onPick(s)}
-                aria-label={`使用建议提示词：${s}`}
-                className="group flex items-center gap-2 rounded-lg border border-border bg-card/50 p-2.5 text-left text-xs transition-all hover:border-emerald-500/40 hover:bg-emerald-500/5 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-                <span className="flex-1">{s}</span>
-                <ArrowRight className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ====================================================
-// 会话已选但无消息时的快捷提示
-// ====================================================
-function EmptyMessages({
-  agentName,
-  agentType,
-  onPick,
-}: {
-  agentName: string
-  agentType: string
-  onPick: (text: string) => void
-}) {
-  const suggestions = SUGGESTIONS[agentType as AgentType] ?? SUGGESTIONS.assistant
-  return (
-    <div className="space-y-3 py-4">
-      <p className="text-center text-xs text-muted-foreground">
-        欢迎和 {agentName} 开始全新对话，试试这些：
-      </p>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        {suggestions.map((s, i) => (
-          <button
-            key={i}
-            type="button"
-            onClick={() => onPick(s)}
-            aria-label={`使用建议提示词：${s}`}
-            className="group rounded-lg border border-border bg-card/40 p-3 text-left text-xs transition-all hover:border-emerald-500/40 hover:bg-emerald-500/5 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-emerald-500 mb-1.5" aria-hidden="true" />
-            <p className="leading-snug">{s}</p>
-          </button>
-        ))}
-      </div>
     </div>
   )
 }

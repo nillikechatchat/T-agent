@@ -57,7 +57,7 @@ export async function GET() {
   // Token usage by model
   const modelMap = new Map<string, { model: string; runs: number; tokens: number; success: number; failed: number; duration: number }>()
   for (const r of runs) {
-    const key = r.model || 'glm-4.6'
+    const key = r.model || FALLBACK_MODEL
     if (!modelMap.has(key)) {
       modelMap.set(key, { model: key, runs: 0, tokens: 0, success: 0, failed: 0, duration: 0 })
     }
@@ -89,7 +89,7 @@ export async function GET() {
     const modelsObj: Record<string, number> = {}
     let total = 0
     for (const mn of modelNames) {
-      const t = dayRuns.filter((r) => (r.model || 'glm-4.6') === mn).reduce((s, r) => s + r.tokensUsed, 0)
+      const t = dayRuns.filter((r) => (r.model || FALLBACK_MODEL) === mn).reduce((s, r) => s + r.tokensUsed, 0)
       modelsObj[mn] = t
       total += t
     }

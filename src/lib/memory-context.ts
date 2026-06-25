@@ -114,5 +114,7 @@ export function scheduleMemoryExtraction(
       { role: 'user', content: userContent },
       { role: 'assistant', content: assistantReply },
     ])
-    .catch(() => {})
+    .catch((e) =>
+      logger.error('记忆提取失败', { agentId, conversationId, error: (e as Error).message })
+    )
 }

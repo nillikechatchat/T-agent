@@ -1,0 +1,477 @@
+import { NextRequest } from 'next/server'
+import { requireSession } from '@/lib/session-guard'
+import { db } from '@/lib/db'
+import { hermesChatStream } from '@/lib/hermes'
+import { getModelPricing, calculateCost } from '@/lib/models'
+import { rateLimit } from '@/lib/rate-limit'
+import { createNamedLogger } from '@/lib/logger'
+import {
+  CONTEXT_WINDOW,
+  MAX_MENTION_CHAIN,
+  MAX_REPLY_AGENTS,
+  FALLBACK_MODEL,
+  RATE_LIMIT_CHAT_PER_MIN,
+} from '@/lib/constants'
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 120
+
+const logger = createNamedLogger('group-chat-stream')
+
+// 安全解析 agentIds JSON 字符串
+function parseAgentIds(raw: string): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      return parsed.filter((x) => typeof x === 'string' && x.length > 0)
+    }
+  } catch {
+    // ignore parse error
+  }
+  return []
+}
+
+// 把历史 GroupMessage 转换为 LLM 消息数组（user / assistant 角色映射）
+function buildHistoryMessages(
+  history: Array<{
+    role: string
+    content: string
+    agentId: string
+    agentName: string
+  }>
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  return history.map((m) => {
+    if (m.role === 'user') {
+      return { role: 'user' as const, content: m.content }
+    }
+    // assistant：标注归属 agent，方便其他 agent 区分
+    const prefix = m.agentName ? `@${m.agentName}` : '@助手'
+    return { role: 'assistant' as const, content: `${prefix} ${m.content}` }
+  })
+}
+
+// 解析文本中 @ 提及的智能体名称，返回匹配到的 agent 列表
+function parseMentions(
+  text: string,
+  agents: Array<{ id: string; name: string }>
+): Array<{ id: string; name: string }> {
+  const mentioned: Array<{ id: string; name: string }> = []
+  // 按名称长度降序排列，优先匹配长名称
+  const sortedAgents = [...agents].sort((a, b) => b.name.length - a.name.length)
+  const matchedIds = new Set<string>()
+
+  for (const agent of sortedAgents) {
+    const escapedName = agent.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const regex = new RegExp(`@${escapedName}(?=[\\s,，。.！!？?；;:：]|$)`, 'g')
+    if (regex.test(text) && !matchedIds.has(agent.id)) {
+      mentioned.push({ id: agent.id, name: agent.name })
+      matchedIds.add(agent.id)
+    }
+  }
+  return mentioned
+}
+
+type SendFn = (data: unknown) => void
+
+// 流式调用单个智能体并保存回复
+// 通过 sendFn 向前端推送 thinking / token / tool_call 事件
+async function callAgentAndSaveStream(
+  agent: {
+    id: string
+    name: string
+    type: string
+    systemPrompt: string
+    model: string
+    temperature: number
+  },
+  groupSystemPromptExtra: string,
+  contextMessages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  groupConversationId: string,
+  allAgents: Array<{ id: string; name: string }>,
+  send: SendFn
+): Promise<{
+  reply: string
+  thinking: string
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  mentionedAgents: Array<{ id: string; name: string }>
+  failed: boolean
+}> {
+  // 群聊系统提示：共享记忆 + 严格 @ 规则
+  const groupSystemPrompt = `${agent.systemPrompt || `你是${agent.name}。`}
+
+你正在参与一个多智能体群聊。群聊中的所有消息对所有智能体共享可见。
+- 你可以看到所有智能体的历史回复（标注为 @智能体名），这是群聊的共享记忆。
+- **严格规则**：只有被用户或其他智能体 @ 的智能体才会回复，未被 @ 的智能体禁止响应。
+- 如果你想让某个智能体回应，请在回复中使用 @智能体名 提及它（链式触发）。
+- 简洁回复（200字以内），突出你的专长领域（${agent.type}）。
+- 如有需要可使用 Markdown 排版。
+${groupSystemPromptExtra}`
+
+  const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: groupSystemPrompt },
+    ...contextMessages,
+  ]
+
+  const start = Date.now()
+  const modelUsed = agent.model || FALLBACK_MODEL
+
+  let fullReply = ''
+  let fullThinking = ''
+  let inputTokens = 0
+  let outputTokens = 0
+  let totalTokens = 0
+  let failed = false
+
+  for await (const chunk of hermesChatStream(llmMessages, {
+    temperature: agent.temperature,
+    model: modelUsed,
+    agentId: agent.id,
+    conversationId: groupConversationId,
+  })) {
+    if (chunk.type === 'token' && chunk.content) {
+      fullReply += chunk.content
+      send({ type: 'token', content: chunk.content })
+    } else if (chunk.type === 'thinking' && chunk.content) {
+      fullThinking += chunk.content
+      send({ type: 'thinking', content: chunk.content })
+    } else if (chunk.type === 'done') {
+      inputTokens = chunk.usage?.inputTokens ?? 0
+      outputTokens = chunk.usage?.outputTokens ?? 0
+      totalTokens = chunk.usage?.totalTokens ?? 0
+      if (chunk.workflowsExecuted) {
+        for (const wf of chunk.workflowsExecuted) {
+          send({
+            type: 'tool_call',
+            tool: 'workflow',
+            args: {
+              workflowName: wf.workflowName,
+              success: wf.success,
+              steps: wf.steps.length,
+              totalTokens: wf.totalTokens,
+              totalDuration: wf.totalDuration,
+            },
+          })
+        }
+      }
+    } else if (chunk.type === 'error') {
+      failed = true
+      fullReply = `⚠️ ${agent.name} 调用失败：${chunk.error}`
+      send({ type: 'token', content: fullReply })
+      logger.error('智能体流式调用失败', { agentId: agent.id, error: chunk.error })
+      break
+    }
+  }
+
+  const duration = Date.now() - start
+
+  // 保存回复
+  await db.groupMessage.create({
+    data: {
+      groupConversationId,
+      role: 'assistant',
+      content: fullReply,
+      agentId: agent.id,
+      agentName: agent.name,
+      tokens: Math.ceil(fullReply.length / 3),
+    },
+  })
+
+  // 记录运行历史
+  try {
+    let cost = 0
+    const pricing = await getModelPricing(modelUsed)
+    if (pricing) {
+      cost = calculateCost(inputTokens, outputTokens, pricing.input, pricing.output)
+    }
+    await db.agentRun.create({
+      data: {
+        agentId: agent.id,
+        status: failed ? 'failed' : 'success',
+        tokensUsed: totalTokens || Math.ceil(fullReply.length / 3),
+        inputTokens,
+        outputTokens,
+        duration,
+        model: modelUsed,
+        cost,
+      },
+    })
+    await db.agent.update({
+      where: { id: agent.id },
+      data: { totalRuns: { increment: 1 } },
+    })
+  } catch {
+    // 静默失败
+  }
+
+  // 解析回复中 @ 的其他智能体（失败时不触发链式）
+  const mentionedAgents = failed
+    ? []
+    : parseMentions(fullReply, allAgents.filter((a) => a.id !== agent.id))
+
+  return {
+    reply: fullReply,
+    thinking: fullThinking,
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    mentionedAgents,
+    failed,
+  }
+}
+
+// SSE 群聊流式输出
+// 事件协议：
+//   { type: 'agent_start', agentId, agentName }
+//   { type: 'thinking', content }
+//   { type: 'token', content }
+//   { type: 'agent_done', agentId, agentName, reply, tokens }
+//   { type: 'tool_call', tool: 'workflow', args: {...} }
+//   { type: 'done', totalAgents, successAgents }
+//   { type: 'error', message }
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  const limited = rateLimit(`group-chat-stream:${session.userId}`, {
+    max: RATE_LIMIT_CHAT_PER_MIN,
+    windowMs: 60_000,
+  })
+  if (limited) return limited
+
+  const { id } = await params
+  const body = await req.json()
+  const { content } = body ?? {}
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      const encoder = new TextEncoder()
+      const send: SendFn = (data) => {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`))
+      }
+      try {
+        if (!content || typeof content !== 'string' || !content.trim()) {
+          send({ type: 'error', message: '消息内容不能为空' })
+          return
+        }
+
+        // 1. 校验群聊会话
+        const conversation = await db.groupConversation.findUnique({
+          where: { id },
+        })
+        if (!conversation) {
+          send({ type: 'error', message: '群聊不存在' })
+          return
+        }
+
+        // 2. 获取会话的所有 agent
+        const agentIds = parseAgentIds(conversation.agentIds)
+        if (agentIds.length < 2) {
+          send({ type: 'error', message: '群聊成员不足 2 个，无法继续会话' })
+          return
+        }
+        const agents = await db.agent.findMany({
+          where: { id: { in: agentIds }, status: 'active' },
+        })
+        if (agents.length === 0) {
+          send({ type: 'error', message: '没有可用的智能体参与群聊' })
+          return
+        }
+        const agentMap = new Map(agents.map((a) => [a.id, a]))
+        const orderedAgents = agentIds
+          .map((aid) => agentMap.get(aid))
+          .filter((a): a is NonNullable<typeof a> => !!a)
+
+        const allAgentInfos = orderedAgents.map((a) => ({ id: a.id, name: a.name }))
+
+        // 3. 保存用户消息
+        const userMessage = await db.groupMessage.create({
+          data: {
+            groupConversationId: id,
+            role: 'user',
+            content: content.trim(),
+            tokens: Math.ceil(content.length / 3),
+          },
+        })
+
+        // 4. 构建共享上下文：最近 CONTEXT_WINDOW 条消息
+        const totalCount = await db.groupMessage.count({ where: { groupConversationId: id } })
+        const skip = Math.max(0, totalCount - CONTEXT_WINDOW)
+        const recentMessages = await db.groupMessage.findMany({
+          where: { groupConversationId: id },
+          orderBy: { createdAt: 'asc' },
+          skip,
+          take: CONTEXT_WINDOW,
+        })
+
+        const historyMessages = buildHistoryMessages(
+          recentMessages.map((m) => ({
+            role: m.role,
+            content: m.content,
+            agentId: m.agentId,
+            agentName: m.agentName,
+          }))
+        )
+
+        // 5. 解析 @ 提及，严格 @ 规则
+        const userMentions = parseMentions(content, allAgentInfos)
+        if (userMentions.length === 0) {
+          // 无 @：返回 hint 消息，不触发任何智能体
+          const hintContent =
+            '💡 群聊中请使用 **@智能体名** 指定要回复的智能体。没有被 @ 的智能体不会响应。'
+          await db.groupMessage.create({
+            data: {
+              groupConversationId: id,
+              role: 'assistant',
+              content: hintContent,
+              agentId: '',
+              agentName: '系统提示',
+              tokens: 0,
+            },
+          })
+          send({
+            type: 'agent_start',
+            agentId: '',
+            agentName: '系统提示',
+          })
+          send({ type: 'token', content: hintContent })
+          send({
+            type: 'agent_done',
+            agentId: '',
+            agentName: '系统提示',
+            reply: hintContent,
+            tokens: 0,
+          })
+          send({ type: 'done', totalAgents: 0, successAgents: 0 })
+          await db.groupConversation.update({
+            where: { id },
+            data: { updatedAt: new Date() },
+          })
+          return
+        }
+
+        // 6. 依次调用被 @ 的智能体，支持链式 @ 触发
+        let queue: Array<{ id: string; name: string }> = userMentions
+        const contextMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [
+          ...historyMessages,
+        ]
+
+        const repliedAgentIds = new Set<string>()
+        let chainDepth = 0
+        let totalAgents = 0
+        let successAgents = 0
+
+        while (
+          queue.length > 0 &&
+          chainDepth < MAX_MENTION_CHAIN &&
+          totalAgents < MAX_REPLY_AGENTS
+        ) {
+          const current = queue.shift()!
+          chainDepth++
+
+          if (repliedAgentIds.has(current.id)) continue
+          const agent = agentMap.get(current.id)
+          if (!agent) continue
+
+          repliedAgentIds.add(current.id)
+          totalAgents++
+
+          // 通知前端：智能体开始回复
+          send({ type: 'agent_start', agentId: agent.id, agentName: agent.name })
+
+          try {
+            const result = await callAgentAndSaveStream(
+              {
+                id: agent.id,
+                name: agent.name,
+                type: agent.type,
+                systemPrompt: agent.systemPrompt,
+                model: agent.model,
+                temperature: agent.temperature,
+              },
+              '',
+              contextMessages,
+              id,
+              allAgentInfos,
+              send
+            )
+
+            // 追加到共享上下文
+            contextMessages.push({
+              role: 'assistant',
+              content: `@${agent.name} ${result.reply}`,
+            })
+
+            if (!result.failed) successAgents++
+
+            // 通知前端：单个智能体回复完成
+            send({
+              type: 'agent_done',
+              agentId: agent.id,
+              agentName: agent.name,
+              reply: result.reply,
+              tokens: result.totalTokens,
+            })
+
+            // 链式触发：将智能体 @ 的其他智能体加入队列
+            for (const mentioned of result.mentionedAgents) {
+              if (
+                !repliedAgentIds.has(mentioned.id) &&
+                !queue.some((q) => q.id === mentioned.id)
+              ) {
+                queue.push(mentioned)
+              }
+            }
+          } catch (e) {
+            const errMsg = (e as Error).message || '调用失败'
+            const errContent = `⚠️ ${agent.name} 调用失败：${errMsg}`
+            await db.groupMessage.create({
+              data: {
+                groupConversationId: id,
+                role: 'assistant',
+                content: errContent,
+                agentId: agent.id,
+                agentName: agent.name,
+                tokens: 0,
+              },
+            })
+            send({ type: 'token', content: errContent })
+            send({
+              type: 'agent_done',
+              agentId: agent.id,
+              agentName: agent.name,
+              reply: errContent,
+              tokens: 0,
+            })
+            logger.error('智能体调用失败', { agentId: agent.id, error: errMsg })
+          }
+        }
+
+        // 7. 更新会话 updatedAt
+        await db.groupConversation.update({
+          where: { id },
+          data: { updatedAt: new Date() },
+        })
+
+        // 8. 全部完成
+        send({ type: 'done', totalAgents, successAgents })
+      } catch (e) {
+        send({ type: 'error', message: (e as Error).message })
+        logger.error('群聊流式消息发送失败', { error: (e as Error).message })
+      } finally {
+        controller.close()
+      }
+    },
+  })
+
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    },
+  })
+}

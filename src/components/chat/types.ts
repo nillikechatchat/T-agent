@@ -1,0 +1,114 @@
+// 聊天视图共享类型定义
+
+export interface Agent {
+  id: string
+  name: string
+  description: string
+  type: string
+  systemPrompt: string
+  temperature: number
+  status: string
+}
+
+export interface Conversation {
+  id: string
+  title: string
+  agentId: string
+  createdAt: string
+  updatedAt: string
+  agent?: Agent
+  _count?: { messages: number }
+}
+
+export interface Message {
+  id: string
+  role: string
+  content: string
+  thinking?: string
+  tokens?: number
+  createdAt: string
+  isStreaming?: boolean
+}
+
+// ---------- 群聊类型 ----------
+export interface GroupAgent {
+  id: string
+  name: string
+  type: string
+  avatar: string | null
+  status: string
+}
+
+export interface GroupConversation {
+  id: string
+  title: string
+  description: string
+  agentIds: string[]
+  agents: GroupAgent[]
+  createdBy: string
+  matrixRoomId: string
+  messageCount: number
+  createdAt: string
+  updatedAt: string
+  lastMessage: {
+    id: string
+    role: string
+    content: string
+    agentId: string
+    agentName: string
+    createdAt: string
+  } | null
+}
+
+export interface GroupMessage {
+  id: string
+  groupConversationId: string
+  role: string
+  content: string
+  thinking?: string
+  agentId: string
+  agentName: string
+  tokens: number
+  createdAt: string
+  status?: 'success' | 'failed'
+  error?: string
+  isStreaming?: boolean
+}
+
+// ---------- @ 提及相关类型 ----------
+export interface MentionableWorkflow {
+  id: string
+  name: string
+  description: string
+  nodeCount: number
+  type: 'workflow'
+}
+
+export interface MentionableAgent {
+  id: string
+  name: string
+  type: string
+  description: string
+  kind: 'agent'
+}
+
+export interface Mentionable {
+  workflows: MentionableWorkflow[]
+  agents: MentionableAgent[]
+}
+
+// @ 提及候选（统一形态，nodeCount 在智能体候选下可能不存在）
+export interface MentionCandidate {
+  id: string
+  name: string
+  description: string
+  nodeCount?: number
+  kind: 'workflow' | 'agent'
+}
+
+// 已上传文件
+export interface UploadedFile {
+  name: string
+  size: number
+  content: string
+}

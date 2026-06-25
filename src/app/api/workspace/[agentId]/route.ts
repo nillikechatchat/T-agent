@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { listFiles, writeFile, ensureWorkspace } from '@/lib/workspace'
+import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,6 +39,15 @@ export async function POST(
   // 鉴权：必须登录
   const session = await requireSession(req)
   if (!session.ok) return session.response
+
+  // 检查文件大小（请求体过大时提前拒绝，避免无谓解析）
+  const contentLength = req.headers.get('content-length')
+  if (contentLength && parseInt(contentLength) > MAX_FILE_SIZE) {
+    return NextResponse.json(
+      { error: `文件大小超过限制（最大 ${MAX_FILE_SIZE_LABEL}）` },
+      { status: 413 },
+    )
+  }
 
   try {
     const { agentId } = await params

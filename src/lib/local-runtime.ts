@@ -7,6 +7,7 @@
 
 import { db } from '@/lib/db'
 import { chatCompletion } from '@/lib/llm'
+import { FALLBACK_MODEL } from '@/lib/constants'
 
 // ----------------------------------------------------
 // 类型定义
@@ -332,7 +333,7 @@ class DreamModule {
   ): Promise<DreamResult> {
     const type = opts.type || 'consolidation'
     // model 由调用方传入（已通过 getDefaultModel 获取全局默认模型）
-    const model = opts.model || 'glm-4.6'
+    const model = opts.model || FALLBACK_MODEL
     const start = Date.now()
 
     // 创建 dream 记录

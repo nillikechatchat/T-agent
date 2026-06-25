@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { ALL_MODELS } from '@/lib/models'
 import { LRUCache } from '@/lib/cache'
+import { FALLBACK_MODEL, MAX_TOKENS } from '@/lib/constants'
 
 // ====================================================
 // 通用多厂商模型路由：所有厂商统一走 OpenAI 兼容接口
@@ -332,7 +333,7 @@ async function callZAI(
   }
 
   return callOpenAICompatible(messages, {
-    model: options.model || 'glm-4.6',
+    model: options.model || FALLBACK_MODEL,
     temperature: options.temperature,
     apiKey,
     baseUrl,
@@ -394,7 +395,7 @@ async function callAnthropic(
     },
     body: JSON.stringify({
       model: options.model,
-      max_tokens: 4096,
+      max_tokens: MAX_TOKENS,
       system: systemMsg?.content,
       messages: chatMessages.map((m) => ({ role: m.role, content: m.content })),
       temperature: options.temperature ?? 0.7,
@@ -641,7 +642,7 @@ async function* streamAnthropic(
     },
     body: JSON.stringify({
       model: options.model,
-      max_tokens: 4096,
+      max_tokens: MAX_TOKENS,
       system: systemMsg?.content,
       messages: chatMessages.map((m) => ({ role: m.role, content: m.content })),
       temperature: options.temperature ?? 0.7,
@@ -729,7 +730,7 @@ export async function* streamChatCompletion(
       yield { type: 'error', error: '智谱 GLM 未配置 API Key' }
       return
     }
-    yield* streamOpenAICompatible(messages, { model: model || 'glm-4.6', temperature, apiKey, baseUrl, provider: 'zai' })
+    yield* streamOpenAICompatible(messages, { model: model || FALLBACK_MODEL, temperature, apiKey, baseUrl, provider: 'zai' })
     return
   }
 
