@@ -48,7 +48,15 @@ export const HERMES_SYSTEM_PROMPT = `你是 Hermes 主管智能体，本平台�
 - 使用 Markdown 排版（标题/列表/表格/代码块）
 - 可使用 a2ui 富 UI 卡片输出结构化信息（\`\`\`a2ui 代码块内含 JSON）
 - 调度其他智能体时在末尾标注 "📎 调度：[智能体名]"
-- 保持专业、简洁、有条理`
+- 保持专业、简洁、有条理
+
+## 工作空间
+你拥有独立的工作空间（workspaces/{agentId}/），包含以下子目录：
+- output/ — 你的输出产物（生成的代码、报告、笔记等）
+- memory/ — 记忆文件
+- skills/ — 技能文件
+- tools/ — 工具脚本
+当你的回复包含完整代码块（如 Python/TypeScript/JSON 等），系统会自动将其保存到 output/ 目录，用户可在工作空间中查看和管理。`
 
 export interface HermesOptions {
   model?: string
@@ -60,6 +68,59 @@ export interface HermesOptions {
 // 重新导出工作流类型（向后兼容）
 export type { WorkflowExecutionResult }
 export { parseWorkflowMentions, resolveWorkflow, executeWorkflow, formatWorkflowResult }
+
+// 语言到文件扩展名映射
+function getLanguageExtension(lang: string): string | null {
+  const map: Record<string, string> = {
+    python: 'py', py: 'py',
+    typescript: 'ts', ts: 'ts',
+    javascript: 'js', js: 'js',
+    jsx: 'jsx', tsx: 'tsx',
+    json: 'json',
+    bash: 'sh', sh: 'sh',
+    yaml: 'yml', yml: 'yml',
+    sql: 'sql',
+    go: 'go',
+    rust: 'rs',
+    java: 'java',
+    c: 'c', cpp: 'cpp',
+    html: 'html',
+    css: 'css',
+  }
+  return map[lang.toLowerCase()] || null
+}
+
+// 自动从回复中提取代码块并保存到工作空间
+async function autoSaveArtifacts(agentId: string, reply: string): Promise<void> {
+  try {
+    const { writeFile, ensureWorkspace } = await import('@/lib/workspace')
+    await ensureWorkspace(agentId)
+    // 匹配 ```language\ncode``` 格式的代码块
+    const codeBlockRegex = /```(\w+)\n([\s\S]*?)```/g
+    let match: RegExpExecArray | null
+    let savedCount = 0
+    const timestamp = Date.now()
+    while ((match = codeBlockRegex.exec(reply)) !== null) {
+      const lang = match[1]
+      const code = match[2]
+      // 跳过 a2ui 和 chart 等特殊代码块
+      if (lang === 'a2ui' || lang === 'chart') continue
+      // 跳过过短的代码块（< 50 字符，可能是行内代码或示例）
+      if (code.trim().length < 50) continue
+      const ext = getLanguageExtension(lang)
+      if (!ext) continue
+      const filename = `output/snippet_${timestamp}_${savedCount}.${ext}`
+      await writeFile(agentId, filename, code)
+      savedCount++
+    }
+    if (savedCount > 0) {
+      logger.info('工作空间自动保存代码产物', { agentId, savedCount })
+    }
+  } catch (e) {
+    // 保存失败不阻塞对话
+    logger.warn('工作空间自动保存失败', { agentId, error: (e as Error).message })
+  }
+}
 
 // ====================================================
 // Hermes 统一入口：对话消息处理
@@ -139,6 +200,17 @@ export async function hermesChat(
     }
   }
 
+  // 注入工作空间信息
+  if (agentId) {
+    try {
+      const { ensureWorkspace } = await import('@/lib/workspace')
+      const wsPath = await ensureWorkspace(agentId)
+      fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。`
+    } catch {
+      // 工作空间初始化失败不阻塞对话
+    }
+  }
+
   // 4. 构建运行时消息
   const runtimeMessages: RuntimeMessage[] = [
     { role: 'system', content: fullSystemPrompt },
@@ -214,6 +286,13 @@ export async function hermesChat(
     )
   }
 
+  // 9. 自动将回复中的代码块保存到工作空间（不阻塞回复）
+  if (agentId && reply) {
+    autoSaveArtifacts(agentId, reply).catch((e) =>
+      logger.warn('工作空间自动保存失败', { agentId, error: (e as Error).message })
+    )
+  }
+
   return { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens }
 }
 
@@ -285,6 +364,17 @@ export async function* hermesChatStream(
     }
   }
 
+  // 注入工作空间信息
+  if (agentId) {
+    try {
+      const { ensureWorkspace } = await import('@/lib/workspace')
+      const wsPath = await ensureWorkspace(agentId)
+      fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。`
+    } catch {
+      // 工作空间初始化失败不阻塞对话
+    }
+  }
+
   // 4. 构建 LLM 消息
   const runtimeMessages: RuntimeMessage[] = [
     { role: 'system', content: fullSystemPrompt },
@@ -337,6 +427,12 @@ export async function* hermesChatStream(
       for (let i = 0; i < reply.length; i += chunkSize) {
         yield { type: 'token', content: reply.slice(i, i + chunkSize) }
       }
+      // 自动将回复中的代码块保存到工作空间（不阻塞对话）
+      if (agentId && reply) {
+        autoSaveArtifacts(agentId, reply).catch((e) =>
+          logger.warn('工作空间自动保存失败', { agentId, error: (e as Error).message })
+        )
+      }
       yield {
         type: 'done',
         usage: {
@@ -378,6 +474,11 @@ export async function* hermesChatStream(
       const tail = `\n\n📎 调度：${agentNames.join('、')}`
       yield { type: 'token', content: tail }
       fullReply += tail
+    }
+
+    // 自动将回复中的代码块保存到工作空间（在 done 事件之前）
+    if (agentId && fullReply) {
+      await autoSaveArtifacts(agentId, fullReply)
     }
 
     yield { type: 'done', usage, workflowsExecuted, thinking: fullThinking }

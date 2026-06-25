@@ -587,7 +587,7 @@ export function WorkspaceView() {
           <Badge variant="outline" className="font-mono text-[10px]">文件预览编辑</Badge>
         </div>
         <p className="text-sm text-muted-foreground">
-          预览与编辑智能体工作空间中的文件，支持 Markdown 实时预览、图片查看与代码编辑
+          智能体在对话中产生的代码、报告等产物会自动保存到工作空间
         </p>
       </div>
 
@@ -702,9 +702,7 @@ export function WorkspaceView() {
                 </div>
               ) : files.length === 0 ? (
                 <div className="px-2 py-8 text-center text-xs text-muted-foreground">
-                  工作空间为空
-                  <br />
-                  <span className="text-[10px]">点击 + 新建文件</span>
+                  智能体工作空间为空。在对话中发送包含代码的消息后，产物会自动保存到这里。
                 </div>
               ) : (
                 fileTree.map((node) => (

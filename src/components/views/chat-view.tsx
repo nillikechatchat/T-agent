@@ -49,6 +49,7 @@ import {
   Loader2,
   Settings,
   PanelLeft,
+  FolderOpen,
 } from 'lucide-react'
 import { ConversationSidebar } from '@/components/chat/conversation-sidebar'
 import { ChatInput } from '@/components/chat/chat-input'
@@ -229,8 +230,8 @@ export function ChatView() {
   }, [messages, groupMessages, sending])
 
   // 新建会话
-  const handleNewConversation = async () => {
-    if (!currentAgent) return
+  const handleNewConversation = async (): Promise<string | null> => {
+    if (!currentAgent) return null
     try {
       const res = await api<{ conversation: Conversation }>('/api/conversations', {
         method: 'POST',
@@ -239,8 +240,10 @@ export function ChatView() {
       setConversations((prev) => [res.conversation, ...prev])
       setSelectedConversationId(res.conversation.id)
       toast.success('已新建会话')
+      return res.conversation.id
     } catch (e) {
       toast.error('新建会话失败', { description: (e as Error).message })
+      return null
     }
   }
 
@@ -250,9 +253,12 @@ export function ChatView() {
   }
 
   // 发送消息
-  const handleSend = async (overrideContent?: string) => {
+  const handleSend = async (overrideContent?: string, overrideConvId?: string) => {
     let content = (overrideContent ?? input).trim()
-    if (!content || !currentConv || sending) return
+    const conv = overrideConvId
+      ? conversations.find((c) => c.id === overrideConvId)
+      : currentConv
+    if (!content || !conv || sending) return
 
     // 追加上传文件内容
     if (uploadedFile) {
@@ -287,7 +293,7 @@ export function ChatView() {
 
     try {
       // 使用流式接口（SSE）
-      const res = await fetch(`/api/conversations/${currentConv.id}/messages/stream`, {
+      const res = await fetch(`/api/conversations/${conv.id}/messages/stream`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1096,6 +1102,19 @@ export function ChatView() {
                     <span className="hidden sm:inline">创建任务</span>
                   </Button>
                 )}
+                {currentAgent && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1 border-amber-500/30 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 focus-visible:ring-2 focus-visible:ring-amber-500/40"
+                    onClick={() => useAppStore.getState().setView('workspace')}
+                    title="查看智能体工作空间"
+                    aria-label="查看智能体工作空间"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">工作空间</span>
+                  </Button>
+                )}
               </div>
             </>
           )}
@@ -1126,7 +1145,7 @@ export function ChatView() {
                       <Users className="h-12 w-12 text-violet-500/30 mb-3" />
                       <p className="text-sm font-medium">开始群聊对话</p>
                       <p className="text-xs text-muted-foreground mt-1 max-w-sm">
-                        发送一条消息，{currentGroupConv.agents.length} 个智能体将依次回复。后发言的智能体能看到前面智能体的回答，会从不同视角补充。
+                        发送消息并使用 @智能体名 指定回复者，被 @ 的智能体会回复你。未被 @ 的智能体不会响应。
                       </p>
                       <div className="mt-3 flex flex-wrap gap-1.5 justify-center max-w-md">
                         {currentGroupConv.agents.slice(0, 6).map((a) => {
@@ -1152,7 +1171,9 @@ export function ChatView() {
                       />
                     ))
                   )}
-                  {sending && <GroupTypingIndicator agents={currentGroupConv.agents} />}
+                  {sending && !groupMessages.some((m) => m.isStreaming) && (
+                    <GroupTypingIndicator agents={currentGroupConv.agents} />
+                  )}
                   <div ref={messagesEndRef} />
                 </div>
               </ScrollArea>
@@ -1161,12 +1182,12 @@ export function ChatView() {
             <EmptyChat
               agentName={currentAgent.name}
               agentType={currentAgent.type}
-              onPick={(text) => {
-                // 没有会话时，先新建再发送
-                handleNewConversation().then(() => {
-                  // 等下一次渲染 selectedConversationId 就绪后发送
-                  setTimeout(() => handleSend(text), 100)
-                })
+              onPick={async (text) => {
+                // 没有会话时，先新建再发送；直接用返回的会话 ID 发送，避免依赖状态更新
+                const convId = await handleNewConversation()
+                if (convId) {
+                  handleSend(text, convId)
+                }
               }}
             />
           ) : loadingMsgs ? (

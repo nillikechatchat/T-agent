@@ -65,7 +65,17 @@ export function MessageBubble({
               : 'bg-muted text-foreground rounded-tl-sm border border-border/50'
           )}
         >
-          {isUser ? message.content : <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} />}
+          {isUser ? message.content : (
+            message.isStreaming && !message.content && !message.thinking ? (
+              <div className="flex items-center gap-1 py-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.3s]" />
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.15s]" />
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce" />
+              </div>
+            ) : (
+              <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} />
+            )
+          )}
         </div>
       </div>
     </div>
