@@ -1,7 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -10,7 +9,6 @@ import { Sparkles, Lock, User, ShieldCheck, Loader2, KeyRound } from 'lucide-rea
 import { PLATFORM_VERSION } from '@/lib/version'
 
 export default function LoginPage() {
-  const router = useRouter()
   const [step, setStep] = useState<'login' | 'otp' | 'recover'>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -38,8 +36,8 @@ export default function LoginPage() {
         setUserId(data.userId)
         setStep('otp')
       } else {
-        router.push('/')
-        router.refresh()
+        // 登录成功，使用 window.location 确保完整刷新（携带新 cookie）
+        window.location.href = '/'
       }
     } catch (e) {
       setError('网络错误')
@@ -62,8 +60,8 @@ export default function LoginPage() {
         setError(data.error || '验证失败')
         return
       }
-      router.push('/')
-      router.refresh()
+      // OTP 验证成功，使用 window.location 确保完整刷新（携带新 cookie）
+      window.location.href = '/'
     } catch (e) {
       setError('网络错误')
     } finally {
@@ -85,8 +83,8 @@ export default function LoginPage() {
         setError(data.error || '恢复码无效')
         return
       }
-      router.push('/')
-      router.refresh()
+      // 恢复码验证成功，使用 window.location 确保完整刷新（携带新 cookie）
+      window.location.href = '/'
     } catch (e) {
       setError('网络错误')
     } finally {
