@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { verifyOTP, createSession } from '@/lib/auth'
 import { rateLimit } from '@/lib/rate-limit'
 import { generateCsrfToken, setCsrfCookie } from '@/lib/csrf'
+import { setSessionCookie } from '@/lib/cookie-utils'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,13 +36,8 @@ export async function POST(req: NextRequest) {
     user: { id: user.id, username: user.username, role: user.role },
     csrfToken,
   })
-  res.cookies.set('t-agent-session', token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax', // 允许顶层导航携带 cookie，避免 OTP 登录后跳转回 /login
-    maxAge: 8 * 3600,
-    path: '/',
-  })
-  setCsrfCookie(res, csrfToken)
+  // 根据请求协议智能判断 secure（修复 HTTP 部署下 cookie 不回传导致的登录循环）
+  setSessionCookie(res, token, req)
+  setCsrfCookie(res, csrfToken, req)
   return res
 }

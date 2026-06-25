@@ -5,6 +5,7 @@ import {
   removeRecoveryCodeByIndex,
   createSession,
 } from '@/lib/auth'
+import { getCookieSecure } from '@/lib/cookie-utils'
 
 export const dynamic = 'force-dynamic'
 
@@ -78,8 +79,8 @@ export async function POST(req: NextRequest) {
   })
   res.cookies.set('t-agent-session', token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax', // 允许顶层导航携带 cookie，避免恢复码登录后跳转回 /login
+    secure: getCookieSecure(req),
+    sameSite: 'lax',
     maxAge: 8 * 3600,
     path: '/',
   })

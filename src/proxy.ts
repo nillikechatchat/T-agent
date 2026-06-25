@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { isRequestSecure } from '@/lib/cookie-utils'
 
 // ====================================================
 // Next.js 16 Proxy（原 middleware，已重命名）
@@ -107,7 +108,7 @@ export function proxy(req: NextRequest) {
   if (newCsrfToken) {
     res.cookies.set(CSRF_COOKIE, newCsrfToken, {
       httpOnly: false, // 前端 JS 需要读取
-      secure: process.env.NODE_ENV === 'production',
+      secure: isRequestSecure(req),
       sameSite: 'lax',
       path: '/',
       maxAge: 7 * 24 * 60 * 60, // 7 天

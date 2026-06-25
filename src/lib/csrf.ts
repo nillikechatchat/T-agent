@@ -9,6 +9,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { randomBytes, timingSafeEqual } from 'crypto'
+import { isRequestSecure } from '@/lib/cookie-utils'
 
 // CSRF token cookie 名称
 export const CSRF_COOKIE = 't-agent-csrf'
@@ -65,11 +66,21 @@ export function validateCsrf(req: NextRequest): NextResponse | null {
 /**
  * 设置 CSRF cookie 到响应
  * 登录成功时调用
+ * @param response 响应对象
+ * @param token CSRF token
+ * @param req 可选，传入则按请求协议智能判断 secure（适配 HTTP 部署），不传则退回 NODE_ENV
  */
-export function setCsrfCookie(response: NextResponse, token: string): NextResponse {
+export function setCsrfCookie(
+  response: NextResponse,
+  token: string,
+  req?: NextRequest | Request
+): NextResponse {
+  const secure = req
+    ? isRequestSecure(req)
+    : process.env.NODE_ENV === 'production'
   response.cookies.set(CSRF_COOKIE, token, {
     httpOnly: false, // 前端 JS 需要读取
-    secure: process.env.NODE_ENV === 'production',
+    secure,
     sameSite: 'lax',
     path: '/',
     maxAge: 7 * 24 * 60 * 60, // 7 天
