@@ -1,0 +1,68 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { requireSession } from '@/lib/session-guard'
+import { listFiles, writeFile, ensureWorkspace } from '@/lib/workspace'
+
+export const dynamic = 'force-dynamic'
+
+// GET /api/workspace/[agentId] — 列出指定智能体工作空间的文件列表
+// query: ?subdir=xxx 可选子目录
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ agentId: string }> },
+) {
+  // 鉴权：必须登录
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { agentId } = await params
+    const { searchParams } = new URL(req.url)
+    const subdir = searchParams.get('subdir') || undefined
+
+    // 确保工作区存在（不存在则创建空结构）
+    await ensureWorkspace(agentId)
+
+    const files = await listFiles(agentId, subdir)
+    return NextResponse.json({ files })
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
+}
+
+// POST /api/workspace/[agentId] — 写入/创建文件
+// body: { path: string, content: string }
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ agentId: string }> },
+) {
+  // 鉴权：必须登录
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { agentId } = await params
+    const body = (await req.json()) as { path?: string; content?: string }
+
+    // 参数校验
+    if (!body.path || typeof body.path !== 'string') {
+      return NextResponse.json({ error: 'path 必填' }, { status: 400 })
+    }
+    if (typeof body.content !== 'string') {
+      return NextResponse.json({ error: 'content 必须为字符串' }, { status: 400 })
+    }
+
+    // 确保工作区存在
+    await ensureWorkspace(agentId)
+    // 写入文件（自动创建父目录）
+    await writeFile(agentId, body.path, body.content)
+
+    return NextResponse.json({ ok: true, path: body.path })
+  } catch (e) {
+    const msg = (e as Error).message
+    // 非法路径返回 400
+    if (msg.includes('非法')) {
+      return NextResponse.json({ error: msg }, { status: 400 })
+    }
+    return NextResponse.json({ error: msg }, { status: 500 })
+  }
+}

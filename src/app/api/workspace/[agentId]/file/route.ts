@@ -1,0 +1,126 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { promises as fs } from 'fs'
+import path from 'path'
+import { requireSession } from '@/lib/session-guard'
+import {
+  readFile,
+  deleteFile,
+  getWorkspacePath,
+  validatePath,
+} from '@/lib/workspace'
+
+export const dynamic = 'force-dynamic'
+
+// 图片扩展名集合（小写）
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp'])
+
+// 根据扩展名推断图片 MIME 类型
+function getImageMime(ext: string): string {
+  switch (ext) {
+    case '.png':
+      return 'image/png'
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg'
+    case '.gif':
+      return 'image/gif'
+    case '.svg':
+      return 'image/svg+xml'
+    case '.webp':
+      return 'image/webp'
+    default:
+      return 'application/octet-stream'
+  }
+}
+
+// GET /api/workspace/[agentId]/file?path=xxx — 读取文件内容
+// 文本文件返回 { content, type: 'text' }
+// 图片文件返回 { content: base64, type: 'image', mime }
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ agentId: string }> },
+) {
+  // 鉴权：必须登录
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { agentId } = await params
+    const { searchParams } = new URL(req.url)
+    const filePath = searchParams.get('path')
+
+    if (!filePath) {
+      return NextResponse.json({ error: 'path 查询参数必填' }, { status: 400 })
+    }
+
+    // 获取文件扩展名（小写）
+    const ext = path.extname(filePath).toLowerCase()
+
+    // 图片文件：读取为 base64 返回
+    if (IMAGE_EXTENSIONS.has(ext)) {
+      // 校验路径安全性
+      if (!validatePath(filePath)) {
+        return NextResponse.json({ error: `非法的文件路径: ${filePath}` }, { status: 400 })
+      }
+      const workspacePath = getWorkspacePath(agentId)
+      const fullPath = path.join(workspacePath, filePath)
+      try {
+        const buffer = await fs.readFile(fullPath)
+        const base64 = buffer.toString('base64')
+        return NextResponse.json({
+          content: base64,
+          type: 'image',
+          mime: getImageMime(ext),
+        })
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+          return NextResponse.json({ error: '文件不存在' }, { status: 404 })
+        }
+        throw e
+      }
+    }
+
+    // 文本文件：使用 workspace.readFile 读取（自带路径校验与符号链接防护）
+    const content = await readFile(agentId, filePath)
+    return NextResponse.json({ content, type: 'text' })
+  } catch (e) {
+    const msg = (e as Error).message
+    if (msg.includes('非法')) {
+      return NextResponse.json({ error: msg }, { status: 400 })
+    }
+    if (msg.includes('ENOENT')) {
+      return NextResponse.json({ error: '文件不存在' }, { status: 404 })
+    }
+    return NextResponse.json({ error: msg }, { status: 500 })
+  }
+}
+
+// DELETE /api/workspace/[agentId]/file?path=xxx — 删除文件
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ agentId: string }> },
+) {
+  // 鉴权：必须登录
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { agentId } = await params
+    const { searchParams } = new URL(req.url)
+    const filePath = searchParams.get('path')
+
+    if (!filePath) {
+      return NextResponse.json({ error: 'path 查询参数必填' }, { status: 400 })
+    }
+
+    // 删除文件（文件不存在视为删除成功）
+    await deleteFile(agentId, filePath)
+    return NextResponse.json({ ok: true })
+  } catch (e) {
+    const msg = (e as Error).message
+    if (msg.includes('非法')) {
+      return NextResponse.json({ error: msg }, { status: 400 })
+    }
+    return NextResponse.json({ error: msg }, { status: 500 })
+  }
+}

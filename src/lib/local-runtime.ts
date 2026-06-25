@@ -331,6 +331,7 @@ class DreamModule {
     opts: { type?: DreamType; model?: string }
   ): Promise<DreamResult> {
     const type = opts.type || 'consolidation'
+    // model 由调用方传入（已通过 getDefaultModel 获取全局默认模型）
     const model = opts.model || 'glm-4.6'
     const start = Date.now()
 

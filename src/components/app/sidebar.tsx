@@ -17,6 +17,8 @@ import {
   Sun,
   Workflow,
   X,
+  FolderOpen,
+  BookOpen,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -44,6 +46,8 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'workflows', label: '工作流', icon: Workflow, desc: '多智能体协作画布', group: '编排' },
   // 生态区
   { key: 'skills', label: '技能市场', icon: Sparkles, desc: '技能与模板管理', group: '生态', isNew: true },
+  { key: 'knowledge', label: '知识库', icon: BookOpen, desc: '文档管理与智能体调用', group: '生态', isNew: true },
+  { key: 'workspace', label: '工作空间', icon: FolderOpen, desc: '文件预览与编辑', group: '生态', isNew: true },
   // 分析区
   { key: 'analytics', label: '数据中心', icon: BarChart3, desc: '用量分析与资讯动态', group: '分析', isNew: true },
   // 系统

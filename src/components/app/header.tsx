@@ -15,6 +15,8 @@ const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
   tasks: { title: '任务编排', subtitle: '任务分配、跟踪与执行' },
   workflows: { title: '工作流编排', subtitle: '多智能体协作画布' },
   skills: { title: '技能市场', subtitle: '技能与模板管理' },
+  knowledge: { title: '知识库', subtitle: '文档管理与智能体调用' },
+  workspace: { title: '工作空间', subtitle: '文件预览与在线编辑' },
   analytics: { title: '数据中心', subtitle: '用量分析与资讯动态' },
   settings: { title: '平台设置', subtitle: '系统配置与平台偏好' },
 }

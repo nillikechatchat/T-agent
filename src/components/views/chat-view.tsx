@@ -518,7 +518,12 @@ export function ChatView() {
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      handleSend()
+      // 群聊模式调用 handleGroupSend，单聊模式调用 handleSend
+      if (groupMode) {
+        handleGroupSend()
+      } else {
+        handleSend()
+      }
     }
   }
 

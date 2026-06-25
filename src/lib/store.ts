@@ -7,6 +7,8 @@ export type ViewKey =
   | 'tasks'
   | 'workflows'
   | 'skills'      // 合并原 templates（技能市场 + 模板）
+  | 'knowledge'   // 知识库（文档管理 + 智能体调用）
+  | 'workspace'   // 工作空间（文件预览编辑）
   | 'analytics'   // 合并原 feed + usage（用量分析 + 最新动态）
   | 'settings'    // 合并原 platform（系统设置 + 平台配置）
 

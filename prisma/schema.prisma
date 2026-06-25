@@ -450,3 +450,28 @@ model SubagentTask {
   @@index([parentAgentId, status])
   @@index([childAgentId, status])
 }
+
+// ====================================================
+// 知识库：存储可被智能体检索的知识文档
+// ====================================================
+// 知识库
+model KnowledgeBase {
+  id          String   @id @default(cuid())
+  title       String
+  description String   @default("")
+  category    String   @default("general") // general/news/paper/note
+  tags        String   @default("") // 逗号分隔的标签
+  content     String   @default("") // markdown 内容
+  summary     String   @default("") // 自动摘要
+  source      String   @default("manual") // manual/upload/api
+  sourceUrl   String?  // 来源链接
+  wordCount   Int      @default(0)
+  status      String   @default("active") // active/archived
+  agentId     String?  // 关联的智能体（可选）
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+  @@index([status])
+  @@index([agentId])
+}

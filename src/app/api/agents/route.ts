@@ -1,10 +1,48 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { DEFAULT_SYSTEM_PROMPTS } from '@/lib/agents'
+import { DEFAULT_SYSTEM_PROMPTS, AGENT_TYPES } from '@/lib/agents'
 
 export const dynamic = 'force-dynamic'
 
+// 默认智能体模板（7 个，覆盖所有类型）
+const DEFAULT_AGENTS = [
+  { name: 'Atlas', description: '全能型智能助手，擅长日常问答、任务规划和信息整理', type: 'assistant', temperature: 0.7 },
+  { name: 'Scholar', description: 'AI 领域研究员，专注前沿技术调研、论文解读和知识图谱构建', type: 'researcher', temperature: 0.3 },
+  { name: 'Forge', description: '资深全栈工程师，精通代码编写、审查、重构和架构设计', type: 'coder', temperature: 0.2 },
+  { name: 'Insight', description: '数据分析师，擅长数据洞察、趋势分析和可视化报告', type: 'analyst', temperature: 0.5 },
+  { name: 'Muse', description: '创意设计师，专注品牌文案、内容创作和创意策划', type: 'creative', temperature: 0.9 },
+  { name: 'Nexus', description: '多智能体协调器，负责任务拆解、分发和跨智能体协作', type: 'coordinator', temperature: 0.4 },
+  { name: 'Hermes', description: '主管智能体，具备记忆系统、任务追踪和全局协调能力', type: 'supervisor', temperature: 0.4 },
+]
+
+// 确保默认智能体存在（数据库为空时自动初始化）
+async function ensureDefaultAgents() {
+  const count = await db.agent.count()
+  if (count > 0) return
+
+  await db.agent.createMany({
+    data: DEFAULT_AGENTS.map((a) => ({
+      name: a.name,
+      description: a.description,
+      type: a.type,
+      systemPrompt: DEFAULT_SYSTEM_PROMPTS[a.type as keyof typeof DEFAULT_SYSTEM_PROMPTS] || '你是一个智能助手。',
+      model: 'glm-4.6',
+      temperature: a.temperature,
+      runtime: 'built-in',
+      runtimeConfig: '{}',
+      capabilities: '',
+      tags: '',
+      status: 'active',
+      successRate: 95.0,
+      totalRuns: 0,
+    })),
+  })
+}
+
 export async function GET() {
+  // 数据库为空时自动初始化默认智能体
+  await ensureDefaultAgents()
+
   const agents = await db.agent.findMany({
     orderBy: { createdAt: 'asc' },
     include: { _count: { select: { tasks: true, conversations: true } } },

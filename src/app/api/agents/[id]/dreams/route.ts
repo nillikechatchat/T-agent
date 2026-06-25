@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { localRuntime, type DreamType } from '@/lib/local-runtime'
+import { getDefaultModel } from '@/lib/llm'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -16,7 +17,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params
   const body = await req.json().catch(() => ({}))
   const type = (body.type || 'consolidation') as DreamType
-  const model = body.model || 'glm-4.6'
+
+  // 优先使用请求指定的模型，否则获取全局默认模型
+  let model = body.model
+  if (!model) {
+    const defaultModel = await getDefaultModel()
+    model = defaultModel?.model
+  }
+
+  if (!model) {
+    return NextResponse.json({ error: '未配置任何可用的模型，请先在设置中配置模型服务商' }, { status: 400 })
+  }
 
   try {
     const result = await localRuntime.dream.dream(id, { type, model })

@@ -1,0 +1,70 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { requireSession } from '@/lib/session-guard'
+import { listKnowledge, createKnowledge } from '@/lib/knowledge'
+
+export const dynamic = 'force-dynamic'
+
+// ====================================================
+// GET /api/knowledge
+// 列出知识库条目，支持 ?category=&search=&status= 查询参数
+// ====================================================
+export async function GET(req: NextRequest) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const { searchParams } = new URL(req.url)
+    const category = searchParams.get('category') || undefined
+    const search = searchParams.get('search') || undefined
+    const status = searchParams.get('status') || undefined
+
+    const items = await listKnowledge({ category, search, status })
+    return NextResponse.json({ items, total: items.length })
+  } catch (e) {
+    return NextResponse.json(
+      { error: '获取知识库列表失败', detail: (e as Error).message },
+      { status: 500 }
+    )
+  }
+}
+
+// ====================================================
+// POST /api/knowledge
+// 创建知识库条目
+// ====================================================
+export async function POST(req: NextRequest) {
+  // 鉴权
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  try {
+    const body = await req.json()
+    const { title, description, category, tags, content, source, sourceUrl, agentId } = body || {}
+
+    // 参数校验
+    if (!title || typeof title !== 'string' || !title.trim()) {
+      return NextResponse.json({ error: 'title 必填' }, { status: 400 })
+    }
+    if (content === undefined || content === null || typeof content !== 'string') {
+      return NextResponse.json({ error: 'content 必填' }, { status: 400 })
+    }
+
+    const item = await createKnowledge({
+      title: title.trim(),
+      description: description || '',
+      category: category || 'general',
+      tags: tags || '',
+      content,
+      source: source || 'manual',
+      sourceUrl: sourceUrl || '',
+      agentId: agentId || '',
+    })
+    return NextResponse.json({ item }, { status: 201 })
+  } catch (e) {
+    return NextResponse.json(
+      { error: '创建知识库条目失败', detail: (e as Error).message },
+      { status: 500 }
+    )
+  }
+}
