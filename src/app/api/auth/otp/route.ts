@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
   res.cookies.set('t-agent-session', token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
+    sameSite: 'lax', // 允许顶层导航携带 cookie，避免 OTP 登录后跳转回 /login
     maxAge: 8 * 3600,
     path: '/',
   })
