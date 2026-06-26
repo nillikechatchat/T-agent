@@ -373,8 +373,11 @@ function MonacoEditorWrapper({
       }}
       onMount={handleMount}
       loading={
-        <div className="flex h-full items-center justify-center text-muted-foreground">
-          编辑器加载中...
+        <div className="flex h-full items-center justify-center bg-muted/20">
+          <div className="flex flex-col items-center gap-2 text-muted-foreground">
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            <span className="text-sm">编辑器加载中...</span>
+          </div>
         </div>
       }
       options={{
