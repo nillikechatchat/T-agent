@@ -12,8 +12,36 @@ import { initAgentConfigFiles, updatePersonalityFile, updateRulesFile } from '@/
 
 const logger = createNamedLogger('pi-evolution')
 
+// 进化硬度等级（借鉴 scale-engine Cortex harness 理念）
+// 0.3 = 轻微微调（追加注意事项），0.6 = 中等调整（更新人格段落），0.9 = 全量重构
+type EvolutionHardness = 0.3 | 0.6 | 0.9
+
 // 评分历史（内存缓存，用于检测连续低分）
 const scoreHistory = new Map<string, number[]>()
+
+// 评分历史持久化文件名（存放在工作空间，进程重启后可恢复）
+const SCORE_HISTORY_FILE = 'score-history.json'
+
+/**
+ * 从工作空间文件加载评分历史到内存缓存（进程重启后恢复）
+ * 若内存已有缓存则跳过
+ */
+async function loadScoreHistory(agentId: string): Promise<void> {
+  if (scoreHistory.has(agentId)) return // 内存已有
+  try {
+    const { readFile } = await import('@/lib/workspace')
+    const fileContent = await readFile(agentId, SCORE_HISTORY_FILE)
+    const history = JSON.parse(fileContent)
+    if (Array.isArray(history)) {
+      scoreHistory.set(
+        agentId,
+        history.filter((s): s is number => typeof s === 'number')
+      )
+    }
+  } catch {
+    // 文件不存在或解析失败，忽略
+  }
+}
 
 /**
  * 评估智能体本轮对话表现
@@ -76,22 +104,49 @@ shouldRefactor 设为 true 的条件：
 }
 
 /**
- * 记录评分到历史
+ * 记录评分到历史（内存 + 工作空间文件双写）
  */
-function recordScore(agentId: string, score: number): void {
+async function recordScore(agentId: string, score: number): Promise<void> {
+  // 内存缓存
   const history = scoreHistory.get(agentId) || []
   history.push(score)
   // 只保留最近 10 轮
   if (history.length > 10) history.shift()
   scoreHistory.set(agentId, history)
+
+  // 持久化到工作空间文件（进程重启后可恢复）
+  try {
+    const { ensureWorkspace, writeFile } = await import('@/lib/workspace')
+    await ensureWorkspace(agentId)
+    await writeFile(agentId, SCORE_HISTORY_FILE, JSON.stringify(history))
+  } catch {
+    // 持久化失败不阻塞进化
+  }
 }
 
 /**
  * 检查是否需要触发女娲技能（连续 3 轮 < 6 分）
+ * 内存 miss 时从工作空间文件恢复
  */
-function shouldTriggerNuwa(agentId: string): boolean {
-  const history = scoreHistory.get(agentId) || []
-  if (history.length < 3) return false
+async function shouldTriggerNuwa(agentId: string): Promise<boolean> {
+  let history = scoreHistory.get(agentId)
+  if (!history || history.length === 0) {
+    // 内存 miss，从文件恢复
+    try {
+      const { readFile } = await import('@/lib/workspace')
+      const fileContent = await readFile(agentId, SCORE_HISTORY_FILE)
+      history = JSON.parse(fileContent)
+      if (Array.isArray(history)) {
+        scoreHistory.set(
+          agentId,
+          history.filter((s): s is number => typeof s === 'number')
+        )
+      }
+    } catch {
+      history = []
+    }
+  }
+  if (!history || history.length < 3) return false
   const last3 = history.slice(-3)
   return last3.every((s) => s < 6)
 }
@@ -188,6 +243,75 @@ async function nuwaRefactor(
 }
 
 /**
+ * 根据评分动态选择进化硬度（借鉴 scale-engine Cortex harness 理念）
+ * - score <= 3：单轮严重问题 → 0.9 全量重构
+ * - 连续 3 轮 < 6 分：→ 0.9 全量重构（原女娲触发条件）
+ * - 4-5 分：→ 0.6 中等调整
+ * - 6 分：→ 0.3 轻微微调
+ * - >= 7：不触发实际进化（由调用方判断）
+ */
+function selectHardness(score: number, history: number[]): EvolutionHardness {
+  // 单轮严重问题 → 高硬度
+  if (score <= 3) return 0.9
+  // 连续 3 轮 < 6 分 → 高硬度（原女娲触发条件）
+  if (history.length >= 3) {
+    const last3 = history.slice(-3)
+    if (last3.every((s) => s < 6)) return 0.9
+  }
+  // 单轮 4-5 分 → 中等硬度
+  if (score < 6) return 0.6
+  // 单轮 6 分 → 轻微微调
+  if (score < 7) return 0.3
+  // 7 分以上不触发进化
+  return 0.3 // 默认最低硬度（不触发实际进化，由调用方判断）
+}
+
+/**
+ * 提取温度调整为独立函数
+ * 低分略微降温（更保守），高分略微升温（更发散）
+ */
+async function adjustTemperature(agentId: string, score: number): Promise<void> {
+  const agent = await db.agent.findUnique({ where: { id: agentId } })
+  if (!agent) return
+  const tempDelta = score < 5 ? -0.05 : score > 8 ? 0.05 : 0
+  const newTemp = Math.max(0.1, Math.min(1.0, agent.temperature + tempDelta))
+  if (Math.abs(newTemp - agent.temperature) > 0.001) {
+    await db.agent.update({ where: { id: agentId }, data: { temperature: newTemp } })
+    logger.info('温度已调整', { agentId, oldTemp: agent.temperature, newTemp, score })
+  }
+}
+
+/**
+ * 按硬度执行进化
+ * - 0.3 轻微：仅追加注意事项到 personality.md
+ * - 0.6 中等：更新人格段落 + 微调温度
+ * - 0.9 高硬度：全量重构（女娲）+ 版本快照 + 温度调整
+ */
+async function evolveAtHardness(
+  agentId: string,
+  score: number,
+  suggestion: string,
+  hardness: EvolutionHardness
+): Promise<void> {
+  // 高分不进化
+  if (score >= 7) return
+
+  if (hardness === 0.3) {
+    // 低硬度：仅追加注意事项到 personality.md
+    await updatePersonalityFile(agentId, `⚠️ 注意：${suggestion}（硬度 0.3）`, score)
+  } else if (hardness === 0.6) {
+    // 中硬度：更新人格段落 + 微调温度
+    await updatePersonalityFile(agentId, `## 优化调整（硬度 0.6）\n${suggestion}`, score)
+    await adjustTemperature(agentId, score)
+  } else {
+    // 高硬度：全量重构 + 版本快照（原女娲逻辑）+ 温度调整
+    await nuwaRefactor(agentId, suggestion)
+    await adjustTemperature(agentId, score)
+    scoreHistory.set(agentId, []) // 重置历史
+  }
+}
+
+/**
  * Pi-Agent 自我进化主入口
  * 在每轮对话后异步调用
  */
@@ -197,32 +321,29 @@ export async function piEvolve(
   assistantReply: string
 ): Promise<void> {
   try {
+    // 0. 从工作空间恢复评分历史（进程重启后不丢失连续低分判断）
+    await loadScoreHistory(agentId)
+
     // 1. 确保配置文件已初始化
     await initAgentConfigFiles(agentId)
 
     // 2. 评估本轮表现
-    const { score, suggestion, shouldRefactor } = await evaluateConversation(
+    const { score, suggestion } = await evaluateConversation(
       agentId,
       userMessage,
       assistantReply
     )
 
-    // 3. 记录评分
-    recordScore(agentId, score)
+    // 3. 记录评分（内存 + 工作空间文件双写）
+    await recordScore(agentId, score)
     logger.info('对话评估完成', { agentId, score, suggestion })
 
-    // 4. 达尔文优化：评分 < 7 时微调人格
-    if (score < 7 && suggestion) {
-      await darwinOptimize(agentId, score, suggestion)
-    }
+    // 4. 根据评分动态选择进化硬度（借鉴 scale-engine Cortex harness 理念）
+    const hardness = selectHardness(score, scoreHistory.get(agentId) || [])
+    logger.info('进化硬度已选择', { agentId, score, hardness })
 
-    // 5. 女娲重构：连续 3 轮 < 6 分 或 shouldRefactor 为 true 时触发
-    if (shouldTriggerNuwa(agentId) || shouldRefactor) {
-      logger.warn('触发女娲技能', { agentId, reason: shouldRefactor ? '单轮严重问题' : '连续低分' })
-      await nuwaRefactor(agentId, suggestion)
-      // 重置评分历史
-      scoreHistory.set(agentId, [])
-    }
+    // 5. 按硬度执行进化
+    await evolveAtHardness(agentId, score, suggestion, hardness)
 
     // 6. 同步记忆到工作空间
     const { syncMemoriesToWorkspace } = await import('@/lib/agent-config')

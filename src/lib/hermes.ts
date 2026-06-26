@@ -138,6 +138,44 @@ async function autoSaveArtifacts(agentId: string, reply: string): Promise<void> 
 }
 
 // ====================================================
+// 前置软拷问（借鉴 scale-engine Context Grill）
+// 仅对复杂任务触发，让 LLM 先复述确认理解；不阻塞用户交互
+// ====================================================
+
+// 检测是否为复杂任务（需要前置确认）
+function isComplexTask(userMessage: string): boolean {
+  const complexPatterns = [
+    /重构|重写|修复|实现|开发|创建.*系统|设计.*架构|排查.*问题|优化.*性能/i,
+    /refactor|rewrite|fix|implement|develop|design|architect/i,
+  ]
+  return complexPatterns.some((p) => p.test(userMessage))
+}
+
+// 生成任务理解确认（失败返回 null，不阻塞主流程）
+async function generateTaskConfirmation(
+  userMessage: string,
+  agentName: string
+): Promise<string | null> {
+  try {
+    const { chatCompletion } = await import('@/lib/llm')
+    const { FALLBACK_MODEL } = await import('@/lib/constants')
+    const result = await chatCompletion(
+      [
+        {
+          role: 'system',
+          content: `你是任务理解助手（服务于智能体「${agentName}」）。用一句话复述用户的核心需求，并列出将要做的事（不超过3条）。简洁。`,
+        },
+        { role: 'user', content: userMessage.slice(0, 500) },
+      ],
+      { model: FALLBACK_MODEL, temperature: 0.3 }
+    )
+    return result.content
+  } catch {
+    return null
+  }
+}
+
+// ====================================================
 // Hermes 统一入口：对话消息处理
 // ====================================================
 export async function hermesChat(
@@ -218,11 +256,40 @@ export async function hermesChat(
   // 注入工作空间信息
   if (agentId) {
     try {
-      const { ensureWorkspace } = await import('@/lib/workspace')
+      const { ensureWorkspace, readFile } = await import('@/lib/workspace')
       const wsPath = await ensureWorkspace(agentId)
       // 初始化智能体配置文件（人格/规则/能力等）
       await initAgentConfigFiles(agentId)
-      fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）`
+
+      // 读取配置文件内容并注入 prompt（修复进化不生效断点）
+      let configContext = ''
+      try {
+        const personality = await readFile(agentId, 'personality.md')
+        // 只读取最近的优化记录（避免 prompt 过长），截取最后 2000 字符
+        const personalityTail = personality.length > 2000
+          ? personality.slice(-2000)
+          : personality
+        configContext += `\n### 人格配置\n${personalityTail}\n`
+      } catch {
+        // personality.md 读取失败忽略
+      }
+
+      try {
+        const rules = await readFile(agentId, 'rules.md')
+        // 只读取最近的规则重构（避免 prompt 过长），截取最后 1500 字符
+        const rulesTail = rules.length > 1500
+          ? rules.slice(-1500)
+          : rules
+        configContext += `\n### 行为规则\n${rulesTail}\n`
+      } catch {
+        // rules.md 读取失败忽略
+      }
+
+      if (configContext) {
+        fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n\n## 智能体配置（已生效）\n以下是你的实时配置文件内容，请在对话中严格遵循：${configContext}`
+      } else {
+        fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）`
+      }
     } catch {
       // 工作空间初始化失败不阻塞对话
     }
@@ -391,13 +458,95 @@ export async function* hermesChatStream(
   // 注入工作空间信息
   if (agentId) {
     try {
-      const { ensureWorkspace } = await import('@/lib/workspace')
+      const { ensureWorkspace, readFile } = await import('@/lib/workspace')
       const wsPath = await ensureWorkspace(agentId)
       // 初始化智能体配置文件（人格/规则/能力等）
       await initAgentConfigFiles(agentId)
-      fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）`
+
+      // 读取配置文件内容并注入 prompt（修复进化不生效断点）
+      let configContext = ''
+      try {
+        const personality = await readFile(agentId, 'personality.md')
+        // 只读取最近的优化记录（避免 prompt 过长），截取最后 2000 字符
+        const personalityTail = personality.length > 2000
+          ? personality.slice(-2000)
+          : personality
+        configContext += `\n### 人格配置\n${personalityTail}\n`
+      } catch {
+        // personality.md 读取失败忽略
+      }
+
+      try {
+        const rules = await readFile(agentId, 'rules.md')
+        // 只读取最近的规则重构（避免 prompt 过长），截取最后 1500 字符
+        const rulesTail = rules.length > 1500
+          ? rules.slice(-1500)
+          : rules
+        configContext += `\n### 行为规则\n${rulesTail}\n`
+      } catch {
+        // rules.md 读取失败忽略
+      }
+
+      if (configContext) {
+        fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n\n## 智能体配置（已生效）\n以下是你的实时配置文件内容，请在对话中严格遵循：${configContext}`
+      } else {
+        fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）`
+      }
     } catch {
       // 工作空间初始化失败不阻塞对话
+    }
+  }
+
+  // 查询 agent 元信息（运行时 + 名称/类型，供 grill 与 hooks 复用）
+  let runtimeType: RuntimeType = 'built-in'
+  let runtimeConfig: Record<string, unknown> = {}
+  let agentName = '智能体'
+  let agentType = 'assistant'
+  if (agentId) {
+    const agent = await db.agent.findUnique({
+      where: { id: agentId },
+      select: { runtime: true, runtimeConfig: true, name: true, type: true },
+    })
+    if (agent?.runtime) runtimeType = agent.runtime as RuntimeType
+    if (agent?.name) agentName = agent.name
+    if (agent?.type) agentType = agent.type
+    try { runtimeConfig = JSON.parse(agent?.runtimeConfig || '{}') } catch {}
+  }
+
+  // 前置软拷问：复杂任务先复述确认（借鉴 scale-engine Context Grill，不阻塞用户）
+  if (lastUserMsg && isComplexTask(lastUserMsg.content)) {
+    try {
+      const confirmation = await generateTaskConfirmation(lastUserMsg.content, agentName)
+      if (confirmation) {
+        fullSystemPrompt += `\n\n## 任务理解确认（软拷问）\n在执行前，你已确认理解以下任务：\n${confirmation}\n请严格按此理解执行。`
+      }
+    } catch {
+      // 软拷问失败不阻塞对话
+    }
+  }
+
+  // 执行 pre_message Hook（借鉴 scale-engine Shield）
+  if (lastUserMsg) {
+    try {
+      const { runHooks } = await import('@/lib/agent-hooks')
+      const hookResult = await runHooks('pre_message', {
+        agentId: agentId || '',
+        agentName,
+        agentType,
+        userMessage: lastUserMsg.content,
+      })
+      if (!hookResult.allowed) {
+        // Hook 拒绝，返回拦截消息
+        const rejectMsg = hookResult.reason || '请求被安全策略拦截'
+        yield { type: 'token', content: rejectMsg }
+        yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
+        return
+      }
+      if (hookResult.injectPrompt) {
+        fullSystemPrompt += `\n\n${hookResult.injectPrompt}`
+      }
+    } catch {
+      // Hook 执行失败不阻塞主流程
     }
   }
 
@@ -407,20 +556,8 @@ export async function* hermesChatStream(
     ...messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content })),
   ]
 
-  // 查询 agent 运行时
-  let runtimeType: RuntimeType = 'built-in'
-  if (agentId) {
-    const agent = await db.agent.findUnique({ where: { id: agentId }, select: { runtime: true } })
-    if (agent?.runtime) runtimeType = agent.runtime as RuntimeType
-  }
-
   // 非 built-in 运行时：走 executeWithRuntime 后分段 yield
   if (runtimeType !== 'built-in') {
-    let runtimeConfig: Record<string, unknown> = {}
-    if (agentId) {
-      const agent = await db.agent.findUnique({ where: { id: agentId }, select: { runtimeConfig: true } })
-      try { runtimeConfig = JSON.parse(agent?.runtimeConfig || '{}') } catch {}
-    }
     let modelConfig: RuntimeOptions['modelConfig'] | undefined
     try {
       const { getPlatformModelConfig } = await import('@/lib/llm')
@@ -505,6 +642,21 @@ export async function* hermesChatStream(
     // 自动将回复中的代码块保存到工作空间（在 done 事件之前）
     if (agentId && fullReply) {
       await autoSaveArtifacts(agentId, fullReply)
+    }
+
+    // 执行 post_message Hook（借鉴 scale-engine Shield，在 done 之前）
+    if (fullReply) {
+      try {
+        const { runHooks } = await import('@/lib/agent-hooks')
+        await runHooks('post_message', {
+          agentId: agentId || '',
+          agentName,
+          agentType,
+          assistantReply: fullReply,
+        })
+      } catch {
+        // Hook 执行失败不阻塞主流程
+      }
     }
 
     yield { type: 'done', usage, workflowsExecuted, thinking: fullThinking }
