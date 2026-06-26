@@ -32,8 +32,9 @@ export const MAX_FILE_SIZE_LABEL = '5MB'
 
 /**
  * 群聊上下文窗口：最近 N 条消息注入 LLM
+ * 从 20 提升到 40，让智能体看到更完整的群聊上下文，增强"共享会话"体感
  */
-export const CONTEXT_WINDOW = 20
+export const CONTEXT_WINDOW = 40
 
 /**
  * 群聊链式 @ 触发最大深度（防止死循环）

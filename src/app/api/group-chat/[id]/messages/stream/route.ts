@@ -33,21 +33,27 @@ function parseAgentIds(raw: string): string[] {
 }
 
 // 把历史 GroupMessage 转换为 LLM 消息数组（user / assistant 角色映射）
+// 其他智能体的回复标为 user（标注来源），让当前智能体更自然地"看到"他人发言；
+// 当前智能体自己的历史回复仍为 assistant，保留自我对话上下文。
 function buildHistoryMessages(
   history: Array<{
     role: string
     content: string
     agentId: string
     agentName: string
-  }>
+  }>,
+  currentAgentId: string
 ): Array<{ role: 'user' | 'assistant'; content: string }> {
   return history.map((m) => {
     if (m.role === 'user') {
       return { role: 'user' as const, content: m.content }
     }
-    // assistant：标注归属 agent，方便其他 agent 区分
-    const prefix = m.agentName ? `@${m.agentName}` : '@助手'
-    return { role: 'assistant' as const, content: `${prefix} ${m.content}` }
+    // 其他智能体的回复标为 user 角色（标注来源），让当前智能体更自然地看到
+    if (m.agentId && m.agentId !== currentAgentId) {
+      return { role: 'user' as const, content: `@${m.agentName || '其他智能体'} ${m.content}` }
+    }
+    // 当前智能体自己的历史回复
+    return { role: 'assistant' as const, content: m.content }
   })
 }
 
@@ -301,19 +307,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const skip = Math.max(0, totalCount - CONTEXT_WINDOW)
         const recentMessages = await db.groupMessage.findMany({
           where: { groupConversationId: id },
-          orderBy: { createdAt: 'asc' },
+          orderBy: [
+            { createdAt: 'asc' },
+            { id: 'asc' }, // 复合排序，避免毫秒同值导致顺序错乱
+          ],
           skip,
           take: CONTEXT_WINDOW,
         })
 
-        const historyMessages = buildHistoryMessages(
-          recentMessages.map((m) => ({
-            role: m.role,
-            content: m.content,
-            agentId: m.agentId,
-            agentName: m.agentName,
-          }))
-        )
+        // 历史消息原始数据：在循环内按"当前被调用的 agent"重新映射角色，
+        // 让每个智能体都能自然地"看到"其他人的发言（标为 user）并保留自己的回复（assistant）
+        const historyRaw = recentMessages.map((m) => ({
+          role: m.role,
+          content: m.content,
+          agentId: m.agentId,
+          agentName: m.agentName,
+        }))
 
         // 5. 解析 @ 提及，严格 @ 规则
         const userMentions = parseMentions(content, allAgentInfos)
@@ -335,8 +344,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             const namesStr = unmatchedNames.map((n) => `"${n}"`).join('、')
             hintContent = `未找到名为 ${namesStr} 的智能体。请检查名称拼写，或在群聊管理中将其加入群聊。`
           } else {
-            hintContent =
-              '💡 群聊中请使用 **@智能体名** 指定要回复的智能体。没有被 @ 的智能体不会响应。'
+            // 列出群聊成员，帮助用户正确 @
+            const memberNames = allAgentInfos.map((a) => `@${a.name}`).join('、')
+            hintContent = `💡 群聊中请使用 **@智能体名** 指定要回复的智能体。\n\n当前群聊成员：${memberNames}\n\n没有被 @ 的智能体不会响应。`
           }
           await db.groupMessage.create({
             data: {
@@ -371,9 +381,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
         // 6. 依次调用被 @ 的智能体，支持链式 @ 触发
         let queue: Array<{ id: string; name: string }> = userMentions
-        const contextMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [
-          ...historyMessages,
-        ]
+        // 本轮链式调用中已产生的回复（累积）。
+        // 由于 repliedAgentIds 保证每个智能体只被调用一次，
+        // 这些 in-flight 回复对后续 agent 而言都来自"其他智能体"，统一标为 user 即可。
+        const inFlightMessages: Array<{ role: 'user' | 'assistant'; content: string }> = []
 
         const repliedAgentIds = new Set<string>()
         let chainDepth = 0
@@ -399,6 +410,31 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           send({ type: 'agent_start', agentId: agent.id, agentName: agent.name })
 
           try {
+            // 为当前 agent 构建群聊共享记忆上下文（注入其自身记忆，群聊成员可见）
+            let sharedMemoryContext = ''
+            try {
+              const memories = await db.memory.findMany({
+                where: { agentId: agent.id },
+                orderBy: { importance: 'desc' },
+                take: 5,
+              })
+              if (memories.length > 0) {
+                sharedMemoryContext = `\n\n## 共享记忆（群聊成员可见）\n${memories
+                  .map((m) => `- [${m.type}] ${m.summary || m.content.slice(0, 80)}`)
+                  .join('\n')}`
+              }
+            } catch {
+              // 记忆检索失败不阻塞主流程
+            }
+
+            // 按当前 agent 重映射历史消息角色：他人回复→user，自己回复→assistant
+            const historyMessages = buildHistoryMessages(historyRaw, agent.id)
+            // 组装本次调用的上下文：历史 + 本轮链式已产生回复
+            const contextMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [
+              ...historyMessages,
+              ...inFlightMessages,
+            ]
+
             const result = await callAgentAndSaveStream(
               {
                 id: agent.id,
@@ -408,16 +444,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                 model: agent.model,
                 temperature: agent.temperature,
               },
-              '',
+              sharedMemoryContext,
               contextMessages,
               id,
               allAgentInfos,
               send
             )
 
-            // 追加到共享上下文
-            contextMessages.push({
-              role: 'assistant',
+            // 累积到本轮 in-flight 上下文：后续 agent 与当前 agent 不同，
+            // 统一标为 user（标注来源），让后续智能体自然"看到"该回复
+            inFlightMessages.push({
+              role: 'user',
               content: `@${agent.name} ${result.reply}`,
             })
 

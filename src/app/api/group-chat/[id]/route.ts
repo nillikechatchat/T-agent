@@ -76,7 +76,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     const messages = await db.groupMessage.findMany({
       where: { groupConversationId: id },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [
+        { createdAt: 'asc' },
+        { id: 'asc' }, // 复合排序，避免毫秒同值导致顺序错乱
+      ],
     })
 
     const serializedConv = await serializeConversationDetail(conversation)
