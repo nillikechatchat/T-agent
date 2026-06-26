@@ -330,6 +330,21 @@ class MemoryModule {
           // 单条创建失败跳过
         }
       }
+
+      // 记忆写入后，异步同步到工作空间（防抖，不阻塞对话）
+      try {
+        const { syncMemoriesToWorkspace } = await import('@/lib/agent-config')
+        // 防抖：5 秒内多次调用只执行一次
+        if (!(globalThis as any)._memorySyncTimer) {
+          ;(globalThis as any)._memorySyncTimer = setTimeout(async () => {
+            ;(globalThis as any)._memorySyncTimer = null
+            try {
+              await syncMemoriesToWorkspace(agentId)
+            } catch {}
+          }, 5000)
+        }
+      } catch {}
+
       return created
     } catch (e) {
       console.error('[localRuntime.memory.extractFromConversation] error:', (e as Error).message)

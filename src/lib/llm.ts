@@ -564,6 +564,15 @@ async function* streamOpenAICompatible(
     max_tokens: 8192, // 设置最大输出 token，避免模型默认值过小导致截断
   }
 
+  // GLM-4.6/4.5 系列模型：主动请求开启思考模式
+  // 不传此参数，模型可能不返回 reasoning_content，ThinkingBlock 永远不显示
+  const modelId = options.model.toLowerCase()
+  if (modelId.startsWith('glm-4.6') || modelId.startsWith('glm-4.5')) {
+    body.thinking = { type: 'enabled' }
+    // 思考模式下 temperature 建议设为 1.0（智谱官方推荐）
+    body.temperature = 1.0
+  }
+
   const res = await fetch(url, {
     method: 'POST',
     headers: {

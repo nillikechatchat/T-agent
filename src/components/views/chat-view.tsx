@@ -580,6 +580,23 @@ export function ChatView() {
       if (res.searchResults !== undefined) {
         toast.success(`联网检索完成，获取 ${res.searchResults} 条结果`)
       }
+      // 处理 /做梦 快捷指令：触发后端做梦流程
+      if (res.triggerDream && currentAgent?.id) {
+        toast.info('正在做梦…')
+        try {
+          const dreamRes = await fetch(`/api/agents/${currentAgent.id}/dreams`, { method: 'POST' })
+          if (dreamRes.ok) {
+            const dreamData = await dreamRes.json()
+            toast.success(
+              `做梦完成：强化 ${dreamData.consolidated || 0} 条，遗忘 ${dreamData.forgotten || 0} 条，新增 ${dreamData.newMemories || 0} 条`
+            )
+          } else {
+            toast.error('做梦失败')
+          }
+        } catch {
+          toast.error('做梦请求失败')
+        }
+      }
       setInput('')
     } catch (e) {
       toast.error('指令执行失败', { description: (e as Error).message })

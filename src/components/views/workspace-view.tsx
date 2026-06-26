@@ -60,6 +60,7 @@ import {
   Bot,
   HardDrive,
   RefreshCw,
+  BookmarkPlus,
 } from 'lucide-react'
 
 // ----------------------------------------------------
@@ -431,6 +432,31 @@ export function WorkspaceView() {
     }
   }, [selectedAgentId, selectedFile, fileContent])
 
+  // 收录当前文件到知识库
+  const saveToKnowledge = useCallback(async () => {
+    if (!selectedFile || !fileContent) return
+    try {
+      const res = await fetch('/api/knowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: selectedFile.split('/').pop() || selectedFile,
+          content: fileContent,
+          category: 'note',
+          source: 'workspace',
+          sourceUrl: '',
+        }),
+      })
+      if (res.ok) {
+        toast.success('已收录到知识库')
+      } else {
+        toast.error('收录失败')
+      }
+    } catch {
+      toast.error('网络错误')
+    }
+  }, [selectedFile, fileContent])
+
   // 新建文件
   const handleCreateFile = useCallback(async () => {
     if (!selectedAgentId) return
@@ -720,6 +746,17 @@ export function WorkspaceView() {
                   <Save className="h-3 w-3 mr-1" />
                 )}
                 保存
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={saveToKnowledge}
+                disabled={!selectedFile || !fileContent || currentFileType === 'image'}
+                title="收录到知识库"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5 mr-1" />
+                收录到知识库
               </Button>
               <Button
                 size="sm"

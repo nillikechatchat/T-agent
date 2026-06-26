@@ -56,6 +56,37 @@ async function evaluateConversation(
     const agent = await db.agent.findUnique({ where: { id: agentId } })
     if (!agent) return { score: 7, suggestion: '', shouldRefactor: false }
 
+    // 读取最近的做梦洞察作为进化上下文
+    let dreamContext = ''
+    try {
+      const recentDreams = await db.dream.findMany({
+        where: { agentId },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+      })
+      if (recentDreams.length > 0 && recentDreams[0].outputInsights) {
+        try {
+          const insights = JSON.parse(recentDreams[0].outputInsights)
+          if (Array.isArray(insights) && insights.length > 0) {
+            dreamContext = `\n\n## 近期做梦洞察\n${insights.map((i: string) => `- ${i}`).join('\n')}`
+          }
+        } catch {}
+      }
+    } catch {}
+
+    // 读取最近的长期记忆作为进化上下文
+    let memoryContext = ''
+    try {
+      const memories = await db.memory.findMany({
+        where: { agentId },
+        orderBy: { importance: 'desc' },
+        take: 5,
+      })
+      if (memories.length > 0) {
+        memoryContext = `\n\n## 历史记忆（按重要性排序）\n${memories.map(m => `- [${m.type}] ${m.summary || m.content.slice(0, 80)}`).join('\n')}`
+      }
+    } catch {}
+
     const evalPrompt = [
       {
         role: 'system' as const,
@@ -79,7 +110,7 @@ shouldRefactor 设为 true 的条件：
       },
       {
         role: 'user' as const,
-        content: `智能体名称：${agent.name}\n用户消息：${userMessage.slice(0, 500)}\n助手回复：${assistantReply.slice(0, 1000)}`,
+        content: `智能体名称：${agent.name}\n用户消息：${userMessage.slice(0, 500)}\n助手回复：${assistantReply.slice(0, 1000)}${dreamContext}${memoryContext}`,
       },
     ]
 
