@@ -263,18 +263,33 @@ class MemoryModule {
         .join('\n\n')
         .slice(0, 4000)
 
-      if (!transcript || transcript.length < 20) return []
+      // 轻量门：对话过短不抽取（避免"你好""谢谢"触发无意义抽取）
+      if (!transcript || transcript.length < 30) return []
 
       const extractPrompt = [
         {
           role: 'system' as const,
-          content: `你是一个记忆提取器。分析以下对话，提取值得长期记住的关键信息。
-输出严格的 JSON 数组，每个元素格式：
-{"type":"preference|fact|event|insight","content":"具体内容（一句话）","importance":0.0-1.0}
-- type=preference: 用户偏好/习惯
-- type=fact: 客观事实
-- type=event: 发生的事件
-- type=insight: 洞察/结论
+          content: `你是一个记忆提取器。从以下对话中提取值得长期记住的关键信息。只提取有实质价值的内容。
+
+## 抽取规则
+- type: preference（偏好）| fact（事实）| event（事件）| insight（洞察）
+  - preference: 用户偏好/习惯
+  - fact: 客观事实
+  - event: 发生的事件
+  - insight: 洞察/结论
+- importance: 0.9=核心偏好/重要事实；0.7=有价值信息；0.5=一般信息；0.3=边缘信息
+  - 低于 0.3 的不要输出
+- tags: 用中文关键词（如"编程偏好""项目背景""技术决策"），2-3 个标签，不要用英文枚举
+- content: 用中文简洁描述（一句话）
+
+## 不要抽取的内容
+- 寒暄、问候（如"你好""谢谢""再见"）
+- 无实质信息的对话
+- 临时性、一次性信息（如"今天天气不错"）
+
+## 输出格式
+严格的 JSON 数组，每项：
+{"type":"preference|fact|event|insight","content":"具体内容","importance":0.0-1.0,"tags":["中文标签1","中文标签2"]}
 只输出 JSON 数组，不要其他文字。若无值得记忆的内容，输出 []。`,
         },
         { role: 'user' as const, content: transcript },
@@ -294,6 +309,9 @@ class MemoryModule {
       const created: MemoryItem[] = []
       for (const item of parsed.slice(0, 10)) {
         if (!item || typeof item.content !== 'string' || !item.content) continue
+        // importance 阈值：低于 0.3 不写入（低质量记忆直接丢弃）
+        const importance = typeof item.importance === 'number' ? item.importance : 0.5
+        if (importance < 0.3) continue
         try {
           const memory = await this.create({
             agentId,
@@ -301,10 +319,11 @@ class MemoryModule {
             category: item.type || 'general',
             content: item.content,
             summary: item.content.slice(0, 80),
-            importance: typeof item.importance === 'number' ? item.importance : 0.5,
+            importance,
             source: 'conversation',
             sourceId: conversationId,
-            tags: item.type || '',
+            // tags 中文化：优先使用 LLM 输出的中文 tags，回退到 type
+            tags: Array.isArray(item.tags) ? item.tags.join(',') : item.type || '',
           })
           created.push(memory)
         } catch {
