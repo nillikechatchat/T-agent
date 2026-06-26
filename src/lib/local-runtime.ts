@@ -112,9 +112,22 @@ class MemoryModule {
   async buildContext(agentId: string, query: string): Promise<string> {
     if (!query || query.length < 2) return ''
     try {
-      const items = await this.retrieve(agentId, query, { limit: 5 })
-      if (items.length === 0) return ''
-      const lines = items.map((m, i) =>
+      // 1. 关键词命中的记忆（retrieve 内部已更新访问次数）
+      const matched = await this.retrieve(agentId, query, { limit: 5 })
+
+      // 2. 始终注入的高重要性记忆（无论关键词是否命中），提升检索命中率
+      const topMemories = (await db.memory.findMany({
+        where: { agentId },
+        orderBy: { importance: 'desc' },
+        take: 3,
+      })) as MemoryItem[]
+
+      // 3. 合并去重：命中的在前，兜底高重要性记忆在后
+      const matchedIds = new Set(matched.map((m) => m.id))
+      const all = [...matched, ...topMemories.filter((t) => !matchedIds.has(t.id))]
+      if (all.length === 0) return ''
+
+      const lines = all.map((m, i) =>
         `${i + 1}. [${m.category}] ${m.summary || m.content.slice(0, 120)}`
       )
       return `\n\n## 历史记忆（与当前话题相关）\n${lines.join('\n')}\n`
@@ -134,15 +147,19 @@ class MemoryModule {
     opts?: { limit?: number }
   ): Promise<MemoryItem[]> {
     const limit = Math.min(opts?.limit ?? 10, 50)
-    const keywords = query.trim().split(/\s+/).filter((k) => k.length >= 2)
+    // 关键词切分：支持空格与中英文标点（提升中文查询命中率）
+    const keywords = query.trim().split(/[\s，。、,.;；！？!?]+/).filter((k) => k.length >= 2)
     if (keywords.length === 0) return []
 
-    // 构造 OR 条件：每个关键词匹配 content 或 tags
-    const orClauses = keywords.flatMap((kw) => [
-      { content: { contains: kw } },
-      { tags: { contains: kw } },
-      { summary: { contains: kw } },
-    ])
+    // 构造 OR 条件：整句匹配 + 各关键词匹配 content/tags/summary
+    const orClauses = [
+      { content: { contains: query.slice(0, 200) } },
+      ...keywords.flatMap((kw) => [
+        { content: { contains: kw } },
+        { tags: { contains: kw } },
+        { summary: { contains: kw } },
+      ]),
+    ]
 
     const items = await db.memory.findMany({
       where: {
@@ -447,7 +464,13 @@ class DreamModule {
                 })
                 consolidated++
               } else if (action === 'keep' || type === 'consolidation') {
-                // 整理类型：保留并标记
+                // 整理类型：真正提升重要性（之前只计数不改记忆，导致做梦无实际效果）
+                await db.memory.update({
+                  where: { id: mem.id },
+                  data: {
+                    importance: Math.min(1, (mem.importance ?? 0.5) + 0.1),
+                  },
+                })
                 consolidated++
               }
             } catch {}

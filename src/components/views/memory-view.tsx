@@ -102,6 +102,10 @@ interface DreamItem {
   duration: number
   createdAt: string
   completedAt: string | null
+  // 做梦详情字段（后端 Dream 表的 JSON 字符串）
+  inputMemories?: string      // 被处理的记忆 id 数组（JSON 字符串）
+  outputInsights?: string     // 生成的洞察文本数组（JSON 字符串）
+  model?: string
 }
 
 interface RuntimeStats {
@@ -222,6 +226,26 @@ export function MemoryView() {
     loadData()
   }, [loadData])
 
+  // 仅刷新记忆列表（轮询用，避免重复拉统计/做梦，减少请求）
+  const loadMemoriesOnly = useCallback(async () => {
+    if (!selectedAgentId) return
+    try {
+      const memRes = await api<{ memories: MemoryItem[]; total: number }>(`/api/agents/${selectedAgentId}/memories?limit=100${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}${typeFilter !== 'all' ? `&type=${typeFilter}` : ''}`)
+      setMemories(memRes.memories || [])
+    } catch {
+      // 轮询失败静默，不打扰用户
+    }
+  }, [selectedAgentId, searchQuery, typeFilter])
+
+  // 30 秒轮询：对话后无需手动切换智能体即可看到新记忆
+  useEffect(() => {
+    if (!selectedAgentId) return
+    const timer = setInterval(() => {
+      loadMemoriesOnly()
+    }, 30000)
+    return () => clearInterval(timer)
+  }, [selectedAgentId, loadMemoriesOnly])
+
   // 搜索防抖
   useEffect(() => {
     if (!selectedAgentId) return
@@ -242,6 +266,10 @@ export function MemoryView() {
         description: res.dream.summary || `整理 ${res.dream.consolidated} 条，生成 ${res.dream.newMemories} 条洞察`,
       })
       await loadData()
+      // 滚动到顶部，让用户立刻看到刚生成的做梦卡片及洞察详情
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      }
     } catch (e) {
       toast.error('做梦失败', { description: (e as Error).message })
     } finally {
@@ -682,6 +710,40 @@ export function MemoryView() {
                         </div>
                       </div>
                     )}
+                    {/* 做梦详情 - 可展开查看生成的洞察与处理的记忆 */}
+                    {d.inputMemories || d.outputInsights || d.model ? (
+                      <details className="mt-2 text-xs">
+                        <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+                          查看做梦详情
+                        </summary>
+                        <div className="mt-2 space-y-2 pl-2 border-l-2 border-border">
+                          {d.outputInsights && (() => {
+                            try {
+                              const insights = JSON.parse(d.outputInsights)
+                              return Array.isArray(insights) && insights.length > 0 ? (
+                                <div>
+                                  <p className="font-medium text-emerald-600 dark:text-emerald-400">洞察生成：</p>
+                                  <ul className="list-disc pl-4 space-y-0.5">
+                                    {insights.map((ins: string, i: number) => <li key={i}>{ins}</li>)}
+                                  </ul>
+                                </div>
+                              ) : null
+                            } catch { return null }
+                          })()}
+                          {d.inputMemories && (() => {
+                            try {
+                              const ids = JSON.parse(d.inputMemories)
+                              return Array.isArray(ids) && ids.length > 0 ? (
+                                <div>
+                                  <p className="font-medium text-violet-600 dark:text-violet-400">处理记忆数：{ids.length}</p>
+                                </div>
+                              ) : null
+                            } catch { return null }
+                          })()}
+                          {d.model && <p className="text-muted-foreground">模型：{d.model}</p>}
+                        </div>
+                      </details>
+                    ) : null}
                   </div>
                 )
               })}

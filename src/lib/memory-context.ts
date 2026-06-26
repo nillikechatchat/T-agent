@@ -10,35 +10,6 @@ import { createNamedLogger } from '@/lib/logger'
 
 const logger = createNamedLogger('memory-context')
 
-// 构建记忆上下文（跨会话）
-export async function buildMemoryContext(agentId: string, currentConvId: string): Promise<string> {
-  const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-  const otherConvs = await db.conversation.findMany({
-    where: {
-      agentId,
-      id: { not: currentConvId },
-      updatedAt: { gte: weekAgo },
-    },
-    orderBy: { updatedAt: 'desc' },
-    take: 3,
-    select: { id: true, title: true },
-  })
-  const memories: string[] = []
-  for (const oc of otherConvs) {
-    const msgs = await db.message.findMany({
-      where: { conversationId: oc.id, role: 'user' },
-      orderBy: { createdAt: 'asc' },
-      take: 3,
-      select: { content: true },
-    })
-    if (msgs.length > 0) {
-      memories.push(`【${oc.title}】${msgs.map((m) => m.content.slice(0, 100)).join(' | ')}`)
-    }
-  }
-  if (memories.length === 0) return ''
-  return `\n\n## 跨会话记忆（近 7 天用户偏好与历史）\n${memories.join('\n')}\n\n请在回复中适当引用这些记忆，保持对话连贯性。`
-}
-
 // 从助手回复中提取可执行任务
 export async function extractTasksFromReply(agentId: string, conversationId: string, reply: string): Promise<void> {
   // 快速检测：回复中是否包含任务相关关键词
