@@ -2,7 +2,7 @@
 
 // 消息内容渲染：支持 Markdown 排版 + a2ui 富 UI 卡片 + think 思考折叠 + 信息图渲染
 
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
@@ -143,10 +143,146 @@ interface ToolCallItem {
   result?: unknown
 }
 
+// 判断工具调用结果是否为失败
+function isFailedResult(result: unknown): boolean {
+  if (result == null) return false
+  if (typeof result === 'string') {
+    return /error|failed|exception/i.test(result)
+  }
+  if (typeof result === 'object') {
+    const r = result as Record<string, unknown>
+    return r.error !== undefined || r.status === 'error' || r.ok === false
+  }
+  return false
+}
+
+// 工具调用状态类型
+type ToolStatus = { type: 'pending' | 'success' | 'failed'; icon: 'spinner' | 'success' | 'failed' }
+
+// 获取单个工具调用的状态
+function getToolStatus(toolCall: ToolCallItem): ToolStatus {
+  if (toolCall.result === undefined) {
+    return { type: 'pending', icon: 'spinner' }
+  }
+  if (isFailedResult(toolCall.result)) {
+    return { type: 'failed', icon: 'failed' }
+  }
+  return { type: 'success', icon: 'success' }
+}
+
+// 获取参数摘要（优先取主要参数的值，截断显示）
+function getArgsSummary(args: Record<string, unknown>): string {
+  const mainKeys = ['query', 'code', 'command', 'path', 'url', 'file', 'name', 'input', 'content']
+  for (const key of mainKeys) {
+    if (key in args && typeof args[key] === 'string') {
+      const val = args[key] as string
+      return val.length > 40 ? val.slice(0, 40) + '…' : val
+    }
+  }
+  // 其次取第一个字符串参数
+  for (const [, val] of Object.entries(args)) {
+    if (typeof val === 'string') {
+      return val.length > 40 ? val.slice(0, 40) + '…' : val
+    }
+  }
+  // 否则显示参数键列表
+  const keys = Object.keys(args)
+  return keys.length > 0 ? `{${keys.join(', ')}}` : ''
+}
+
+// 单个工具调用行（可展开查看完整参数与结果）
+function ToolCallRow({ toolCall }: { toolCall: ToolCallItem }) {
+  const [expanded, setExpanded] = useState(false)
+  const status = getToolStatus(toolCall)
+  const summary = getArgsSummary(toolCall.args)
+
+  return (
+    <div className="rounded border border-border/40 bg-background/30">
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="flex w-full items-center gap-1.5 px-2 py-1 text-left hover:bg-muted/40 transition-colors"
+      >
+        {status.icon === 'spinner' ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-amber-500" />
+        ) : status.icon === 'success' ? (
+          <Check className="h-3 w-3 shrink-0 text-emerald-500" />
+        ) : (
+          <X className="h-3 w-3 shrink-0 text-rose-500" />
+        )}
+        <span className="text-[11px] font-mono font-semibold text-foreground/90 shrink-0">
+          {toolCall.tool}
+        </span>
+        {summary && (
+          <span className="text-[10px] text-muted-foreground truncate flex-1 min-w-0 font-mono">
+            {summary}
+          </span>
+        )}
+        <ChevronRight className={cn(
+          'h-3 w-3 text-muted-foreground transition-transform shrink-0',
+          expanded && 'rotate-90'
+        )} />
+      </button>
+      {/* 折叠/展开高度过渡 */}
+      <div className={cn(
+        'grid transition-[grid-template-rows] duration-200 ease-out',
+        expanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
+      )}>
+        <div className="overflow-hidden">
+          <div className="px-2 py-1 space-y-1 border-t border-border/40">
+            {Object.keys(toolCall.args).length > 0 && (
+              <div className="text-[10px] font-mono">
+                <div className="text-muted-foreground">参数</div>
+                <pre className="mt-0.5 whitespace-pre-wrap break-all text-foreground/70">
+                  {JSON.stringify(toolCall.args, null, 2)}
+                </pre>
+              </div>
+            )}
+            {toolCall.result !== undefined && (
+              <div className="text-[10px] font-mono">
+                <div className="text-muted-foreground">结果</div>
+                <pre className={cn(
+                  'mt-0.5 whitespace-pre-wrap break-all',
+                  status.type === 'failed'
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                )}>
+                  {typeof toolCall.result === 'string'
+                    ? toolCall.result
+                    : JSON.stringify(toolCall.result, null, 2)}
+                </pre>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// 工具调用折叠块（内联时间轴模式，对标 Trae / DeepSeek）
 function ToolCallBlock({ toolCalls }: { toolCalls: ToolCallItem[] }) {
   const [collapsed, setCollapsed] = useState(true)
 
   if (!toolCalls || toolCalls.length === 0) return null
+
+  // 统计工具调用状态
+  const total = toolCalls.length
+  const completed = toolCalls.filter(tc => tc.result !== undefined).length
+  const failed = toolCalls.filter(tc => isFailedResult(tc.result)).length
+  const pending = total - completed
+
+  // 标题行总体状态文案与颜色
+  const summaryText = pending > 0
+    ? `${completed}/${total} 进行中`
+    : failed > 0
+      ? `${completed - failed}/${total} 完成`
+      : `${total} 完成`
+
+  const summaryColor = pending > 0
+    ? 'text-amber-600 dark:text-amber-400'
+    : failed > 0
+      ? 'text-rose-600 dark:text-rose-400'
+      : 'text-emerald-600 dark:text-emerald-400'
 
   return (
     <div className="mb-2 rounded-lg border border-amber-500/20 bg-amber-500/5 overflow-hidden">
@@ -156,34 +292,29 @@ function ToolCallBlock({ toolCalls }: { toolCalls: ToolCallItem[] }) {
       >
         <Wrench className="h-3 w-3 text-amber-500 shrink-0" />
         <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-          工具调用（{toolCalls.length}）
+          工具调用（{total}）
+        </span>
+        <span className={cn('text-[10px] ml-1', summaryColor)}>
+          {summaryText}
         </span>
         <ChevronDown className={cn(
           'h-3 w-3 text-muted-foreground transition-transform ml-auto',
           collapsed && '-rotate-90'
         )} />
       </button>
-      {!collapsed && (
-        <div className="px-2.5 pb-2 pt-0.5 space-y-1.5">
-          {toolCalls.map((tc, i) => (
-            <div key={i} className="text-[11px] font-mono">
-              <div className="text-amber-600 dark:text-amber-400 font-semibold">
-                {tc.tool}
-              </div>
-              {Object.keys(tc.args).length > 0 && (
-                <div className="text-muted-foreground mt-0.5">
-                  参数: {JSON.stringify(tc.args)}
-                </div>
-              )}
-              {tc.result !== undefined && (
-                <div className="text-emerald-600 dark:text-emerald-400 mt-0.5">
-                  结果: {typeof tc.result === 'string' ? tc.result : JSON.stringify(tc.result)}
-                </div>
-              )}
-            </div>
-          ))}
+      {/* 折叠/展开高度过渡 */}
+      <div className={cn(
+        'grid transition-[grid-template-rows] duration-200 ease-out',
+        collapsed ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'
+      )}>
+        <div className="overflow-hidden">
+          <div className="px-2.5 pb-2 pt-0.5 space-y-1">
+            {toolCalls.map((tc, i) => (
+              <ToolCallRow key={i} toolCall={tc} />
+            ))}
+          </div>
         </div>
-      )}
+      </div>
     </div>
   )
 }
@@ -194,16 +325,35 @@ function ToolCallBlock({ toolCalls }: { toolCalls: ToolCallItem[] }) {
 function ThinkingBlock({ thinking, isStreaming }: { thinking: string; isStreaming?: boolean }) {
   const [collapsed, setCollapsed] = useState(false)
   const [wasStreaming, setWasStreaming] = useState(isStreaming)
+  const startTimeRef = useRef<number | null>(null)
+  const [duration, setDuration] = useState<number | null>(null)
 
-  // 流式输出完成后自动折叠
+  // 记录思考开始时间（thinking 首次有内容时）
+  useEffect(() => {
+    if (thinking && startTimeRef.current === null) {
+      startTimeRef.current = Date.now()
+    }
+  }, [thinking])
+
+  // 流式输出完成后自动折叠并计算思考用时
   useEffect(() => {
     if (wasStreaming && !isStreaming) {
       setCollapsed(true)
+      if (startTimeRef.current !== null) {
+        setDuration(Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000)))
+      }
     }
     setWasStreaming(isStreaming)
   }, [isStreaming, wasStreaming])
 
   if (!thinking || thinking.trim() === '') return null
+
+  // 标题文案：流式中显示"思考中…"，结束后显示"已深度思考 · Xs"
+  const titleText = isStreaming
+    ? '思考中…'
+    : duration !== null
+      ? `已深度思考 · ${duration}s`
+      : '已深度思考'
 
   return (
     <div className="mb-2 rounded-lg border border-violet-500/20 bg-violet-500/5 overflow-hidden">
@@ -217,21 +367,28 @@ function ThinkingBlock({ thinking, isStreaming }: { thinking: string; isStreamin
           <Brain className="h-3 w-3 text-violet-500 shrink-0" />
         )}
         <span className="text-[11px] font-medium text-violet-600 dark:text-violet-400">
-          {isStreaming ? '思考中…' : '思考过程'}
+          {titleText}
         </span>
         <ChevronDown className={cn(
           'h-3 w-3 text-muted-foreground transition-transform ml-auto',
           collapsed && '-rotate-90'
         )} />
       </button>
-      {!collapsed && (
-        <div className="px-2.5 pb-2 pt-0.5">
-          <div className="text-[11px] text-muted-foreground italic leading-relaxed whitespace-pre-wrap font-mono">
-            {thinking}
-            {isStreaming && <span className="typing-cursor" />}
+      {/* 折叠/展开高度过渡 */}
+      <div className={cn(
+        'grid transition-[grid-template-rows] duration-200 ease-out',
+        collapsed ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'
+      )}>
+        <div className="overflow-hidden">
+          <div className="px-2.5 pb-2 pt-0.5">
+            <div className="text-[11px] text-muted-foreground/70 italic leading-relaxed whitespace-pre-wrap font-mono">
+              {thinking}
+              {/* 流式输出时的打字光标 */}
+              {isStreaming && <span className="typing-cursor" />}
+            </div>
           </div>
         </div>
-      )}
+      </div>
     </div>
   )
 }

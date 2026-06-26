@@ -28,7 +28,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip'
 import { useTheme } from 'next-themes'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 interface NavItem {
   key: ViewKey
@@ -63,6 +63,21 @@ const NAV_ITEMS: NavItem[] = [
 
 function SidebarContent() {
   const { view, setView, sidebarCollapsed, toggleSidebar, setMobileSidebarOpen } = useAppStore()
+  // 平台配置的默认模型，挂载时从 /api/settings 读取，避免硬编码显示
+  const [configuredDefaultModel, setConfiguredDefaultModel] = useState(FALLBACK_MODEL)
+
+  useEffect(() => {
+    fetch('/api/settings')
+      .then((res) => res.json())
+      .then((data) => {
+        // settings API 返回结构：{ settings: { "general.defaultModel": { value } } }
+        const defaultModel = data.settings?.['general.defaultModel']?.value
+        if (defaultModel) {
+          setConfiguredDefaultModel(defaultModel)
+        }
+      })
+      .catch(() => {})
+  }, [])
   const { theme, setTheme } = useTheme()
 
   return (
@@ -173,7 +188,7 @@ function SidebarContent() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">模型</span>
-                  <span className="font-mono">{FALLBACK_MODEL}</span>
+                  <span className="font-mono">{configuredDefaultModel}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">版本</span>

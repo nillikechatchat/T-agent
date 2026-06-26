@@ -156,16 +156,19 @@ interface AgentForm {
   systemPrompt: string
 }
 
-const EMPTY_FORM: AgentForm = {
-  name: '',
-  description: '',
-  type: 'assistant',
-  model: FALLBACK_MODEL,
-  temperature: 0.7,
-  runtime: 'built-in',
-  capabilities: '',
-  tags: '',
-  systemPrompt: DEFAULT_SYSTEM_PROMPTS.assistant,
+// 构造新建智能体表单初始值，model 取自平台配置的默认模型
+function createEmptyForm(defaultModel: string): AgentForm {
+  return {
+    name: '',
+    description: '',
+    type: 'assistant',
+    model: defaultModel,
+    temperature: 0.7,
+    runtime: 'built-in',
+    capabilities: '',
+    tags: '',
+    systemPrompt: DEFAULT_SYSTEM_PROMPTS.assistant,
+  }
 }
 
 // ====================================================
@@ -183,7 +186,22 @@ export function AgentsView() {
   // 弹窗状态
   const [formOpen, setFormOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [form, setForm] = useState<AgentForm>(EMPTY_FORM)
+  const [form, setForm] = useState<AgentForm>(() => createEmptyForm(FALLBACK_MODEL))
+  // 平台配置的默认模型，挂载时从 /api/settings 读取，避免硬编码
+  const [configuredDefaultModel, setConfiguredDefaultModel] = useState(FALLBACK_MODEL)
+
+  useEffect(() => {
+    fetch('/api/settings')
+      .then((res) => res.json())
+      .then((data) => {
+        // settings API 返回结构：{ settings: { "general.defaultModel": { value } } }
+        const defaultModel = data.settings?.['general.defaultModel']?.value
+        if (defaultModel) {
+          setConfiguredDefaultModel(defaultModel)
+        }
+      })
+      .catch(() => {})
+  }, [])
   const [saving, setSaving] = useState(false)
 
   // 删除确认
@@ -339,7 +357,7 @@ export function AgentsView() {
   // 打开新建弹窗
   const openCreate = () => {
     setEditingId(null)
-    setForm(EMPTY_FORM)
+    setForm(createEmptyForm(configuredDefaultModel))
     // 默认勾选 5 个核心技能（等 allSkills 加载后匹配）
     const DEFAULT_SKILL_NAMES = ['task-planning', 'deep-research', 'summarizer', 'remember', 'code-review']
     const defaultIds = new Set(
@@ -360,7 +378,7 @@ export function AgentsView() {
       name: agent.name,
       description: agent.description,
       type: agent.type as AgentType,
-      model: agent.model || FALLBACK_MODEL,
+      model: agent.model || configuredDefaultModel,
       temperature: agent.temperature,
       runtime: (agent as Agent & { runtime?: string }).runtime || 'built-in',
       capabilities: mergedTags,

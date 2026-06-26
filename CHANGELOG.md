@@ -4,6 +4,28 @@
 
 ---
 
+## v7.5.0（2026-06-26）
+
+### Chat 体验升级（对标 DeepSeek/飞书/Trae）
+- **思考折叠卡片改进**：对标 DeepSeek，流式中展开+spinner，完成后自动折叠并显示"已深度思考 · Xs"用时标识；折叠/展开改用 CSS grid-rows 高度过渡动画（200ms ease-out）；思考内容样式改为更柔和的 `muted-foreground/70`
+- **工具调用内联时间轴**：对标 Trae IDE，每个工具调用一行（状态图标+工具名+参数摘要）；状态图标 spinner→✓/⚠️ 动态变化；可独立展开查看完整参数和结果 JSON；标题行显示总体状态摘要（进行中/全成功/有失败）
+- **加载动画优化**：消息气泡加载态从 animate-bounce 三圆点改为更优雅的 shimmer pulse 错峰动画
+- **Think 参数修复**：GLM-4.6/4.5 请求体加 `thinking:{type:'enabled'}` 参数 + `temperature=1.0`，确保模型真正返回 reasoning_content
+- **回答截断修复**：streamOpenAICompatible 设 max_tokens=8192 + 检测 finish_reason='length' + 截断提示 UI
+
+### 模块关联打通
+- **/做梦快捷指令修复**：chat-view 的 /做梦指令死链，后端 triggerDream 信号被丢弃 → 现在真正调用做梦 API + toast 反馈
+- **做梦/记忆→进化打通**：pi-evolution 读取最近做梦洞察 + top5 记忆作为进化评分上下文
+- **工作空间收录到知识库**：workspace-view 新增"收录到知识库"按钮
+- **记忆实时同步工作空间**：记忆创建后防抖 5 秒异步同步到 memories.md
+- **Think 标签状态机**：streamOpenAICompatible 解析 `</think>` 文本标签 + reasoning_content 字段双通道
+
+### 一致性对齐
+- **模型配置对齐**：agents-view 新建智能体时读取设置中的 general.defaultModel（不再硬编码 FALLBACK_MODEL）；sidebar 底部模型显示同步读取设置
+- **版本号统一**：version.ts PLATFORM_VERSION v7.1.2→v7.4.0；ARCHITECTURE.md 顶部元信息同步；CONTRIBUTING.md 底部签名同步
+
+---
+
 ## v7.4.0（2026-06-26）
 
 ### 整体 Review 修复
