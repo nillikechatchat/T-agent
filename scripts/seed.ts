@@ -1,5 +1,6 @@
 import { db } from '../src/lib/db'
 import { AGENT_TYPES, DEFAULT_SYSTEM_PROMPTS } from '../src/lib/agents'
+import { FALLBACK_MODEL } from '../src/lib/constants'
 
 async function seed() {
   const existing = await db.agent.count()
@@ -75,7 +76,7 @@ async function seed() {
         description: a.description,
         type: a.type,
         systemPrompt: DEFAULT_SYSTEM_PROMPTS[a.type as keyof typeof DEFAULT_SYSTEM_PROMPTS],
-        model: 'glm-4.6',
+        model: FALLBACK_MODEL,
         temperature: a.temperature,
         status: 'active',
         avatar: '',
@@ -137,7 +138,7 @@ async function seed() {
   // Seed some agent runs for analytics
   const allAgents = await db.agent.findMany()
   const now = Date.now()
-  const models = ['glm-4.6', 'glm-4.5', 'glm-4-flash', 'glm-4-plus', 'glm-4-air']
+  const models = [FALLBACK_MODEL, 'glm-4.5', 'glm-4-flash', 'glm-4-plus', 'glm-4-air']
   const runs: Array<{ agentId: string; status: string; tokensUsed: number; duration: number; model: string; createdAt: Date }> = []
   for (let d = 13; d >= 0; d--) {
     const day = new Date(now - d * 24 * 60 * 60 * 1000)

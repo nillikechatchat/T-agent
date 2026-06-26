@@ -3,6 +3,7 @@
 import { useAppStore, ViewKey } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { PLATFORM_VERSION } from '@/lib/version'
+import { FALLBACK_MODEL } from '@/lib/constants'
 import {
   LayoutDashboard,
   Bot,
@@ -172,7 +173,7 @@ function SidebarContent() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">模型</span>
-                  <span className="font-mono">glm-4.6</span>
+                  <span className="font-mono">{FALLBACK_MODEL}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">版本</span>

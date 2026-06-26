@@ -4,6 +4,25 @@
 
 ---
 
+## v7.4.0（2026-06-26）
+
+### 整体 Review 修复
+- **版本号统一**：修复 package.json 模板初始版本 3.5.0 与 APP_VERSION 7.3.0 的严重不一致
+- **硬编码清理**：5 处 'glm-4.6' 硬编码替换为 FALLBACK_MODEL
+- **常量冲突修复**：MAX_FILE_SIZE（security 10MB→5MB）、CONTEXT_WINDOW（非流式群聊 20→40）
+- **记忆抽取质量优化**：importance < 0.3 不写入；tags 中文化；prompt 加反例
+- **知识库编辑器统一**：MDXEditor → Monaco，与工作空间一致
+- **收录功能恢复**：feed-view 补"收录到知识库"按钮；memory-view 新增"加入知识库"
+- **死代码清理**：删除 news-view/papers-view/templates-view/zai.ts/anti-lazy.ts/rails.ts/sandbox.ts 及孤立 API
+- **Dashboard 假活动流**：删除硬编码 mock 数据
+- **模块拆分**：feed 独立菜单，analytics 回归纯用量分析
+- **群聊共享**：注入共享记忆、改消息角色标注、扩窗口 40、复合排序
+- **工作空间编辑器**：换 Monaco，修未保存误报，markdown 三态预览
+- **记忆/做梦**：详情可视化、30s 轮询、consolidation 真改记忆
+- **Pi 进化生效**：配置文件回流 prompt、女娲硬度可调、score 持久化
+
+---
+
 ## v7.3.0（2026-06-25）🧠 Pi-Agent 自我进化 + 记忆/做梦模块激活
 
 ### 🐛 Bug 修复

@@ -4,18 +4,12 @@ import { hermesChat } from '@/lib/hermes'
 import { requireSession } from '@/lib/session-guard'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { createNamedLogger } from '@/lib/logger'
+import { CONTEXT_WINDOW, MAX_MENTION_CHAIN, MAX_REPLY_AGENTS } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
 const logger = createNamedLogger('group-chat')
-
-// 上下文窗口：最近 N 条消息注入 LLM
-const CONTEXT_WINDOW = 20
-// 链式 @ 触发最大深度（防止死循环）
-const MAX_MENTION_CHAIN = 5
-// 单次回复最大 token（控制群聊篇幅）
-const MAX_REPLY_AGENTS = 10
 
 // 安全解析 agentIds JSON 字符串
 function parseAgentIds(raw: string): string[] {

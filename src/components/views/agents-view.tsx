@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
+import { FALLBACK_MODEL } from '@/lib/constants'
 import {
   AGENT_TYPES,
   DEFAULT_SYSTEM_PROMPTS,
@@ -159,7 +160,7 @@ const EMPTY_FORM: AgentForm = {
   name: '',
   description: '',
   type: 'assistant',
-  model: 'glm-4.6',
+  model: FALLBACK_MODEL,
   temperature: 0.7,
   runtime: 'built-in',
   capabilities: '',
@@ -359,7 +360,7 @@ export function AgentsView() {
       name: agent.name,
       description: agent.description,
       type: agent.type as AgentType,
-      model: agent.model || 'glm-4.6',
+      model: agent.model || FALLBACK_MODEL,
       temperature: agent.temperature,
       runtime: (agent as Agent & { runtime?: string }).runtime || 'built-in',
       capabilities: mergedTags,

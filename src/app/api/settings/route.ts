@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { invalidateProviderConfigCache } from '@/lib/llm'
+import { FALLBACK_MODEL } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 
 // 默认配置项（首次访问时初始化）
 const DEFAULT_SETTINGS: Array<{ key: string; value: string; category: string; secret: boolean }> = [
   // 通用
-  { key: 'general.defaultModel', value: 'glm-4.6', category: 'general', secret: false },
+  { key: 'general.defaultModel', value: FALLBACK_MODEL, category: 'general', secret: false },
   { key: 'general.language', value: 'zh-CN', category: 'general', secret: false },
   { key: 'general.theme', value: 'dark', category: 'general', secret: false },
   // 智能体默认

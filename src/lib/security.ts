@@ -9,6 +9,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypto'
 import { exec } from 'child_process'
 import { promisify } from 'util'
+import { MAX_FILE_SIZE } from '@/lib/constants'
 
 const execAsync = promisify(exec)
 
@@ -192,8 +193,6 @@ const ALLOWED_EXTENSIONS = new Set([
   '.sh', '.sql', '.html', '.css',
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf',
 ])
-
-const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
 
 export function validateUploadedFile(filename: string, size: number, mimeType: string): { valid: boolean; reason?: string } {
   if (size > MAX_FILE_SIZE) {

@@ -18,11 +18,6 @@ import {
   TrendingUp,
   ArrowRight,
   Sparkles,
-  Newspaper,
-  Cpu,
-  Clock,
-  Target,
-  AlertCircle,
   LayoutTemplate,
   Workflow,
   MessageSquare,
@@ -493,36 +488,6 @@ export function DashboardView() {
           </CardContent>
         </Card>
 
-        {/* Activity feed */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-semibold">最近活动</CardTitle>
-            <CardDescription className="text-xs">平台事件流</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {[
-              { icon: Cpu, color: 'text-emerald-500', text: 'Atlas 完成了周报生成任务', time: '2 分钟前' },
-              { icon: Newspaper, color: 'text-cyan-500', text: '抓取到 8 篇 AI 前沿资讯', time: '12 分钟前' },
-              { icon: Target, color: 'text-violet-500', text: 'Scholar 开始多智能体调研', time: '35 分钟前' },
-              { icon: AlertCircle, color: 'text-amber-500', text: 'Forge 调度模块待重构', time: '1 小时前' },
-              { icon: CheckCircle2, color: 'text-emerald-500', text: 'Insight 分析报告已交付', time: '2 小时前' },
-              { icon: Clock, color: 'text-muted-foreground', text: '系统例行检查完成', time: '3 小时前' },
-            ].map((a, i) => {
-              const Icon = a.icon
-              return (
-                <div key={i} className="flex items-start gap-2.5">
-                  <div className={cn('mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-muted/60', a.color)}>
-                    <Icon className="h-3.5 w-3.5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs leading-snug">{a.text}</p>
-                    <p className="text-[10px] text-muted-foreground mt-0.5">{a.time}</p>
-                  </div>
-                </div>
-              )
-            })}
-          </CardContent>
-        </Card>
       </div>
 
       {/* Task progress row */}
