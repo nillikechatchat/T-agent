@@ -12,6 +12,9 @@ import {
   Workflow,
   Newspaper,
   BookOpen,
+  FolderOpen,
+  Brain,
+  Users,
   BarChart3,
   Settings,
   Search,
@@ -46,13 +49,17 @@ interface CommandItemDef {
 
 const NAV_COMMANDS: CommandItemDef[] = [
   { id: 'nav-dashboard', label: '仪表盘', desc: '平台总览与实时运行状态', icon: LayoutDashboard, view: 'dashboard', keywords: ['dashboard', '总览', '主页'] },
-  { id: 'nav-agents', label: '智能体管理', desc: '创建、配置与编排智能体', icon: Bot, view: 'agents', keywords: ['agent', '智能体', '管理', '创建', '对比', '记忆', '做梦'] },
+  { id: 'nav-agents', label: '智能体管理', desc: '创建、配置与编排智能体', icon: Bot, view: 'agents', keywords: ['agent', '智能体', '管理', '创建', '对比'] },
   { id: 'nav-chat', label: '智能体对话', desc: '与智能体进行多轮交互', icon: MessageSquare, view: 'chat', keywords: ['chat', '对话', '聊天', '交互'] },
   { id: 'nav-tasks', label: '任务编排', desc: '任务分配、跟踪与执行', icon: CheckSquare, view: 'tasks', keywords: ['task', '任务', '跟踪', '执行'] },
   { id: 'nav-workflows', label: '工作流编排', desc: '多智能体协作画布', icon: Workflow, view: 'workflows', keywords: ['workflow', '工作流', '编排', '协作'] },
   { id: 'nav-skills', label: '技能市场', desc: '技能与模板管理', icon: Sparkles, view: 'skills', keywords: ['skill', 'template', '技能', '模板', '市场', 'mcp', '部署'] },
+  { id: 'nav-knowledge', label: '知识库', desc: '文档管理与智能体调用', icon: BookOpen, view: 'knowledge', keywords: ['knowledge', '知识', '文档', '文档库', '注入'] },
+  { id: 'nav-workspace', label: '工作空间', desc: '智能体产物与文件编辑', icon: FolderOpen, view: 'workspace', keywords: ['workspace', '工作空间', '文件', '产物', '编辑'] },
+  { id: 'nav-memory', label: '记忆与做梦', desc: '记忆浏览与做梦管理', icon: Brain, view: 'memory', keywords: ['memory', '记忆', '做梦', '回忆', 'consolidation'] },
   { id: 'nav-analytics', label: '数据中心', desc: '用量分析与资讯动态', icon: BarChart3, view: 'analytics', keywords: ['analytics', 'usage', 'feed', '分析', '数据', '成本', '用量', '资讯', '论文', '动态', '新闻'] },
   { id: 'nav-settings', label: '平台设置', desc: '系统配置与平台偏好', icon: Settings, view: 'settings', keywords: ['settings', '设置', '配置', '偏好', 'platform', '平台'] },
+  { id: 'nav-users', label: '用户管理', desc: '用户账号与权限管理', icon: Users, view: 'users', keywords: ['users', '用户', '账号', '权限', '角色', 'admin'] },
 ]
 
 const ACTION_COMMANDS: CommandItemDef[] = [
