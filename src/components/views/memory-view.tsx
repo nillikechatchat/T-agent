@@ -63,6 +63,7 @@ import {
   Database,
   Activity,
   ChevronDown,
+  BookmarkPlus,
 } from 'lucide-react'
 
 // ---------- 类型定义 ----------
@@ -328,6 +329,31 @@ export function MemoryView() {
     }
   }
 
+  // 收录记忆到知识库
+  const saveMemoryToKnowledge = async (memory: MemoryItem) => {
+    try {
+      const res = await fetch('/api/knowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: (memory.summary || memory.content).slice(0, 40),
+          content: memory.content,
+          category: 'note',
+          source: 'memory',
+          sourceUrl: '',
+          tags: memory.tags || '',
+        }),
+      })
+      if (res.ok) {
+        toast.success('已收录到知识库')
+      } else {
+        toast.error('收录失败')
+      }
+    } catch {
+      toast.error('网络错误')
+    }
+  }
+
   if (loadingAgents) {
     return (
       <div className="space-y-6">
@@ -544,13 +570,24 @@ export function MemoryView() {
                           <span className="text-[9px] text-emerald-600 dark:text-emerald-400">已整理</span>
                         )}
                       </div>
-                      <button
-                        onClick={() => handleDeleteMemory(m.id)}
-                        className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-rose-500 shrink-0"
-                        aria-label="删除"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 text-xs opacity-0 group-hover:opacity-100 transition-opacity"
+                          onClick={() => saveMemoryToKnowledge(m)}
+                        >
+                          <BookmarkPlus className="h-3 w-3 mr-1" />
+                          收录
+                        </Button>
+                        <button
+                          onClick={() => handleDeleteMemory(m.id)}
+                          className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-rose-500"
+                          aria-label="删除"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
                     <p className="text-xs leading-relaxed line-clamp-3">{m.content}</p>
                     {/* 重要性进度条 */}

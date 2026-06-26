@@ -20,13 +20,11 @@ import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
-// Monaco 编辑器（client-only，支持主题切换、语法高亮、行号）
-import Editor, { OnMount } from '@monaco-editor/react'
+// Monaco 编辑器（公共组件：主题切换、语法高亮、行号）
+import { MonacoEditor, getMonacoLanguage } from '@/components/monaco-editor'
 // Markdown 预览渲染（复用项目已装的 react-markdown + remark-gfm）
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-// 主题感知（用于切换 Monaco 的 vs-dark / light）
-import { useTheme } from 'next-themes'
 import {
   Dialog,
   DialogContent,
@@ -268,132 +266,6 @@ function FileTreeItem({
       <FileIcon filePath={node.path} className="h-3.5 w-3.5 shrink-0" />
       <span className="truncate">{node.name}</span>
     </button>
-  )
-}
-
-// ----------------------------------------------------
-// 根据文件扩展名返回 Monaco 语言标识（用于语法高亮）
-// ----------------------------------------------------
-
-function getMonacoLanguage(filename: string): string {
-  const ext = filename.split('.').pop()?.toLowerCase()
-  const map: Record<string, string> = {
-    'md': 'markdown',
-    'markdown': 'markdown',
-    'mdx': 'markdown',
-    'ts': 'typescript',
-    'tsx': 'typescript',
-    'js': 'javascript',
-    'jsx': 'javascript',
-    'mjs': 'javascript',
-    'cjs': 'javascript',
-    'json': 'json',
-    'py': 'python',
-    'go': 'go',
-    'rs': 'rust',
-    'java': 'java',
-    'c': 'c',
-    'cpp': 'cpp',
-    'h': 'c',
-    'hpp': 'cpp',
-    'cs': 'csharp',
-    'rb': 'ruby',
-    'php': 'php',
-    'swift': 'swift',
-    'kt': 'kotlin',
-    'sh': 'shell',
-    'bash': 'shell',
-    'zsh': 'shell',
-    'yml': 'yaml',
-    'yaml': 'yaml',
-    'toml': 'ini',
-    'xml': 'xml',
-    'html': 'html',
-    'css': 'css',
-    'scss': 'scss',
-    'less': 'less',
-    'vue': 'html',
-    'svelte': 'html',
-    'sql': 'sql',
-    'lua': 'lua',
-    'r': 'r',
-    'dart': 'dart',
-    'dockerfile': 'dockerfile',
-  }
-  return map[ext || ''] || 'plaintext'
-}
-
-// ----------------------------------------------------
-// Monaco 编辑器包装组件
-// - 自动跟随系统主题（vs-dark / light）
-// - 保留 Ctrl+S / Cmd+S 保存快捷键
-// - 屏蔽首次 onChange（修复未保存误报，保险起见加守卫）
-// 注：Monaco 是 client-only 组件，外层已加 'use client'。
-// ----------------------------------------------------
-
-function MonacoEditorWrapper({
-  value,
-  onChange,
-  language,
-  onSave,
-}: {
-  value: string
-  onChange: (v: string) => void
-  language: string
-  onSave?: () => void
-}) {
-  const { theme } = useTheme()
-  const isDark = theme === 'dark'
-  // 标记是否是首次挂载（屏蔽首次 onChange，避免规范化触发的未保存误报）
-  const isFirstChange = useRef(true)
-
-  const handleMount: OnMount = (editor, monaco) => {
-    // 注册 Ctrl+S / Cmd+S 保存快捷键（保持原有功能）
-    if (onSave) {
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-        onSave()
-      })
-    }
-  }
-
-  return (
-    <Editor
-      height="100%"
-      language={language}
-      value={value}
-      theme={isDark ? 'vs-dark' : 'light'}
-      onChange={(v) => {
-        // 屏蔽首次 onChange（Monaco 首次 setValue 通常不触发，但保险起见加守卫）
-        if (isFirstChange.current) {
-          isFirstChange.current = false
-          // 首次若与传入 value 一致则不触发 onChange，避免误报
-          if ((v ?? '') === value) return
-        }
-        onChange(v || '')
-      }}
-      onMount={handleMount}
-      loading={
-        <div className="flex h-full items-center justify-center bg-muted/20">
-          <div className="flex flex-col items-center gap-2 text-muted-foreground">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-            <span className="text-sm">编辑器加载中...</span>
-          </div>
-        </div>
-      }
-      options={{
-        minimap: { enabled: false },
-        fontSize: 14,
-        lineNumbers: 'on',
-        scrollBeyondLastLine: false,
-        wordWrap: 'on',
-        tabSize: 2,
-        automaticLayout: true,
-        fontFamily: 'JetBrains Mono, Fira Code, Consolas, monospace',
-        smoothScrolling: true,
-        cursorSmoothCaretAnimation: 'on',
-        renderLineHighlight: 'all',
-      }}
-    />
   )
 }
 
@@ -940,12 +812,11 @@ export function WorkspaceView() {
                           : 'min-w-0 flex-1'
                       }
                     >
-                      <MonacoEditorWrapper
+                      <MonacoEditor
                         key={selectedFile}
                         value={fileContent}
                         onChange={setFileContent}
                         language={getMonacoLanguage(selectedFile)}
-                        onSave={handleSave}
                       />
                     </div>
                   )}

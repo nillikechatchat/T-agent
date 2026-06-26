@@ -12,7 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Globe, BookOpen, ExternalLink, Search, Sparkles, RefreshCw, Clock } from 'lucide-react'
+import { Globe, BookOpen, ExternalLink, Search, Sparkles, RefreshCw, Clock, BookmarkPlus } from 'lucide-react'
 
 interface FeedItem {
   title: string
@@ -92,6 +92,31 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
     news: items.filter(i => i.type === 'news').length,
     paper: items.filter(i => i.type === 'paper').length,
   }), [items])
+
+  // 收录资讯/论文到知识库
+  const saveToKnowledge = async (item: FeedItem) => {
+    try {
+      const isPaper = item.type === 'paper'
+      const res = await fetch('/api/knowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: item.title,
+          content: item.snippet || '',
+          category: isPaper ? 'paper' : 'news',
+          source: item.source || '',
+          sourceUrl: item.url || '',
+        }),
+      })
+      if (res.ok) {
+        toast.success('已收录到知识库')
+      } else {
+        toast.error('收录失败')
+      }
+    } catch {
+      toast.error('网络错误')
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -205,9 +230,20 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
                   )}
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-xs text-muted-foreground truncate">{isPaper ? item.source : new URL(item.url).hostname}</span>
-                    <a href={item.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline">
-                      {isPaper ? '阅读论文' : '阅读原文'} <ExternalLink className="h-3 w-3" />
-                    </a>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 text-xs"
+                        onClick={() => saveToKnowledge(item)}
+                      >
+                        <BookmarkPlus className="h-3 w-3 mr-1" />
+                        收录
+                      </Button>
+                      <a href={item.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline">
+                        {isPaper ? '阅读论文' : '阅读原文'} <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
                   </div>
                 </CardContent>
               </Card>

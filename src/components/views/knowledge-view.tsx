@@ -3,7 +3,7 @@
 // ====================================================
 // 知识库管理视图
 // 功能：列表展示、搜索筛选、新建/编辑/删除、文件上传、Markdown 编辑
-// 使用 @mdxeditor/editor 进行 markdown 内容编辑
+// 使用 Monaco 编辑器进行 markdown 内容编辑
 // ====================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -41,21 +41,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import {
-  MDXEditor,
-  toolbarPlugin,
-  headingsPlugin,
-  listsPlugin,
-  linkPlugin,
-  quotePlugin,
-  markdownShortcutPlugin,
-  BoldItalicUnderlineToggles,
-  ListsToggle,
-  UndoRedo,
-  CreateLink,
-  BlockTypeSelect,
-} from '@mdxeditor/editor'
-import '@mdxeditor/editor/style.css'
+import { MonacoEditor } from '@/components/monaco-editor'
 import {
   BookOpen,
   Search,
@@ -641,29 +627,11 @@ function DetailPanel({
             <div>
               <label className="text-xs text-muted-foreground mb-1 block">内容（Markdown）</label>
               <div className="rounded-md border border-input overflow-hidden">
-                <MDXEditor
-                  markdown={content}
+                <MonacoEditor
+                  value={content}
                   onChange={setContent}
-                  plugins={[
-                    toolbarPlugin({
-                      toolbarContents: () => (
-                        <>
-                          <UndoRedo />
-                          <BoldItalicUnderlineToggles />
-                          <BlockTypeSelect />
-                          <ListsToggle />
-                          <CreateLink />
-                        </>
-                      ),
-                    }),
-                    headingsPlugin(),
-                    listsPlugin(),
-                    linkPlugin(),
-                    quotePlugin(),
-                    markdownShortcutPlugin(),
-                  ]}
-                  placeholder="输入 Markdown 内容…"
-                  className="min-h-[300px]"
+                  language="markdown"
+                  height="400px"
                 />
               </div>
             </div>
@@ -836,29 +804,11 @@ function CreateDialog({
           <div>
             <label className="text-xs text-muted-foreground mb-1 block">内容（Markdown）</label>
             <div className="rounded-md border border-input overflow-hidden">
-              <MDXEditor
-                markdown={content}
+              <MonacoEditor
+                value={content}
                 onChange={setContent}
-                plugins={[
-                  toolbarPlugin({
-                    toolbarContents: () => (
-                      <>
-                        <UndoRedo />
-                        <BoldItalicUnderlineToggles />
-                        <BlockTypeSelect />
-                        <ListsToggle />
-                        <CreateLink />
-                      </>
-                    ),
-                  }),
-                  headingsPlugin(),
-                  listsPlugin(),
-                  linkPlugin(),
-                  quotePlugin(),
-                  markdownShortcutPlugin(),
-                ]}
-                placeholder="输入 Markdown 内容…"
-                className="min-h-[240px]"
+                language="markdown"
+                height="300px"
               />
             </div>
           </div>
