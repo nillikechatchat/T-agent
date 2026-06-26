@@ -9,7 +9,7 @@
 // 支持：新建文件、保存（Ctrl+S）、删除、toast 提示
 // ====================================================
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -20,6 +20,13 @@ import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
+// Monaco 编辑器（client-only，支持主题切换、语法高亮、行号）
+import Editor, { OnMount } from '@monaco-editor/react'
+// Markdown 预览渲染（复用项目已装的 react-markdown + remark-gfm）
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+// 主题感知（用于切换 Monaco 的 vs-dark / light）
+import { useTheme } from 'next-themes'
 import {
   Dialog,
   DialogContent,
@@ -56,25 +63,6 @@ import {
   HardDrive,
   RefreshCw,
 } from 'lucide-react'
-
-// MDXEditor 相关导入（Markdown 实时预览编辑器）
-import {
-  MDXEditor,
-  toolbarPlugin,
-  headingsPlugin,
-  listsPlugin,
-  linkPlugin,
-  quotePlugin,
-  markdownShortcutPlugin,
-  BoldItalicUnderlineToggles,
-  ListsToggle,
-  CreateLink,
-  UndoRedo,
-  BlockTypeSelect,
-  InsertCodeBlock,
-  InsertThematicBreak,
-} from '@mdxeditor/editor'
-import '@mdxeditor/editor/style.css'
 
 // ----------------------------------------------------
 // 类型定义
@@ -284,56 +272,137 @@ function FileTreeItem({
 }
 
 // ----------------------------------------------------
-// Markdown 编辑器组件（使用 MDXEditor）
-// 通过 mounted 状态确保仅在客户端渲染，避免 SSR 问题
+// 根据文件扩展名返回 Monaco 语言标识（用于语法高亮）
 // ----------------------------------------------------
 
-function MarkdownEditor({
-  markdown,
+function getMonacoLanguage(filename: string): string {
+  const ext = filename.split('.').pop()?.toLowerCase()
+  const map: Record<string, string> = {
+    'md': 'markdown',
+    'markdown': 'markdown',
+    'mdx': 'markdown',
+    'ts': 'typescript',
+    'tsx': 'typescript',
+    'js': 'javascript',
+    'jsx': 'javascript',
+    'mjs': 'javascript',
+    'cjs': 'javascript',
+    'json': 'json',
+    'py': 'python',
+    'go': 'go',
+    'rs': 'rust',
+    'java': 'java',
+    'c': 'c',
+    'cpp': 'cpp',
+    'h': 'c',
+    'hpp': 'cpp',
+    'cs': 'csharp',
+    'rb': 'ruby',
+    'php': 'php',
+    'swift': 'swift',
+    'kt': 'kotlin',
+    'sh': 'shell',
+    'bash': 'shell',
+    'zsh': 'shell',
+    'yml': 'yaml',
+    'yaml': 'yaml',
+    'toml': 'ini',
+    'xml': 'xml',
+    'html': 'html',
+    'css': 'css',
+    'scss': 'scss',
+    'less': 'less',
+    'vue': 'html',
+    'svelte': 'html',
+    'sql': 'sql',
+    'lua': 'lua',
+    'r': 'r',
+    'dart': 'dart',
+    'dockerfile': 'dockerfile',
+  }
+  return map[ext || ''] || 'plaintext'
+}
+
+// ----------------------------------------------------
+// Monaco 编辑器包装组件
+// - 自动跟随系统主题（vs-dark / light）
+// - 保留 Ctrl+S / Cmd+S 保存快捷键
+// - 屏蔽首次 onChange（修复未保存误报，保险起见加守卫）
+// 注：Monaco 是 client-only 组件，外层已加 'use client'。
+// ----------------------------------------------------
+
+function MonacoEditorWrapper({
+  value,
   onChange,
+  language,
   onSave,
 }: {
-  markdown: string
-  onChange: (s: string) => void
-  onSave: () => void
+  value: string
+  onChange: (v: string) => void
+  language: string
+  onSave?: () => void
 }) {
+  const { theme } = useTheme()
+  const isDark = theme === 'dark'
+  // 标记是否是首次挂载（屏蔽首次 onChange，避免规范化触发的未保存误报）
+  const isFirstChange = useRef(true)
+
+  const handleMount: OnMount = (editor, monaco) => {
+    // 注册 Ctrl+S / Cmd+S 保存快捷键（保持原有功能）
+    if (onSave) {
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+        onSave()
+      })
+    }
+  }
+
   return (
-    <div
-      className="h-full overflow-auto"
-      onKeyDown={(e) => {
-        // Ctrl+S / Cmd+S 保存
-        if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-          e.preventDefault()
-          onSave()
+    <Editor
+      height="100%"
+      language={language}
+      value={value}
+      theme={isDark ? 'vs-dark' : 'light'}
+      onChange={(v) => {
+        // 屏蔽首次 onChange（Monaco 首次 setValue 通常不触发，但保险起见加守卫）
+        if (isFirstChange.current) {
+          isFirstChange.current = false
+          // 首次若与传入 value 一致则不触发 onChange，避免误报
+          if ((v ?? '') === value) return
         }
+        onChange(v || '')
       }}
-    >
-      <MDXEditor
-        markdown={markdown}
-        onChange={(md) => onChange(md)}
-        contentEditableClassName="prose prose-sm dark:prose-invert max-w-none min-h-[300px] px-4 py-3 focus:outline-none"
-        className="dark:prose-invert"
-        plugins={[
-          toolbarPlugin({
-            toolbarContents: () => (
-              <div className="mdx-toolbar flex flex-wrap items-center gap-1 border-b bg-muted/30 px-2 py-1.5">
-                <UndoRedo />
-                <BlockTypeSelect />
-                <BoldItalicUnderlineToggles />
-                <ListsToggle />
-                <CreateLink />
-                <InsertCodeBlock />
-                <InsertThematicBreak />
-              </div>
-            ),
-          }),
-          headingsPlugin(),
-          listsPlugin(),
-          linkPlugin(),
-          quotePlugin(),
-          markdownShortcutPlugin(),
-        ]}
-      />
+      onMount={handleMount}
+      loading={
+        <div className="flex h-full items-center justify-center text-muted-foreground">
+          编辑器加载中...
+        </div>
+      }
+      options={{
+        minimap: { enabled: false },
+        fontSize: 14,
+        lineNumbers: 'on',
+        scrollBeyondLastLine: false,
+        wordWrap: 'on',
+        tabSize: 2,
+        automaticLayout: true,
+        fontFamily: 'JetBrains Mono, Fira Code, Consolas, monospace',
+        smoothScrolling: true,
+        cursorSmoothCaretAnimation: 'on',
+        renderLineHighlight: 'all',
+      }}
+    />
+  )
+}
+
+// ----------------------------------------------------
+// Markdown 预览组件（react-markdown + remark-gfm）
+// 用于 preview / split 模式渲染 markdown 文件
+// ----------------------------------------------------
+
+function MarkdownPreview({ content }: { content: string }) {
+  return (
+    <div className="prose prose-sm dark:prose-invert max-w-none">
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
     </div>
   )
 }
@@ -368,9 +437,11 @@ export function WorkspaceView() {
   const [deletePath, setDeletePath] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  // ---------- 客户端挂载标记（用于 MDXEditor 的 SSR 防护） ----------
-  const [mounted, setMounted] = useState(false)
-  useEffect(() => setMounted(true), [])
+  // ---------- 预览模式：edit / preview / split（仅 markdown 文件显示切换） ----------
+  const [previewMode, setPreviewMode] = useState<'edit' | 'preview' | 'split'>('edit')
+
+  // ---------- 初始化守卫：标记文件加载后短暂窗口期，屏蔽编辑器首次 onChange 触发的未保存误报 ----------
+  const isInitializing = useRef(false)
 
   // ----------------------------------------------------
   // 数据加载
@@ -429,8 +500,8 @@ export function WorkspaceView() {
   // 选中文件时加载内容
   const handleSelectFile = useCallback(async (filePath: string) => {
     if (!selectedAgentId) return
-    // 如果当前有未保存的修改，提示
-    if (selectedFile && fileContent !== originalContent) {
+    // 如果当前有未保存的修改，提示（用 trim 比较与 isDirty 保持一致，避免误报）
+    if (selectedFile && fileContent.trim() !== (originalContent || '').trim()) {
       if (!confirm('当前文件有未保存的修改，是否放弃？')) return
     }
 
@@ -449,6 +520,12 @@ export function WorkspaceView() {
         setFileContent(res.content)
       }
       setOriginalContent(res.content)
+      // 启用初始化守卫：屏蔽编辑器首次 onChange 触发的未保存误报
+      // Monaco 首次 setValue 通常不触发 onChange，但保险起见加守卫，200ms 后释放
+      isInitializing.current = true
+      setTimeout(() => {
+        isInitializing.current = false
+      }, 200)
     } catch (e) {
       toast.error('读取文件失败', { description: (e as Error).message })
     } finally {
@@ -569,7 +646,12 @@ export function WorkspaceView() {
   const currentFileType = selectedFile ? getFileType(selectedFile) : null
 
   // 内容是否已修改（dirty 状态）
-  const isDirty = selectedFile !== null && fileContent !== originalContent
+  // - isInitializing 守卫：屏蔽文件加载后短暂窗口期的首次 onChange，避免误报
+  // - trim 比较：忽略首尾空白差异（部分编辑器会规范化行尾/末尾换行）
+  const isDirty =
+    selectedFile !== null &&
+    !isInitializing.current &&
+    fileContent.trim() !== (originalContent || '').trim()
 
   // ----------------------------------------------------
   // 渲染
@@ -809,40 +891,71 @@ export function WorkspaceView() {
                   />
                 </div>
               </ScrollArea>
-            ) : currentFileType === 'markdown' ? (
-              // Markdown 编辑器（MDXEditor）
-              mounted ? (
-                <MarkdownEditor
-                  key={selectedFile}
-                  markdown={fileContent}
-                  onChange={setFileContent}
-                  onSave={handleSave}
-                />
-              ) : (
-                <div className="p-4 space-y-2">
-                  <Skeleton className="h-8 w-full" />
-                  <Skeleton className="h-4 w-2/3" />
-                  <Skeleton className="h-4 w-1/2" />
-                  <Skeleton className="h-32 w-full" />
-                </div>
-              )
             ) : (
-              // 代码 / 文本编辑器（textarea）
-              <Textarea
-                key={selectedFile}
-                value={fileContent}
-                onChange={(e) => setFileContent(e.target.value)}
-                onKeyDown={(e) => {
-                  // Ctrl+S / Cmd+S 保存
-                  if ((e.ctrlKey || e.metaKey) && e.key === 's') {
-                    e.preventDefault()
-                    handleSave()
-                  }
-                }}
-                className="h-full w-full rounded-none border-0 resize-none font-mono text-sm leading-relaxed focus-visible:ring-0"
-                placeholder="文件内容为空"
-                spellCheck={false}
-              />
+              // 编辑器区（markdown / code / text 统一使用 Monaco，支持主题切换与语法高亮）
+              <div className="flex h-full flex-col">
+                {/* 编辑/预览切换按钮（仅 markdown 文件显示） */}
+                {currentFileType === 'markdown' && (
+                  <div className="flex items-center gap-1 border-b border-border px-2 py-1">
+                    <Button
+                      size="sm"
+                      variant={previewMode === 'edit' ? 'default' : 'ghost'}
+                      onClick={() => setPreviewMode('edit')}
+                      className="h-7"
+                    >
+                      编辑
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={previewMode === 'preview' ? 'default' : 'ghost'}
+                      onClick={() => setPreviewMode('preview')}
+                      className="h-7"
+                    >
+                      预览
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={previewMode === 'split' ? 'default' : 'ghost'}
+                      onClick={() => setPreviewMode('split')}
+                      className="h-7"
+                    >
+                      分屏
+                    </Button>
+                  </div>
+                )}
+
+                {/* 编辑器/预览区 */}
+                <div className="flex min-h-0 flex-1">
+                  {/* 编辑面板：非 markdown 始终显示；markdown 仅在 edit/split 模式显示 */}
+                  {(currentFileType !== 'markdown' ||
+                    previewMode === 'edit' ||
+                    previewMode === 'split') && (
+                    <div
+                      className={
+                        previewMode === 'split' && currentFileType === 'markdown'
+                          ? 'min-w-0 flex-1 border-r border-border'
+                          : 'min-w-0 flex-1'
+                      }
+                    >
+                      <MonacoEditorWrapper
+                        key={selectedFile}
+                        value={fileContent}
+                        onChange={setFileContent}
+                        language={getMonacoLanguage(selectedFile)}
+                        onSave={handleSave}
+                      />
+                    </div>
+                  )}
+
+                  {/* 预览面板（仅 markdown，且 preview/split 模式） */}
+                  {currentFileType === 'markdown' &&
+                    (previewMode === 'preview' || previewMode === 'split') && (
+                      <div className="min-w-0 flex-1 overflow-auto p-4">
+                        <MarkdownPreview content={fileContent} />
+                      </div>
+                    )}
+                </div>
+              </div>
             )}
           </div>
         </div>
