@@ -57,7 +57,8 @@ const NAV_COMMANDS: CommandItemDef[] = [
   { id: 'nav-knowledge', label: '知识库', desc: '文档管理与智能体调用', icon: BookOpen, view: 'knowledge', keywords: ['knowledge', '知识', '文档', '文档库', '注入'] },
   { id: 'nav-workspace', label: '工作空间', desc: '智能体产物与文件编辑', icon: FolderOpen, view: 'workspace', keywords: ['workspace', '工作空间', '文件', '产物', '编辑'] },
   { id: 'nav-memory', label: '记忆与做梦', desc: '记忆浏览与做梦管理', icon: Brain, view: 'memory', keywords: ['memory', '记忆', '做梦', '回忆', 'consolidation'] },
-  { id: 'nav-analytics', label: '数据中心', desc: '用量分析与资讯动态', icon: BarChart3, view: 'analytics', keywords: ['analytics', 'usage', 'feed', '分析', '数据', '成本', '用量', '资讯', '论文', '动态', '新闻'] },
+  { id: 'nav-analytics', label: '数据中心', desc: '用量分析与成本统计', icon: BarChart3, view: 'analytics', keywords: ['analytics', 'usage', '分析', '数据', '成本', '用量', '统计'] },
+  { id: 'nav-feed', label: '最新动态', desc: 'AI 资讯与论文追踪', icon: Newspaper, view: 'feed', keywords: ['feed', '资讯', '论文', '动态', '新闻', 'arxiv', 'news', 'papers'] },
   { id: 'nav-settings', label: '平台设置', desc: '系统配置与平台偏好', icon: Settings, view: 'settings', keywords: ['settings', '设置', '配置', '偏好', 'platform', '平台'] },
   { id: 'nav-users', label: '用户管理', desc: '用户账号与权限管理', icon: Users, view: 'users', keywords: ['users', '用户', '账号', '权限', '角色', 'admin'] },
 ]
@@ -67,8 +68,8 @@ const ACTION_COMMANDS: CommandItemDef[] = [
   { id: 'act-start-chat', label: '开始对话', desc: '与智能体开始新对话', icon: MessageSquare, view: 'chat', keywords: ['对话', '聊天', '开始'] },
   { id: 'act-new-task', label: '新建任务', desc: '为智能体分配新任务', icon: CheckSquare, view: 'tasks', keywords: ['新建', '任务', '分配'] },
   { id: 'act-new-workflow', label: '编排工作流', desc: '创建多智能体协作流水线', icon: Workflow, view: 'workflows', keywords: ['工作流', '编排', '创建'] },
-  { id: 'act-search-papers', label: '搜索论文', desc: '检索 AI 相关学术论文', icon: BookOpen, view: 'analytics', keywords: ['论文', '搜索', '检索'] },
-  { id: 'act-refresh-news', label: '刷新资讯', desc: '获取最新 AI 前沿动态', icon: Newspaper, view: 'analytics', keywords: ['资讯', '刷新', '最新'] },
+  { id: 'act-search-papers', label: '搜索论文', desc: '检索 AI 相关学术论文', icon: BookOpen, view: 'feed', keywords: ['论文', '搜索', '检索'] },
+  { id: 'act-refresh-news', label: '刷新资讯', desc: '获取最新 AI 前沿动态', icon: Newspaper, view: 'feed', keywords: ['资讯', '刷新', '最新'] },
 ]
 
 // 搜索结果类型

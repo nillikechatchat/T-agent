@@ -18,7 +18,8 @@ const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
   knowledge: { title: '知识库', subtitle: '文档管理与智能体调用' },
   workspace: { title: '工作空间', subtitle: '文件预览与在线编辑' },
   memory: { title: '记忆与做梦', subtitle: '查看智能体记忆、触发做梦、管理记忆条目' },
-  analytics: { title: '数据中心', subtitle: '用量分析与资讯动态' },
+  analytics: { title: '数据中心', subtitle: '用量分析与成本统计' },
+  feed: { title: '最新动态', subtitle: 'AI 资讯与论文追踪' },
   settings: { title: '平台设置', subtitle: '系统配置与平台偏好' },
   users: { title: '用户管理', subtitle: '用户账号与权限管理' },
 }

@@ -10,7 +10,8 @@ export type ViewKey =
   | 'knowledge'   // 知识库（文档管理 + 智能体调用）
   | 'workspace'   // 工作空间（文件预览编辑）
   | 'memory'      // 记忆与做梦管理
-  | 'analytics'   // 合并原 feed + usage（用量分析 + 最新动态）
+  | 'analytics'   // 用量分析与成本统计（原 feed 已拆出为独立菜单）
+  | 'feed'        // 最新动态（AI 资讯与论文追踪，从 analytics 拆出）
   | 'settings'    // 合并原 platform（系统设置 + 平台配置）
   | 'users'       // 用户管理（账号与权限管理）
 

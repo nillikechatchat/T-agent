@@ -12,7 +12,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { FeedView } from './feed-view'
 import { UsageView } from './usage-view'
 import {
   BarChart3, MessageSquare, Zap, Activity,
@@ -229,7 +228,7 @@ export function AnalyticsView() {
               </div>
               <div>
                 <h2 className="text-2xl font-bold tracking-tight">数据中心</h2>
-                <p className="text-xs text-muted-foreground">实时洞察 · 用量分析 · 资讯动态</p>
+                <p className="text-xs text-muted-foreground">实时洞察 · 用量分析 · 成本统计</p>
               </div>
             </div>
           </div>
@@ -286,25 +285,8 @@ export function AnalyticsView() {
         </div>
       )}
 
-      {/* Tab 切换：用量分析 / 最新动态 */}
-      <Tabs defaultValue="usage">
-        <TabsList>
-          <TabsTrigger value="usage">
-            <BarChart3 className="h-3.5 w-3.5" />
-            用量分析
-          </TabsTrigger>
-          <TabsTrigger value="feed">
-            <Sparkles className="h-3.5 w-3.5" />
-            最新动态
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="usage">
-          <UsageView hideHeader />
-        </TabsContent>
-        <TabsContent value="feed">
-          <FeedView hideHeader />
-        </TabsContent>
-      </Tabs>
+      {/* 用量分析（最新动态已拆出为独立菜单） */}
+      <UsageView hideHeader />
     </div>
   )
 }

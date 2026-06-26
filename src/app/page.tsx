@@ -15,6 +15,7 @@ import { WorkflowsView } from '@/components/views/workflows-view'
 import { KnowledgeView } from '@/components/views/knowledge-view'
 import { WorkspaceView } from '@/components/views/workspace-view'
 import { MemoryView } from '@/components/views/memory-view'
+import { FeedView } from '@/components/views/feed-view'
 import { UsersView } from '@/components/views/users-view'
 import { AgentDetailPanel } from '@/components/app/agent-detail-panel'
 import { CommandPalette } from '@/components/app/command-palette'
@@ -53,6 +54,7 @@ export default function Home() {
                 {view === 'workspace' && <WorkspaceView />}
                 {view === 'memory' && <MemoryView />}
                 {view === 'analytics' && <AnalyticsView />}
+                {view === 'feed' && <FeedView />}
                 {view === 'settings' && <SettingsView />}
                 {view === 'users' && <UsersView />}
               </ViewErrorBoundary>

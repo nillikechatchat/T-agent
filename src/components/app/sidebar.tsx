@@ -21,6 +21,7 @@ import {
   BookOpen,
   Users,
   Brain,
+  Newspaper,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -43,16 +44,17 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'dashboard', label: '仪表盘', icon: LayoutDashboard, desc: '总览平台运行状态', group: '核心' },
   { key: 'agents', label: '智能体', icon: Bot, desc: '创建与管理智能体', group: '核心' },
   { key: 'chat', label: '对话', icon: MessageSquare, desc: '与智能体实时对话', group: '核心' },
-  { key: 'tasks', label: '任务', icon: CheckSquare, desc: '任务编排与跟踪', group: '核心' },
+  { key: 'tasks', label: '任务', icon: CheckSquare, desc: '任务跟踪与待办', group: '核心' },
   // 编排区
   { key: 'workflows', label: '工作流', icon: Workflow, desc: '多智能体协作画布', group: '编排' },
   // 生态区
   { key: 'skills', label: '技能市场', icon: Sparkles, desc: '技能与模板管理', group: '生态' },
   { key: 'knowledge', label: '知识库', icon: BookOpen, desc: '文档管理与智能体调用', group: '生态' },
-  { key: 'workspace', label: '工作空间', icon: FolderOpen, desc: '智能体产物与文件编辑', group: '生态' },
+  { key: 'workspace', label: '工作空间', icon: FolderOpen, desc: '智能体产物草稿与文件编辑', group: '生态' },
   { key: 'memory', label: '记忆', icon: Brain, desc: '记忆与做梦管理', group: '生态' },
   // 分析区
-  { key: 'analytics', label: '数据中心', icon: BarChart3, desc: '用量分析与资讯动态', group: '分析' },
+  { key: 'analytics', label: '数据中心', icon: BarChart3, desc: '用量分析与成本统计', group: '分析' },
+  { key: 'feed', label: '最新动态', icon: Newspaper, desc: 'AI 资讯与论文追踪', group: '分析' },
   // 系统
   { key: 'settings', label: '设置', icon: Settings, desc: '平台与系统配置', group: '系统' },
   { key: 'users', label: '用户管理', icon: Users, desc: '用户账号与权限管理', group: '系统' },
