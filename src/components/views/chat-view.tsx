@@ -50,8 +50,11 @@ import {
   Settings,
   PanelLeft,
   FolderOpen,
+  MessageSquare,
 } from 'lucide-react'
-import { ConversationSidebar } from '@/components/chat/conversation-sidebar'
+import { Sheet, SheetContent } from '@/components/ui/sheet'
+import { AgentList } from '@/components/chat/agent-list'
+import { ConversationList } from '@/components/chat/conversation-list'
 import { ChatInput } from '@/components/chat/chat-input'
 import {
   GroupMessageBubble,
@@ -85,6 +88,7 @@ export function ChatView() {
     setSelectedAgentId,
     selectedConversationId,
     setSelectedConversationId,
+    setView,
   } = useAppStore()
 
   const [agents, setAgents] = useState<Agent[]>([])
@@ -100,9 +104,10 @@ export function ChatView() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadGroupError, setLoadGroupError] = useState<string | null>(null)
 
-  // 移动端侧边栏抽屉
+  // 移动端抽屉：智能体列表 / 会话列表
   const isMobile = useIsMobile()
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
+  const [mobileAgentOpen, setMobileAgentOpen] = useState(false)
+  const [mobileConvOpen, setMobileConvOpen] = useState(false)
 
   const [input, setInput] = useState('')
   const [deleteConvId, setDeleteConvId] = useState<string | null>(null)
@@ -250,6 +255,7 @@ export function ChatView() {
   // 切换智能体
   const handleAgentChange = (agentId: string) => {
     setSelectedAgentId(agentId)
+    setMobileAgentOpen(false)
   }
 
   // 发送消息
@@ -890,9 +896,10 @@ export function ChatView() {
   // ---------- 加载中 ----------
   if (loadingAgents) {
     return (
-      <div className="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-4 h-[calc(100vh-9rem)]">
-        <Skeleton className="h-full rounded-xl" />
-        <Skeleton className="h-full rounded-xl" />
+      <div className="flex h-[calc(100vh-9rem)] gap-3">
+        <Skeleton className="hidden xl:block w-[15rem] shrink-0 rounded-xl" />
+        <Skeleton className="hidden lg:block w-[16rem] shrink-0 rounded-xl" />
+        <Skeleton className="flex-1 rounded-xl" />
       </div>
     )
   }
@@ -923,52 +930,70 @@ export function ChatView() {
   const AgentIcon = TYPE_ICON_MAP[agentInfo.icon] ?? Bot
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-4 h-[calc(100vh-9rem)]">
-      {/* ============ 左侧栏 ============ */}
-      <ConversationSidebar
-        groupMode={groupMode}
-        onModeChange={setGroupMode}
-        agents={agents}
-        currentAgent={currentAgent}
-        onAgentChange={handleAgentChange}
-        onNewConversation={handleNewConversation}
-        conversations={conversations}
-        loadingConvs={loadingConvs}
-        selectedConversationId={selectedConversationId}
-        onSelectConversation={(id) => {
-          setSelectedConversationId(id)
-          setMobileSidebarOpen(false)
-        }}
-        onDeleteConversation={setDeleteConvId}
-        groupConversations={groupConversations}
-        loadingGroupConvs={loadingGroupConvs}
-        selectedGroupConvId={selectedGroupConvId}
-        onSelectGroupConversation={(id) => {
-          setSelectedGroupConvId(id)
-          setMobileSidebarOpen(false)
-        }}
-        onDeleteGroupConversation={setDeleteGroupConvId}
-        onManageGroup={handleOpenManageGroup}
-        onCreateGroup={() => setShowCreateGroup(true)}
-        isMobile={isMobile}
-        mobileSidebarOpen={mobileSidebarOpen}
-        onMobileSidebarOpenChange={setMobileSidebarOpen}
-      />
+    <div className="flex h-[calc(100vh-9rem)] gap-3">
+      {/* ============ 左栏：智能体/群聊列表（xl+ 桌面端） ============ */}
+      <div className="hidden xl:flex w-[15rem] shrink-0 flex-col">
+        <AgentList
+          agents={agents}
+          currentAgentId={currentAgent.id}
+          onAgentChange={handleAgentChange}
+          groupMode={groupMode}
+          onModeChange={setGroupMode}
+          groupConversations={groupConversations}
+          loadingGroupConvs={loadingGroupConvs}
+          selectedGroupConvId={selectedGroupConvId}
+          onSelectGroupConversation={(id) => setSelectedGroupConvId(id)}
+          onDeleteGroupConversation={setDeleteGroupConvId}
+          onManageGroup={handleOpenManageGroup}
+          onCreateGroup={() => setShowCreateGroup(true)}
+          onCreateAgent={() => setView('agents')}
+        />
+      </div>
 
-      {/* ============ 右侧主区 ============ */}
-      <section className="flex flex-col rounded-xl border border-border bg-card/30 overflow-hidden">
+      {/* ============ 中栏：会话列表（lg+ 桌面端，群聊模式隐藏） ============ */}
+      {!groupMode && (
+        <div className="hidden lg:flex w-[16rem] shrink-0 flex-col">
+          <ConversationList
+            conversations={conversations}
+            selectedId={selectedConversationId}
+            onSelect={(id) => {
+              setSelectedConversationId(id)
+              setMobileConvOpen(false)
+            }}
+            onDelete={setDeleteConvId}
+            onNew={handleNewConversation}
+            loading={loadingConvs}
+            currentAgent={currentAgent}
+          />
+        </div>
+      )}
+
+      {/* ============ 右栏：对话区 ============ */}
+      <section className="flex-1 flex flex-col rounded-xl border border-border bg-card/30 overflow-hidden min-w-0">
         {/* 顶部：会话标题 + 智能体信息 */}
         <header className="flex items-center justify-between gap-2 sm:gap-3 border-b border-border px-3 sm:px-4 py-3 bg-card/60">
-          {/* 移动端侧边栏触发按钮 */}
+          {/* 移动端：切换智能体/群聊抽屉（xl 以下可见） */}
           <Button
             variant="outline"
             size="icon"
-            className="lg:hidden h-8 w-8 shrink-0 focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-            onClick={() => setMobileSidebarOpen(true)}
-            aria-label="打开会话列表"
+            className="xl:hidden h-8 w-8 shrink-0 focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+            onClick={() => setMobileAgentOpen(true)}
+            aria-label="打开智能体列表"
           >
             <PanelLeft className="h-4 w-4" />
           </Button>
+          {/* 移动端：切换会话抽屉（lg 以下可见，仅单聊模式） */}
+          {!groupMode && (
+            <Button
+              variant="outline"
+              size="icon"
+              className="lg:hidden h-8 w-8 shrink-0 focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+              onClick={() => setMobileConvOpen(true)}
+              aria-label="打开会话列表"
+            >
+              <MessageSquare className="h-4 w-4" />
+            </Button>
+          )}
           {groupMode ? (
             /* 群聊 header */
             <>
@@ -1246,6 +1271,59 @@ export function ChatView() {
           />
         )}
       </section>
+
+      {/* ============ 移动端抽屉：智能体/群聊列表 ============ */}
+      <Sheet open={isMobile && mobileAgentOpen} onOpenChange={setMobileAgentOpen}>
+        <SheetContent side="left" className="w-[85%] max-w-xs p-0 flex flex-col">
+          <AgentList
+            agents={agents}
+            currentAgentId={currentAgent.id}
+            onAgentChange={handleAgentChange}
+            groupMode={groupMode}
+            onModeChange={setGroupMode}
+            groupConversations={groupConversations}
+            loadingGroupConvs={loadingGroupConvs}
+            selectedGroupConvId={selectedGroupConvId}
+            onSelectGroupConversation={(id) => {
+              setSelectedGroupConvId(id)
+              setMobileAgentOpen(false)
+            }}
+            onDeleteGroupConversation={setDeleteGroupConvId}
+            onManageGroup={(conv) => {
+              setMobileAgentOpen(false)
+              handleOpenManageGroup(conv)
+            }}
+            onCreateGroup={() => {
+              setMobileAgentOpen(false)
+              setShowCreateGroup(true)
+            }}
+            onCreateAgent={() => {
+              setMobileAgentOpen(false)
+              setView('agents')
+            }}
+          />
+        </SheetContent>
+      </Sheet>
+
+      {/* ============ 移动端抽屉：会话列表（仅单聊模式） ============ */}
+      {!groupMode && (
+        <Sheet open={isMobile && mobileConvOpen} onOpenChange={setMobileConvOpen}>
+          <SheetContent side="left" className="w-[85%] max-w-xs p-0 flex flex-col">
+            <ConversationList
+              conversations={conversations}
+              selectedId={selectedConversationId}
+              onSelect={(id) => {
+                setSelectedConversationId(id)
+                setMobileConvOpen(false)
+              }}
+              onDelete={setDeleteConvId}
+              onNew={handleNewConversation}
+              loading={loadingConvs}
+              currentAgent={currentAgent}
+            />
+          </SheetContent>
+        </Sheet>
+      )}
 
       {/* 删除单智能体会话确认 */}
       <AlertDialog open={!!deleteConvId} onOpenChange={(o) => !o && setDeleteConvId(null)}>

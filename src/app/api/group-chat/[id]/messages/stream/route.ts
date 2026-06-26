@@ -317,10 +317,27 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
         // 5. 解析 @ 提及，严格 @ 规则
         const userMentions = parseMentions(content, allAgentInfos)
+        // 检测消息中所有 @名字 模式，找出未匹配到智能体的名字
+        const mentionedNames = new Set(userMentions.map((m) => m.name))
+        const allMentionMatches =
+          content.match(/@([^\s@,，。.！!？?；;:：]+)/g) || []
+        const allMentionNames = allMentionMatches
+          .map((m) => m.slice(1))
+          .filter((name) => name.length > 0)
+        const unmatchedNames = [...new Set(allMentionNames)].filter(
+          (name) => !mentionedNames.has(name)
+        )
+
         if (userMentions.length === 0) {
-          // 无 @：返回 hint 消息，不触发任何智能体
-          const hintContent =
-            '💡 群聊中请使用 **@智能体名** 指定要回复的智能体。没有被 @ 的智能体不会响应。'
+          // 无有效 @：根据是否有未匹配名字返回精确提示
+          let hintContent: string
+          if (unmatchedNames.length > 0) {
+            const namesStr = unmatchedNames.map((n) => `"${n}"`).join('、')
+            hintContent = `未找到名为 ${namesStr} 的智能体。请检查名称拼写，或在群聊管理中将其加入群聊。`
+          } else {
+            hintContent =
+              '💡 群聊中请使用 **@智能体名** 指定要回复的智能体。没有被 @ 的智能体不会响应。'
+          }
           await db.groupMessage.create({
             data: {
               groupConversationId: id,
@@ -454,6 +471,32 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           where: { id },
           data: { updatedAt: new Date() },
         })
+
+        // 7.5 若有部分 @ 名字未匹配到智能体（已有部分匹配成功），追加一条系统提示
+        // 不影响已匹配智能体的回复
+        if (unmatchedNames.length > 0 && userMentions.length > 0) {
+          const namesStr = unmatchedNames.map((n) => `"${n}"`).join('、')
+          const warnContent = `⚠️ 未找到名为 ${namesStr} 的智能体，已跳过。请检查名称或将其加入群聊。`
+          await db.groupMessage.create({
+            data: {
+              groupConversationId: id,
+              role: 'assistant',
+              content: warnContent,
+              agentId: '',
+              agentName: '系统提示',
+              tokens: 0,
+            },
+          })
+          send({ type: 'agent_start', agentId: '', agentName: '系统提示' })
+          send({ type: 'token', content: warnContent })
+          send({
+            type: 'agent_done',
+            agentId: '',
+            agentName: '系统提示',
+            reply: warnContent,
+            tokens: 0,
+          })
+        }
 
         // 8. 全部完成
         send({ type: 'done', totalAgents, successAgents })
