@@ -17,8 +17,10 @@ import {
   TrendingUp,
   Calendar,
   ChevronDown,
+  ChevronRight,
   Brain,
   Loader2,
+  Wrench,
 } from 'lucide-react'
 
 // a2ui 卡片类型
@@ -130,6 +132,60 @@ function parseA2UI(jsonStr: string): A2UICard | null {
     }
   } catch {}
   return null
+}
+
+// ====================================================
+// 工具调用折叠组件
+// ====================================================
+interface ToolCallItem {
+  tool: string
+  args: Record<string, unknown>
+  result?: unknown
+}
+
+function ToolCallBlock({ toolCalls }: { toolCalls: ToolCallItem[] }) {
+  const [collapsed, setCollapsed] = useState(true)
+
+  if (!toolCalls || toolCalls.length === 0) return null
+
+  return (
+    <div className="mb-2 rounded-lg border border-amber-500/20 bg-amber-500/5 overflow-hidden">
+      <button
+        onClick={() => setCollapsed(!collapsed)}
+        className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left hover:bg-amber-500/10 transition-colors"
+      >
+        <Wrench className="h-3 w-3 text-amber-500 shrink-0" />
+        <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+          工具调用（{toolCalls.length}）
+        </span>
+        <ChevronDown className={cn(
+          'h-3 w-3 text-muted-foreground transition-transform ml-auto',
+          collapsed && '-rotate-90'
+        )} />
+      </button>
+      {!collapsed && (
+        <div className="px-2.5 pb-2 pt-0.5 space-y-1.5">
+          {toolCalls.map((tc, i) => (
+            <div key={i} className="text-[11px] font-mono">
+              <div className="text-amber-600 dark:text-amber-400 font-semibold">
+                {tc.tool}
+              </div>
+              {Object.keys(tc.args).length > 0 && (
+                <div className="text-muted-foreground mt-0.5">
+                  参数: {JSON.stringify(tc.args)}
+                </div>
+              )}
+              {tc.result !== undefined && (
+                <div className="text-emerald-600 dark:text-emerald-400 mt-0.5">
+                  结果: {typeof tc.result === 'string' ? tc.result : JSON.stringify(tc.result)}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 // ====================================================
@@ -294,7 +350,19 @@ function ChartRenderer({ code, language }: { code: string; language: string }) {
 // ====================================================
 // 主组件
 // ====================================================
-export function MessageContent({ content, thinking, isStreaming }: { content: string; thinking?: string; isStreaming?: boolean }) {
+export function MessageContent({
+  content,
+  thinking,
+  isStreaming,
+  toolCalls,
+  truncated,
+}: {
+  content: string
+  thinking?: string
+  isStreaming?: boolean
+  toolCalls?: Array<{ tool: string; args: Record<string, unknown>; result?: unknown }>
+  truncated?: boolean
+}) {
   // 预处理：提取 a2ui 代码块，分割为 Markdown 段落和 a2ui 卡片
   const segments = useMemo(() => {
     const parts: Array<{ type: 'markdown' | 'a2ui'; content: string; card?: A2UICard }> = []
@@ -323,6 +391,9 @@ export function MessageContent({ content, thinking, isStreaming }: { content: st
     <div className="space-y-0">
       {/* 思考过程折叠块 */}
       <ThinkingBlock thinking={thinking || ''} isStreaming={isStreaming} />
+
+      {/* 工具调用折叠块 */}
+      <ToolCallBlock toolCalls={toolCalls || []} />
 
       {/* 内容渲染 */}
       {segments.map((seg, i) => {
@@ -439,6 +510,16 @@ export function MessageContent({ content, thinking, isStreaming }: { content: st
 
       {/* 流式输出时的打字光标 */}
       {isStreaming && content && <span className="typing-cursor" />}
+
+      {/* 截断提示 */}
+      {truncated && !isStreaming && (
+        <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5">
+          <AlertTriangle className="h-3 w-3 text-amber-500 shrink-0" />
+          <span className="text-[11px] text-amber-600 dark:text-amber-400">
+            回复因长度限制被截断，可发送「继续」获取后续内容
+          </span>
+        </div>
+      )}
     </div>
   )
 }

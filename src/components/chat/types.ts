@@ -28,6 +28,12 @@ export interface Message {
   tokens?: number
   createdAt: string
   isStreaming?: boolean
+  toolCalls?: Array<{
+    tool: string
+    args: Record<string, unknown>
+    result?: unknown
+  }>
+  truncated?: boolean // 回复是否被截断
 }
 
 // ---------- 群聊类型 ----------
@@ -73,6 +79,12 @@ export interface GroupMessage {
   status?: 'success' | 'failed'
   error?: string
   isStreaming?: boolean
+  toolCalls?: Array<{
+    tool: string
+    args: Record<string, unknown>
+    result?: unknown
+  }>
+  truncated?: boolean // 回复是否被截断
 }
 
 // ---------- @ 提及相关类型 ----------

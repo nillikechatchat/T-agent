@@ -545,6 +545,7 @@ export interface StreamChunk {
   content?: string
   usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
   error?: string
+  truncated?: boolean // 回复是否因 max_tokens 截断
 }
 
 // OpenAI 兼容接口的流式实现（适用于所有 OPENAI_COMPATIBLE_PROVIDERS + ZAI + custom）
@@ -560,6 +561,7 @@ async function* streamOpenAICompatible(
     temperature: options.temperature ?? 0.7,
     stream: true,
     stream_options: { include_usage: true }, // 请求 usage 统计
+    max_tokens: 8192, // 设置最大输出 token，避免模型默认值过小导致截断
   }
 
   const res = await fetch(url, {
@@ -583,6 +585,17 @@ async function* streamOpenAICompatible(
   let inputTokens = 0
   let outputTokens = 0
   let totalTokens = 0
+  // think/thinking 文本标签解析（部分模型用文本标签包裹思考内容，而非 reasoning_content）
+  // 标签字面量用拼接构造，避免源码中的 think 标签被渲染层处理
+  const T_OPEN = '<' + 'think' + '>'
+  const T_CLOSE = '<' + '/think' + '>'
+  const START_TAGS = [T_OPEN, '<thinking>']
+  const END_TAGS = [T_CLOSE, '</thinking>']
+  const MAX_START_LEN = Math.max(T_OPEN.length, '<thinking>'.length)
+  const MAX_END_LEN = Math.max(T_CLOSE.length, '</thinking>'.length)
+  let inThinking = false // 是否在 think 标签内
+  let thinkBuffer = '' // 累积缓冲（用于跨 chunk 的标签检测）
+  let truncated = false // 是否因 max_tokens 截断
 
   try {
     while (true) {
@@ -604,9 +617,74 @@ async function* streamOpenAICompatible(
             // 思考链增量（GLM/DeepSeek 等模型在 reasoning_content 中返回）
             const reasoningDelta = json.choices?.[0]?.delta?.reasoning_content
             if (reasoningDelta) yield { type: 'thinking', content: reasoningDelta }
-            // 内容增量
-            const delta = json.choices?.[0]?.delta?.content
-            if (delta) yield { type: 'token', content: delta }
+            // 内容增量（解析 think/thinking 文本标签，部分模型用文本标签包裹思考内容）
+            const deltaContent = json.choices?.[0]?.delta?.content
+            if (deltaContent) {
+              thinkBuffer += deltaContent
+              // 循环处理 buffer 中的标签（标签可能跨 chunk 被截断）
+              while (true) {
+                if (inThinking) {
+                  // 在 thinking 内，寻找结束标签
+                  let endIdx = -1
+                  let endTag = ''
+                  for (const tag of END_TAGS) {
+                    const idx = thinkBuffer.indexOf(tag)
+                    if (idx !== -1 && (endIdx === -1 || idx < endIdx)) {
+                      endIdx = idx
+                      endTag = tag
+                    }
+                  }
+                  if (endIdx !== -1) {
+                    // 找到结束标签，提取 thinking 内容
+                    const thinkContent = thinkBuffer.slice(0, endIdx)
+                    if (thinkContent) yield { type: 'thinking', content: thinkContent }
+                    thinkBuffer = thinkBuffer.slice(endIdx + endTag.length)
+                    inThinking = false
+                  } else {
+                    // 没找到结束标签，但可能标签被截断
+                    // 保留最后 MAX_END_LEN 个字符防止标签被截断
+                    if (thinkBuffer.length > MAX_END_LEN) {
+                      const toYield = thinkBuffer.slice(0, -MAX_END_LEN)
+                      if (toYield) yield { type: 'thinking', content: toYield }
+                      thinkBuffer = thinkBuffer.slice(-MAX_END_LEN)
+                    }
+                    break
+                  }
+                } else {
+                  // 不在 thinking 内，寻找开始标签
+                  let startIdx = -1
+                  let startTag = ''
+                  for (const tag of START_TAGS) {
+                    const idx = thinkBuffer.indexOf(tag)
+                    if (idx !== -1 && (startIdx === -1 || idx < startIdx)) {
+                      startIdx = idx
+                      startTag = tag
+                    }
+                  }
+                  if (startIdx !== -1) {
+                    // 找到开始标签，先输出标签前的内容作为 token
+                    const beforeThink = thinkBuffer.slice(0, startIdx)
+                    if (beforeThink) yield { type: 'token', content: beforeThink }
+                    thinkBuffer = thinkBuffer.slice(startIdx + startTag.length)
+                    inThinking = true
+                  } else {
+                    // 没找到开始标签，但可能标签被截断
+                    // 保留最后 MAX_START_LEN 个字符防止标签被截断
+                    if (thinkBuffer.length > MAX_START_LEN) {
+                      const toYield = thinkBuffer.slice(0, -MAX_START_LEN)
+                      if (toYield) yield { type: 'token', content: toYield }
+                      thinkBuffer = thinkBuffer.slice(-MAX_START_LEN)
+                    }
+                    break
+                  }
+                }
+              }
+            }
+            // 检测 finish_reason（达到 max_tokens 时为 'length'）
+            const finishReason = json.choices?.[0]?.finish_reason
+            if (finishReason === 'length') {
+              truncated = true
+            }
             // usage 统计（最后一帧）
             if (json.usage) {
               inputTokens = json.usage.prompt_tokens ?? 0
@@ -622,7 +700,15 @@ async function* streamOpenAICompatible(
   } finally {
     reader.releaseLock()
   }
-  yield { type: 'done', usage: { inputTokens, outputTokens, totalTokens } }
+  // flush 剩余 buffer（标签未闭合或流提前结束时）
+  if (thinkBuffer) {
+    if (inThinking) {
+      yield { type: 'thinking', content: thinkBuffer }
+    } else {
+      yield { type: 'token', content: thinkBuffer }
+    }
+  }
+  yield { type: 'done', usage: { inputTokens, outputTokens, totalTokens }, truncated }
 }
 
 // Anthropic 流式

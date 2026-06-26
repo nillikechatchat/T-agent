@@ -336,16 +336,52 @@ export function ChatView() {
               setMessages((prev) => prev.map((m) =>
                 m.id === assistantId ? { ...m, content: m.content + json.content } : m
               ))
-            } else if (json.type === 'done') {
-              // 完成：标记为非流式，更新 id
+            } else if (json.type === 'tool_call') {
+              // 工具调用：追加到助手消息（折叠展示）
               setMessages((prev) => prev.map((m) =>
-                m.id === assistantId ? { ...m, isStreaming: false, tokens: json.tokens } : m
+                m.id === assistantId
+                  ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args, result: json.result }] }
+                  : m
+              ))
+            } else if (json.type === 'done') {
+              // 完成：标记为非流式，更新 tokens 和截断标记
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId ? { ...m, isStreaming: false, tokens: json.tokens, truncated: json.truncated } : m
               ))
             } else if (json.type === 'error') {
               setMessages((prev) => prev.map((m) =>
                 m.id === assistantId ? { ...m, content: `抱歉，出错了：${json.message}`, isStreaming: false } : m
               ))
               toast.error('回复失败', { description: json.message })
+            }
+          } catch {}
+        }
+      }
+
+      // while 循环结束后，flush 残留 buffer（最后未以 \n\n 结尾的事件）
+      if (buffer.trim()) {
+        for (const line of buffer.split('\n')) {
+          if (!line.startsWith('data: ')) continue
+          try {
+            const json = JSON.parse(line.slice(6))
+            if (json.type === 'thinking') {
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId ? { ...m, thinking: (m.thinking || '') + json.content } : m
+              ))
+            } else if (json.type === 'token') {
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId ? { ...m, content: m.content + json.content } : m
+              ))
+            } else if (json.type === 'tool_call') {
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args, result: json.result }] }
+                  : m
+              ))
+            } else if (json.type === 'done') {
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId ? { ...m, isStreaming: false, tokens: json.tokens, truncated: json.truncated } : m
+              ))
             }
           } catch {}
         }
@@ -722,6 +758,13 @@ export function ChatView() {
               setGroupMessages((prev) => prev.map((m) =>
                 m.id === currentAgentMsgId ? { ...m, content: m.content + json.content } : m
               ))
+            } else if (json.type === 'tool_call' && currentAgentMsgId) {
+              // 工具调用：追加到当前智能体消息（折叠展示）
+              setGroupMessages((prev) => prev.map((m) =>
+                m.id === currentAgentMsgId
+                  ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args }] }
+                  : m
+              ))
             } else if (json.type === 'agent_done' && currentAgentMsgId) {
               // 单个智能体回复完成：标记为非流式，更新 tokens
               setGroupMessages((prev) => prev.map((m) =>
@@ -743,6 +786,39 @@ export function ChatView() {
                 currentAgentMsgId = null
               }
               toast.error('群聊回复失败', { description: json.message })
+            }
+          } catch {}
+        }
+      }
+
+      // while 循环结束后，flush 残留 buffer（最后未以 \n\n 结尾的事件）
+      if (buffer.trim()) {
+        for (const line of buffer.split('\n')) {
+          if (!line.startsWith('data: ')) continue
+          try {
+            const json = JSON.parse(line.slice(6))
+            if (json.type === 'thinking' && currentAgentMsgId) {
+              setGroupMessages((prev) => prev.map((m) =>
+                m.id === currentAgentMsgId ? { ...m, thinking: (m.thinking || '') + json.content } : m
+              ))
+            } else if (json.type === 'token' && currentAgentMsgId) {
+              setGroupMessages((prev) => prev.map((m) =>
+                m.id === currentAgentMsgId ? { ...m, content: m.content + json.content } : m
+              ))
+            } else if (json.type === 'tool_call' && currentAgentMsgId) {
+              setGroupMessages((prev) => prev.map((m) =>
+                m.id === currentAgentMsgId
+                  ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args }] }
+                  : m
+              ))
+            } else if (json.type === 'agent_done' && currentAgentMsgId) {
+              setGroupMessages((prev) => prev.map((m) =>
+                m.id === currentAgentMsgId ? { ...m, isStreaming: false, tokens: json.tokens ?? 0 } : m
+              ))
+              currentAgentMsgId = null
+            } else if (json.type === 'done') {
+              totalAgents = json.totalAgents ?? 0
+              successAgents = json.successAgents ?? 0
             }
           } catch {}
         }

@@ -79,6 +79,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         let inputTokens = 0
         let outputTokens = 0
         let totalTokens = 0
+        let truncated = false // 回复是否因 max_tokens 截断
         let workflowsExecuted: Array<{
           workflowName: string
           success: boolean
@@ -103,6 +104,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             inputTokens = chunk.usage?.inputTokens ?? 0
             outputTokens = chunk.usage?.outputTokens ?? 0
             totalTokens = chunk.usage?.totalTokens ?? 0
+            if (chunk.truncated) truncated = true
             if (chunk.workflowsExecuted) {
               workflowsExecuted = chunk.workflowsExecuted as typeof workflowsExecuted
               // 发送工具调用通知
@@ -172,7 +174,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         await db.conversation.update({ where: { id }, data: { updatedAt: new Date() } })
 
         // 8. 发送完成事件
-        send({ type: 'done', reply: fullReply, thinking: fullThinking, tokens: totalTokens })
+        send({ type: 'done', reply: fullReply, thinking: fullThinking, tokens: totalTokens, truncated })
       } catch (e) {
         send({ type: 'error', message: (e as Error).message })
       } finally {

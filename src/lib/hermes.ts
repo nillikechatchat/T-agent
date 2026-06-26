@@ -616,6 +616,7 @@ export async function* hermesChatStream(
     let fullReply = ''
     let fullThinking = ''
     let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+    let lastChunkTruncated = false // 是否因 max_tokens 截断
     for await (const chunk of streamChatCompletion(runtimeMessages, { model, temperature })) {
       if (chunk.type === 'token' && chunk.content) {
         fullReply += chunk.content
@@ -626,6 +627,7 @@ export async function* hermesChatStream(
         yield { type: 'thinking', content: chunk.content }
       } else if (chunk.type === 'done' && chunk.usage) {
         usage = chunk.usage
+        if (chunk.truncated) lastChunkTruncated = true
       } else if (chunk.type === 'error') {
         yield { type: 'error', error: chunk.error }
         return
@@ -659,7 +661,7 @@ export async function* hermesChatStream(
       }
     }
 
-    yield { type: 'done', usage, workflowsExecuted, thinking: fullThinking }
+    yield { type: 'done', usage, workflowsExecuted, thinking: fullThinking, truncated: lastChunkTruncated }
 
     // 异步记忆提取
     if (agentId && conversationId && lastUserMsg) {

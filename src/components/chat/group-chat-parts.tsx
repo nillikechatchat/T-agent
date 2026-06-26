@@ -214,7 +214,7 @@ export function GroupMessageBubble({
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce" />
               </div>
             ) : (
-              <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} />
+              <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} toolCalls={message.toolCalls} truncated={message.truncated} />
             )
           )}
         </div>
