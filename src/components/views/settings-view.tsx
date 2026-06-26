@@ -2435,7 +2435,7 @@ export function SettingsView() {
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm">
             <SettingsIcon className="h-4 w-4" />
           </div>
-          <h2 className="text-xl font-bold tracking-tight">平台设置</h2>
+          <h2 className="text-2xl font-bold tracking-tight">平台设置</h2>
           <Badge variant="outline" className="font-mono text-[10px]">
             {PLATFORM_VERSION}
           </Badge>

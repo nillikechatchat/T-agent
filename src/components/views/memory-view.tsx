@@ -696,61 +696,64 @@ export function MemoryView() {
       )}
 
       {/* 添加记忆 Dialog */}
-      {addOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setAddOpen(false)}>
-          <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
               <Plus className="h-4 w-4 text-emerald-500" />
               手动添加记忆
-            </h3>
-            <div className="space-y-3">
+            </DialogTitle>
+            <DialogDescription>
+              手动为当前智能体添加一条记忆记录。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">记忆内容</label>
+              <textarea
+                value={addContent}
+                onChange={(e) => setAddContent(e.target.value)}
+                placeholder="输入记忆内容…"
+                rows={3}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm resize-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs text-muted-foreground mb-1 block">记忆内容</label>
-                <textarea
-                  value={addContent}
-                  onChange={(e) => setAddContent(e.target.value)}
-                  placeholder="输入记忆内容…"
-                  rows={3}
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm resize-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                <label className="text-xs text-muted-foreground mb-1 block">类型</label>
+                <Select value={addType} onValueChange={setAddType}>
+                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="long_term">长期记忆</SelectItem>
+                    <SelectItem value="short_term">短期记忆</SelectItem>
+                    <SelectItem value="preference">偏好</SelectItem>
+                    <SelectItem value="fact">事实</SelectItem>
+                    <SelectItem value="skill">技能</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground mb-1 block">重要性 (0-1)</label>
+                <Input
+                  type="number"
+                  value={addImportance}
+                  onChange={(e) => setAddImportance(e.target.value)}
+                  min="0"
+                  max="1"
+                  step="0.1"
+                  className="h-9"
                 />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs text-muted-foreground mb-1 block">类型</label>
-                  <Select value={addType} onValueChange={setAddType}>
-                    <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="long_term">长期记忆</SelectItem>
-                      <SelectItem value="short_term">短期记忆</SelectItem>
-                      <SelectItem value="preference">偏好</SelectItem>
-                      <SelectItem value="fact">事实</SelectItem>
-                      <SelectItem value="skill">技能</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <label className="text-xs text-muted-foreground mb-1 block">重要性 (0-1)</label>
-                  <Input
-                    type="number"
-                    value={addImportance}
-                    onChange={(e) => setAddImportance(e.target.value)}
-                    min="0"
-                    max="1"
-                    step="0.1"
-                    className="h-9"
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-1">
-                <Button variant="outline" size="sm" onClick={() => setAddOpen(false)}>取消</Button>
-                <Button size="sm" onClick={handleAddMemory} disabled={!addContent.trim()} className="bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
-                  添加
-                </Button>
               </div>
             </div>
           </div>
-        </div>
-      )}
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setAddOpen(false)}>取消</Button>
+            <Button size="sm" onClick={handleAddMemory} disabled={!addContent.trim()} className="bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white">
+              添加
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 清空确认 */}
       <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>

@@ -1846,8 +1846,8 @@ export function WorkflowsView() {
                         <AreaChart data={[...historyRuns].reverse().map((r, i) => ({ idx: i + 1, duration: r.totalDuration, name: r.workflowName.slice(0, 8) }))}>
                           <defs>
                             <linearGradient id="durGrad" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.7} />
-                              <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.1} />
+                              <stop offset="5%" stopColor="var(--chart-3)" stopOpacity={0.7} />
+                              <stop offset="95%" stopColor="var(--chart-3)" stopOpacity={0.1} />
                             </linearGradient>
                           </defs>
                           <XAxis dataKey="idx" tick={{ fontSize: 9 }} stroke="var(--muted-foreground)" />
@@ -1864,7 +1864,7 @@ export function WorkflowsView() {
                               )
                             }}
                           />
-                          <Area type="monotone" dataKey="duration" stroke="#8b5cf6" strokeWidth={1.5} fill="url(#durGrad)" />
+                          <Area type="monotone" dataKey="duration" stroke="var(--chart-3)" strokeWidth={1.5} fill="url(#durGrad)" />
                         </AreaChart>
                       </ResponsiveContainer>
                     </div>
@@ -1890,7 +1890,7 @@ export function WorkflowsView() {
                           />
                           <Bar dataKey="tokens" radius={[2, 2, 0, 0]}>
                             {[...historyRuns].reverse().map((r, i) => (
-                              <Cell key={i} fill={r.success ? '#10b981' : '#f43f5e'} />
+                              <Cell key={i} fill={r.success ? 'var(--chart-1)' : 'var(--destructive)'} />
                             ))}
                           </Bar>
                         </BarChart>

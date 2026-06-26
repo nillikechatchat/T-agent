@@ -780,7 +780,7 @@ export function TasksView() {
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm">
               <CheckSquare className="h-4 w-4" />
             </div>
-            <h2 className="text-xl font-bold tracking-tight">任务编排</h2>
+            <h2 className="text-2xl font-bold tracking-tight">任务编排</h2>
             <Badge variant="outline" className="font-mono text-[10px]">{tasks.length}</Badge>
           </div>
           <p className="text-xs text-muted-foreground mt-1 ml-10">看板式管理智能体任务，追踪进度与状态</p>

@@ -89,8 +89,8 @@ export function UsageView({ hideHeader = false }: { hideHeader?: boolean }) {
               <XAxis dataKey="date" tick={chartColors.tick} stroke={chartColors.axis} />
               <YAxis tick={chartColors.tick} stroke={chartColors.axis} />
               <RTooltip contentStyle={tooltipStyle} />
-              <Bar dataKey="runs" name="运行次数" fill="#10b981" radius={[3,3,0,0]} />
-              <Line dataKey="tokens" name="Token" stroke="#f59e0b" strokeWidth={2} />
+              <Bar dataKey="runs" name="运行次数" fill="var(--chart-1)" radius={[3,3,0,0]} />
+              <Line dataKey="tokens" name="Token" stroke="var(--chart-4)" strokeWidth={2} />
             </ComposedChart>
           </ResponsiveContainer>
         </CardContent>
@@ -146,7 +146,7 @@ export function UsageView({ hideHeader = false }: { hideHeader?: boolean }) {
                     <XAxis type="number" tick={chartColors.tick} stroke={chartColors.axis} tickFormatter={(v) => `¥${v}`} />
                     <YAxis type="category" dataKey="date" tick={chartColors.tick} stroke={chartColors.axis} />
                     <RTooltip contentStyle={tooltipStyle} />
-                    <Bar dataKey="cost" name="成本" fill="#f59e0b" radius={[0,3,3,0]} />
+                    <Bar dataKey="cost" name="成本" fill="var(--chart-4)" radius={[0,3,3,0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </CardContent>

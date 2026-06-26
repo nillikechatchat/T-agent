@@ -106,7 +106,7 @@ const MAX_SELECT = 4
 const MIN_SELECT = 2
 
 // 智能体在对比中的固定配色（最多 4 个）
-const COMPARE_COLORS = ['#10b981', '#06b6d4', '#8b5cf6', '#f59e0b']
+const COMPARE_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)']
 
 // 类型图标映射
 const TYPE_ICON_MAP: Record<string, typeof Bot> = {
@@ -1005,8 +1005,8 @@ export function CompareView() {
                 >
                   <defs>
                     <linearGradient id="gradSuccess" x1="0" y1="0" x2="1" y2="0">
-                      <stop offset="0%" stopColor="#10b981" stopOpacity={0.5} />
-                      <stop offset="100%" stopColor="#10b981" stopOpacity={1} />
+                      <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.5} />
+                      <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={1} />
                     </linearGradient>
                   </defs>
                   <XAxis

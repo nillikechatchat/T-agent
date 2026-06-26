@@ -1714,7 +1714,7 @@ export function AgentPlatformView() {
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow-sm">
             <Layers className="h-4 w-4" />
           </div>
-          <h2 className="text-xl font-bold tracking-tight">智能体平台</h2>
+          <h2 className="text-2xl font-bold tracking-tight">智能体平台</h2>
           <Badge variant="outline" className="font-mono text-[10px]">综合管理</Badge>
         </div>
         <p className="text-xs text-muted-foreground mt-1 ml-10">

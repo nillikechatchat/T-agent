@@ -97,7 +97,7 @@ interface MatrixStatusBrief {
   accessTokenConfigured: boolean
 }
 
-const PIE_COLORS = ['#10b981', '#06b6d4', '#8b5cf6', '#f59e0b', '#ec4899', '#14b8a6']
+const PIE_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-1)']
 
 export function DashboardView() {
   const { setView, setSelectedAgentId } = useAppStore()
@@ -377,12 +377,12 @@ export function DashboardView() {
               <AreaChart data={data.runsPerDay} margin={{ top: 4, right: 8, bottom: 0, left: -16 }}>
                 <defs>
                   <linearGradient id="gradRuns" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.4} />
+                    <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0} />
                   </linearGradient>
                   <linearGradient id="gradTokens" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.3} />
-                    <stop offset="95%" stopColor="#06b6d4" stopOpacity={0} />
+                    <stop offset="5%" stopColor="var(--chart-2)" stopOpacity={0.3} />
+                    <stop offset="95%" stopColor="var(--chart-2)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" className="stroke-muted" vertical={false} />
@@ -396,8 +396,8 @@ export function DashboardView() {
                     fontSize: 12,
                   }}
                 />
-                <Area type="monotone" dataKey="runs" stroke="#10b981" strokeWidth={2} fill="url(#gradRuns)" name="运行次数" />
-                <Area type="monotone" dataKey="tokens" stroke="#06b6d4" strokeWidth={2} fill="url(#gradTokens)" name="Token" />
+                <Area type="monotone" dataKey="runs" stroke="var(--chart-1)" strokeWidth={2} fill="url(#gradRuns)" name="运行次数" />
+                <Area type="monotone" dataKey="tokens" stroke="var(--chart-2)" strokeWidth={2} fill="url(#gradTokens)" name="Token" />
               </AreaChart>
             </ResponsiveContainer>
           </CardContent>
