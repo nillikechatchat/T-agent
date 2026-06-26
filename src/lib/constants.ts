@@ -47,30 +47,9 @@ export const MAX_MENTION_CHAIN = 5
 export const MAX_REPLY_AGENTS = 10
 
 /**
- * 群聊单智能体回复最大字数（提示词约束）
- */
-export const GROUP_REPLY_MAX_CHARS = 200
-
-/**
- * LRU 缓存默认配置
- */
-export const LRU_CACHE_MAX_SIZE = 100
-export const LRU_CACHE_TTL_MS = 60 * 1000 // 60 秒
-
-/**
- * Provider 配置缓存 TTL（5 分钟）
- */
-export const PROVIDER_CONFIG_CACHE_TTL = 5 * 60 * 1000
-
-/**
  * 速率限制：聊天每用户每分钟最大消息数
  */
 export const RATE_LIMIT_CHAT_PER_MIN = 20
-
-/**
- * 消息历史默认拉取条数
- */
-export const MESSAGE_HISTORY_LIMIT = 20
 
 /**
  * 应用版本号（与 CHANGELOG.md 保持同步）

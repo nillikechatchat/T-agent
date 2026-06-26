@@ -77,6 +77,8 @@ export async function GET(req: NextRequest) {
   }> = []
 
   if (agentId) {
+    // 保留 db.memory.findMany：localRuntime.memory.list 不支持 importance>=0.5 过滤、
+    // 多字段排序（importance desc, lastAccessed desc）与字段 select，改用会改变个性化建议的分析语义
     const memories = await db.memory.findMany({
       where: { agentId, importance: { gte: 0.5 } },
       orderBy: [{ importance: 'desc' }, { lastAccessed: 'desc' }],

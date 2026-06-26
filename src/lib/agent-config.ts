@@ -264,6 +264,8 @@ export async function updateRulesFile(
  */
 export async function syncMemoriesToWorkspace(agentId: string): Promise<void> {
   try {
+    // 保留 db.memory.findMany：localRuntime.memory.list 按 createdAt 降序，
+    // 而本函数需按 importance 降序（导出"按重要性排序"的记忆摘要），语义不兼容
     const memories = await db.memory.findMany({
       where: { agentId },
       orderBy: { importance: 'desc' },

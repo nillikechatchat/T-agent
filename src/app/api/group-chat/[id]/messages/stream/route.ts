@@ -413,6 +413,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             // 为当前 agent 构建群聊共享记忆上下文（注入其自身记忆，群聊成员可见）
             let sharedMemoryContext = ''
             try {
+              // 保留 db.memory.findMany：localRuntime.memory.buildContext 返回格式化字符串而非 Memory 对象，
+              // 且需要 query 关键词；memory.list 按 createdAt 排序而非 importance 降序，均不兼容
               const memories = await db.memory.findMany({
                 where: { agentId: agent.id },
                 orderBy: { importance: 'desc' },
