@@ -1,0 +1,69 @@
+{
+  "version": "1.0",
+  "description": "T-agent 开发门禁配置 - 修改时必须检查的模块关联规则",
+  "gates": [
+    {
+      "id": "model-consistency",
+      "name": "模型配置一致性",
+      "description": "修改模型相关代码时，必须检查以下所有点",
+      "checks": [
+        "新增模型时，同时更新 models.ts 的 AVAILABLE_MODELS 和 settings-view.tsx 的描述",
+        "不要硬编码模型 ID，统一使用 FALLBACK_MODEL 或 resolveModel()",
+        "新增 API route 时，model 解析必须用 resolveModel() 而非 || FALLBACK_MODEL",
+        "修改 Prisma schema 的 model 默认值时，保持 @default(\"\") 不要写死模型 ID",
+        "修改 baseUrl 时，models.ts 和 settings-view.tsx 必须同步"
+      ]
+    },
+    {
+      "id": "module-isolation",
+      "name": "智能体隔离",
+      "description": "修改数据查询时，必须确保按 agentId 隔离",
+      "checks": [
+        "Memory/Dream/Conversation/Task 查询必须带 where:{agentId}",
+        "buildKnowledgeContext 必须只查当前 agent 专属 + agentId=null 全局共享",
+        "workspace 文件操作必须通过 getWorkspacePath(agentId)",
+        "新增数据表时，如果有 agentId 字段，所有查询必须按 agentId 过滤"
+      ]
+    },
+    {
+      "id": "streaming-integrity",
+      "name": "流式输出完整性",
+      "description": "修改流式相关代码时，必须检查",
+      "checks": [
+        "token 和 thinking 事件必须实时 yield，不要在 yield 后做 await 阻塞",
+        "autoSaveArtifacts 和 runHooks 必须在 yield done 之后异步执行",
+        "非 built-in 运行时也必须 yield thinking 事件",
+        "SSE route error 事件后必须补发 done 事件",
+        "isStreaming 状态必须有兜底重置（while break 后强制设 false）"
+      ]
+    },
+    {
+      "id": "module-association",
+      "name": "模块关联检查",
+      "description": "修改以下模块时，必须检查关联模块",
+      "checks": [
+        "修改 hermes.ts → 检查 chat-view.tsx 的 SSE 事件处理是否匹配",
+        "修改 llm.ts 的 streamOpenAICompatible → 检查 thinking/tool_call 解析是否完整",
+        "修改 agent-config.ts → 检查 pi-evolution.ts 是否正确调用",
+        "修改 workspace.ts → 检查 workspace-view.tsx 的文件树展示",
+        "修改 memory/dream → 检查 memory-view.tsx 的渲染",
+        "修改 models.ts → 检查 sidebar.tsx 的模型名称显示",
+        "修改 constants.ts 的 FALLBACK_MODEL → 检查所有引用点"
+      ]
+    },
+    {
+      "id": "version-sync",
+      "name": "版本号同步",
+      "description": "发版时必须同步以下所有位置的版本号",
+      "checks": [
+        "package.json version",
+        "src/lib/constants.ts APP_VERSION",
+        "src/lib/version.ts PLATFORM_VERSION",
+        "README.md badge",
+        "ARCHITECTURE.md 顶部 + 底部",
+        "CONTRIBUTING.md 底部",
+        "CHANGELOG.md 新增条目"
+      ]
+    }
+  ]
+}

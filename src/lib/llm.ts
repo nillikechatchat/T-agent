@@ -14,6 +14,7 @@ import { FALLBACK_MODEL, MAX_TOKENS } from '@/lib/constants'
 // chatCompletion 统一返回类型：包含内容与 token 明细
 export interface ChatCompletionResult {
   content: string
+  thinking?: string     // 思考链内容（reasoning_content，GLM/DeepSeek 等模型返回）
   inputTokens: number   // prompt_tokens（输入 token）
   outputTokens: number  // completion_tokens（输出 token）
   totalTokens: number   // 总 token
@@ -386,12 +387,15 @@ async function callOpenAICompatible(
     throw new Error(`${options.provider || options.baseUrl} 调用失败 (${res.status}): ${txt.slice(0, 300)}`)
   }
   const data = await res.json()
-  const content = data.choices?.[0]?.message?.content ?? ''
+  const message = data.choices?.[0]?.message
+  const content = message?.content ?? ''
+  // 思考链：GLM/DeepSeek 等模型在 reasoning_content 中返回思考内容
+  const thinking = message?.reasoning_content ?? ''
   // 从 OpenAI 兼容响应中提取 token 用量
   const inputTokens = data.usage?.prompt_tokens ?? 0
   const outputTokens = data.usage?.completion_tokens ?? 0
   const totalTokens = data.usage?.total_tokens ?? (inputTokens + outputTokens)
-  return { content, inputTokens, outputTokens, totalTokens }
+  return { content, thinking, inputTokens, outputTokens, totalTokens }
 }
 
 // Anthropic（Claude 系列）

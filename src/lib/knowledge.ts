@@ -217,9 +217,34 @@ export async function buildKnowledgeContext(agentId: string, query: string): Pro
     take: 10,
   })
 
-  // 2. 按查询关键词搜索匹配的条目（最多 5 条）
-  const searchItems = query.trim()
-    ? await searchKnowledge(query, 5)
+  // 2. 按查询关键词搜索匹配的条目（仅当前 agent 专属 + 全局共享，最多 5 条）
+  // 修复：原 searchKnowledge 为全局搜索，会泄露其他 agent 的私有知识，改为按 agentId 过滤
+  const q = query.trim()
+  const searchItems = q
+    ? await db.knowledgeBase.findMany({
+        where: {
+          status: 'active',
+          AND: [
+            {
+              OR: [
+                { agentId: agentId }, // 当前 agent 专属条目
+                { agentId: null },    // 全局共享条目
+              ],
+            },
+            {
+              OR: [
+                { title: { contains: q } },
+                { description: { contains: q } },
+                { content: { contains: q } },
+                { tags: { contains: q } },
+                { summary: { contains: q } },
+              ],
+            },
+          ],
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 5,
+      })
     : []
 
   // 3. 合并去重（按 id）

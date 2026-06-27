@@ -6,7 +6,7 @@
 // ====================================================
 
 import { db } from '@/lib/db'
-import { chatCompletion } from '@/lib/llm'
+import { chatCompletion, resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
 
 // ----------------------------------------------------
@@ -295,8 +295,10 @@ class MemoryModule {
         { role: 'user' as const, content: transcript },
       ]
 
+      // 使用默认模型（平台配置或 fallback），而非固定的 FALLBACK_MODEL
+      const model = await resolveModel()
       const result = await chatCompletion(extractPrompt, {
-        model: FALLBACK_MODEL,
+        model,
         temperature: 0.3,
       })
 

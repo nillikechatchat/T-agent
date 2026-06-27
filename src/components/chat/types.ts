@@ -6,6 +6,7 @@ export interface Agent {
   description: string
   type: string
   systemPrompt: string
+  model?: string
   temperature: number
   status: string
 }

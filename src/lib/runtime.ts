@@ -260,6 +260,7 @@ export interface RuntimeOptions {
 
 export interface RuntimeResult {
   content: string // 最终回复内容
+  thinking?: string // 思考链内容（reasoning_content 累积）
   turns?: number // 执行轮次
   stoppedReason?: string // 停止原因
   toolsUsed?: string[] // 使用的工具
@@ -482,6 +483,7 @@ class HermesRuntime implements RuntimeAdapter {
     let totalInputTokens = 0
     let totalOutputTokens = 0
     let totalTokens = 0
+    let thinkingAccumulated = '' // 累积多轮 ReAct 的思考链内容
     const conversationHistory = [...finalMessages]
 
     try {
@@ -494,6 +496,10 @@ class HermesRuntime implements RuntimeAdapter {
         totalInputTokens += result.inputTokens
         totalOutputTokens += result.outputTokens
         totalTokens += result.totalTokens
+        // 累积每轮的思考链内容（reasoning_content）
+        if (result.thinking) {
+          thinkingAccumulated += result.thinking
+        }
 
         // Act: 检查是否有工具调用
         const toolCall = this.parseToolCall(result.content)
@@ -516,6 +522,7 @@ class HermesRuntime implements RuntimeAdapter {
 
           return {
             content: finalContent,
+            thinking: thinkingAccumulated,
             turns: turn + 1,
             stoppedReason: 'completed',
             durationMs: Date.now() - start,
@@ -540,6 +547,7 @@ class HermesRuntime implements RuntimeAdapter {
           if (shouldTerminate) {
             return {
               content: `任务循环被 Rail 终止（已完成 ${turn + 1} 轮）。\n\n${toolResult.output}`,
+              thinking: thinkingAccumulated,
               turns: turn + 1,
               stoppedReason: 'rail_terminated',
               durationMs: Date.now() - start,
@@ -561,6 +569,7 @@ class HermesRuntime implements RuntimeAdapter {
       // 达到最大轮次
       return {
         content: `⚠️ 已达到最大 ReAct 循环轮次（${maxTurns}），以下是最后一轮的工具调用记录：\n\n使用工具：${toolsUsed.join(', ') || '无'}`,
+        thinking: thinkingAccumulated,
         turns: maxTurns,
         stoppedReason: 'max_turns_reached',
         durationMs: Date.now() - start,
@@ -576,6 +585,7 @@ class HermesRuntime implements RuntimeAdapter {
       }
       return {
         content: errMsg,
+        thinking: thinkingAccumulated,
         turns: 0,
         stoppedReason: 'error',
         durationMs: Date.now() - start,

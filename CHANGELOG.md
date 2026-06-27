@@ -4,6 +4,37 @@
 
 ---
 
+## v7.7.0（2026-06-27）
+
+### Hermes 运行时 thinking 支持
+- **RuntimeResult 接口增加 thinking 字段**：非 built-in 运行时也能返回思考内容
+- **ChatCompletionResult 增加 thinking 字段**：callOpenAICompatible 解析 reasoning_content
+- **非 built-in 分支 yield thinking**：拿到 result 后先 yield thinking 再切片 yield token
+- **model 兜底走 resolveModel**：hermes.ts 不再硬编码 FALLBACK_MODEL，改用 resolveModel()
+- **getPlatformModelConfig 不再静默吞错**：改为 console.warn 记录
+
+### 流式平滑滚动
+- **流式期间瞬时滚动**：sending=true 时 scrollIntoView behavior='auto'，避免 smooth 动画被打断导致"一弹一弹"
+- **流式时不显示 TypingIndicator**：只在"已发送但还没收到首个 token"的空窗期显示
+
+### 开发门禁配置
+- **`.agent-gates.json`**：5 个 gate（模型配置一致性、智能体隔离、流式输出完整性、模块关联检查、版本号同步），每个含具体检查清单
+- **`AGENTS.md`**：引用门禁规则的开发规范文档，含模块关联图
+
+### 一键优化改为 LLM 改进覆盖
+- **apply API 重构**：不再字符串追加到 systemPrompt，改为读取 personality.md/rules.md → 调用 resolveModel → LLM 改写 → 覆盖写入
+- **新增 refactorPersonalityFile/refactorRulesFile**：读取现有内容 → LLM 改进 → 覆盖写入（不追加）
+- **记忆提取用默认模型**：extractFromConversation 的 model 从 FALLBACK_MODEL 改为 resolveModel()
+
+### 知识库隔离修复
+- **buildKnowledgeContext 全局搜索泄露修复**：searchKnowledge 不再全局搜索，改为只查当前 agent 专属 + agentId=null 全局共享条目
+
+### 对话中切换模型
+- **对话头部新增模型选择器**：按服务商分组的下拉框，切换后后续消息使用新模型
+- **PATCH /api/agents/{id}**：复用已有端点更新 agent.model，自动生成版本快照
+
+---
+
 ## v7.6.1（2026-06-27）
 
 ### resolveModel 统一模型 fallback

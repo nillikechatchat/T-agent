@@ -405,7 +405,8 @@ export async function* hermesChatStream(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: HermesOptions = {}
 ): AsyncGenerator<StreamChunk & { workflowsExecuted?: WorkflowExecutionResult[]; thinking?: string }> {
-  const { model = FALLBACK_MODEL, temperature = 0.7, agentId, conversationId } = options
+  const { temperature = 0.7, agentId, conversationId } = options
+  const model = options.model || await resolveModel()
 
   // 1. 构建记忆上下文
   let memoryContext = ''
@@ -575,7 +576,9 @@ export async function* hermesChatStream(
       if (cfg) {
         modelConfig = { model: cfg.model, baseUrl: cfg.baseUrl, apiKey: cfg.apiKey, provider: cfg.provider }
       }
-    } catch {}
+    } catch (e) {
+      console.warn('[Hermes] getPlatformModelConfig failed:', (e as Error).message)
+    }
 
     const runtimeOptions: RuntimeOptions = {
       model, temperature, maxTurns: 8, systemPrompt: fullSystemPrompt,
@@ -596,6 +599,10 @@ export async function* hermesChatStream(
         const agentNames = [...new Set(workflowsExecuted.flatMap((w) => w.steps.map((s) => s.agentName)))]
         reply += `\n\n📎 调度：${agentNames.join('、')}`
       }
+      // 非 built-in 路径：先输出思考内容（hermes 非流式链路本身没有 thinking 位置，这里补上）
+      if (result.thinking) {
+        yield { type: 'thinking', content: result.thinking }
+      }
       const chunkSize = 40
       for (let i = 0; i < reply.length; i += chunkSize) {
         yield { type: 'token', content: reply.slice(i, i + chunkSize) }
@@ -614,6 +621,7 @@ export async function* hermesChatStream(
           totalTokens: result.totalTokens ?? 0,
         },
         workflowsExecuted,
+        thinking: result.thinking || '',
       }
     } catch (e) {
       yield { type: 'error', error: `运行时「${runtimeType}」调用出错：${(e as Error).message}` }

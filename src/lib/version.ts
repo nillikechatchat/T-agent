@@ -3,7 +3,7 @@
 // 所有版本号引用都应从此文件导入，避免散落不一致
 // ====================================================
 
-export const PLATFORM_VERSION = 'v7.6.1'
+export const PLATFORM_VERSION = 'v7.7.0'
 
 export const PLATFORM_INFO = {
   version: PLATFORM_VERSION,

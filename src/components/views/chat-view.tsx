@@ -9,6 +9,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
 import { getAgentTypeInfo } from '@/lib/agents'
+import { AVAILABLE_MODELS, getModelInfo } from '@/lib/models'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -53,6 +54,15 @@ import {
   MessageSquare,
 } from 'lucide-react'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { AgentList } from '@/components/chat/agent-list'
 import { ConversationList } from '@/components/chat/conversation-list'
 import { ChatInput } from '@/components/chat/chat-input'
@@ -100,6 +110,8 @@ export function ChatView() {
   const [loadingConvs, setLoadingConvs] = useState(false)
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [sending, setSending] = useState(false)
+  // 模型切换中（避免重复触发）
+  const [switchingModel, setSwitchingModel] = useState(false)
   // 消息加载错误（用于 ErrorState 渲染）
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadGroupError, setLoadGroupError] = useState<string | null>(null)
@@ -158,6 +170,18 @@ export function ChatView() {
     }
     return agents[0] ?? null
   }, [agents, selectedAgentId])
+
+  // 按服务商分组的可用模型（用于对话内切换模型下拉框）
+  const modelsByProvider = useMemo(() => {
+    const map = new Map<string, { label: string; models: typeof AVAILABLE_MODELS }>()
+    for (const m of AVAILABLE_MODELS) {
+      if (!map.has(m.provider)) {
+        map.set(m.provider, { label: m.providerLabel, models: [] })
+      }
+      map.get(m.provider)!.models.push(m)
+    }
+    return Array.from(map.entries()).map(([key, val]) => ({ key, ...val }))
+  }, [])
 
   // 加载智能体列表
   useEffect(() => {
@@ -231,7 +255,9 @@ export function ChatView() {
   // 自动滚动到底部
   useEffect(() => {
     if (messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' })
+      // 流式期间用瞬时滚动，避免 smooth 动画被打断导致"一弹一弹"
+      const behavior = sending ? 'auto' : 'smooth'
+      messagesEndRef.current.scrollIntoView({ behavior, block: 'end' })
     }
   }, [messages, groupMessages, sending])
 
@@ -257,6 +283,30 @@ export function ChatView() {
   const handleAgentChange = (agentId: string) => {
     setSelectedAgentId(agentId)
     setMobileAgentOpen(false)
+  }
+
+  // 在对话中切换当前智能体的模型（后续消息使用新模型）
+  const handleModelChange = async (modelId: string) => {
+    if (!currentAgent || switchingModel) return
+    // 没变化时不发请求
+    if (currentAgent.model === modelId) return
+    setSwitchingModel(true)
+    try {
+      await api(`/api/agents/${currentAgent.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ model: modelId }),
+      })
+      // 同步更新本地 agents 状态，currentAgent 由 useMemo 自动派生
+      setAgents((prev) =>
+        prev.map((a) => (a.id === currentAgent.id ? { ...a, model: modelId } : a))
+      )
+      const info = getModelInfo(modelId)
+      toast.success(`模型已切换为 ${info?.name ?? modelId}`)
+    } catch (e) {
+      toast.error('切换模型失败', { description: (e as Error).message })
+    } finally {
+      setSwitchingModel(false)
+    }
   }
 
   // 发送消息
@@ -1212,6 +1262,32 @@ export function ChatView() {
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {/* 对话内切换模型：选择后立即 PATCH 更新 agent.model，后续消息生效 */}
+                <Select
+                  value={currentAgent.model || ''}
+                  onValueChange={handleModelChange}
+                  disabled={switchingModel || sending}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="h-8 w-[150px] gap-1 border-emerald-500/30 text-[11px] text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400 focus-visible:ring-emerald-500/40"
+                    aria-label="切换模型"
+                  >
+                    <SelectValue placeholder="选择模型" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {modelsByProvider.map((group) => (
+                      <SelectGroup key={group.key}>
+                        <SelectLabel className="text-[10px]">{group.label}</SelectLabel>
+                        {group.models.map((m) => (
+                          <SelectItem key={m.id} value={m.id} className="text-xs">
+                            {m.name}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ))}
+                  </SelectContent>
+                </Select>
                 {currentConv && (
                   <Button
                     variant="ghost"
@@ -1347,7 +1423,7 @@ export function ChatView() {
                     <MessageBubble key={msg.id} message={msg} agentName={currentAgent.name} agentType={currentAgent.type} onResend={msg.role === 'user' ? () => handleSend(msg.content, currentConv?.id) : undefined} />
                   ))
                 )}
-                {sending && <TypingIndicator agentName={currentAgent.name} agentType={currentAgent.type} />}
+                {sending && !messages.some((m) => m.isStreaming) && <TypingIndicator agentName={currentAgent.name} agentType={currentAgent.type} />}
                 <div ref={messagesEndRef} />
               </div>
             </ScrollArea>

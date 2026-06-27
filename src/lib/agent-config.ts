@@ -6,6 +6,7 @@
 
 import { db } from '@/lib/db'
 import { ensureWorkspace, writeFile, readFile } from '@/lib/workspace'
+import { chatCompletion, resolveModel } from '@/lib/llm'
 import { createNamedLogger } from '@/lib/logger'
 
 const logger = createNamedLogger('agent-config')
@@ -287,5 +288,77 @@ export async function syncMemoriesToWorkspace(agentId: string): Promise<void> {
     logger.info('记忆已同步到工作空间', { agentId, count: memories.length })
   } catch (e) {
     logger.error('同步记忆到工作空间失败', { agentId, error: (e as Error).message })
+  }
+}
+
+// ----------------------------------------------------
+// 改进模式：读取现有内容 → LLM 改写 → 覆盖写入（不追加）
+// 与 updatePersonalityFile / updateRulesFile 的追加模式不同，
+// 此组函数用 LLM 整体改进后覆盖，供「一键优化」等场景使用
+// ----------------------------------------------------
+
+/**
+ * 改进人格配置文件：读取现有内容 → LLM 改写 → 覆盖写入
+ * 不修改追加模式的 updatePersonalityFile（pi-evolution 仍在使用）
+ */
+export async function refactorPersonalityFile(agentId: string, directions: string[]): Promise<void> {
+  try {
+    let existing = ''
+    try {
+      existing = await readFile(agentId, CONFIG_FILES.personality)
+    } catch {
+      // 文件不存在，先初始化再读取
+      await initAgentConfigFiles(agentId)
+      existing = await readFile(agentId, CONFIG_FILES.personality)
+    }
+
+    const model = await resolveModel()
+    const result = await chatCompletion(
+      [
+        { role: 'system', content: '你是人格优化专家。根据优化方向改进人格描述，输出改进后的完整版本。' },
+        { role: 'user', content: `## 优化方向\n${directions.join('\n')}\n\n## 当前人格\n${existing}` },
+      ],
+      { model, temperature: 0.3 }
+    )
+
+    if (result.content) {
+      await writeFile(agentId, CONFIG_FILES.personality, result.content)
+    }
+    logger.info('人格配置已通过 LLM 改进', { agentId })
+  } catch (e) {
+    logger.error('改进人格配置失败', { agentId, error: (e as Error).message })
+  }
+}
+
+/**
+ * 改进规则配置文件：读取现有内容 → LLM 改写 → 覆盖写入
+ * 不修改追加模式的 updateRulesFile（pi-evolution 仍在使用）
+ */
+export async function refactorRulesFile(agentId: string, directions: string[]): Promise<void> {
+  try {
+    let existing = ''
+    try {
+      existing = await readFile(agentId, CONFIG_FILES.rules)
+    } catch {
+      // 文件不存在，先初始化再读取
+      await initAgentConfigFiles(agentId)
+      existing = await readFile(agentId, CONFIG_FILES.rules)
+    }
+
+    const model = await resolveModel()
+    const result = await chatCompletion(
+      [
+        { role: 'system', content: '你是规则优化专家。根据优化方向改进规则，输出改进后的完整版本。' },
+        { role: 'user', content: `## 优化方向\n${directions.join('\n')}\n\n## 当前规则\n${existing}` },
+      ],
+      { model, temperature: 0.3 }
+    )
+
+    if (result.content) {
+      await writeFile(agentId, CONFIG_FILES.rules, result.content)
+    }
+    logger.info('规则配置已通过 LLM 改进', { agentId })
+  } catch (e) {
+    logger.error('改进规则配置失败', { agentId, error: (e as Error).message })
   }
 }
