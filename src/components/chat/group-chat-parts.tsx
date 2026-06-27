@@ -23,7 +23,9 @@ import {
   AlertTriangle,
   Loader2,
   Plus,
+  Copy,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { TYPE_ICON_MAP, formatTime } from './constants'
 import type { GroupConversation, GroupMessage, GroupAgent } from './types'
 
@@ -164,8 +166,13 @@ export function GroupMessageBubble({
   // 头像首字母（agent 名首字）
   const initial = message.agentName ? message.agentName.charAt(0).toUpperCase() : '?'
 
+  const handleCopy = () => {
+    navigator.clipboard.writeText(message.content)
+    toast.success('已复制')
+  }
+
   return (
-    <div className={cn('flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')}>
+    <div className={cn('group flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')}>
       <Avatar className="h-7 w-7 shrink-0 shadow-sm">
         {isUser ? (
           <AvatarFallback className="bg-muted text-muted-foreground text-[10px]">你</AvatarFallback>
@@ -180,7 +187,7 @@ export function GroupMessageBubble({
           </AvatarFallback>
         )}
       </Avatar>
-      <div className={cn('max-w-[78%] space-y-1', isUser && 'items-end')}>
+      <div className={cn('max-w-[78%] space-y-1 relative', isUser && 'items-end')}>
         <div
           className={cn(
             'text-[10px] text-muted-foreground px-1 flex items-center gap-1.5',
@@ -218,6 +225,14 @@ export function GroupMessageBubble({
             )
           )}
         </div>
+        {/* 复制按钮（hover 显示） */}
+        {!message.isStreaming && (
+          <div className={cn('absolute -bottom-7 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity', isUser ? 'right-0' : 'left-0')}>
+            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={handleCopy} title="复制" aria-label="复制消息">
+              <Copy className="h-3 w-3" />
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   )

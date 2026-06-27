@@ -4,6 +4,28 @@
 
 ---
 
+## v7.6.0（2026-06-27）
+
+### 对话状态显示修复
+- **TypingIndicator 修复**：optimisticAssistant.isStreaming=true 导致全局打字指示器永不显示，改为仅依赖 sending 状态判断
+- **isStreaming 兜底**：while 循环 break 后强制重置所有 isStreaming=true 的消息，防止极端情况下卡死
+- **flush buffer 补 error 分支**：残留 buffer 解析漏了 error 类型，补齐与主循环一致的 error 处理
+- **SSE route error 后补发 done**：error 事件后直接 return 不发 done，导致前端可能不退出流式，现在 error 后补发 done
+
+### 消息操作（复制/重发/终止）
+- **终止流式**：新增 AbortController，fetch 传入 signal；终止时保留已生成内容不报错
+- **停止按钮**：sending=true 时发送按钮变为红色停止按钮（Square 图标）
+- **复制消息**：单聊和群聊消息气泡 hover 显示复制按钮，一键复制内容
+- **重发消息**：用户消息 hover 显示重发按钮，点击重新发送相同内容
+
+### MiniMax-M3 内置模型
+- **新增 MiniMax-M3**：内置模型列表新增 MiniMax-M3（百万上下文、maxOutput 16384、badge hot）
+- **修复 disabled 逻辑**：模型选择器 disabled 从 `!m.available` 改为 `!m.available && !group.isConfigured`，配了 Key 的非 GLM 模型不再被禁选
+- **统一 baseUrl**：models.ts 和 settings-view.tsx 的 minimax baseUrl 统一为 `https://api.minimax.io/v1`
+- **所有 MiniMax 模型改为 available: true**：配了 Key 即可选
+
+---
+
 ## v7.5.1（2026-06-27）
 
 ### 彻底清理硬编码 glm-4.6

@@ -149,6 +149,7 @@ export function ChatView() {
   const [deletingGroup, setDeletingGroup] = useState(false)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
 
   // 当前选中的智能体（store 优先，否则取第一个）
   const currentAgent = useMemo(() => {
@@ -299,12 +300,14 @@ export function ChatView() {
 
     try {
       // 使用流式接口（SSE）
+      abortRef.current = new AbortController()
       const res = await fetch(`/api/conversations/${conv.id}/messages/stream`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ content }),
+        signal: abortRef.current.signal,
       })
 
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -358,6 +361,9 @@ export function ChatView() {
         }
       }
 
+      // 兜底：确保所有消息的 isStreaming 状态被重置
+      setMessages(prev => prev.map(m => m.isStreaming ? { ...m, isStreaming: false } : m))
+
       // while 循环结束后，flush 残留 buffer（最后未以 \n\n 结尾的事件）
       if (buffer.trim()) {
         for (const line of buffer.split('\n')) {
@@ -382,6 +388,11 @@ export function ChatView() {
               setMessages((prev) => prev.map((m) =>
                 m.id === assistantId ? { ...m, isStreaming: false, tokens: json.tokens, truncated: json.truncated } : m
               ))
+            } else if (json.type === 'error') {
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId ? { ...m, content: `抱歉，出错了：${json.message}`, isStreaming: false } : m
+              ))
+              toast.error('回复失败', { description: json.message })
             }
           } catch {}
         }
@@ -392,10 +403,16 @@ export function ChatView() {
         loadConversations(currentAgent.id)
       }
     } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') {
+        // 用户主动终止，保留已生成的部分内容，仅重置流式状态
+        setMessages(prev => prev.map(m => m.isStreaming ? { ...m, isStreaming: false } : m))
+        return  // 不走错误处理
+      }
       // 移除乐观消息
       setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id && m.id !== optimisticAssistant.id))
       toast.error('发送失败', { description: (e as Error).message })
     } finally {
+      abortRef.current = null
       setSending(false)
     }
   }
@@ -1327,10 +1344,10 @@ export function ChatView() {
                   />
                 ) : (
                   messages.map((msg) => (
-                    <MessageBubble key={msg.id} message={msg} agentName={currentAgent.name} agentType={currentAgent.type} />
+                    <MessageBubble key={msg.id} message={msg} agentName={currentAgent.name} agentType={currentAgent.type} onResend={msg.role === 'user' ? () => handleSend(msg.content, currentConv?.id) : undefined} />
                   ))
                 )}
-                {sending && !messages.some(m => m.isStreaming) && <TypingIndicator agentName={currentAgent.name} agentType={currentAgent.type} />}
+                {sending && <TypingIndicator agentName={currentAgent.name} agentType={currentAgent.type} />}
                 <div ref={messagesEndRef} />
               </div>
             </ScrollArea>
@@ -1347,6 +1364,9 @@ export function ChatView() {
             onKeyDown={handleKeyDown}
             onClearInput={handleClearInput}
             onSend={() => (groupMode ? handleGroupSend() : handleSend())}
+            onStop={() => {
+              abortRef.current?.abort()
+            }}
             textareaRef={textareaRef}
             fileInputRef={fileInputRef}
             mentionQuery={mentionQuery}

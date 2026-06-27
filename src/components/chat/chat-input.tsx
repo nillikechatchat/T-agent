@@ -15,6 +15,7 @@ import {
   X,
   Bot,
   CheckSquare,
+  Square,
 } from 'lucide-react'
 import type { Agent, GroupConversation, MentionCandidate, UploadedFile } from './types'
 
@@ -28,6 +29,7 @@ export interface ChatInputProps {
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void
   onClearInput: () => void
   onSend: () => void
+  onStop: () => void
   // refs
   textareaRef: React.RefObject<HTMLTextAreaElement | null>
   fileInputRef: React.RefObject<HTMLInputElement | null>
@@ -58,6 +60,7 @@ export function ChatInput({
   onKeyDown,
   onClearInput,
   onSend,
+  onStop,
   textareaRef,
   fileInputRef,
   mentionQuery,
@@ -227,21 +230,35 @@ export function ChatInput({
               <Eraser className="h-3.5 w-3.5" />
             </Button>
           )}
-          <Button
-            size="sm"
-            onClick={onSend}
-            disabled={!input.trim() || sending || (groupMode && !currentGroupConv)}
-            aria-label="发送消息"
-            className={cn(
-              'h-7 text-white focus-visible:ring-2 focus-visible:ring-emerald-500/40',
-              groupMode
-                ? 'bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700'
-                : 'bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700'
-            )}
-          >
-            <Send className="h-3.5 w-3.5 mr-1" />
-            发送
-          </Button>
+          {sending ? (
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={onStop}
+              aria-label="停止生成"
+              title="停止生成"
+              className="h-7 focus-visible:ring-2 focus-visible:ring-destructive/40"
+            >
+              <Square className="h-3.5 w-3.5 mr-1" />
+              停止
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              onClick={onSend}
+              disabled={!input.trim() || (groupMode && !currentGroupConv)}
+              aria-label="发送消息"
+              className={cn(
+                'h-7 text-white focus-visible:ring-2 focus-visible:ring-emerald-500/40',
+                groupMode
+                  ? 'bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700'
+                  : 'bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700'
+              )}
+            >
+              <Send className="h-3.5 w-3.5 mr-1" />
+              发送
+            </Button>
+          )}
         </div>
       </div>
       <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted-foreground">

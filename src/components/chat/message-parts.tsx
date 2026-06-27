@@ -2,9 +2,11 @@
 
 import { cn } from '@/lib/utils'
 import { getAgentTypeInfo, type AgentType } from '@/lib/agents'
+import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { MessageContent } from '@/components/chat/message-content'
-import { Bot, Sparkles, ArrowRight } from 'lucide-react'
+import { Bot, Sparkles, ArrowRight, Copy, RotateCcw } from 'lucide-react'
+import { toast } from 'sonner'
 import { TYPE_ICON_MAP, SUGGESTIONS, formatTime } from './constants'
 import type { Message } from './types'
 
@@ -15,17 +17,24 @@ export function MessageBubble({
   message,
   agentName,
   agentType,
+  onResend,
 }: {
   message: Message
   agentName: string
   agentType: string
+  onResend?: () => void
 }) {
   const isUser = message.role === 'user'
   const info = getAgentTypeInfo(agentType)
   const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
 
+  const handleCopy = () => {
+    navigator.clipboard.writeText(message.content)
+    toast.success('已复制')
+  }
+
   return (
-    <div className={cn('flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')}>
+    <div className={cn('group flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')}>
       {/* 头像 */}
       <Avatar className="h-7 w-7 shrink-0 shadow-sm">
         {isUser ? (
@@ -45,7 +54,7 @@ export function MessageBubble({
       </Avatar>
 
       {/* 气泡 */}
-      <div className={cn('max-w-[78%] space-y-1', isUser && 'items-end')}>
+      <div className={cn('max-w-[78%] space-y-1 relative', isUser && 'items-end')}>
         <div
           className={cn(
             'text-[10px] text-muted-foreground px-1',
@@ -77,6 +86,19 @@ export function MessageBubble({
             )
           )}
         </div>
+        {/* 操作按钮组（hover 显示） */}
+        {!message.isStreaming && (
+          <div className={cn('absolute -bottom-7 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity', isUser ? 'right-0' : 'left-0')}>
+            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={handleCopy} title="复制" aria-label="复制消息">
+              <Copy className="h-3 w-3" />
+            </Button>
+            {isUser && onResend && (
+              <Button size="icon" variant="ghost" className="h-6 w-6" onClick={onResend} title="重发" aria-label="重发消息">
+                <RotateCcw className="h-3 w-3" />
+              </Button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )

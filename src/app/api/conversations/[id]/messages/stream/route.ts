@@ -124,6 +124,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             }
           } else if (chunk.type === 'error') {
             send({ type: 'error', message: chunk.error })
+            send({ type: 'done' })  // 补发 done 确保前端退出流式
             return
           }
         }

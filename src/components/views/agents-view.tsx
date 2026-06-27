@@ -930,8 +930,10 @@ export function AgentsView() {
                           </SelectLabel>
                           {group.models.map((m) => {
                             const mInfo = getModelInfo(m.id)
+                            // 模型禁用条件：模型不可用 且 对应服务商未配置 API Key
+                            // 后端 streamChatCompletion 会检测 apiKey 并给出错误提示
                             return (
-                              <SelectItem key={m.id} value={m.id} disabled={!m.available}>
+                              <SelectItem key={m.id} value={m.id} disabled={!m.available && !group.isConfigured}>
                                 <span className="flex items-center gap-2">
                                   <span className="font-medium">{m.name}</span>
                                   {mInfo?.badge && (

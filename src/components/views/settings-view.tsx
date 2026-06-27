@@ -176,7 +176,7 @@ const PROVIDER_META: Array<{
   {
     key: 'minimax',
     label: 'MiniMax',
-    desc: 'MiniMax-Text-01 / ABAB 6.5 系列',
+    desc: 'MiniMax-M3 / MiniMax-Text-01 / ABAB 6.5 系列',
     docsUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
     docsLabel: 'platform.minimaxi.com',
     keyPlaceholder: '...',
