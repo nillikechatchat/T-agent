@@ -180,21 +180,38 @@ export async function deleteKnowledge(id: string) {
 // ====================================================
 // 搜索知识库（用于智能体调用）
 // 返回匹配度较高的条目列表（按更新时间倒序）
+// 传 agentId 时按门禁规则只查当前 agent 专属 + 全局共享，避免泄露其他 agent 私有知识
 // ====================================================
-export async function searchKnowledge(query: string, limit: number = 5) {
+export async function searchKnowledge(query: string, limit: number = 5, agentId?: string) {
   if (!query || !query.trim()) return []
   const q = query.trim()
+
+  // 关键词匹配条件（title/description/content/tags/summary）
+  const keywordConditions = [
+    { title: { contains: q } },
+    { description: { contains: q } },
+    { content: { contains: q } },
+    { tags: { contains: q } },
+    { summary: { contains: q } },
+  ]
+
+  // 按门禁规则：传了 agentId 时只查当前 agent 专属 + 全局共享（agentId=null），
+  // 未传 agentId 时退回全局搜索（保持向后兼容）
+  const where = agentId
+    ? {
+        status: 'active',
+        AND: [
+          { OR: [{ agentId }, { agentId: null }] },
+          { OR: keywordConditions },
+        ],
+      }
+    : {
+        status: 'active',
+        OR: keywordConditions,
+      }
+
   const items = await db.knowledgeBase.findMany({
-    where: {
-      status: 'active',
-      OR: [
-        { title: { contains: q } },
-        { description: { contains: q } },
-        { content: { contains: q } },
-        { tags: { contains: q } },
-        { summary: { contains: q } },
-      ],
-    },
+    where,
     orderBy: { updatedAt: 'desc' },
     take: Math.max(1, Math.min(limit, 50)),
   })

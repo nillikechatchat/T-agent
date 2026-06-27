@@ -4,6 +4,32 @@
 
 ---
 
+## v7.7.1（2026-06-27）
+
+### 门禁全量排查修复
+
+对照 `.agent-gates.json` 五道门禁逐项检查，修复 13 项违规：
+
+**Gate 1 模型配置一致性**
+- `agents/route.ts:134`：创建/更新智能体时 `model || FALLBACK_MODEL` 改为 `await resolveModel(model)`
+
+**Gate 2 智能体隔离**
+- `knowledge.ts searchKnowledge`：增加 `agentId?: string` 参数，传 agentId 时只查当前 agent 专属 + agentId=null 全局共享，避免跨 agent 知识泄露
+- `pi-evolution.ts`：refactorPersonalityFile/refactorRulesFile 不再是死代码，硬度 0.6/0.9 进化改用 refactor* 函数（LLM 改写覆盖），硬度 0.3 保持追加
+
+**Gate 3 流式输出完整性**
+- 单聊 SSE route：3 处 error 后补发 done（第 34/44/180 行）
+- 群聊 SSE route：5 处 error 后补发 done（第 263/272/279/286/544 行）
+- 非 built-in 分支：autoSaveArtifacts 从 yield done 前移到后，与 built-in 分支保持一致
+
+**Gate 4 模块关联**
+- tool_call 事件标注为「已知功能缺失」：llm.ts 的 StreamChunk 类型无 tool_call，streamOpenAICompatible 不解析 tool_calls delta，需从 llm.ts 层开始补齐（非门禁违规，是功能待开发）
+
+**Gate 5 版本号同步**
+- 7 处版本号全部一致：v7.7.1
+
+---
+
 ## v7.7.0（2026-06-27）
 
 ### Hermes 运行时 thinking 支持

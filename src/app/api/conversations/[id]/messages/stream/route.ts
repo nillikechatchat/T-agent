@@ -32,6 +32,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const { content } = body
         if (!content) {
           send({ type: 'error', message: 'content 必填' })
+          send({ type: 'done' }) // 补发 done 确保前端退出流式
           return
         }
 
@@ -178,6 +179,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         send({ type: 'done', reply: fullReply, thinking: fullThinking, tokens: totalTokens, truncated })
       } catch (e) {
         send({ type: 'error', message: (e as Error).message })
+        send({ type: 'done' }) // 补发 done 确保前端退出流式
       } finally {
         controller.close()
       }

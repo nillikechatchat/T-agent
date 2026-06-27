@@ -1,6 +1,6 @@
 # 🏗️ T-agent 架构文档
 
-> **版本**：v7.7.0 | **更新**：2026-06-27 | **状态**：稳定
+> **版本**：v7.7.1 | **更新**：2026-06-27 | **状态**：稳定
 
 本文档详细描述 T-agent 的系统架构、模块设计和数据流。
 
@@ -491,6 +491,7 @@
 - v7.6.0：对话状态显示修复 + 消息操作（复制/重发/终止）+ MiniMax-M3 内置模型
 - v7.6.1：resolveModel 统一模型 fallback + sidebar 显示模型名称 + done 事件解阻塞
 - v7.7.0：hermes 运行时 thinking 支持 + 流式平滑滚动 + 开发门禁 + 一键优化改进覆盖 + 知识库隔离 + 对话中切换模型
+- v7.7.1：门禁全量排查修复（13 项违规闭环：SSE error 补 done、searchKnowledge 隔离、pi-evolution refactor 接入、agents route resolveModel）
 - WebSocket 实时通信（规划中）
 - PWA 离线支持（规划中）
 

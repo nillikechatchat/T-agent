@@ -607,12 +607,7 @@ export async function* hermesChatStream(
       for (let i = 0; i < reply.length; i += chunkSize) {
         yield { type: 'token', content: reply.slice(i, i + chunkSize) }
       }
-      // 自动将回复中的代码块保存到工作空间（不阻塞对话）
-      if (agentId && reply) {
-        autoSaveArtifacts(agentId, reply, conversationId).catch((e) =>
-          logger.warn('工作空间自动保存失败', { agentId, error: (e as Error).message })
-        )
-      }
+      // 先发 done，让前端立即收到完成信号（不被后续异步操作阻塞）
       yield {
         type: 'done',
         usage: {
@@ -622,6 +617,13 @@ export async function* hermesChatStream(
         },
         workflowsExecuted,
         thinking: result.thinking || '',
+      }
+      // done 之后的异步操作（不阻塞流式）
+      // 自动将回复中的代码块保存到工作空间
+      if (agentId && reply) {
+        autoSaveArtifacts(agentId, reply, conversationId).catch((e) =>
+          logger.warn('工作空间自动保存失败', { agentId, error: (e as Error).message })
+        )
       }
     } catch (e) {
       yield { type: 'error', error: `运行时「${runtimeType}」调用出错：${(e as Error).message}` }

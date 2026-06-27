@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { DEFAULT_SYSTEM_PROMPTS, AGENT_TYPES } from '@/lib/agents'
 import { requireSession } from '@/lib/session-guard'
-import { getDefaultModel } from '@/lib/llm'
+import { getDefaultModel, resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
@@ -125,13 +125,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'name 和 description 必填' }, { status: 400 })
     }
 
+    // 模型解析：用户传了就用，没传读平台默认（门禁规则：用 resolveModel 而非 || FALLBACK_MODEL）
+    const resolvedModel = await resolveModel(model)
+
     const agent = await db.agent.create({
       data: {
         name,
         description,
         type,
         systemPrompt: systemPrompt || DEFAULT_SYSTEM_PROMPTS[type as keyof typeof DEFAULT_SYSTEM_PROMPTS] || '你是一个智能助手。',
-        model: model || FALLBACK_MODEL,
+        model: resolvedModel,
         temperature: typeof temperature === 'number' ? temperature : 0.7,
         runtime: runtime || 'built-in',
         runtimeConfig: runtimeConfig ? (typeof runtimeConfig === 'string' ? runtimeConfig : JSON.stringify(runtimeConfig)) : '{}',

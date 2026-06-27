@@ -8,7 +8,7 @@ import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
 import { createNamedLogger } from '@/lib/logger'
-import { initAgentConfigFiles, updatePersonalityFile, updateRulesFile } from '@/lib/agent-config'
+import { initAgentConfigFiles, updatePersonalityFile, refactorPersonalityFile, refactorRulesFile } from '@/lib/agent-config'
 
 const logger = createNamedLogger('pi-evolution')
 
@@ -228,15 +228,16 @@ async function nuwaRefactor(
   suggestion: string
 ): Promise<void> {
   try {
-    const refactorContent = `触发女娲技能：系统性规则重构
-原因：连续 3 轮评分 < 6
-建议：${suggestion}
-重构内容：
-1. 重新评估交互准则
-2. 调整语气和回复结构
-3. 强化事实核查机制`
+    // 改进覆盖模式：用 refactorRulesFile 让 LLM 改写后覆盖（而非 updateRulesFile 追加）
+    const directions = [
+      '触发女娲技能：系统性规则重构（原因：连续 3 轮评分 < 6）',
+      `优化建议：${suggestion}`,
+      '重新评估交互准则',
+      '调整语气和回复结构',
+      '强化事实核查机制',
+    ]
 
-    await updateRulesFile(agentId, refactorContent)
+    await refactorRulesFile(agentId, directions)
 
     // 创建 AgentVersion 快照（支持回滚）
     const agent = await db.agent.findUnique({ where: { id: agentId } })
@@ -314,9 +315,9 @@ async function adjustTemperature(agentId: string, score: number): Promise<void> 
 
 /**
  * 按硬度执行进化
- * - 0.3 轻微：仅追加注意事项到 personality.md
- * - 0.6 中等：更新人格段落 + 微调温度
- * - 0.9 高硬度：全量重构（女娲）+ 版本快照 + 温度调整
+ * - 0.3 轻微：追加注意事项到 personality.md（追加模式，轻度调整）
+ * - 0.6 中等：LLM 改进人格配置（覆盖模式）+ 微调温度
+ * - 0.9 高硬度：全量重构人格+规则（覆盖模式，女娲）+ 版本快照 + 温度调整
  */
 async function evolveAtHardness(
   agentId: string,
@@ -328,15 +329,16 @@ async function evolveAtHardness(
   if (score >= 7) return
 
   if (hardness === 0.3) {
-    // 低硬度：仅追加注意事项到 personality.md
+    // 低硬度：追加注意事项到 personality.md（追加模式）
     await updatePersonalityFile(agentId, `⚠️ 注意：${suggestion}（硬度 0.3）`, score)
   } else if (hardness === 0.6) {
-    // 中硬度：更新人格段落 + 微调温度
-    await updatePersonalityFile(agentId, `## 优化调整（硬度 0.6）\n${suggestion}`, score)
+    // 中硬度：LLM 改进人格配置（覆盖模式）+ 微调温度
+    await refactorPersonalityFile(agentId, [`硬度 0.6 中等调整：${suggestion}`])
     await adjustTemperature(agentId, score)
   } else {
-    // 高硬度：全量重构 + 版本快照（原女娲逻辑）+ 温度调整
-    await nuwaRefactor(agentId, suggestion)
+    // 高硬度：全量重构人格 + 规则（覆盖模式）+ 版本快照 + 温度调整
+    await refactorPersonalityFile(agentId, [`硬度 0.9 全量重构：${suggestion}`])
+    await nuwaRefactor(agentId, suggestion) // 内含 refactorRulesFile（覆盖）+ 版本快照
     await adjustTemperature(agentId, score)
     scoreHistory.set(agentId, []) // 重置历史
   }

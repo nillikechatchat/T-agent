@@ -261,6 +261,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       try {
         if (!content || typeof content !== 'string' || !content.trim()) {
           send({ type: 'error', message: '消息内容不能为空' })
+          send({ type: 'done' }) // 补发 done 确保前端退出流式
           return
         }
 
@@ -270,6 +271,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         })
         if (!conversation) {
           send({ type: 'error', message: '群聊不存在' })
+          send({ type: 'done' }) // 补发 done 确保前端退出流式
           return
         }
 
@@ -277,6 +279,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const agentIds = parseAgentIds(conversation.agentIds)
         if (agentIds.length < 2) {
           send({ type: 'error', message: '群聊成员不足 2 个，无法继续会话' })
+          send({ type: 'done' }) // 补发 done 确保前端退出流式
           return
         }
         const agents = await db.agent.findMany({
@@ -284,6 +287,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         })
         if (agents.length === 0) {
           send({ type: 'error', message: '没有可用的智能体参与群聊' })
+          send({ type: 'done' }) // 补发 done 确保前端退出流式
           return
         }
         const agentMap = new Map(agents.map((a) => [a.id, a]))
@@ -542,6 +546,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         send({ type: 'done', totalAgents, successAgents })
       } catch (e) {
         send({ type: 'error', message: (e as Error).message })
+        send({ type: 'done' }) // 补发 done 确保前端退出流式
         logger.error('群聊流式消息发送失败', { error: (e as Error).message })
       } finally {
         controller.close()
