@@ -54,4 +54,4 @@ export const RATE_LIMIT_CHAT_PER_MIN = 20
 /**
  * 应用版本号（与 CHANGELOG.md 保持同步）
  */
-export const APP_VERSION = '7.6.0'
+export const APP_VERSION = '7.6.1'

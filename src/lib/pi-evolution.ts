@@ -5,7 +5,7 @@
 // ====================================================
 
 import { db } from '@/lib/db'
-import { chatCompletion } from '@/lib/llm'
+import { chatCompletion, resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
 import { createNamedLogger } from '@/lib/logger'
 import { initAgentConfigFiles, updatePersonalityFile, updateRulesFile } from '@/lib/agent-config'
@@ -115,7 +115,7 @@ shouldRefactor 设为 true 的条件：
     ]
 
     const result = await chatCompletion(evalPrompt, {
-      model: agent.model || FALLBACK_MODEL,
+      model: await resolveModel(agent.model),
       temperature: 0.3,
     })
 

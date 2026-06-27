@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { chatCompletion } from '@/lib/llm'
+import { chatCompletion, resolveModel } from '@/lib/llm'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -136,7 +136,7 @@ export async function POST(req: NextRequest) {
         ]
 
         const reply = await chatCompletion(messages, {
-          model: agent.model || FALLBACK_MODEL,
+          model: await resolveModel(agent.model),
           temperature: node.config?.temperature ?? agent.temperature,
         })
 

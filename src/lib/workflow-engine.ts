@@ -4,7 +4,7 @@
 // ====================================================
 
 import { db } from '@/lib/db'
-import { chatCompletion } from '@/lib/llm'
+import { chatCompletion, resolveModel } from '@/lib/llm'
 import { createNamedLogger } from '@/lib/logger'
 
 const logger = createNamedLogger('workflow')
@@ -142,7 +142,7 @@ export async function executeWorkflow(
         { role: 'user' as const, content: nodeInput },
       ]
       const reply = await chatCompletion(messages, {
-        model: agent.model || FALLBACK_MODEL,
+        model: await resolveModel(agent.model),
         temperature: node.config?.temperature ?? agent.temperature,
       })
       const replyContent = reply.content

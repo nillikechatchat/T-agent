@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { db } from '@/lib/db'
 import { hermesChatStream } from '@/lib/hermes'
+import { resolveModel } from '@/lib/llm'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { rateLimit } from '@/lib/rate-limit'
 import { createNamedLogger } from '@/lib/logger'
@@ -122,7 +123,7 @@ ${groupSystemPromptExtra}`
   ]
 
   const start = Date.now()
-  const modelUsed = agent.model || FALLBACK_MODEL
+  const modelUsed = await resolveModel(agent.model)
 
   let fullReply = ''
   let fullThinking = ''

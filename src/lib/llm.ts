@@ -135,6 +135,22 @@ export async function getDefaultModel(): Promise<{ model: string; provider: Prov
   return null // 无可用模型
 }
 
+/**
+ * 统一模型解析：优先使用智能体配置的模型，否则读平台默认模型，最后才 fallback
+ * 解决 8 处 `agent.model || FALLBACK_MODEL` 绕过 getDefaultModel 的问题
+ */
+export async function resolveModel(agentModel?: string): Promise<string> {
+  // 1. 智能体明确选了模型就用
+  if (agentModel && agentModel.trim()) return agentModel
+  // 2. 读平台设置的默认模型
+  try {
+    const def = await getDefaultModel()
+    if (def) return def.model
+  } catch {}
+  // 3. 最后才 fallback
+  return FALLBACK_MODEL
+}
+
 // 按 provider 获取模型列表
 export function getModelsByProvider(provider: string) {
   return ALL_MODELS.filter(

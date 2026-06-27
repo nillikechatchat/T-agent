@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { hermesChat } from '@/lib/hermes'
+import { resolveModel } from '@/lib/llm'
 import { getModelPricing, calculateCost } from '@/lib/models'
 
 export const dynamic = 'force-dynamic'
@@ -49,7 +50,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   ]
 
   const start = Date.now()
-  const modelUsed = conversation.agent.model || FALLBACK_MODEL
+  const modelUsed = await resolveModel(conversation.agent.model)
   // 经由 Hermes 运行时调用（底座：记忆 + 工作流工具 + 智能体调度）
   const { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens } = await hermesChat(llmMessages, {
     temperature: conversation.agent.temperature,

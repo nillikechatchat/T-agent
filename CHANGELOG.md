@@ -4,6 +4,24 @@
 
 ---
 
+## v7.6.1（2026-06-27）
+
+### resolveModel 统一模型 fallback
+- **根因**：8 处 `agent.model || FALLBACK_MODEL` 绕过 getDefaultModel()，空模型直接回退到硬编码 glm-4.6，走 zai 分支报"智谱 GLM 未配置 API Key"，流提前终止，thinking 和工具调用卡片都发不出来
+- **修复**：新增 `resolveModel(agentModel)` 函数，优先用智能体配置的模型 → 读平台默认模型 → 最后才 fallback；8 处 `|| FALLBACK_MODEL` 全部替换为 `await resolveModel()`
+- **影响范围**：单聊/群聊 stream、非流式消息、pi 进化、工作流引擎、matrix incoming 共 9 处
+- **generateTaskConfirmation 硬编码**：软拷问也用 resolveModel() 不再硬编码 glm-4.6
+
+### sidebar 显示模型名称
+- 模型 ID（如 `custom:xxx:MiniMax-M3`、`glm-4.6`）改为显示模型名称（如 `MiniMax-M3`、`GLM-4.6`）
+- 内置模型查 AVAILABLE_MODELS 名称映射，custom 模型解析前缀取真实模型名
+
+### done 事件解阻塞
+- autoSaveArtifacts 和 runHooks('post_message') 从 `await` 改为 `.catch()` 异步，移到 yield done 之后
+- 前端立即收到完成信号，不再被文件写入和 Hook 执行延迟
+
+---
+
 ## v7.6.0（2026-06-27）
 
 ### 对话状态显示修复

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { hermesChat } from '@/lib/hermes'
+import { resolveModel } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { createNamedLogger } from '@/lib/logger'
@@ -93,7 +94,7 @@ ${groupSystemPromptExtra}`
   ]
 
   const start = Date.now()
-  const modelUsed = agent.model || FALLBACK_MODEL
+  const modelUsed = await resolveModel(agent.model)
   const { reply, inputTokens, outputTokens, totalTokens } = await hermesChat(llmMessages, {
     model: modelUsed,
     temperature: agent.temperature,

@@ -3,7 +3,7 @@ import crypto from 'crypto'
 import { db } from '@/lib/db'
 import { hermesChat, HERMES_SYSTEM_PROMPT } from '@/lib/hermes'
 import { callBridge } from '@/lib/matrix-proxy'
-import { FALLBACK_MODEL } from '@/lib/constants'
+import { resolveModel } from '@/lib/llm'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -170,7 +170,7 @@ async function processIncomingMessage(msg: {
       if (agent) {
         agentId = agent.id
         agentName = agent.name
-        agentModel = agent.model || FALLBACK_MODEL
+        agentModel = await resolveModel(agent.model)
         agentTemperature = agent.temperature
         agentSystemPrompt = agent.systemPrompt
       }
@@ -186,7 +186,7 @@ async function processIncomingMessage(msg: {
     if (defaultAgent) {
       agentId = defaultAgent.id
       agentName = defaultAgent.name
-      agentModel = defaultAgent.model || FALLBACK_MODEL
+      agentModel = await resolveModel(defaultAgent.model)
       agentTemperature = defaultAgent.temperature
       agentSystemPrompt = defaultAgent.systemPrompt
     }

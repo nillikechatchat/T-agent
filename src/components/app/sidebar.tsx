@@ -29,6 +29,22 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip'
 import { useTheme } from 'next-themes'
 import { useEffect, useState } from 'react'
+import { AVAILABLE_MODELS } from '@/lib/models'
+
+// 将模型 ID 转换为用户可读的模型名称
+// 1. 内置模型：通过 AVAILABLE_MODELS 查找 name
+// 2. custom: 前缀的自定义模型：解析出真实模型 ID（最后一段）
+// 3. 回退：直接显示原始 ID
+function getModelDisplayName(modelId: string): string {
+  const builtin = AVAILABLE_MODELS.find((m) => m.id === modelId)
+  if (builtin) return builtin.name
+  if (modelId.startsWith('custom:')) {
+    const parts = modelId.split(':')
+    // custom:providerId:modelId → 取最后一段作为显示名称
+    return parts[parts.length - 1]
+  }
+  return modelId
+}
 
 interface NavItem {
   key: ViewKey
@@ -188,7 +204,7 @@ function SidebarContent() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">模型</span>
-                  <span className="font-mono">{configuredDefaultModel}</span>
+                  <span className="font-mono">{getModelDisplayName(configuredDefaultModel)}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">版本</span>

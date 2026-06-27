@@ -4,7 +4,7 @@ import { db } from '@/lib/db'
 import { hermesChatStream } from '@/lib/hermes'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { rateLimit } from '@/lib/rate-limit'
-import { FALLBACK_MODEL } from '@/lib/constants'
+import { resolveModel } from '@/lib/llm'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -71,7 +71,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         ]
 
         const start = Date.now()
-        const modelUsed = conversation.agent.model || FALLBACK_MODEL
+        const modelUsed = await resolveModel(conversation.agent.model)
 
         // 4. 真流式调用 hermesChatStream
         let fullReply = ''

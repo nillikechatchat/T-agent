@@ -168,8 +168,7 @@ async function generateTaskConfirmation(
   agentName: string
 ): Promise<string | null> {
   try {
-    const { chatCompletion } = await import('@/lib/llm')
-    const { FALLBACK_MODEL } = await import('@/lib/constants')
+    const { chatCompletion, resolveModel } = await import('@/lib/llm')
     const result = await chatCompletion(
       [
         {
@@ -178,7 +177,7 @@ async function generateTaskConfirmation(
         },
         { role: 'user', content: userMessage.slice(0, 500) },
       ],
-      { model: FALLBACK_MODEL, temperature: 0.3 }
+      { model: await resolveModel(), temperature: 0.3 }
     )
     return result.content
   } catch {
@@ -652,27 +651,30 @@ export async function* hermesChatStream(
       fullReply += tail
     }
 
-    // 自动将回复中的代码块保存到工作空间（在 done 事件之前）
-    if (agentId && fullReply) {
-      await autoSaveArtifacts(agentId, fullReply, conversationId)
-    }
-
-    // 执行 post_message Hook（借鉴 scale-engine Shield，在 done 之前）
-    if (fullReply) {
-      try {
-        const { runHooks } = await import('@/lib/agent-hooks')
-        await runHooks('post_message', {
-          agentId: agentId || '',
-          agentName,
-          agentType,
-          assistantReply: fullReply,
-        })
-      } catch {
-        // Hook 执行失败不阻塞主流程
-      }
-    }
-
+    // 先发 done，让前端立即收到完成信号（不被后续异步操作阻塞）
     yield { type: 'done', usage, workflowsExecuted, thinking: fullThinking, truncated: lastChunkTruncated }
+
+    // done 之后的异步操作（不阻塞流式）
+    // 自动将回复中的代码块保存到工作空间
+    if (agentId && fullReply) {
+      autoSaveArtifacts(agentId, fullReply, conversationId).catch(() => {})
+    }
+
+    // 执行 post_message Hook（借鉴 scale-engine Shield，异步不阻塞）
+    if (fullReply) {
+      import('@/lib/agent-hooks')
+        .then(({ runHooks }) =>
+          runHooks('post_message', {
+            agentId: agentId || '',
+            agentName,
+            agentType,
+            assistantReply: fullReply,
+          })
+        )
+        .catch(() => {
+          // Hook 执行失败不阻塞主流程
+        })
+    }
 
     // 异步记忆提取
     if (agentId && conversationId && lastUserMsg) {
