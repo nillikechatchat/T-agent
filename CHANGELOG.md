@@ -4,6 +4,24 @@
 
 ---
 
+## v7.5.1（2026-06-27）
+
+### 彻底清理硬编码 glm-4.6
+- **Prisma schema 7 处 @default("glm-4.6") 改为空串**：Agent/Dream/AgentRun 表 model 字段（schema.prisma 3 处 + schema.postgresql.prisma 4 处），数据库层不再强制写死默认模型，由应用层 getDefaultModel() 运行时填充
+- **openapi.ts / settings-view.tsx 硬编码引用**：example 和 placeholder 改为引用 FALLBACK_MODEL 常量
+
+### Provider 状态修复
+- **删除 providers route 硬编码 status.zai=true**：isProviderConfigured('zai') 已包含 ZAI_API_KEY/ZHIPU_API_KEY 环境变量兜底，无需强制覆盖；修复前端误报"已配置"但实际调用报错的问题
+
+### fetch failed 中文提示
+- **streamOpenAICompatible 网络错误处理**：fetch 调用外加 try-catch，覆盖 4 类常见错误（TimeoutError/fetch failed/ECONNREFUSED/ENOTFOUND），转为中文提示并附带 baseUrl 信息
+
+### 工作空间文件归档
+- **autoSaveArtifacts 重构**：文件名从 `snippet_时间戳_序号` 改为语义化命名（取代码首行注释或函数定义名）；目录结构从散乱 `output/` 改为按「日期+会话」分组 `output/2026-06-27/conv_a1b2c3d4/`；3 个调用点传入 conversationId
+- **workspace-view 文件树优化**：切换智能体时自动展开 output 根目录，用户直接看到按日期分组的会话产物
+
+---
+
 ## v7.5.0（2026-06-26）
 
 ### Chat 体验升级（对标 DeepSeek/飞书/Trae）

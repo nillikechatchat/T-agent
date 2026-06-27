@@ -15,7 +15,5 @@ export async function GET() {
   for (const p of providers) {
     status[p] = await isProviderConfigured(p)
   }
-  // ZAI 在当前环境始终可用
-  status.zai = true
   return NextResponse.json({ providers: status })
 }

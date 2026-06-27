@@ -48,6 +48,7 @@ import {
   AVAILABLE_MODELS,
   BADGE_STYLES,
 } from '@/lib/models'
+import { FALLBACK_MODEL } from '@/lib/constants'
 import {
   Dialog,
   DialogContent,
@@ -2113,7 +2114,7 @@ function ModelPricingSection() {
                 <Input
                   value={formModelKey}
                   onChange={(e) => setFormModelKey(e.target.value)}
-                  placeholder="例如：glm-4.6 或 custom:xxx:model-id"
+                  placeholder={`例如：${FALLBACK_MODEL} 或 custom:xxx:model-id`}
                   className="font-mono text-xs h-8"
                 />
               </div>

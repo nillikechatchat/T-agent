@@ -344,13 +344,19 @@ export function WorkspaceView() {
   const loadFiles = useCallback(async () => {
     if (!selectedAgentId) return
     setLoadingFiles(true)
-    // 切换智能体时清空当前选中文件
+    // 切换智能体时清空当前选中文件和目录展开状态
     setSelectedFile(null)
     setFileContent('')
     setOriginalContent('')
+    setExpandedDirs(new Set())
     try {
       const res = await api<{ files: string[] }>(`/api/workspace/${selectedAgentId}`)
-      setFiles(res.files || [])
+      const fileList = res.files || []
+      setFiles(fileList)
+      // 自动展开 output 根目录，便于查看按日期+会话分组的产物
+      if (fileList.some((f) => f.startsWith('output/'))) {
+        setExpandedDirs(new Set(['output']))
+      }
     } catch (e) {
       toast.error('加载文件列表失败', { description: (e as Error).message })
       setFiles([])

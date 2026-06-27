@@ -105,8 +105,8 @@ function getLanguageExtension(lang: string): string | null {
   return map[lang.toLowerCase()] || null
 }
 
-// 自动从回复中提取代码块并保存到工作空间
-async function autoSaveArtifacts(agentId: string, reply: string): Promise<void> {
+// 自动从回复中提取代码块并保存到工作空间（按日期 + 会话分组，语义化命名）
+async function autoSaveArtifacts(agentId: string, reply: string, conversationId?: string): Promise<void> {
   try {
     const { writeFile, ensureWorkspace } = await import('@/lib/workspace')
     await ensureWorkspace(agentId)
@@ -115,6 +115,11 @@ async function autoSaveArtifacts(agentId: string, reply: string): Promise<void> 
     let match: RegExpExecArray | null
     let savedCount = 0
     const timestamp = Date.now()
+    const dateStr = new Date(timestamp).toISOString().slice(0, 10) // YYYY-MM-DD
+    // 按日期 + 会话分组：output/2026-06-27/conv_a1b2c3d4/
+    const sessionId = conversationId ? conversationId.slice(-8) : 'standalone'
+    const dir = `output/${dateStr}/${sessionId}`
+
     while ((match = codeBlockRegex.exec(reply)) !== null) {
       const lang = match[1]
       const code = match[2]
@@ -124,12 +129,18 @@ async function autoSaveArtifacts(agentId: string, reply: string): Promise<void> 
       if (code.trim().length < 50) continue
       const ext = getLanguageExtension(lang)
       if (!ext) continue
-      const filename = `output/snippet_${timestamp}_${savedCount}.${ext}`
+      // 从代码内容提取语义化文件名：优先取首行注释，其次取函数/类定义名
+      const firstComment = code.match(/^(#|\/\/|\/\*|<!--)\s*(.+)/)
+      const firstDef = code.match(/(?:function|class|def|const|export\s+function)\s+(\w+)/)
+      const semanticName = (firstComment?.[2] || firstDef?.[1] || `snippet`)
+        .slice(0, 40)
+        .replace(/[^\w\u4e00-\u9fa5-]/g, '_')
+      const filename = `${dir}/${semanticName}_${savedCount}.${ext}`
       await writeFile(agentId, filename, code)
       savedCount++
     }
     if (savedCount > 0) {
-      logger.info('工作空间自动保存代码产物', { agentId, savedCount })
+      logger.info('工作空间自动保存代码产物', { agentId, savedCount, dir })
     }
   } catch (e) {
     // 保存失败不阻塞对话
@@ -372,7 +383,7 @@ export async function hermesChat(
 
   // 9. 自动将回复中的代码块保存到工作空间（不阻塞回复）
   if (agentId && reply) {
-    autoSaveArtifacts(agentId, reply).catch((e) =>
+    autoSaveArtifacts(agentId, reply, conversationId).catch((e) =>
       logger.warn('工作空间自动保存失败', { agentId, error: (e as Error).message })
     )
   }
@@ -592,7 +603,7 @@ export async function* hermesChatStream(
       }
       // 自动将回复中的代码块保存到工作空间（不阻塞对话）
       if (agentId && reply) {
-        autoSaveArtifacts(agentId, reply).catch((e) =>
+        autoSaveArtifacts(agentId, reply, conversationId).catch((e) =>
           logger.warn('工作空间自动保存失败', { agentId, error: (e as Error).message })
         )
       }
@@ -643,7 +654,7 @@ export async function* hermesChatStream(
 
     // 自动将回复中的代码块保存到工作空间（在 done 事件之前）
     if (agentId && fullReply) {
-      await autoSaveArtifacts(agentId, fullReply)
+      await autoSaveArtifacts(agentId, fullReply, conversationId)
     }
 
     // 执行 post_message Hook（借鉴 scale-engine Shield，在 done 之前）

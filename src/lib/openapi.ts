@@ -4,6 +4,8 @@
 // 访问 /api-docs 查看
 // ====================================================
 
+import { FALLBACK_MODEL } from '@/lib/constants'
+
 export const openapiSpec = {
   openapi: '3.0.3',
   info: {
@@ -62,7 +64,7 @@ export const openapiSpec = {
           name: { type: 'string' },
           description: { type: 'string' },
           type: { type: 'string', enum: ['assistant', 'researcher', 'coder', 'analyst', 'creative', 'coordinator', 'supervisor'] },
-          model: { type: 'string', example: 'glm-4.6' },
+          model: { type: 'string', example: FALLBACK_MODEL },
           temperature: { type: 'number', example: 0.7 },
           status: { type: 'string', enum: ['active', 'paused', 'training'] },
           runtime: { type: 'string', enum: ['built-in', 'hermes', 'openclaw', 'kimi-code', 'minimax-code', 'mimo-code', 'atom-code'] },

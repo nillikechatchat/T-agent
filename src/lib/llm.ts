@@ -573,15 +573,33 @@ async function* streamOpenAICompatible(
     body.temperature = 1.0
   }
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${options.apiKey}`,
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(120000),
-  })
+  // 网络错误转中文提示，避免英文 "fetch failed" 让用户困惑
+  let res: Response
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${options.apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(120000),
+    })
+  } catch (fetchError) {
+    const err = fetchError as Error
+    let errorMsg = '网络请求失败'
+    if (err.name === 'TimeoutError' || err.message.includes('timeout')) {
+      errorMsg = '请求超时（120秒），请检查网络或模型服务是否可用'
+    } else if (err.message.includes('fetch failed')) {
+      errorMsg = `无法连接到模型服务：${baseUrl}。请检查：1) API Key 是否已配置 2) 网络是否能访问该地址 3) 模型服务是否正常`
+    } else if (err.message.includes('ECONNREFUSED')) {
+      errorMsg = '连接被拒绝，模型服务可能未启动或端口错误'
+    } else if (err.message.includes('ENOTFOUND')) {
+      errorMsg = '域名解析失败，请检查网络 DNS 配置'
+    }
+    yield { type: 'error', error: errorMsg }
+    return
+  }
   if (!res.ok) {
     const txt = await res.text()
     throw new Error(`${options.provider || options.baseUrl} 流式调用失败 (${res.status}): ${txt.slice(0, 300)}`)

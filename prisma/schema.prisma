@@ -50,7 +50,7 @@ model Agent {
   description  String
   type         String   @default("assistant") // assistant, researcher, coder, analyst, creative, coordinator, supervisor
   systemPrompt String   @default("")
-  model        String   @default("glm-4.6")
+  model        String   @default("")
   temperature  Float    @default(0.7)
   status       String   @default("active") // active, paused, training
   runtime      String   @default("built-in") // built-in, hermes, openclaw, mcp
@@ -114,7 +114,7 @@ model Dream {
   consolidated Int     @default(0) // 整理的记忆数
   forgotten   Int      @default(0) // 遗忘的记忆数
   duration    Int      @default(0) // ms
-  model       String   @default("glm-4.6")
+  model       String   @default("")
   createdAt   DateTime @default(now())
   completedAt DateTime?
   agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
@@ -203,7 +203,7 @@ model AgentRun {
   inputTokens  Int      @default(0) // 输入 token 数（用于精确成本计算）
   outputTokens Int      @default(0) // 输出 token 数
   duration     Int      @default(0) // ms
-  model        String   @default("glm-4.6") // 使用的模型
+  model        String   @default("") // 使用的模型
   cost         Float    @default(0) // 本次运行成本（元）
   createdAt    DateTime @default(now())
   agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
