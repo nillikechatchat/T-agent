@@ -65,19 +65,22 @@ export function invalidateProviderConfigCache() {
 
 async function ensureHermesZhipuProvider() {
   const existing = await db.customProvider.findUnique({ where: { id: HERMES_ZHIPU_PROVIDER_ID } })
-  const legacyCfg = (await loadProviderConfigs()).get('zai')
-  const apiKey = legacyCfg?.apiKey || process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY || ''
-  const baseUrl = (legacyCfg?.baseUrl || HERMES_ZHIPU_BASE_URL).replace(/\/$/, '')
+  // apiKey 来源：环境变量（ZAI_API_KEY 或 ZHIPU_API_KEY）
+  // 注意：不读取已废弃的 Setting 表 provider.zai（前端重构后已改用 CustomProvider 表）
+  // 注意：不覆盖已存在的 apiKey（用户在前端自定义服务商界面配置的 key 优先保留）
+  const envApiKey = process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY || ''
+  const baseUrl = HERMES_ZHIPU_BASE_URL.replace(/\/$/, '')
   const data = {
     name: '智谱 Z.AI',
     baseUrl,
     models: JSON.stringify(HERMES_ZHIPU_MODELS),
     enabled: true,
-    ...(apiKey ? { apiKey: existing?.apiKey || encryptApiKey(apiKey) } : {}),
+    // 仅在环境变量有值且现有 apiKey 为空时填充（不覆盖用户前端配置的 key）
+    ...(envApiKey && !existing?.apiKey ? { apiKey: encryptApiKey(envApiKey) } : {}),
   }
 
   if (existing) {
-    const shouldUpdate = existing.name !== data.name || existing.baseUrl !== baseUrl || existing.models !== data.models || !existing.enabled || (!existing.apiKey && apiKey)
+    const shouldUpdate = existing.name !== data.name || existing.baseUrl !== baseUrl || existing.models !== data.models || !existing.enabled
     if (shouldUpdate) {
       return db.customProvider.update({ where: { id: HERMES_ZHIPU_PROVIDER_ID }, data })
     }
@@ -88,7 +91,7 @@ async function ensureHermesZhipuProvider() {
     data: {
       id: HERMES_ZHIPU_PROVIDER_ID,
       ...data,
-      apiKey: apiKey ? encryptApiKey(apiKey) : '',
+      apiKey: envApiKey ? encryptApiKey(envApiKey) : '',
     },
   })
 }
@@ -120,7 +123,8 @@ export async function getDefaultModel(): Promise<{ model: string; provider: Prov
     }
   }
   const hermes = await db.customProvider.findUnique({ where: { id: HERMES_ZHIPU_PROVIDER_ID } })
-  if (hermes?.enabled) {
+  // 必须同时满足 enabled + apiKey 非空，否则不返回（避免返回不可用的 FALLBACK_MODEL）
+  if (hermes?.enabled && hermes.apiKey) {
     return { model: FALLBACK_MODEL, provider: 'custom' }
   }
   return null
@@ -152,6 +156,10 @@ async function resolveCustomProviderModel(model: string): Promise<{
 
 function getCustomModelConfigError(model: string): string {
   if (parseCustomModel(model)) {
+    // 针对 hermes-zhipu 给出更具体的引导
+    if (model.startsWith(`custom:${HERMES_ZHIPU_PROVIDER_ID}:`)) {
+      return `智谱 GLM 服务商未配置 API Key，请在「设置 → 自定义服务商」中编辑 hermes-zhipu 服务商填写 API Key，或设置环境变量 ZAI_API_KEY`
+    }
     return `模型 ${model} 关联的自定义服务商不可用，请检查服务商是否启用并配置 API Key`
   }
   return `模型 ${model} 未关联到可用的自定义服务商，请在「设置 → 自定义服务商」中添加该模型`
@@ -285,35 +293,8 @@ export async function getPlatformModelConfig(model?: string): Promise<PlatformMo
 // 各厂商调用实现
 // ====================================================
 
-// ZAI（GLM 系列）— 通用 OpenAI 兼容接口（不再依赖 z-ai-web-dev-sdk）
-async function callZAI(
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options: { model?: string; temperature?: number }
-): Promise<ChatCompletionResult> {
-  // 从 Setting 表读取 zai 配置，默认使用智谱开放平台
-  const settings = await db.setting.findMany({
-    where: { key: { startsWith: 'provider.zai.' } },
-  })
-  const cfg: Record<string, string> = {}
-  for (const s of settings) {
-    const m = s.key.match(/^provider\.zai\.(\w+)$/)
-    if (m) cfg[m[1]] = s.value
-  }
-  const apiKey = cfg.apiKey || process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY || ''
-  const baseUrl = (cfg.baseUrl || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/$/, '')
-
-  if (!apiKey) {
-    throw new Error('智谱 GLM 未配置 API Key，请在「设置 → 厂商配置」中填写 ZAI API Key，或设置环境变量 ZAI_API_KEY')
-  }
-
-  return callOpenAICompatible(messages, {
-    model: options.model || FALLBACK_MODEL,
-    temperature: options.temperature,
-    apiKey,
-    baseUrl,
-    provider: 'zai',
-  })
-}
+// 注：原 callZAI 函数已删除（重构后 chatCompletion 统一走 resolveCustomProviderModel + callOpenAICompatible）
+// 智谱 GLM 通过 hermes-zhipu 自定义服务商配置，无需独立 callZAI 分支
 
 // OpenAI 兼容接口
 async function callOpenAICompatible(
