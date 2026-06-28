@@ -777,6 +777,16 @@ export async function* hermesChatStream(
       if (result.thinking) {
         yield { type: 'thinking', content: result.thinking }
       }
+      // 透传运行时使用的工具列表（非 built-in 运行时内部执行了 ReAct 工具调用，这里把工具名透传给前端）
+      if (result.toolsUsed && result.toolsUsed.length > 0) {
+        for (const toolName of result.toolsUsed) {
+          yield { type: 'tool_call', tool: toolName, args: undefined, result: undefined }
+        }
+      }
+      // maxTurns 截断兜底提示：避免用户看到"工具调用不完整就结束"而困惑
+      if (result.stoppedReason === 'max_turns_reached') {
+        reply += '\n\n---\n⚠️ 已达到最大 ReAct 循环轮次，任务可能未完成。可继续发送消息让智能体接着做。'
+      }
       const chunkSize = 40
       for (let i = 0; i < reply.length; i += chunkSize) {
         yield { type: 'token', content: reply.slice(i, i + chunkSize) }
@@ -801,6 +811,8 @@ export async function* hermesChatStream(
       }
     } catch (e) {
       yield { type: 'error', error: `运行时「${runtimeType}」调用出错：${(e as Error).message}` }
+      // 补发 done 确保前端退出流式循环
+      yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
     }
     return
   }
@@ -819,11 +831,16 @@ export async function* hermesChatStream(
         // 透传思考链内容，前端 ThinkingBlock 流式渲染
         fullThinking += chunk.content
         yield { type: 'thinking', content: chunk.content }
+      } else if (chunk.type === 'tool_call') {
+        // 透传工具调用事件（LLM 原生 function calling），前端折叠展示
+        yield { type: 'tool_call', tool: chunk.tool, args: chunk.args, result: chunk.result }
       } else if (chunk.type === 'done' && chunk.usage) {
         usage = chunk.usage
         if (chunk.truncated) lastChunkTruncated = true
       } else if (chunk.type === 'error') {
         yield { type: 'error', error: chunk.error }
+        // 补发 done 确保前端退出流式循环
+        yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
         return
       }
     }
@@ -908,5 +925,7 @@ export async function* hermesChatStream(
     }
   } catch (e) {
     yield { type: 'error', error: (e as Error).message }
+    // 补发 done 确保前端退出流式循环
+    yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
   }
 }

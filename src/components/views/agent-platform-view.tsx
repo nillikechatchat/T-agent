@@ -427,9 +427,11 @@ function McpTab() {
       const data = await api<{ servers: McpServer[] } | McpServer[]>('/api/mcp/servers')
       const raw = Array.isArray(data) ? data : data.servers
       // 后端 args/env 存的是 JSON 字符串，前端需要 parse 成数组才能 .join()
+      // connected 字段：后端不直接返回，从 status === 'connected' 推导
       const list = (raw || []).map((s) => ({
         ...s,
         args: typeof s.args === 'string' ? safeParseArgs(s.args) : (s.args || []),
+        connected: s.status === 'connected',
       }))
       setServers(list)
     } catch (e) {

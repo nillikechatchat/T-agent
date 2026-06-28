@@ -101,6 +101,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           } else if (chunk.type === 'thinking' && chunk.content) {
             fullThinking += chunk.content
             send({ type: 'thinking', content: chunk.content })
+          } else if (chunk.type === 'tool_call') {
+            // 透传工具调用事件给前端（LLM function calling + 非 built-in 运行时工具调用）
+            send({
+              type: 'tool_call',
+              tool: chunk.tool,
+              args: chunk.args,
+              result: chunk.result,
+            })
           } else if (chunk.type === 'done') {
             inputTokens = chunk.usage?.inputTokens ?? 0
             outputTokens = chunk.usage?.outputTokens ?? 0

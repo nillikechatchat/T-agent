@@ -368,7 +368,8 @@ model AgentSkill {
 
 model McpServer {
   id          String   @id @default(cuid())
-  name        String
+  name        String   @unique
+  description String   @default("")
   transport   String   @default("stdio")
   command     String   @default("")
   args        String   @default("[]")
@@ -376,6 +377,9 @@ model McpServer {
   url         String   @default("")
   enabled     Boolean  @default(true)
   autoConnect Boolean  @default(false)
+  status      String   @default("disconnected")
+  lastError   String   @default("")
+  tools       String   @default("[]")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }

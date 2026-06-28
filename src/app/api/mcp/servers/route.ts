@@ -28,6 +28,7 @@ export async function GET(req: NextRequest) {
             db.mcpServer.create({
               data: {
                 name: data.name,
+                description: data.description,
                 transport: data.transport,
                 command: data.command,
                 args: data.args,
@@ -43,7 +44,8 @@ export async function GET(req: NextRequest) {
         }
       }
       if (creates.length > 0) {
-        await Promise.all(creates)
+        // 用 allSettled 避免单个 create 失败导致整批失败
+        await Promise.allSettled(creates)
         servers = await db.mcpServer.findMany({ orderBy: { createdAt: 'asc' } })
       }
     }

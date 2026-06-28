@@ -385,18 +385,15 @@ async function* streamOpenAICompatible(
     max_tokens: 8192, // 设置最大输出 token，避免模型默认值过小导致截断
   }
 
-  // GLM-4.6/4.5 系列模型：主动请求开启思考模式
-  // 不传此参数，模型可能不返回 reasoning_content，ThinkingBlock 永远不显示
-  const modelId = options.model.toLowerCase()
-  if (modelId.startsWith('glm-4.6') || modelId.startsWith('glm-4.5')) {
-    body.thinking = { type: 'enabled' }
-    // 思考模式下 temperature 建议设为 1.0（智谱官方推荐）
-    body.temperature = 1.0
-  }
+  // 注：GLM-4.6/4.5 的 thinking:{type:'enabled'} 参数已移除。
+  // 历史教训：该参数导致 GLM 响应格式异常（思考阶段 content 为空、reasoning_content 字段不匹配），
+  // 使前端 token 流式渲染失败。GLM 通过 reasoning_content 字段返回思考链，不需要显式 thinking 参数。
+  // 参见 project_memory.md Lessons Learned。
 
   // MiniMax 模型：强制使用标准 SSE 格式
   // MiniMax 默认 use_standard_sse=false，返回非标准 SSE（单 \n 分隔、无 data: 前缀），
   // 导致按标准 SSE 解析失败，前端只收到 done 事件无 token，表现为无流式输出
+  const modelId = options.model.toLowerCase()
   if (modelId.startsWith('minimax') || modelId.startsWith('abab')) {
     body.use_standard_sse = true
   }
@@ -549,11 +546,11 @@ async function* streamOpenAICompatible(
               }
             }
             // 工具调用增量（OpenAI function calling）
+            // 只累积 delta，不在此处 yield；在 finish_reason === 'tool_calls' 时统一 yield 完整工具调用
             const toolCallsDelta = json.choices?.[0]?.delta?.tool_calls
             if (toolCallsDelta && Array.isArray(toolCallsDelta)) {
               for (const tc of toolCallsDelta) {
                 const idx = tc.index ?? 0
-                // 累积 arguments（分片传输）
                 if (!toolCallAccumulators.has(idx)) {
                   toolCallAccumulators.set(idx, { id: tc.id || '', name: '', arguments: '' })
                 }
@@ -561,21 +558,38 @@ async function* streamOpenAICompatible(
                 if (tc.id) acc.id = tc.id
                 if (tc.function?.name) acc.name = tc.function.name
                 if (tc.function?.arguments) acc.arguments += tc.function.arguments
-                // 当 arguments 是完整 JSON 时（以 } 结尾），yield tool_call
-                if (acc.arguments && acc.arguments.endsWith('}')) {
-                  try {
-                    const args = JSON.parse(acc.arguments)
-                    yield { type: 'tool_call', tool: acc.name, args }
-                  } catch {
-                    // JSON 不完整，继续累积
-                  }
-                }
               }
             }
-            // 检测 finish_reason（达到 max_tokens 时为 'length'）
+            // 检测 finish_reason：tool_calls 时统一 yield 累积的工具调用，length 时标记截断
             const finishReason = json.choices?.[0]?.finish_reason
+            if (finishReason === 'tool_calls') {
+              // 按 index 顺序 yield 所有累积完成的工具调用
+              const sortedKeys = [...toolCallAccumulators.keys()].sort((a, b) => a - b)
+              for (const key of sortedKeys) {
+                const acc = toolCallAccumulators.get(key)!
+                if (acc.name) {
+                  let args: Record<string, unknown> = {}
+                  try {
+                    if (acc.arguments) args = JSON.parse(acc.arguments)
+                  } catch {
+                    // arguments 不是合法 JSON（可能被截断），用原始字符串
+                    args = { _raw: acc.arguments }
+                  }
+                  yield { type: 'tool_call', tool: acc.name, args }
+                }
+              }
+              // yield 后清空累积器，避免重复
+              toolCallAccumulators.clear()
+            }
             if (finishReason === 'length') {
               truncated = true
+              // 截断时若有未 yield 的工具调用，尝试 yield（标记不完整）
+              for (const [, acc] of toolCallAccumulators) {
+                if (acc.name) {
+                  yield { type: 'tool_call', tool: acc.name, args: { _truncated: true, _raw: acc.arguments } }
+                }
+              }
+              toolCallAccumulators.clear()
             }
             // usage 统计（最后一帧）
             if (json.usage) {
@@ -614,6 +628,23 @@ async function* streamOpenAICompatible(
         if (deltaContent) {
           thinkBuffer += deltaContent
         }
+        // flush 阶段也累积 tool_calls delta（最后一批可能含工具调用增量）
+        const flushToolCallsDelta = json.choices?.[0]?.delta?.tool_calls
+        if (flushToolCallsDelta && Array.isArray(flushToolCallsDelta)) {
+          for (const tc of flushToolCallsDelta) {
+            const idx = tc.index ?? 0
+            if (!toolCallAccumulators.has(idx)) {
+              toolCallAccumulators.set(idx, { id: tc.id || '', name: '', arguments: '' })
+            }
+            const acc = toolCallAccumulators.get(idx)!
+            if (tc.id) acc.id = tc.id
+            if (tc.function?.name) acc.name = tc.function.name
+            if (tc.function?.arguments) acc.arguments += tc.function.arguments
+          }
+        }
+        // flush 阶段检测 finish_reason
+        const flushFinishReason = json.choices?.[0]?.finish_reason
+        if (flushFinishReason === 'length') truncated = true
         if (json.usage) {
           inputTokens = json.usage.prompt_tokens ?? inputTokens
           outputTokens = json.usage.completion_tokens ?? outputTokens
@@ -623,6 +654,23 @@ async function* streamOpenAICompatible(
         // 忽略
       }
     }
+  }
+  // flush 后若仍有未 yield 的工具调用，统一 yield（流提前结束、finish_reason 缺失的兜底）
+  if (toolCallAccumulators.size > 0) {
+    const sortedKeys = [...toolCallAccumulators.keys()].sort((a, b) => a - b)
+    for (const key of sortedKeys) {
+      const acc = toolCallAccumulators.get(key)!
+      if (acc.name) {
+        let args: Record<string, unknown> = {}
+        try {
+          if (acc.arguments) args = JSON.parse(acc.arguments)
+        } catch {
+          args = { _raw: acc.arguments }
+        }
+        yield { type: 'tool_call', tool: acc.name, args }
+      }
+    }
+    toolCallAccumulators.clear()
   }
   // flush 剩余 thinkBuffer（标签未闭合或流提前结束时）
   if (thinkBuffer) {
