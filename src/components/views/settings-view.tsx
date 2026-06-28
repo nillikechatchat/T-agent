@@ -12,6 +12,8 @@ import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
 import { RuntimesSection } from '@/components/views/runtimes-section'
 import { MatrixSection } from '@/components/views/matrix-section'
 import { SystemUpdateSection } from '@/components/settings/system-update-section'
+import { PluginMarketSection } from '@/components/settings/plugin-market-section'
+import { CircuitBreakerSection } from '@/components/settings/circuit-breaker-section'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -1814,7 +1816,7 @@ function ModelPricingSection() {
 // ============ 主组件 ============
 export function SettingsView() {
   const { theme, setTheme } = useTheme()
-  const [settingsTab, setSettingsTab] = useState<'system' | 'platform'>('system')
+  const [settingsTab, setSettingsTab] = useState<'system' | 'platform' | 'plugins' | 'circuit-breaker'>('system')
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -1968,11 +1970,13 @@ export function SettingsView() {
         </p>
       </div>
 
-      {/* 子标签切换：系统设置 / 平台配置 */}
-      <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as 'system' | 'platform')}>
+      {/* 子标签切换：系统设置 / 插件市场 / 平台配置 */}
+      <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as 'system' | 'platform' | 'plugins' | 'circuit-breaker')}>
         <TabsList>
           <TabsTrigger value="system">系统设置</TabsTrigger>
+          <TabsTrigger value="plugins">插件市场</TabsTrigger>
           <TabsTrigger value="platform">平台配置</TabsTrigger>
+          <TabsTrigger value="circuit-breaker">工具熔断</TabsTrigger>
         </TabsList>
 
       <TabsContent value="system" className="space-y-5">
@@ -2374,9 +2378,19 @@ export function SettingsView() {
       <SystemUpdateSection />
       </TabsContent>
 
+      {/* 插件市场标签：官方技能 / MCP / 模板 / 工作流一键安装 */}
+      <TabsContent value="plugins" className="space-y-5">
+        <PluginMarketSection />
+      </TabsContent>
+
       {/* 平台配置标签：Agent 平台（ReAct/Skills/MCP/ToolGuard/子智能体） */}
       <TabsContent value="platform">
         <AgentPlatformView />
+      </TabsContent>
+
+      {/* 运维监控标签：内置工具熔断器状态 */}
+      <TabsContent value="circuit-breaker" className="space-y-5">
+        <CircuitBreakerSection />
       </TabsContent>
       </Tabs>
 

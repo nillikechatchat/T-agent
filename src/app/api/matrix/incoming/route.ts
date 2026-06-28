@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { hermesChat, HERMES_SYSTEM_PROMPT } from '@/lib/hermes'
 import { callBridge } from '@/lib/matrix-proxy'
 import { resolveModel } from '@/lib/llm'
+import { FALLBACK_MODEL } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120

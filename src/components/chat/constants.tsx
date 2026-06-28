@@ -35,14 +35,4 @@ export const SUGGESTIONS: Record<AgentType, string[]> = {
 }
 
 // ---------- 时间格式化 ----------
-export function formatTime(iso: string): string {
-  const d = new Date(iso)
-  const now = new Date()
-  const diff = now.getTime() - d.getTime()
-  const day = 24 * 60 * 60 * 1000
-  if (diff < 60 * 1000) return '刚刚'
-  if (diff < 60 * 60 * 1000) return `${Math.floor(diff / 60000)} 分钟前`
-  if (diff < day) return `${Math.floor(diff / 3600000)} 小时前`
-  if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`
-  return `${d.getMonth() + 1}/${d.getDate()}`
-}
+export { formatTime } from '@/lib/utils'

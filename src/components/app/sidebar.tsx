@@ -23,6 +23,7 @@ import {
   Users,
   Brain,
   Newspaper,
+  FileText,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -215,6 +216,22 @@ function SidebarContent() {
 
         {/* Footer */}
         <div className="border-t border-sidebar-border p-2 space-y-1 shrink-0">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                asChild
+                className={cn('w-full justify-start gap-3 text-muted-foreground hover:text-foreground', sidebarCollapsed && 'justify-center px-0')}
+              >
+                <a href="/api/api-docs" target="_blank" rel="noreferrer">
+                  <FileText className="h-[18px] w-[18px]" />
+                  {!sidebarCollapsed && <span>API 文档</span>}
+                </a>
+              </Button>
+            </TooltipTrigger>
+            {sidebarCollapsed && <TooltipContent side="right">API 文档</TooltipContent>}
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button

@@ -410,10 +410,10 @@ class HermesRuntime implements RuntimeAdapter {
     try {
       const { createDefaultRailManager } = await import('@/lib/rails')
       railManager = createDefaultRailManager({
-        safety: true,
-        taskCompletion: true,
-        tokenLimit: true,
-        logging: false,
+        enableSafety: true,
+        enableTaskCompletion: true,
+        enableTokenLimit: true,
+        enableLogging: false,
       })
       const beforeResult = await railManager.runBeforeExecute(messages, options)
       if (!beforeResult.proceed) {

@@ -21,6 +21,8 @@ import {
   Brain,
   Loader2,
   Wrench,
+  Check,
+  X,
 } from 'lucide-react'
 
 // a2ui 卡片类型

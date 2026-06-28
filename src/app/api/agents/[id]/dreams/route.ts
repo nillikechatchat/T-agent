@@ -30,6 +30,26 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   try {
+    // pre_dream Hook：梦境前置安全检查
+    try {
+      const { runHooks } = await import('@/lib/agent-hooks')
+      const hookResult = await runHooks('pre_dream', {
+        agentId: id,
+        agentName: '',
+        agentType: '',
+        dreamTopic: body.topic || '',
+      })
+      if (!hookResult.allowed) {
+        return NextResponse.json(
+          { error: hookResult.reason || '梦境被安全策略拦截' },
+          { status: 400 }
+        )
+      }
+    } catch (e) {
+      // Hook 执行失败不阻塞主流程
+      console.error('[dreams API] pre_dream Hook 执行失败:', e)
+    }
+
     const result = await localRuntime.dream.dream(id, { type, model })
     return NextResponse.json(result, { status: 201 })
   } catch (e) {

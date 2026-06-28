@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { getModelPricing, calculateCost } from '@/lib/models'
+import { FALLBACK_MODEL } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 

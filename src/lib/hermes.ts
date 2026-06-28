@@ -30,6 +30,7 @@ import {
 import { buildKnowledgeContext } from '@/lib/knowledge'
 import { initAgentConfigFiles } from '@/lib/agent-config'
 import { piEvolve, isPiAgent } from '@/lib/pi-evolution'
+import { createConstraintEngine } from '@/lib/constraint'
 
 const logger = createNamedLogger('hermes')
 
@@ -787,6 +788,29 @@ export async function* hermesChatStream(
       if (result.stoppedReason === 'max_turns_reached') {
         reply += '\n\n---\n⚠️ 已达到最大 ReAct 循环轮次，任务可能未完成。可继续发送消息让智能体接着做。'
       }
+      // 接入物理约束引擎：检测运行时回复是否偷懒/幻觉/过早终止
+      const runtimeConstraintEngine = createConstraintEngine({ agentId: agentId || '' })
+      try {
+        const constraintResult = await runtimeConstraintEngine.run(
+          () => reply,
+          { action: 'llm_response' }
+        )
+        if (constraintResult.detections.length > 0) {
+          const severe = constraintResult.detections.filter(
+            (d) => d.severity === 'critical' || d.severity === 'high'
+          )
+          if (severe.length > 0) {
+            reply += `\n\n---\n🚫 物理约束检测：${severe.map((d) => d.message).join('；')}`
+          }
+          logger.warn('运行时回复触发约束检测', {
+            agentId,
+            detections: constraintResult.detections.map((d) => `${d.severity}:${d.message}`),
+          })
+        }
+      } catch (e) {
+        // 约束引擎调用失败不阻塞对话流程
+        logger.warn('约束引擎调用失败（runtime）', { agentId, error: (e as Error).message })
+      }
       const chunkSize = 40
       for (let i = 0; i < reply.length; i += chunkSize) {
         yield { type: 'token', content: reply.slice(i, i + chunkSize) }
@@ -818,6 +842,8 @@ export async function* hermesChatStream(
   }
 
   // 5. built-in 运行时：真流式
+  // 接入物理约束引擎：9 大反惰性检测器在工具调用与 LLM 回复节点生效
+  const constraintEngine = createConstraintEngine({ agentId: agentId || '' })
   try {
     let fullReply = ''
     let fullThinking = ''
@@ -832,6 +858,42 @@ export async function* hermesChatStream(
         fullThinking += chunk.content
         yield { type: 'thinking', content: chunk.content }
       } else if (chunk.type === 'tool_call') {
+        // 接入物理约束引擎：检测工具调用是否越权/暴力重试/死循环
+        let toolBlocked = false
+        let toolBlockReason = ''
+        try {
+          const toolArgs =
+            chunk.args && typeof chunk.args === 'object'
+              ? (chunk.args as Record<string, unknown>)
+              : undefined
+          const constraintResult = await constraintEngine.run(
+            () => ({ tool: chunk.tool, args: chunk.args, result: chunk.result }),
+            {
+              action: 'tool_call',
+              toolName: chunk.tool || '',
+              args: toolArgs,
+            }
+          )
+          if (constraintResult.blocked) {
+            toolBlocked = true
+            toolBlockReason = constraintResult.blockReason ?? '命中 critical 级别行为检测'
+          } else if (constraintResult.detections.length > 0) {
+            // 非 critical 命中：记录日志，仍透传工具调用
+            logger.warn('工具调用触发约束检测（非拦截）', {
+              agentId,
+              tool: chunk.tool,
+              detections: constraintResult.detections.map((d) => `${d.severity}:${d.message}`),
+            })
+          }
+        } catch (e) {
+          // 约束引擎调用失败不阻塞对话流程
+          logger.warn('约束引擎调用失败（tool_call）', { agentId, error: (e as Error).message })
+        }
+        if (toolBlocked) {
+          yield { type: 'error', error: `工具调用被物理约束拦截：${toolBlockReason}` }
+          logger.warn('工具调用被约束拦截', { agentId, tool: chunk.tool, reason: toolBlockReason })
+          continue
+        }
         // 透传工具调用事件（LLM 原生 function calling），前端折叠展示
         yield { type: 'tool_call', tool: chunk.tool, args: chunk.args, result: chunk.result }
       } else if (chunk.type === 'done' && chunk.usage) {

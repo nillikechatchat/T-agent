@@ -357,10 +357,6 @@ export function registerBuiltinTool(tool: BuiltinTool) {
   builtinTools.set(tool.definition.name, tool)
 }
 
-export function getBuiltinTool(name: string): BuiltinTool | undefined {
-  return builtinTools.get(name)
-}
-
 export function listBuiltinTools(): ToolDefinition[] {
   return Array.from(builtinTools.values()).map((t) => t.definition)
 }
@@ -458,7 +454,30 @@ export async function executeTool(
     return { success: false, output: '', error: `工具「${toolName}」不存在` }
   }
 
-  // 3. 执行工具（shellTool 内部已有 ToolGuard + 危险命令检查）
+  // 3. pre_tool_call Hook：工具调用前置安全检查
+  try {
+    const { runHooks } = await import('@/lib/agent-hooks')
+    const hookResult = await runHooks('pre_tool_call', {
+      agentId,
+      agentName: '',
+      agentType: '',
+      toolName,
+      toolArgs: args,
+    })
+    if (!hookResult.allowed) {
+      // 直接返回失败结果（不 throw，避免被熔断器误计为工具失败）
+      return {
+        success: false,
+        output: '',
+        error: `工具调用被安全策略拦截：${hookResult.reason || '未知原因'}`,
+      }
+    }
+  } catch (e) {
+    // Hook 执行失败不阻塞主流程
+    console.error('[executeTool] pre_tool_call Hook 执行失败:', e)
+  }
+
+  // 4. 执行工具（shellTool 内部已有 ToolGuard + 危险命令检查）
   try {
     const result = await tool.execute(agentId, args)
     if (result.success) {

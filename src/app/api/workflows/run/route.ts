@@ -141,17 +141,17 @@ export async function POST(req: NextRequest) {
         })
 
         const duration = Date.now() - nodeStart
-        const tokens = Math.ceil((nodeInput.length + reply.length) / 3)
+        const tokens = reply.totalTokens || Math.ceil((nodeInput.length + reply.content.length) / 3)
         totalTokens += tokens
         totalDuration += duration
-        outputs.set(node.id, reply)
+        outputs.set(node.id, reply.content)
 
         steps.push({
           nodeId: node.id,
           agentName: node.agentName,
           agentType: node.agentType,
           input: nodeInput.slice(0, 500),
-          output: reply,
+          output: reply.content,
           status: 'success',
           duration,
           tokens,

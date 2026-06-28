@@ -4,10 +4,6 @@
 // 内存存储，适用于单实例；多实例可扩展为 Prometheus + Grafana
 // ====================================================
 
-import { createNamedLogger } from '@/lib/logger'
-
-const logger = createNamedLogger('metrics')
-
 // 指标数据结构
 interface Metrics {
   // 请求计数
@@ -40,33 +36,6 @@ const metrics: Metrics = {
   lastUpdatedAt: Date.now(),
 }
 
-// 记录请求
-export function recordRequest(
-  method: string,
-  path: string,
-  status: number,
-  durationMs: number
-): void {
-  metrics.requestCount++
-  metrics.responseTimeSum += durationMs
-  if (durationMs > metrics.responseTimeMax) metrics.responseTimeMax = durationMs
-  if (durationMs < metrics.responseTimeMin) metrics.responseTimeMin = durationMs
-
-  const statusKey = `${Math.floor(status / 100)}xx`
-  metrics.statusCounts[statusKey] = (metrics.statusCounts[statusKey] || 0) + 1
-
-  if (status >= 400) {
-    metrics.errorCount++
-  }
-
-  // 路径计数（简化路径，避免参数化路径导致 key 爆炸）
-  const simplifiedPath = path.replace(/\/[a-zA-Z0-9_-]{20,}/g, '/:id')
-  const pathKey = `${method} ${simplifiedPath}`
-  metrics.pathCounts[pathKey] = (metrics.pathCounts[pathKey] || 0) + 1
-
-  metrics.lastUpdatedAt = Date.now()
-}
-
 // 获取指标快照
 export function getMetrics(): Metrics & {
   uptime: number
@@ -89,20 +58,6 @@ export function getMetrics(): Metrics & {
     errorRate,
     memoryUsage: process.memoryUsage(),
   }
-}
-
-// 重置指标（谨慎使用）
-export function resetMetrics(): void {
-  metrics.requestCount = 0
-  metrics.errorCount = 0
-  metrics.responseTimeSum = 0
-  metrics.responseTimeMax = 0
-  metrics.responseTimeMin = Infinity
-  metrics.statusCounts = {}
-  metrics.pathCounts = {}
-  metrics.startedAt = Date.now()
-  metrics.lastUpdatedAt = Date.now()
-  logger.info('指标已重置')
 }
 
 // ====================================================

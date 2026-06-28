@@ -55,25 +55,6 @@ if (typeof window === 'undefined') {
   }
 }
 
-// 生成唯一请求 ID
-export function generateRequestId(): string {
-  const timestamp = Date.now().toString(36)
-  const random = Math.random().toString(36).slice(2, 10)
-  return `req-${timestamp}-${random}`
-}
-
-// 设置请求上下文（在 API 路由入口调用）
-export function runWithRequestContext<T>(
-  context: RequestContext,
-  fn: () => T
-): T {
-  if (requestContextStorage) {
-    return requestContextStorage.run(context, fn)
-  }
-  // 浏览器端降级：直接执行
-  return fn()
-}
-
 // 获取当前请求上下文
 export function getRequestContext(): RequestContext | undefined {
   return requestContextStorage?.getStore()
@@ -189,71 +170,4 @@ export const logger = createLogger()
 // 创建带上下文的命名日志器
 export function createNamedLogger(name: string): Logger {
   return createLogger({ logger: name })
-}
-
-// ====================================================
-// 请求追踪中间件（用于 API 路由）
-// 仅在服务端有效；使用类型导入避免浏览器端加载 next/server
-// ====================================================
-import type { NextRequest, NextResponse } from 'next/server'
-
-/**
- * 请求追踪包装器
- * 包装 API 路由处理函数，自动：
- * 1. 生成 requestId
- * 2. 注入到 AsyncLocalStorage（贯穿整个请求链路）
- * 3. 记录请求开始/结束日志
- * 4. 在响应头中返回 X-Request-Id
- */
-export function withRequestTracking<T extends (...args: never[]) => Promise<unknown>>(
-  handler: T,
-  options?: { name?: string }
-): T {
-  return (async (...args: Parameters<T>) => {
-    const req = args[0] as NextRequest & {
-      headers: { get: (n: string) => string | null }
-      method: string
-      url: string
-      nextUrl?: { pathname: string }
-    }
-    const requestId = req.headers.get('x-request-id') || generateRequestId()
-    const method = req.method
-    const path = req.nextUrl?.pathname || new URL(req.url).pathname
-    const start = Date.now()
-
-    const context: RequestContext = { requestId, method, path }
-
-    return runWithRequestContext(context, async () => {
-      logger.info('请求开始', {
-        method,
-        path,
-        requestId,
-        name: options?.name,
-      })
-
-      try {
-        const result = await handler(...args)
-
-        const duration = Date.now() - start
-        logger.info('请求完成', { method, path, duration, status: 'ok' })
-
-        // 在响应头中添加 requestId（鸭子类型检查，避免运行时依赖 next/server）
-        const res = result as NextResponse & { headers?: { set: (n: string, v: string) => void } }
-        if (res && typeof res.headers === 'object' && typeof res.headers.set === 'function') {
-          res.headers.set('X-Request-Id', requestId)
-        }
-        return result
-      } catch (e) {
-        const duration = Date.now() - start
-        logger.error('请求失败', {
-          method,
-          path,
-          duration,
-          error: (e as Error).message,
-          stack: (e as Error).stack,
-        })
-        throw e
-      }
-    })
-  }) as T
 }

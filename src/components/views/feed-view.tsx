@@ -4,7 +4,7 @@
 import { useEffect, useState, useMemo } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
-import { cn } from '@/lib/utils'
+import { cn, formatTime } from '@/lib/utils'
 import { fetchAihotItems } from '@/lib/llm'
 import { matchOptimizationDirections, getOptimizationDirection } from '@/lib/agents'
 import { Card, CardContent } from '@/components/ui/card'
@@ -22,17 +22,6 @@ interface FeedItem {
   category: string
   publishedAt: string | null
   type: 'news' | 'paper'
-}
-
-function formatTime(iso: string | null): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  const diff = Date.now() - d.getTime()
-  const h = Math.floor(diff / 3600000)
-  if (h < 1) return '刚刚'
-  if (h < 24) return `${h}小时前`
-  const day = Math.floor(h / 24)
-  return `${day}天前`
 }
 
 export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
@@ -200,7 +189,7 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
                         {isPaper ? '论文' : item.category}
                       </Badge>
                       <span className="text-muted-foreground tabular-nums flex items-center gap-0.5">
-                        <Clock className="h-2.5 w-2.5" />{formatTime(item.publishedAt)}
+                        <Clock className="h-2.5 w-2.5" />{item.publishedAt ? formatTime(item.publishedAt) : '—'}
                       </span>
                     </div>
                   </div>

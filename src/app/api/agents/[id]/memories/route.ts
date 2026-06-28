@@ -26,6 +26,30 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params
   const body = await req.json()
   try {
+    // pre_memory_write Hook：敏感信息过滤（密码/密钥等）
+    try {
+      const { runHooks } = await import('@/lib/agent-hooks')
+      const hookResult = await runHooks('pre_memory_write', {
+        agentId: id,
+        agentName: '',
+        agentType: '',
+        memoryContent: body.content || '',
+      })
+      if (!hookResult.allowed) {
+        return NextResponse.json(
+          { error: hookResult.reason || '内容被安全策略拦截' },
+          { status: 400 }
+        )
+      }
+      // Hook 可能修改了 content（如敏感信息脱敏）
+      if (hookResult.modifiedContent) {
+        body.content = hookResult.modifiedContent
+      }
+    } catch (e) {
+      // Hook 执行失败不阻塞主流程
+      console.error('[memories API] pre_memory_write Hook 执行失败:', e)
+    }
+
     const memory = await localRuntime.memory.create({
       agentId: id,
       ...body,

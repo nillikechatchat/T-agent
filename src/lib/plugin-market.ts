@@ -6,6 +6,7 @@
 
 import { db } from '@/lib/db'
 import { createNamedLogger } from '@/lib/logger'
+import { FALLBACK_MODEL } from '@/lib/constants'
 
 const logger = createNamedLogger('plugin-market')
 

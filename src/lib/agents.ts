@@ -139,27 +139,6 @@ export const DEFAULT_SYSTEM_PROMPTS: Record<AgentType, string> = {
 - 用 Markdown 结构化呈现回复`,
 }
 
-export const NEWS_QUERIES = [
-  'AI agent platform 2025 latest news',
-  'LLM autonomous agents new release',
-  'OpenAI Anthropic Google agent framework',
-  'multi-agent systems research breakthrough',
-  'AI agent memory optimization 2025',
-  'AI agent tool use reasoning 2025',
-  'AI agent self-improvement reflection 2025',
-]
-
-export const PAPER_QUERIES = [
-  'AI agent arxiv paper 2025',
-  'large language model agent research',
-  'multi-agent collaboration LLM paper',
-  'tool use reasoning LLM arxiv',
-  'agent memory consolidation reflection arxiv 2025',
-  'ReAct chain-of-thought agent optimization arxiv',
-  'MARS memory enhanced agent self-improvement',
-  'agent dreaming reflection self-play arxiv',
-]
-
 // 智能体优化方向标签（从资讯/论文中提取关键词匹配）
 export const OPTIMIZATION_DIRECTIONS = [
   {

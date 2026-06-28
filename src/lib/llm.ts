@@ -251,76 +251,6 @@ async function callOpenAICompatible(
   return { content, thinking, inputTokens, outputTokens, totalTokens, toolCalls }
 }
 
-// Anthropic（Claude 系列）
-async function callAnthropic(
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options: { model: string; temperature?: number; apiKey: string; baseUrl: string }
-): Promise<ChatCompletionResult> {
-  const systemMsg = messages.find((m) => m.role === 'system')
-  const chatMessages = messages.filter((m) => m.role !== 'system')
-  const url = `${options.baseUrl.replace(/\/$/, '')}/v1/messages`
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': options.apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: options.model,
-      max_tokens: MAX_TOKENS,
-      system: systemMsg?.content,
-      messages: chatMessages.map((m) => ({ role: m.role, content: m.content })),
-      temperature: options.temperature ?? 0.7,
-    }),
-  })
-  if (!res.ok) {
-    const txt = await res.text()
-    throw new Error(`Anthropic 调用失败 (${res.status}): ${txt.slice(0, 300)}`)
-  }
-  const data = await res.json()
-  const content = data.content?.[0]?.text ?? ''
-  // Anthropic usage: { input_tokens, output_tokens }
-  const inputTokens = data.usage?.input_tokens ?? 0
-  const outputTokens = data.usage?.output_tokens ?? 0
-  return { content, inputTokens, outputTokens, totalTokens: inputTokens + outputTokens }
-}
-
-// Google Gemini
-async function callGoogle(
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options: { model: string; temperature?: number; apiKey: string; baseUrl: string }
-): Promise<ChatCompletionResult> {
-  const systemMsg = messages.find((m) => m.role === 'system')
-  const contents = messages
-    .filter((m) => m.role !== 'system')
-    .map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }))
-  const url = `${options.baseUrl.replace(/\/$/, '')}/v1beta/models/${options.model}:generateContent?key=${options.apiKey}`
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents,
-      systemInstruction: systemMsg ? { parts: [{ text: systemMsg.content }] } : undefined,
-      generationConfig: { temperature: options.temperature ?? 0.7 },
-    }),
-  })
-  if (!res.ok) {
-    const txt = await res.text()
-    throw new Error(`Google 调用失败 (${res.status}): ${txt.slice(0, 300)}`)
-  }
-  const data = await res.json()
-  const content = data.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
-  // Gemini usageMetadata: { promptTokenCount, candidatesTokenCount, totalTokenCount }
-  const inputTokens = data.usageMetadata?.promptTokenCount ?? 0
-  const outputTokens = data.usageMetadata?.candidatesTokenCount ?? 0
-  const totalTokens = data.usageMetadata?.totalTokenCount ?? (inputTokens + outputTokens)
-  return { content, inputTokens, outputTokens, totalTokens }
-}
-
 // ====================================================
 // 统一入口：根据 model 自动路由到对应厂商
 // ====================================================
@@ -785,17 +715,6 @@ export async function* streamChatCompletion(
     baseUrl: cfg.baseUrl,
     provider: 'custom',
   })
-}
-
-// webSearch 已移除 ZAI SDK 依赖
-// AI 资讯/论文改用 aihot skill API（https://aihot.virxact.com）
-// 如需通用 web search，请配置支持 web search 的模型或使用自定义服务商
-export async function webSearch(_query: string, _num = 10): Promise<Array<{
-  url: string; name: string; snippet: string; host_name: string; rank: number; date: string; favicon: string
-}>> {
-  // 此函数已废弃，AI 资讯/论文使用 aihot API
-  // 保留接口签名以兼容旧代码
-  return []
 }
 
 // aihot API 客户端（AI 资讯/论文数据源）

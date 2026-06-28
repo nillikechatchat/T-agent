@@ -7,18 +7,13 @@ import {
   CONTEXT_WINDOW,
   MAX_MENTION_CHAIN,
   MAX_REPLY_AGENTS,
-  GROUP_REPLY_MAX_CHARS,
-  LRU_CACHE_MAX_SIZE,
-  LRU_CACHE_TTL_MS,
-  PROVIDER_CONFIG_CACHE_TTL,
   RATE_LIMIT_CHAT_PER_MIN,
-  MESSAGE_HISTORY_LIMIT,
   APP_VERSION,
 } from '@/lib/constants'
 
 describe('constants 核心约束', () => {
-  it('FALLBACK_MODEL 应为 glm-4.6', () => {
-    expect(FALLBACK_MODEL).toBe('glm-4.6')
+  it('FALLBACK_MODEL 应为空字符串（未配置时由 resolveModel 抛错引导）', () => {
+    expect(FALLBACK_MODEL).toBe('')
   })
 
   it('MAX_TOKENS 应为 4096', () => {
@@ -47,32 +42,11 @@ describe('constants 群聊相关常量为正数', () => {
   it('MAX_REPLY_AGENTS 应为正数', () => {
     expect(MAX_REPLY_AGENTS).toBeGreaterThan(0)
   })
-
-  it('GROUP_REPLY_MAX_CHARS 应为正数', () => {
-    expect(GROUP_REPLY_MAX_CHARS).toBeGreaterThan(0)
-  })
 })
 
 describe('constants 其他常量基本约束', () => {
-  it('LRU_CACHE_MAX_SIZE 应为正数', () => {
-    expect(LRU_CACHE_MAX_SIZE).toBeGreaterThan(0)
-  })
-
-  it('LRU_CACHE_TTL_MS 应为正数（毫秒）', () => {
-    expect(LRU_CACHE_TTL_MS).toBeGreaterThan(0)
-    expect(LRU_CACHE_TTL_MS).toBe(60 * 1000)
-  })
-
-  it('PROVIDER_CONFIG_CACHE_TTL 应为正数', () => {
-    expect(PROVIDER_CONFIG_CACHE_TTL).toBeGreaterThan(0)
-  })
-
   it('RATE_LIMIT_CHAT_PER_MIN 应为正数', () => {
     expect(RATE_LIMIT_CHAT_PER_MIN).toBeGreaterThan(0)
-  })
-
-  it('MESSAGE_HISTORY_LIMIT 应为正数', () => {
-    expect(MESSAGE_HISTORY_LIMIT).toBeGreaterThan(0)
   })
 })
 

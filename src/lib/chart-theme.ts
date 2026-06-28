@@ -54,15 +54,5 @@ export function useChartColors() {
   }
 }
 
-// 静态版本（不需要响应主题切换的场景，如 SSR 或简单图表）
-export const CHART_COLORS = {
-  grid: 'rgba(148,163,184,0.15)',
-  axis: 'rgba(148,163,184,0.6)',
-  tick: { fontSize: 10, fill: 'rgba(148,163,184,0.7)' },
-}
-
 // 饼图/柱状图配色（emerald/teal 主色系）
 export const PIE_COLORS = ['#10b981', '#06b6d4', '#8b5cf6', '#f59e0b', '#ec4899', '#14b8a6', '#6366f1', '#f43f5e']
-
-// 模型颜色映射
-export const MODEL_COLORS = ['#10b981', '#06b6d4', '#8b5cf6', '#f59e0b', '#ec4899', '#14b8a6']

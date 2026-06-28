@@ -559,16 +559,6 @@ export function getMcpServersByCategory(category: McpCategory): McpServerDefinit
 }
 
 /**
- * 按 ID 获取单个 MCP 服务器
- * @param id 服务器唯一标识
- * @returns 服务器定义，未找到返回 undefined
- */
-export function getMcpServerById(id: string): McpServerDefinition | undefined {
-  const server = MCP_SERVERS.find((s) => s.id === id)
-  return server ? { ...server } : undefined
-}
-
-/**
  * 关键词搜索 MCP 服务器
  * 搜索范围：id / name / displayName / description / capabilities
  * @param query 搜索关键词（不区分大小写）
