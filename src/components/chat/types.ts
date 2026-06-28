@@ -33,6 +33,7 @@ export interface Message {
     tool: string
     args: Record<string, unknown>
     result?: unknown
+    callId?: string // 工具调用 ID（关联「工具开始」与「工具结果」两个流式阶段）
   }>
   truncated?: boolean // 回复是否被截断
 }
@@ -84,6 +85,7 @@ export interface GroupMessage {
     tool: string
     args: Record<string, unknown>
     result?: unknown
+    callId?: string // 工具调用 ID（关联「工具开始」与「工具结果」两个流式阶段）
   }>
   truncated?: boolean // 回复是否被截断
 }

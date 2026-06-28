@@ -103,10 +103,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             send({ type: 'thinking', content: chunk.content })
           } else if (chunk.type === 'tool_call') {
             // 透传工具调用事件给前端（LLM function calling + 非 built-in 运行时工具调用）
+            // callId 用于前端关联「工具开始」（result: undefined）与「工具结果」两个阶段
             send({
               type: 'tool_call',
               tool: chunk.tool,
               args: chunk.args,
+              callId: chunk.callId,
               result: chunk.result,
             })
           } else if (chunk.type === 'done') {

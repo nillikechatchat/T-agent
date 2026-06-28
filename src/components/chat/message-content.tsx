@@ -143,6 +143,7 @@ interface ToolCallItem {
   tool: string
   args: Record<string, unknown>
   result?: unknown
+  callId?: string
 }
 
 // 判断工具调用结果是否为失败

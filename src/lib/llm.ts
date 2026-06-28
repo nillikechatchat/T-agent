@@ -20,6 +20,29 @@ export interface ChatCompletionResult {
 
 export type Provider = 'custom'
 
+// 统一消息类型（编程之禅·简洁）：支持 OpenAI function calling 的 tool role 和 tool_calls 字段
+// RuntimeMessage（role 仅 system/user/assistant）是其子类型，可直接传入
+export type ChatMessage = {
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content: string
+  tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>
+  tool_call_id?: string
+}
+
+// OpenAI function calling 的工具定义格式
+export interface OpenAITool {
+  type: 'function'
+  function: {
+    name: string
+    description: string
+    parameters: {
+      type: 'object'
+      properties: Record<string, { type: string; description: string }>
+      required: string[]
+    }
+  }
+}
+
 // 根据 model id 判断厂商
 export function getProviderByModel(model: string): Provider {
   const m = model.toLowerCase()
@@ -210,7 +233,7 @@ export async function getPlatformModelConfig(model?: string): Promise<PlatformMo
 
 // OpenAI 兼容接口
 async function callOpenAICompatible(
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  messages: Array<ChatMessage>,
   options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string }
 ): Promise<ChatCompletionResult> {
   const baseUrl = options.baseUrl.replace(/\/$/, '')
@@ -297,12 +320,13 @@ export interface StreamChunk {
   tool?: string
   args?: Record<string, unknown>
   result?: unknown
+  callId?: string // 工具调用 ID（前端用此关联 start 和 result 阶段）
 }
 
 // OpenAI 兼容接口的流式实现（适用于所有 OPENAI_COMPATIBLE_PROVIDERS + ZAI + custom）
 async function* streamOpenAICompatible(
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string }
+  messages: Array<ChatMessage>,
+  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string; tools?: OpenAITool[] }
 ): AsyncGenerator<StreamChunk> {
   const baseUrl = options.baseUrl.replace(/\/$/, '')
   const url = `${baseUrl}/chat/completions`
@@ -313,6 +337,10 @@ async function* streamOpenAICompatible(
     stream: true,
     stream_options: { include_usage: true }, // 请求 usage 统计
     max_tokens: 8192, // 设置最大输出 token，避免模型默认值过小导致截断
+  }
+  // 工具定义（OpenAI function calling）：让 LLM 原生决定何时调用工具
+  if (options.tools && options.tools.length > 0) {
+    body.tools = options.tools
   }
 
   // 注：GLM-4.6/4.5 的 thinking:{type:'enabled'} 参数已移除。
@@ -505,7 +533,7 @@ async function* streamOpenAICompatible(
                     // arguments 不是合法 JSON（可能被截断），用原始字符串
                     args = { _raw: acc.arguments }
                   }
-                  yield { type: 'tool_call', tool: acc.name, args }
+                  yield { type: 'tool_call', tool: acc.name, args, callId: acc.id || undefined }
                 }
               }
               // yield 后清空累积器，避免重复
@@ -516,7 +544,7 @@ async function* streamOpenAICompatible(
               // 截断时若有未 yield 的工具调用，尝试 yield（标记不完整）
               for (const [, acc] of toolCallAccumulators) {
                 if (acc.name) {
-                  yield { type: 'tool_call', tool: acc.name, args: { _truncated: true, _raw: acc.arguments } }
+                  yield { type: 'tool_call', tool: acc.name, args: { _truncated: true, _raw: acc.arguments }, callId: acc.id || undefined }
                 }
               }
               toolCallAccumulators.clear()
@@ -597,7 +625,7 @@ async function* streamOpenAICompatible(
         } catch {
           args = { _raw: acc.arguments }
         }
-        yield { type: 'tool_call', tool: acc.name, args }
+        yield { type: 'tool_call', tool: acc.name, args, callId: acc.id || undefined }
       }
     }
     toolCallAccumulators.clear()
@@ -688,8 +716,8 @@ async function* streamAnthropic(
 
 // 统一流式入口：根据 model 自动路由
 export async function* streamChatCompletion(
-  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options: { model?: string; temperature?: number } = {}
+  messages: Array<ChatMessage>,
+  options: { model?: string; temperature?: number; tools?: OpenAITool[] } = {}
 ): AsyncGenerator<StreamChunk> {
   let model = options.model
   if (!model) {
@@ -714,6 +742,7 @@ export async function* streamChatCompletion(
     apiKey: cfg.apiKey,
     baseUrl: cfg.baseUrl,
     provider: 'custom',
+    tools: options.tools,
   })
 }
 

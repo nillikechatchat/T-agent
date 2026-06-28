@@ -144,6 +144,16 @@ ${groupSystemPromptExtra}`
     } else if (chunk.type === 'thinking' && chunk.content) {
       fullThinking += chunk.content
       send({ type: 'thinking', content: chunk.content, agentId: agent.id })
+    } else if (chunk.type === 'tool_call') {
+      // 透传工具调用事件给前端（LLM function calling 两阶段流式：开始 + 结果）
+      send({
+        type: 'tool_call',
+        tool: chunk.tool,
+        args: chunk.args,
+        callId: chunk.callId,
+        result: chunk.result,
+        agentId: agent.id,
+      })
     } else if (chunk.type === 'done') {
       inputTokens = chunk.usage?.inputTokens ?? 0
       outputTokens = chunk.usage?.outputTokens ?? 0

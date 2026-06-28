@@ -90,6 +90,21 @@ import type {
 } from '@/components/chat/types'
 
 // ====================================================
+// 工具调用增量更新：有 callId 且已存在时更新 result（工具结果阶段），否则追加（工具开始阶段）
+// 用于实现 tool_call 的流式两阶段渲染：LLM 声明 → 占位（result: undefined）→ 执行 → 更新 result
+// ====================================================
+type ToolCallEntry = { tool: string; args: Record<string, unknown>; result?: unknown; callId?: string }
+function upsertToolCall(
+  calls: ToolCallEntry[],
+  json: { tool: string; args: Record<string, unknown>; result?: unknown; callId?: string }
+): ToolCallEntry[] {
+  if (json.callId && calls.some((tc) => tc.callId === json.callId)) {
+    return calls.map((tc) => (tc.callId === json.callId ? { ...tc, result: json.result } : tc))
+  }
+  return [...calls, { tool: json.tool, args: json.args, result: json.result, callId: json.callId }]
+}
+
+// ====================================================
 // 主视图
 // ====================================================
 export function ChatView() {
@@ -408,10 +423,10 @@ export function ChatView() {
                 m.id === assistantId ? { ...m, content: m.content + json.content } : m
               ))
             } else if (json.type === 'tool_call') {
-              // 工具调用：追加到助手消息（折叠展示）
+              // 工具调用：增量更新（有 callId 时关联开始/结果两个阶段）
               setMessages((prev) => prev.map((m) =>
                 m.id === assistantId
-                  ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args, result: json.result }] }
+                  ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
                   : m
               ))
             } else if (json.type === 'done') {
@@ -449,7 +464,7 @@ export function ChatView() {
             } else if (json.type === 'tool_call') {
               setMessages((prev) => prev.map((m) =>
                 m.id === assistantId
-                  ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args, result: json.result }] }
+                  ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
                   : m
               ))
             } else if (json.type === 'done') {
@@ -917,13 +932,13 @@ export function ChatView() {
                 })
               }
             } else if (json.type === 'tool_call') {
-              // 工具调用：追加到当前智能体消息（优先按 agentId 定位）
+              // 工具调用：增量更新（有 callId 时关联开始/结果两个阶段）
               const targetId = resolveTargetMsgId(json.agentId)
               if (targetId) {
                 setGroupMessages((prev) => {
                   const next = prev.map((m) =>
                     m.id === targetId
-                      ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args }] }
+                      ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
                       : m
                   )
                   groupMessagesRef = next
@@ -995,7 +1010,7 @@ export function ChatView() {
               if (targetId) {
                 setGroupMessages((prev) => prev.map((m) =>
                   m.id === targetId
-                    ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args }] }
+                    ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
                     : m
                 ))
                 syncRef()

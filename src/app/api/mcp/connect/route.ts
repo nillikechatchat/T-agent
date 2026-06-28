@@ -21,8 +21,9 @@ export async function POST(req: NextRequest) {
 
     const server = await db.mcpServer.findUnique({ where: { id } })
     if (!server) return NextResponse.json({ error: '未找到 MCP 服务器' }, { status: 404 })
+    // 种子化服务器默认 enabled=false，用户点击"连接"即视为按需启用（系统之美·单一职责）
     if (!server.enabled) {
-      return NextResponse.json({ error: '该服务器已被禁用' }, { status: 400 })
+      await db.mcpServer.update({ where: { id }, data: { enabled: true } })
     }
 
     let ok = false

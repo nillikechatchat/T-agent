@@ -12,8 +12,9 @@
 // ====================================================
 
 import { db } from '@/lib/db'
-import { streamChatCompletion, resolveModel, type StreamChunk } from '@/lib/llm'
+import { streamChatCompletion, resolveModel, type StreamChunk, type ChatMessage, type OpenAITool } from '@/lib/llm'
 import { executeWithRuntime, type RuntimeType, type RuntimeMessage, type RuntimeOptions } from '@/lib/runtime'
+import { executeTool, listBuiltinTools, type ToolDefinition } from '@/lib/tools'
 import { localRuntime } from '@/lib/local-runtime'
 import { createNamedLogger } from '@/lib/logger'
 import {
@@ -83,6 +84,27 @@ export interface HermesOptions {
 // 重新导出工作流类型（向后兼容）
 export type { WorkflowExecutionResult }
 export { parseWorkflowMentions, resolveWorkflow, executeWorkflow, formatWorkflowResult }
+
+// ====================================================
+// 工具定义转换：ToolDefinition（内置格式）→ OpenAITool（OpenAI function calling 格式）
+// 让 LLM 原生决定何时调用工具，而非用文本协议解析
+// ====================================================
+function convertToolsToOpenAI(tools: ToolDefinition[]): OpenAITool[] {
+  return tools.map((t) => ({
+    type: 'function',
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: {
+        type: 'object',
+        properties: Object.fromEntries(
+          t.parameters.map((p) => [p.name, { type: p.type, description: p.description }])
+        ),
+        required: t.parameters.filter((p) => p.required).map((p) => p.name),
+      },
+    },
+  }))
+}
 
 // 语言到文件扩展名映射
 function getLanguageExtension(lang: string): string | null {
@@ -841,70 +863,147 @@ export async function* hermesChatStream(
     return
   }
 
-  // 5. built-in 运行时：真流式
+  // 5. built-in 运行时：真流式 + 工具执行循环
   // 接入物理约束引擎：9 大反惰性检测器在工具调用与 LLM 回复节点生效
+  // 工具调用全链路流式：LLM 声明 tool_call → 立即 yield「工具开始」→ executeTool() → yield「工具结果」→ 追加 tool role 消息 → 再次调用 LLM → 直到无 tool_call
   const constraintEngine = createConstraintEngine({ agentId: agentId || '' })
+
+  // 构建 OpenAI function calling 工具定义（让 LLM 原生决定何时调用工具）
+  const openaiTools = convertToolsToOpenAI(listBuiltinTools())
+
+  // 可变消息列表（支持 tool role 消息追加，驱动多轮工具循环）
+  const chatMessages: ChatMessage[] = runtimeMessages.map((m) => ({
+    role: m.role,
+    content: m.content,
+  }))
+
   try {
     let fullReply = ''
     let fullThinking = ''
     let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     let lastChunkTruncated = false // 是否因 max_tokens 截断
-    for await (const chunk of streamChatCompletion(runtimeMessages, { model, temperature })) {
-      if (chunk.type === 'token' && chunk.content) {
-        fullReply += chunk.content
-        yield { type: 'token', content: chunk.content }
-      } else if (chunk.type === 'thinking' && chunk.content) {
-        // 透传思考链内容，前端 ThinkingBlock 流式渲染
-        fullThinking += chunk.content
-        yield { type: 'thinking', content: chunk.content }
-      } else if (chunk.type === 'tool_call') {
-        // 接入物理约束引擎：检测工具调用是否越权/暴力重试/死循环
-        let toolBlocked = false
-        let toolBlockReason = ''
-        try {
-          const toolArgs =
-            chunk.args && typeof chunk.args === 'object'
-              ? (chunk.args as Record<string, unknown>)
-              : undefined
-          const constraintResult = await constraintEngine.run(
-            () => ({ tool: chunk.tool, args: chunk.args, result: chunk.result }),
-            {
-              action: 'tool_call',
-              toolName: chunk.tool || '',
-              args: toolArgs,
+    const MAX_TOOL_TURNS = 10 // 工具循环上限，防止死循环
+    let toolTurn = 0
+
+    // 工具执行循环：LLM 输出 tool_call → 执行工具 → 追加结果 → 再次调用 LLM → 直到无 tool_call
+    while (toolTurn <= MAX_TOOL_TURNS) {
+      toolTurn++
+      let turnHasToolCall = false
+      let turnReply = ''
+      const pendingToolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = []
+
+      for await (const chunk of streamChatCompletion(chatMessages, { model, temperature, tools: openaiTools })) {
+        if (chunk.type === 'token' && chunk.content) {
+          fullReply += chunk.content
+          turnReply += chunk.content
+          yield { type: 'token', content: chunk.content }
+        } else if (chunk.type === 'thinking' && chunk.content) {
+          // 透传思考链内容，前端 ThinkingBlock 流式渲染
+          fullThinking += chunk.content
+          yield { type: 'thinking', content: chunk.content }
+        } else if (chunk.type === 'tool_call') {
+          // LLM 声明工具调用（result 为 undefined，尚未执行）
+          // 1. 接入物理约束引擎：检测工具调用是否越权/暴力重试/死循环
+          let toolBlocked = false
+          let toolBlockReason = ''
+          try {
+            const toolArgs =
+              chunk.args && typeof chunk.args === 'object'
+                ? (chunk.args as Record<string, unknown>)
+                : undefined
+            const constraintResult = await constraintEngine.run(
+              () => ({ tool: chunk.tool, args: chunk.args, result: chunk.result }),
+              {
+                action: 'tool_call',
+                toolName: chunk.tool || '',
+                args: toolArgs,
+              }
+            )
+            if (constraintResult.blocked) {
+              toolBlocked = true
+              toolBlockReason = constraintResult.blockReason ?? '命中 critical 级别行为检测'
+            } else if (constraintResult.detections.length > 0) {
+              logger.warn('工具调用触发约束检测（非拦截）', {
+                agentId,
+                tool: chunk.tool,
+                detections: constraintResult.detections.map((d) => `${d.severity}:${d.message}`),
+              })
             }
-          )
-          if (constraintResult.blocked) {
-            toolBlocked = true
-            toolBlockReason = constraintResult.blockReason ?? '命中 critical 级别行为检测'
-          } else if (constraintResult.detections.length > 0) {
-            // 非 critical 命中：记录日志，仍透传工具调用
-            logger.warn('工具调用触发约束检测（非拦截）', {
-              agentId,
-              tool: chunk.tool,
-              detections: constraintResult.detections.map((d) => `${d.severity}:${d.message}`),
-            })
+          } catch (e) {
+            logger.warn('约束引擎调用失败（tool_call）', { agentId, error: (e as Error).message })
           }
-        } catch (e) {
-          // 约束引擎调用失败不阻塞对话流程
-          logger.warn('约束引擎调用失败（tool_call）', { agentId, error: (e as Error).message })
+
+          if (toolBlocked) {
+            yield { type: 'error', error: `工具调用被物理约束拦截：${toolBlockReason}` }
+            logger.warn('工具调用被约束拦截', { agentId, tool: chunk.tool, reason: toolBlockReason })
+            continue
+          }
+
+          // 2. 立即 yield「工具开始」事件（result: undefined，前端显示"进行中"占位）
+          const callId = chunk.callId || `call_${toolTurn}_${pendingToolCalls.length}`
+          yield { type: 'tool_call', tool: chunk.tool, args: chunk.args, callId, result: undefined }
+
+          // 3. 收集到 pendingToolCalls，done 后统一执行
+          pendingToolCalls.push({
+            id: callId,
+            name: chunk.tool || '',
+            args: chunk.args && typeof chunk.args === 'object'
+              ? (chunk.args as Record<string, unknown>)
+              : {},
+          })
+          turnHasToolCall = true
+        } else if (chunk.type === 'done' && chunk.usage) {
+          usage.inputTokens += chunk.usage.inputTokens
+          usage.outputTokens += chunk.usage.outputTokens
+          usage.totalTokens += chunk.usage.totalTokens
+          if (chunk.truncated) lastChunkTruncated = true
+        } else if (chunk.type === 'error') {
+          yield { type: 'error', error: chunk.error }
+          yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
+          return
         }
-        if (toolBlocked) {
-          yield { type: 'error', error: `工具调用被物理约束拦截：${toolBlockReason}` }
-          logger.warn('工具调用被约束拦截', { agentId, tool: chunk.tool, reason: toolBlockReason })
-          continue
-        }
-        // 透传工具调用事件（LLM 原生 function calling），前端折叠展示
-        yield { type: 'tool_call', tool: chunk.tool, args: chunk.args, result: chunk.result }
-      } else if (chunk.type === 'done' && chunk.usage) {
-        usage = chunk.usage
-        if (chunk.truncated) lastChunkTruncated = true
-      } else if (chunk.type === 'error') {
-        yield { type: 'error', error: chunk.error }
-        // 补发 done 确保前端退出流式循环
-        yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
-        return
       }
+
+      // 本轮无工具调用：LLM 已给出最终回复，退出循环
+      if (!turnHasToolCall) break
+
+      // 达到工具循环上限：追加兜底提示，避免突然中断
+      if (toolTurn > MAX_TOOL_TURNS) {
+        const notice = '\n\n⚠️ 已达到工具调用次数上限，停止继续调用工具。'
+        yield { type: 'token', content: notice }
+        fullReply += notice
+        break
+      }
+
+      // 追加 assistant 消息（含 tool_calls，OpenAI 协议要求）
+      chatMessages.push({
+        role: 'assistant',
+        content: turnReply || '',
+        tool_calls: pendingToolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function' as const,
+          function: { name: tc.name, arguments: JSON.stringify(tc.args) },
+        })),
+      })
+
+      // 执行每个工具：executeTool → yield「工具结果」事件 → 追加 tool role 消息
+      for (const tc of pendingToolCalls) {
+        let result: { success: boolean; output: string; error?: string }
+        try {
+          result = await executeTool(agentId || '', tc.name, tc.args)
+        } catch (e) {
+          result = { success: false, output: '', error: (e as Error).message }
+        }
+        // yield「工具结果」事件（带 callId，前端按 callId 更新占位条目为"完成"）
+        yield { type: 'tool_call', tool: tc.name, args: tc.args, callId: tc.id, result }
+        // 追加 tool role 消息（OpenAI 协议要求，让 LLM 基于结果继续回复）
+        chatMessages.push({
+          role: 'tool',
+          content: JSON.stringify(result),
+          tool_call_id: tc.id,
+        })
+      }
+      // 循环继续：LLM 基于工具结果再次回复
     }
 
     if (workflowsExecuted.length > 0) {
