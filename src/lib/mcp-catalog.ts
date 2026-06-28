@@ -629,3 +629,64 @@ export const MCP_STATS: {
     MCP_SERVERS.reduce((sum, s) => sum + (s.popularity ?? 0), 0) / MCP_SERVERS.length,
   ),
 }
+
+// ----------------------------------------------------
+// 种子化：将预置目录写入数据库（首次访问 MCP 管理时自动执行）
+// ----------------------------------------------------
+
+/**
+ * 从预置定义解析出可写入数据库的字段
+ * 解析 configExample 提取 command/args/env，失败时尝试 installCommand 兜底
+ */
+export function parseMcpDefForDb(def: McpServerDefinition): {
+  name: string
+  description: string
+  transport: string
+  command: string
+  args: string  // JSON string
+  url: string
+  env: string   // JSON string
+} {
+  let command = ''
+  let args: string[] = []
+  let env: Record<string, string> = {}
+  let url = ''
+
+  // 1. 解析 configExample
+  if (def.configExample) {
+    try {
+      const parsed = JSON.parse(def.configExample)
+      const servers = parsed.mcpServers || parsed
+      const firstKey = Object.keys(servers)[0]
+      if (firstKey && servers[firstKey]) {
+        const cfg = servers[firstKey]
+        command = cfg.command || ''
+        args = Array.isArray(cfg.args) ? cfg.args : []
+        env = cfg.env && typeof cfg.env === 'object' ? cfg.env : {}
+        if (cfg.url) url = cfg.url
+      }
+    } catch {
+      // configExample 解析失败，忽略
+    }
+  }
+
+  // 2. 兜底：从 installCommand 提取（格式：claude mcp add xxx -- npx -y xxx）
+  if (!command && def.installCommand) {
+    const m = def.installCommand.match(/--\s*(.+)$/)
+    if (m) {
+      const parts = m[1].trim().split(/\s+/)
+      command = parts[0] || ''
+      args = parts.slice(1)
+    }
+  }
+
+  return {
+    name: def.name,
+    description: def.description,
+    transport: url ? 'http' : 'stdio',
+    command,
+    args: JSON.stringify(args),
+    url,
+    env: JSON.stringify(env),
+  }
+}

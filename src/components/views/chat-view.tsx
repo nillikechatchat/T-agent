@@ -217,6 +217,13 @@ export function ChatView() {
   }, [])
 
   useEffect(() => {
+    // 切换智能体时：终止前一个智能体正在进行的流式请求，避免状态串台
+    // （否则 A 的请求仍在后台跑、sending=true，导致 B 界面被守卫拦住且显示 TypingIndicator 气泡）
+    if (abortRef.current) {
+      abortRef.current.abort()
+      abortRef.current = null
+    }
+    setSending(false)
     if (currentAgent) {
       loadConversations(currentAgent.id)
     } else {
@@ -249,6 +256,12 @@ export function ChatView() {
 
   // 选中会话变化
   useEffect(() => {
+    // 切换会话时：终止正在进行的流式请求，避免新会话被旧请求的 sending 状态卡住
+    if (abortRef.current) {
+      abortRef.current.abort()
+      abortRef.current = null
+    }
+    setSending(false)
     if (selectedConversationId) {
       loadConversation(selectedConversationId)
     } else {

@@ -1,18 +1,53 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { getAllMcpServers, parseMcpDefForDb } from '@/lib/mcp-catalog'
 
 export const dynamic = 'force-dynamic'
 
 // GET /api/mcp/servers — 返回所有 MCP 服务器
+// 首次访问时若数据库为空，自动从预置目录种子化 19 个默认 MCP 服务器
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
   try {
-    const servers = await db.mcpServer.findMany({
+    let servers = await db.mcpServer.findMany({
       orderBy: { createdAt: 'asc' },
     })
+
+    // 首次访问：数据库为空时从 catalog 种子化预置 MCP 服务器
+    // 用户删除后不会重新种子化（数据库不为空）
+    if (servers.length === 0) {
+      const defs = getAllMcpServers()
+      const creates: Promise<unknown>[] = []
+      for (const def of defs) {
+        try {
+          const data = parseMcpDefForDb(def)
+          creates.push(
+            db.mcpServer.create({
+              data: {
+                name: data.name,
+                transport: data.transport,
+                command: data.command,
+                args: data.args,
+                url: data.url,
+                env: data.env,
+                enabled: false,       // 默认不启用，用户按需开启
+                autoConnect: false,
+              },
+            })
+          )
+        } catch {
+          // 单个种子化失败不阻塞其他
+        }
+      }
+      if (creates.length > 0) {
+        await Promise.all(creates)
+        servers = await db.mcpServer.findMany({ orderBy: { createdAt: 'asc' } })
+      }
+    }
+
     return NextResponse.json({ servers })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 })
