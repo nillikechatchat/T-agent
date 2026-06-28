@@ -1,0 +1,351 @@
+// ====================================================
+// 在线更新模块
+// 基于 git 远程仓库检查版本并执行更新
+// ====================================================
+
+import { spawn } from 'child_process'
+import { promises as fs } from 'fs'
+import path from 'path'
+import { createNamedLogger } from '@/lib/logger'
+import { APP_VERSION } from '@/lib/constants'
+import { PLATFORM_VERSION } from '@/lib/version'
+
+const logger = createNamedLogger('updater')
+
+// 项目根目录（向上查找 package.json）
+function getProjectRoot(): string {
+  let dir = __dirname
+  for (let i = 0; i < 20; i++) {
+    const pkg = path.join(dir, 'package.json')
+    try {
+      // 同步检查存在性（spawn 是异步的，这里用 fs.existsSync）
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const fsSync = require('fs')
+      if (fsSync.existsSync(pkg)) return dir
+    } catch {}
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return process.cwd()
+}
+
+/** 在项目根目录执行 git 命令 */
+function execGit(args: string[], opts: { timeout?: number } = {}): Promise<{ stdout: string; stderr: string; code: number }> {
+  const root = getProjectRoot()
+  const timeout = opts.timeout ?? 30_000
+  return new Promise((resolve) => {
+    const proc = spawn('git', args, {
+      cwd: root,
+      env: { ...process.env, LANG: 'en_US.UTF-8' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true
+        proc.kill('SIGKILL')
+        resolve({ stdout, stderr: `timeout after ${timeout}ms`, code: -1 })
+      }
+    }, timeout)
+
+    proc.stdout.on('data', (d) => (stdout += d.toString()))
+    proc.stderr.on('data', (d) => (stderr += d.toString()))
+    proc.on('close', (code) => {
+      if (!settled) {
+        settled = true
+        clearTimeout(timer)
+        resolve({ stdout, stderr, code: code ?? 0 })
+      }
+    })
+    proc.on('error', (err) => {
+      if (!settled) {
+        settled = true
+        clearTimeout(timer)
+        resolve({ stdout, stderr: err.message, code: -1 })
+      }
+    })
+  })
+}
+
+/** 在项目根目录执行 npm script */
+function execNpm(args: string[], opts: { timeout?: number } = {}): Promise<{ stdout: string; stderr: string; code: number }> {
+  const root = getProjectRoot()
+  const timeout = opts.timeout ?? 300_000 // 默认 5 分钟（build 可能较慢）
+  return new Promise((resolve) => {
+    const proc = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, {
+      cwd: root,
+      env: { ...process.env, FORCE_COLOR: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      shell: process.platform === 'win32',
+    })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true
+        proc.kill('SIGKILL')
+        resolve({ stdout, stderr: `timeout after ${timeout}ms`, code: -1 })
+      }
+    }, timeout)
+
+    proc.stdout.on('data', (d) => (stdout += d.toString()))
+    proc.stderr.on('data', (d) => (stderr += d.toString()))
+    proc.on('close', (code) => {
+      if (!settled) {
+        settled = true
+        clearTimeout(timer)
+        resolve({ stdout, stderr, code: code ?? 0 })
+      }
+    })
+    proc.on('error', (err) => {
+      if (!settled) {
+        settled = true
+        clearTimeout(timer)
+        resolve({ stdout, stderr: err.message, code: -1 })
+      }
+    })
+  })
+}
+
+export interface UpdateStatus {
+  /** 是否有可用更新 */
+  hasUpdate: boolean
+  /** 当前本地 commit（短 hash） */
+  currentCommit: string
+  /** 远程最新 commit（短 hash） */
+  remoteCommit: string
+  /** 当前本地版本号 */
+  currentVersion: string
+  /** 远程版本号（解析自远程 package.json） */
+  remoteVersion: string
+  /** 落后提交数 */
+  behindCount: number
+  /** 领先提交数（本地多于远程，通常是本地有未推送提交） */
+  aheadCount: number
+  /** 最近提交摘要 */
+  recentCommits: Array<{ hash: string; message: string; date: string }>
+  /** 错误信息 */
+  error?: string
+}
+
+/**
+ * 检查更新：对比本地与远程 main 分支
+ * 流程：git fetch → 对比 commit hash + 版本号
+ */
+export async function checkUpdate(): Promise<UpdateStatus> {
+  // 1. 获取本地 commit
+  const localRev = await execGit(['rev-parse', 'HEAD'])
+  if (localRev.code !== 0) {
+    return {
+      hasUpdate: false,
+      currentCommit: '',
+      remoteCommit: '',
+      currentVersion: APP_VERSION,
+      remoteVersion: APP_VERSION,
+      behindCount: 0,
+      aheadCount: 0,
+      recentCommits: [],
+      error: `获取本地 commit 失败：${localRev.stderr}`,
+    }
+  }
+  const currentCommit = localRev.stdout.trim().slice(0, 7)
+
+  // 2. fetch 远程（不修改工作区）
+  const fetchResult = await execGit(['fetch', 'origin', 'main'], { timeout: 60_000 })
+  if (fetchResult.code !== 0) {
+    return {
+      hasUpdate: false,
+      currentCommit,
+      remoteCommit: '',
+      currentVersion: APP_VERSION,
+      remoteVersion: APP_VERSION,
+      behindCount: 0,
+      aheadCount: 0,
+      recentCommits: [],
+      error: `fetch 远程失败：${fetchResult.stderr || fetchResult.stdout}`,
+    }
+  }
+
+  // 3. 获取远程 commit
+  const remoteRev = await execGit(['rev-parse', 'origin/main'])
+  const remoteCommit = remoteRev.stdout.trim().slice(0, 7)
+  if (remoteRev.code !== 0 || !remoteCommit) {
+    return {
+      hasUpdate: false,
+      currentCommit,
+      remoteCommit: '',
+      currentVersion: APP_VERSION,
+      remoteVersion: APP_VERSION,
+      behindCount: 0,
+      aheadCount: 0,
+      recentCommits: [],
+      error: `获取远程 commit 失败：${remoteRev.stderr}`,
+    }
+  }
+
+  // 4. 计算领先/落后
+  const countResult = await execGit(['rev-list', '--left-right', '--count', `HEAD...origin/main`])
+  let aheadCount = 0
+  let behindCount = 0
+  if (countResult.code === 0) {
+    const parts = countResult.stdout.trim().split(/\s+/)
+    aheadCount = parseInt(parts[0], 10) || 0
+    behindCount = parseInt(parts[1], 10) || 0
+  }
+
+  // 5. 获取远程版本号（解析远程 package.json）
+  let remoteVersion = APP_VERSION
+  const remotePkgResult = await execGit(['show', 'origin/main:package.json'])
+  if (remotePkgResult.code === 0) {
+    try {
+      const pkg = JSON.parse(remotePkgResult.stdout)
+      if (pkg.version) remoteVersion = pkg.version
+    } catch {}
+  }
+
+  // 6. 获取最近 5 条提交（用于展示更新内容）
+  const logResult = await execGit(['log', '--pretty=format:%h|%s|%ci', '-5', `HEAD..origin/main`])
+  const recentCommits: Array<{ hash: string; message: string; date: string }> = []
+  if (logResult.code === 0) {
+    for (const line of logResult.stdout.trim().split('\n')) {
+      if (!line.trim()) continue
+      const [hash, message, date] = line.split('|')
+      if (hash && message) {
+        recentCommits.push({ hash, message, date: date || '' })
+      }
+    }
+  }
+
+  return {
+    hasUpdate: behindCount > 0,
+    currentCommit,
+    remoteCommit,
+    currentVersion: APP_VERSION,
+    remoteVersion,
+    behindCount,
+    aheadCount,
+    recentCommits,
+  }
+}
+
+export interface UpdateProgress {
+  /** 当前步骤 */
+  step: 'check' | 'pull' | 'install' | 'build' | 'migrate' | 'restart' | 'done' | 'error'
+  /** 步骤描述 */
+  message: string
+  /** 进度百分比 0-100 */
+  progress: number
+  /** 是否完成 */
+  done: boolean
+  /** 错误信息 */
+  error?: string
+}
+
+/**
+ * 执行更新：pull → install → build → migrate → 提示重启
+ * 通过回调推送进度，便于 SSE 推送
+ */
+export async function performUpdate(
+  onProgress?: (p: UpdateProgress) => void
+): Promise<{ success: boolean; error?: string; newCommit?: string; newVersion?: string }> {
+  const emit = (p: Partial<UpdateProgress> & { step: UpdateProgress['step']; message: string; progress: number }) => {
+    onProgress?.({
+      step: p.step,
+      message: p.message,
+      progress: p.progress,
+      done: p.step === 'done',
+      error: p.error,
+    })
+  }
+
+  // 步骤 1：更新前检查
+  emit({ step: 'check', message: '正在检查工作区状态…', progress: 5 })
+  const statusResult = await execGit(['status', '--porcelain'])
+  if (statusResult.code !== 0) {
+    emit({ step: 'error', message: '检查工作区失败', progress: 0, error: statusResult.stderr, done: true })
+    return { success: false, error: statusResult.stderr }
+  }
+  // 有未提交改动时给出警告但不强制阻止（仅本地未提交文件，git pull 会自动 merge）
+  if (statusResult.stdout.trim().length > 0) {
+    logger.warn('工作区有未提交改动，将尝试 pull', { changes: statusResult.stdout.trim().slice(0, 200) })
+  }
+
+  // 步骤 2：git pull
+  emit({ step: 'pull', message: '正在拉取远程最新代码…', progress: 20 })
+  const pullResult = await execGit(['pull', 'origin', 'main', '--no-rebase'], { timeout: 120_000 })
+  if (pullResult.code !== 0) {
+    const err = `git pull 失败：${pullResult.stderr || pullResult.stdout}`
+    emit({ step: 'error', message: err, progress: 0, error: err, done: true })
+    return { success: false, error: err }
+  }
+  logger.info('git pull 成功', { stdout: pullResult.stdout.slice(0, 200) })
+
+  // 步骤 3：npm install（依赖可能变更）
+  emit({ step: 'install', message: '正在安装依赖…', progress: 40 })
+  const installResult = await execNpm(['install', '--no-audit', '--no-fund'], { timeout: 300_000 })
+  if (installResult.code !== 0) {
+    const err = `npm install 失败：${installResult.stderr.slice(0, 500)}`
+    emit({ step: 'error', message: err, progress: 0, error: err, done: true })
+    return { success: false, error: err }
+  }
+
+  // 步骤 4：prisma migrate（数据库可能变更）
+  emit({ step: 'migrate', message: '正在执行数据库迁移…', progress: 60 })
+  const migrateResult = await execNpm(['run', 'db:push'], { timeout: 120_000 })
+  // db:push 可能失败（如 schema 未变更），不阻塞
+  if (migrateResult.code !== 0) {
+    logger.warn('数据库迁移警告', { stderr: migrateResult.stderr.slice(0, 200) })
+  }
+
+  // 步骤 5：npm run build
+  emit({ step: 'build', message: '正在构建项目（可能需要几分钟）…', progress: 75 })
+  const buildResult = await execNpm(['run', 'build'], { timeout: 600_000 })
+  if (buildResult.code !== 0) {
+    const err = `npm run build 失败：${buildResult.stderr.slice(0, 500)}`
+    emit({ step: 'error', message: err, progress: 0, error: err, done: true })
+    return { success: false, error: err }
+  }
+
+  // 步骤 6：完成（重启由进程管理器或用户手动执行）
+  const newRev = await execGit(['rev-parse', 'HEAD'])
+  const newCommit = newRev.stdout.trim().slice(0, 7)
+
+  // 读取新版本号
+  let newVersion = APP_VERSION
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    delete require.cache[require.resolve('@/lib/constants')]
+    const newConstants = require('@/lib/constants')
+    if (newConstants.APP_VERSION) newVersion = newConstants.APP_VERSION
+  } catch {}
+
+  emit({ step: 'done', message: `更新完成！新版本 ${newVersion}（commit ${newCommit}）。请重启服务以应用更改。`, progress: 100 })
+  return { success: true, newCommit, newVersion }
+}
+
+/**
+ * 获取当前版本信息（用于前端展示）
+ */
+export async function getVersionInfo(): Promise<{
+  version: string
+  platformVersion: string
+  commit: string
+  branch: string
+  buildDate: string
+}> {
+  const revResult = await execGit(['rev-parse', '--short', 'HEAD'])
+  const branchResult = await execGit(['rev-parse', '--abbrev-ref', 'HEAD'])
+  const dateResult = await execGit(['log', '-1', '--format=%ci', 'HEAD'])
+
+  return {
+    version: APP_VERSION,
+    platformVersion: PLATFORM_VERSION,
+    commit: revResult.stdout.trim(),
+    branch: branchResult.stdout.trim(),
+    buildDate: dateResult.stdout.trim(),
+  }
+}

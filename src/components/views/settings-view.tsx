@@ -11,6 +11,7 @@ import { toast } from 'sonner'
 import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
 import { RuntimesSection } from '@/components/views/runtimes-section'
 import { MatrixSection } from '@/components/views/matrix-section'
+import { SystemUpdateSection } from '@/components/settings/system-update-section'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -2369,6 +2370,9 @@ export function SettingsView() {
           </div>
         </CardContent>
       </Card>
+
+      {/* 在线更新卡片 */}
+      <SystemUpdateSection />
       </TabsContent>
 
       {/* 平台配置标签：Agent 平台（ReAct/Skills/MCP/ToolGuard/子智能体） */}
