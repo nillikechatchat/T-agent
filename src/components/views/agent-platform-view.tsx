@@ -366,6 +366,17 @@ function SkillsTab() {
 // ====================================================
 // Tab 2: MCP 服务器
 // ====================================================
+
+// 安全解析 args JSON 字符串为数组（后端存储格式为 JSON string）
+function safeParseArgs(args: string): string[] {
+  try {
+    const parsed = JSON.parse(args)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
 interface McpServer {
   id: string
   name: string
@@ -414,8 +425,13 @@ function McpTab() {
     setError(null)
     try {
       const data = await api<{ servers: McpServer[] } | McpServer[]>('/api/mcp/servers')
-      const list = Array.isArray(data) ? data : data.servers
-      setServers(list || [])
+      const raw = Array.isArray(data) ? data : data.servers
+      // 后端 args/env 存的是 JSON 字符串，前端需要 parse 成数组才能 .join()
+      const list = (raw || []).map((s) => ({
+        ...s,
+        args: typeof s.args === 'string' ? safeParseArgs(s.args) : (s.args || []),
+      }))
+      setServers(list)
     } catch (e) {
       setError((e as Error).message)
     } finally {

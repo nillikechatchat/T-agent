@@ -385,14 +385,10 @@ async function* streamOpenAICompatible(
     max_tokens: 8192, // 设置最大输出 token，避免模型默认值过小导致截断
   }
 
-  // GLM-4.6/4.5 系列模型：主动请求开启思考模式
-  // 不传此参数，模型可能不返回 reasoning_content，ThinkingBlock 永远不显示
-  const modelId = options.model.toLowerCase()
-  if (modelId.startsWith('glm-4.6') || modelId.startsWith('glm-4.5')) {
-    body.thinking = { type: 'enabled' }
-    // 思考模式下 temperature 建议设为 1.0（智谱官方推荐）
-    body.temperature = 1.0
-  }
+  // 注：原 GLM-4.6/4.5 主动传 thinking:{type:'enabled'} 的逻辑已移除。
+  // 该参数会导致部分 GLM endpoint 返回特殊响应格式（思考阶段 content 为空、
+  // reasoning_content 字段名差异），使前端 token 流式渲染失败（只收到 done、无 token）。
+  // 现统一走标准 OpenAI 兼容流程；若模型默认返回 reasoning_content，下方解析逻辑仍能捕获。
 
   // 网络错误转中文提示，避免英文 "fetch failed" 让用户困惑
   let res: Response
