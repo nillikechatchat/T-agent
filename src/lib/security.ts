@@ -10,7 +10,7 @@ export { encryptApiKey, decryptApiKey, isEncrypted, isSSRFSafe } from '@/lib/cry
 
 import { exec } from 'child_process'
 import { promisify } from 'util'
-import { MAX_FILE_SIZE } from '@/lib/constants'
+import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
 
 const execAsync = promisify(exec)
 
@@ -134,4 +134,107 @@ export function getAuditLogs(limit = 50): AuditLogEntry[] {
 
 export function clearAuditLogs(): void {
   auditLogs.length = 0
+}
+
+// ============ 文件上传安全 ============
+// 硬约束：workspace 和 knowledge base 文件上传必须有后端大小限制（5MB）
+
+// 允许的文件扩展名白名单
+const ALLOWED_FILE_EXTS = new Set([
+  // 文档
+  '.txt', '.md', '.markdown', '.pdf', '.doc', '.docx', '.rtf', '.odt',
+  // 数据
+  '.json', '.csv', '.tsv', '.xml', '.yaml', '.yml',
+  // 代码
+  '.js', '.ts', '.tsx', '.jsx', '.py', '.go', '.rs', '.java', '.c', '.cpp', '.h', '.hpp',
+  '.cs', '.rb', '.php', '.swift', '.kt', '.scala', '.sh', '.bash', '.zsh',
+  '.sql', '.html', '.htm', '.css', '.scss', '.less', '.vue', '.svelte',
+  // 图片
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico',
+  // 音频
+  '.mp3', '.wav', '.ogg', '.m4a',
+  // 表格
+  '.xls', '.xlsx', '.ods',
+  // 压缩包
+  '.zip', '.tar', '.gz', '.bz2', '.7z',
+])
+
+// 允许的 MIME 类型前缀（用于二次校验，防止改扩展名绕过）
+const ALLOWED_MIME_PREFIXES = [
+  'text/', 'application/json', 'application/pdf',
+  'application/javascript', 'application/xml',
+  'application/x-yaml', 'application/yaml',
+  'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument',
+  'application/vnd.oasis.opendocument',
+  'application/zip', 'application/x-tar', 'application/gzip', 'application/x-7z-compressed',
+  'image/', 'audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/x-m4a',
+  // 未知类型允许通过（部分系统不识别 .ts/.tsx 等，依赖扩展名白名单兜底）
+  'application/octet-stream', 'inode/x-empty',
+]
+
+export interface FileValidationResult {
+  valid: boolean
+  reason?: string
+}
+
+/**
+ * 校验上传文件的安全性
+ * 检查项：文件名安全、大小限制、扩展名白名单、MIME 类型校验、双重扩展名攻击防护
+ *
+ * @param fileName 文件名（含扩展名）
+ * @param fileSize 文件大小（字节）
+ * @param mimeType MIME 类型
+ */
+export function validateUploadedFile(
+  fileName: string,
+  fileSize: number,
+  mimeType: string
+): FileValidationResult {
+  // 1. 文件名安全校验
+  if (!fileName || typeof fileName !== 'string') {
+    return { valid: false, reason: '文件名为空' }
+  }
+  // 防止路径穿越（basename 已在 route 中处理，这里二次防御）
+  if (fileName.includes('..') || fileName.includes('/') || fileName.includes('\\')) {
+    return { valid: false, reason: '文件名包含非法路径字符' }
+  }
+  // 文件名长度限制
+  if (fileName.length > 255) {
+    return { valid: false, reason: '文件名过长（> 255 字符）' }
+  }
+
+  // 2. 文件大小校验（硬约束：5MB）
+  if (!fileSize || fileSize <= 0) {
+    return { valid: false, reason: '文件为空' }
+  }
+  if (fileSize > MAX_FILE_SIZE) {
+    return { valid: false, reason: `文件过大（${(fileSize / 1024 / 1024).toFixed(2)}MB），最大允许 ${MAX_FILE_SIZE_LABEL}` }
+  }
+
+  // 3. 扩展名白名单校验
+  const ext = '.' + fileName.split('.').pop()?.toLowerCase()
+  if (!ext || !ALLOWED_FILE_EXTS.has(ext)) {
+    return { valid: false, reason: `不允许的文件类型：${ext || '无扩展名'}` }
+  }
+
+  // 4. 双重扩展名攻击防护（如 image.jpg.exe）
+  const parts = fileName.split('.')
+  if (parts.length > 2) {
+    // 检查倒数第二个扩展名是否为可执行类型
+    const secondLastExt = '.' + parts[parts.length - 2].toLowerCase()
+    const dangerousExts = ['.exe', '.bat', '.cmd', '.sh', '.ps1', '.vbs', '.dll', '.so', '.dylib']
+    if (dangerousExts.includes(secondLastExt)) {
+      return { valid: false, reason: `检测到可疑双重扩展名：${secondLastExt}` }
+    }
+  }
+
+  // 5. MIME 类型校验（放宽：octet-stream 等通用类型允许通过，依赖扩展名白名单兜底）
+  if (mimeType) {
+    const mimeOk = ALLOWED_MIME_PREFIXES.some((p) => mimeType.startsWith(p))
+    if (!mimeOk) {
+      return { valid: false, reason: `不允许的 MIME 类型：${mimeType}` }
+    }
+  }
+
+  return { valid: true }
 }
