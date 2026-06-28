@@ -15,13 +15,7 @@ import {
   OPTIMIZATION_DIRECTIONS,
   type AgentType,
 } from '@/lib/agents'
-import {
-  ALL_MODELS,
-  getModelInfo,
-  BADGE_STYLES,
-  formatPricing,
-  formatContextWindow,
-} from '@/lib/models'
+// 模型信息已迁移到自定义服务商，不再依赖内置模型注册表
 import {
   Card,
   CardContent,
@@ -300,13 +294,12 @@ export function AgentsView() {
     return agents.filter((a) => a.type === filter)
   }, [agents, filter])
 
-  // 模型按厂商分组
+  // 模型按厂商分组（仅自定义服务商模型）
   const [customModels, setCustomModels] = useState<Array<{
     id: string
     name: string
     providerName: string
   }>>([])
-  const [configuredProviders, setConfiguredProviders] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     api<{ models: Array<{ id: string; name: string; providerName: string }> }>(
@@ -314,44 +307,30 @@ export function AgentsView() {
     )
       .then((d) => setCustomModels(d.models || []))
       .catch(() => {})
-    // 加载已配置的服务商状态
-    api<{ providers: Record<string, boolean> }>('/api/settings/providers')
-      .then((d) => setConfiguredProviders(d.providers || {}))
-      .catch(() => {})
   }, [])
 
   const modelGroups = useMemo(() => {
-    const providers = Array.from(new Set(ALL_MODELS.map((m) => m.provider)))
-    const groups = providers.map((p) => {
-      const models = ALL_MODELS.filter((m) => m.provider === p)
-      const first = models[0]
-      // 标记该 provider 是否已配置
-      const isConfigured = configuredProviders[p] === true || (p === 'zai' && (configuredProviders['zai'] === true))
-      return {
-        label: first.providerLabel,
-        models: models as Array<{ id: string; name: string; available: boolean; badge?: string }>,
-        allAvailable: models.every((m) => m.available),
-        isConfigured,
-      }
-    }).filter(g => g.isConfigured || g.allAvailable) // 只显示已配置或标记为可用的
-    // 添加自定义服务商模型组（按 providerName 分组）
+    const groups: Array<{
+      label: string
+      models: Array<{ id: string; name: string; available: boolean }>
+      allAvailable: boolean
+      isConfigured: boolean
+    }> = []
     if (customModels.length > 0) {
       const customProviderNames = Array.from(new Set(customModels.map((m) => m.providerName)))
       for (const pn of customProviderNames) {
         const models = customModels.filter((m) => m.providerName === pn)
         groups.push({
-          label: `自定义 · ${pn}`,
-          models: models.map((m) => ({ id: m.id, name: m.name, available: true, badge: undefined })),
+          label: pn,
+          models: models.map((m) => ({ id: m.id, name: m.name, available: true })),
           allAvailable: true,
           isConfigured: true,
         })
       }
     }
     return groups
-  }, [customModels, configuredProviders])
+  }, [customModels])
 
-  const selectedModelInfo = getModelInfo(form.model)
-  // 自定义模型没有 ModelInfo，构造一个简易展示
   const selectedCustomModel = customModels.find((m) => m.id === form.model)
 
   // 打开新建弹窗
@@ -904,12 +883,7 @@ export function AgentsView() {
                       <Cpu className="h-3.5 w-3.5" />
                       模型
                     </Label>
-                    {selectedModelInfo && (
-                      <Badge variant="outline" className="h-4 text-[10px] px-1.5 font-normal">
-                        {selectedModelInfo.providerLabel}
-                      </Badge>
-                    )}
-                    {!selectedModelInfo && selectedCustomModel && (
+                    {selectedCustomModel && (
                       <Badge variant="outline" className="h-4 text-[10px] px-1.5 font-normal border-violet-500/30 text-violet-600 dark:text-violet-400">
                         {selectedCustomModel.providerName}
                       </Badge>
@@ -924,57 +898,20 @@ export function AgentsView() {
                         <SelectGroup key={group.label}>
                           <SelectLabel className="text-[11px] text-muted-foreground">
                             {group.label}
-                            {!group.allAvailable && (
-                              <span className="ml-1 text-[10px] text-amber-500">（部分需配置 Key）</span>
-                            )}
                           </SelectLabel>
-                          {group.models.map((m) => {
-                            const mInfo = getModelInfo(m.id)
-                            // 模型禁用条件：模型不可用 且 对应服务商未配置 API Key
-                            // 后端 streamChatCompletion 会检测 apiKey 并给出错误提示
-                            return (
-                              <SelectItem key={m.id} value={m.id} disabled={!m.available && !group.isConfigured}>
-                                <span className="flex items-center gap-2">
-                                  <span className="font-medium">{m.name}</span>
-                                  {mInfo?.badge && (
-                                    <span className={cn('text-[9px] px-1 rounded', BADGE_STYLES[mInfo.badge].className)}>
-                                      {BADGE_STYLES[mInfo.badge].label}
-                                    </span>
-                                  )}
-                                  {mInfo && (
-                                    <span className="text-[10px] text-muted-foreground">
-                                      {formatContextWindow(mInfo.contextWindow)}
-                                    </span>
-                                  )}
-                                  {!m.available && (
-                                    <span className="text-[10px] text-amber-500">需配置</span>
-                                  )}
-                                </span>
-                              </SelectItem>
-                            )
-                          })}
+                          {group.models.map((m) => (
+                            <SelectItem key={m.id} value={m.id}>
+                              <span className="font-medium">{m.name}</span>
+                            </SelectItem>
+                          ))}
                         </SelectGroup>
                       ))}
+                      {modelGroups.length === 0 && (
+                        <SelectItem value="_none" disabled>请先配置自定义服务商</SelectItem>
+                      )}
                     </SelectContent>
                   </Select>
-                  {selectedModelInfo && (
-                    <div className="rounded-md border border-border bg-muted/30 p-2 space-y-1">
-                      <p className="text-[11px] text-muted-foreground">{selectedModelInfo.description}</p>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
-                        <span>上下文 <span className="font-mono text-foreground">{formatContextWindow(selectedModelInfo.contextWindow)}</span></span>
-                        <span>最大输出 <span className="font-mono text-foreground">{formatContextWindow(selectedModelInfo.maxOutput)}</span></span>
-                        <span>价格 <span className="font-mono text-foreground">{formatPricing(selectedModelInfo.pricing)}</span></span>
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {selectedModelInfo.capabilities.map((c) => (
-                          <span key={c} className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                            {c}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {!selectedModelInfo && selectedCustomModel && (
+                  {selectedCustomModel && (
                     <div className="rounded-md border border-violet-500/30 bg-violet-500/5 p-2 space-y-1">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[11px] font-medium text-violet-600 dark:text-violet-400">

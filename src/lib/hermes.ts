@@ -12,7 +12,7 @@
 // ====================================================
 
 import { db } from '@/lib/db'
-import { streamChatCompletion, type StreamChunk } from '@/lib/llm'
+import { streamChatCompletion, resolveModel, type StreamChunk } from '@/lib/llm'
 import { executeWithRuntime, type RuntimeType, type RuntimeMessage, type RuntimeOptions } from '@/lib/runtime'
 import { localRuntime } from '@/lib/local-runtime'
 import { createNamedLogger } from '@/lib/logger'

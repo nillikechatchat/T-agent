@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { invalidateProviderConfigCache } from '@/lib/llm'
+import { decryptApiKey, encryptApiKey, isSSRFSafe } from '@/lib/crypto'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +44,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       id: p.id,
       name: p.name,
       baseUrl: p.baseUrl,
-      apiKeyMasked: p.apiKey ? maskKey(p.apiKey) : '',
+      apiKeyMasked: p.apiKey ? maskKey(decryptApiKey(p.apiKey)) : '',
       apiKeyConfigured: !!p.apiKey,
       models: normalizeModels(JSON.parse(p.models || '[]')),
       enabled: p.enabled,
@@ -64,7 +65,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   const data: Record<string, unknown> = {}
   if (body.name !== undefined) data.name = String(body.name)
-  if (body.baseUrl !== undefined) data.baseUrl = String(body.baseUrl)
+  if (body.baseUrl !== undefined) {
+    if (!isSSRFSafe(String(body.baseUrl))) {
+      return NextResponse.json({ error: 'baseUrl 不安全：不允许指向内网或元数据服务' }, { status: 400 })
+    }
+    data.baseUrl = String(body.baseUrl)
+  }
   if (body.enabled !== undefined) data.enabled = Boolean(body.enabled)
   if (body.models !== undefined) data.models = JSON.stringify(normalizeModels(body.models))
   if (body.apiKey !== undefined) {
@@ -73,7 +79,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     } else if (body.apiKey === '__CLEAR__') {
       data.apiKey = ''
     } else {
-      data.apiKey = String(body.apiKey)
+      data.apiKey = encryptApiKey(String(body.apiKey))
     }
   }
 
@@ -84,7 +90,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       id: updated.id,
       name: updated.name,
       baseUrl: updated.baseUrl,
-      apiKeyMasked: updated.apiKey ? maskKey(updated.apiKey) : '',
+      apiKeyMasked: updated.apiKey ? maskKey(decryptApiKey(updated.apiKey)) : '',
       apiKeyConfigured: !!updated.apiKey,
       models: normalizeModels(JSON.parse(updated.models || '[]')),
       enabled: updated.enabled,

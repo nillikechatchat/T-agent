@@ -1,0 +1,74 @@
+// 加密工具函数（纯 crypto，不含 child_process，可用于客户端安全导入）
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypto'
+
+const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || ''
+const SALT = 't-agent-salt-v1'
+const KEY_LENGTH = 32
+
+function getEncryptionKey(): string {
+  if (!ENCRYPTION_KEY) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('[Security] 生产环境必须设置 ENCRYPTION_KEY 环境变量')
+    }
+    return 't-agent-default-key-change-in-production'
+  }
+  return ENCRYPTION_KEY
+}
+
+function deriveKey(): Buffer {
+  return scryptSync(getEncryptionKey(), SALT, KEY_LENGTH)
+}
+
+export function encryptApiKey(plaintext: string): string {
+  const key = deriveKey()
+  const iv = randomBytes(16)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
+  const authTag = cipher.getAuthTag()
+  return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`
+}
+
+export function decryptApiKey(ciphertext: string): string {
+  try {
+    const parts = ciphertext.split(':')
+    if (parts.length !== 3) return ciphertext
+    const key = deriveKey()
+    const iv = Buffer.from(parts[0], 'hex')
+    const authTag = Buffer.from(parts[1], 'hex')
+    const encrypted = Buffer.from(parts[2], 'hex')
+    const decipher = createDecipheriv('aes-256-gcm', key, iv)
+    decipher.setAuthTag(authTag)
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()])
+    return decrypted.toString('utf8')
+  } catch {
+    return ciphertext
+  }
+}
+
+export function isEncrypted(value: string): boolean {
+  const parts = value.split(':')
+  return parts.length === 3 && parts.every(p => /^[0-9a-f]+$/i.test(p))
+}
+
+export function isSSRFSafe(url: string): boolean {
+  const BLOCKED_HOSTS = [
+    'localhost', '127.0.0.1', '0.0.0.0', '::1',
+    '169.254.169.254', 'metadata.google.internal', '100.100.100.200',
+  ]
+  const BLOCKED_IP_PREFIXES = [
+    '10.', '172.16.', '172.17.', '172.18.', '172.19.', '172.20.',
+    '172.21.', '172.22.', '172.23.', '172.24.', '172.25.', '172.26.',
+    '172.27.', '172.28.', '172.29.', '172.30.', '172.31.',
+    '192.168.', 'fc', 'fd',
+  ]
+  try {
+    const parsed = new URL(url)
+    const hostname = parsed.hostname.toLowerCase()
+    if (BLOCKED_HOSTS.includes(hostname)) return false
+    if (BLOCKED_IP_PREFIXES.some(prefix => hostname.startsWith(prefix))) return false
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false
+    return true
+  } catch {
+    return false
+  }
+}

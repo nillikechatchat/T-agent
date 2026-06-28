@@ -6,10 +6,12 @@
 
 /**
  * 默认回退模型 ID
- * 当智能体未配置模型、或模型配置无效时使用此模型
- * 替代之前散落在 26 处的硬编码 'glm-4.6'
+ * 当智能体未配置模型、或模型配置无效时使用此模型。
+ * 默认指向 Hermes 自动维护的智谱自定义服务商。
  */
-export const FALLBACK_MODEL = 'glm-4.6'
+export const HERMES_ZHIPU_PROVIDER_ID = 'hermes-zhipu'
+export const HERMES_ZHIPU_MODEL_ID = 'glm-4.6'
+export const FALLBACK_MODEL = `custom:${HERMES_ZHIPU_PROVIDER_ID}:${HERMES_ZHIPU_MODEL_ID}`
 
 /**
  * LLM 单次回复最大 token 数

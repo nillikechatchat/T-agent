@@ -44,10 +44,6 @@ import {
   InputOTPGroup,
   InputOTPSlot,
 } from '@/components/ui/input-otp'
-import {
-  AVAILABLE_MODELS,
-  BADGE_STYLES,
-} from '@/lib/models'
 import { FALLBACK_MODEL } from '@/lib/constants'
 import {
   Dialog,
@@ -107,174 +103,6 @@ type SettingEntry = {
   category: string
 }
 type SettingsResponse = { settings: Record<string, SettingEntry> }
-type ProvidersResponse = { providers: Record<string, boolean> }
-
-// ============ 厂商元数据 ============
-const PROVIDER_META: Array<{
-  key: string
-  label: string
-  desc: string
-  docsUrl: string
-  docsLabel: string
-  keyPlaceholder: string
-  defaultBaseUrl: string
-  required: boolean // 是否必填 Key 才能用
-  isDefault?: boolean // 是否默认可用（ZAI）
-}> = [
-  // ===== 国产厂商 =====
-  {
-    key: 'zai',
-    label: '智谱 Z.AI',
-    desc: 'GLM 系列，需配置 API Key 后生效',
-    docsUrl: 'https://open.bigmodel.cn/userapi',
-    docsLabel: 'open.bigmodel.cn',
-    keyPlaceholder: '可选填，留空使用平台内置',
-    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    required: false,
-    isDefault: true,
-  },
-  {
-    key: 'qwen',
-    label: '阿里通义千问',
-    desc: 'Qwen Max/Plus/Turbo/Long，DashScope 平台',
-    docsUrl: 'https://dashscope.console.aliyun.com/apiKey',
-    docsLabel: 'dashscope.console.aliyun.com',
-    keyPlaceholder: 'sk-...',
-    defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    required: true,
-  },
-  {
-    key: 'moonshot',
-    label: '月之暗面 Kimi',
-    desc: 'Kimi / Moonshot v1，长文本能力强',
-    docsUrl: 'https://platform.moonshot.cn/console/api-keys',
-    docsLabel: 'platform.moonshot.cn',
-    keyPlaceholder: 'sk-...',
-    defaultBaseUrl: 'https://api.moonshot.cn/v1',
-    required: true,
-  },
-  {
-    key: 'ernie',
-    label: '百度文心',
-    desc: 'ERNIE 4.0 / 3.5 / Speed / Lite，千帆平台',
-    docsUrl: 'https://console.bce.baidu.com/qianfan/ais/console/applicationConsole/application',
-    docsLabel: 'console.bce.baidu.com',
-    keyPlaceholder: '...',
-    defaultBaseUrl: 'https://qianfan.baidubce.com/v2',
-    required: true,
-  },
-  {
-    key: 'spark',
-    label: '科大讯飞星火',
-    desc: '星火 4.0 Ultra / 3.5 / 3.0 / Lite',
-    docsUrl: 'https://console.xfyun.cn/services/bm4',
-    docsLabel: 'console.xfyun.cn',
-    keyPlaceholder: '...',
-    defaultBaseUrl: 'https://spark-api-open.xf-yun.com/v1',
-    required: true,
-  },
-  {
-    key: 'minimax',
-    label: 'MiniMax',
-    desc: 'MiniMax-M3 / MiniMax-Text-01 / ABAB 6.5 系列',
-    docsUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
-    docsLabel: 'platform.minimaxi.com',
-    keyPlaceholder: '...',
-    defaultBaseUrl: 'https://api.minimax.io/v1',
-    required: true,
-  },
-  {
-    key: 'baichuan',
-    label: '百川智能',
-    desc: 'Baichuan4 Turbo / Air，Baichuan3 系列',
-    docsUrl: 'https://platform.baichuan-ai.com/console/apikey',
-    docsLabel: 'platform.baichuan-ai.com',
-    keyPlaceholder: 'sk-...',
-    defaultBaseUrl: 'https://api.baichuan-ai.com/v1',
-    required: true,
-  },
-  {
-    key: 'yi',
-    label: '零一万物',
-    desc: 'Yi Large / Medium / Spark 系列',
-    docsUrl: 'https://platform.lingyiwanwu.com/apikeys',
-    docsLabel: 'platform.lingyiwanwu.com',
-    keyPlaceholder: '...',
-    defaultBaseUrl: 'https://api.lingyiwanwu.com/v1',
-    required: true,
-  },
-  {
-    key: 'hunyuan',
-    label: '腾讯混元',
-    desc: '混元 Pro / Standard / Lite，腾讯云',
-    docsUrl: 'https://console.cloud.tencent.com/hunyuan/api-key',
-    docsLabel: 'console.cloud.tencent.com',
-    keyPlaceholder: '...',
-    defaultBaseUrl: 'https://api.hunyuan.cloud.tencent.com/v1',
-    required: true,
-  },
-  {
-    key: 'doubao',
-    label: '字节豆包',
-    desc: 'Doubao 1.5 Pro / Pro / Lite，火山引擎',
-    docsUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
-    docsLabel: 'console.volcengine.com',
-    keyPlaceholder: '...',
-    defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    required: true,
-  },
-  {
-    key: 'deepseek',
-    label: 'DeepSeek',
-    desc: 'DeepSeek V3 / R1 推理模型',
-    docsUrl: 'https://platform.deepseek.com/api_keys',
-    docsLabel: 'platform.deepseek.com',
-    keyPlaceholder: 'sk-...',
-    defaultBaseUrl: 'https://api.deepseek.com/v1',
-    required: true,
-  },
-  // ===== 海外厂商 =====
-  {
-    key: 'openai',
-    label: 'OpenAI',
-    desc: 'GPT-4o / o1 推理模型',
-    docsUrl: 'https://platform.openai.com/api-keys',
-    docsLabel: 'platform.openai.com',
-    keyPlaceholder: 'sk-...',
-    defaultBaseUrl: 'https://api.openai.com/v1',
-    required: true,
-  },
-  {
-    key: 'anthropic',
-    label: 'Anthropic',
-    desc: 'Claude 3.5 Sonnet / Haiku',
-    docsUrl: 'https://console.anthropic.com/settings/keys',
-    docsLabel: 'console.anthropic.com',
-    keyPlaceholder: 'sk-ant-...',
-    defaultBaseUrl: 'https://api.anthropic.com',
-    required: true,
-  },
-  {
-    key: 'google',
-    label: 'Google',
-    desc: 'Gemini 2.0 Flash / 1.5 Pro',
-    docsUrl: 'https://aistudio.google.com/apikey',
-    docsLabel: 'aistudio.google.com',
-    keyPlaceholder: 'AIza...',
-    defaultBaseUrl: 'https://generativelanguage.googleapis.com',
-    required: true,
-  },
-  {
-    key: 'mistral',
-    label: 'Mistral AI',
-    desc: 'Mistral Large 多语言',
-    docsUrl: 'https://console.mistral.ai/api-keys',
-    docsLabel: 'console.mistral.ai',
-    keyPlaceholder: '...',
-    defaultBaseUrl: 'https://api.mistral.ai/v1',
-    required: true,
-  },
-]
 
 // ============ 通用设置行：标题 + 描述 + 右侧控件 ============
 function SettingRow({
@@ -341,191 +169,6 @@ function SettingsSkeleton() {
   )
 }
 
-// ============ 单个厂商配置子组件 ============
-function ProviderCard({
-  meta,
-  apiKeyState,
-  baseUrlValue,
-  apiKeyInput,
-  isCleared,
-  showKey,
-  onApiKeyChange,
-  onClearApiKey,
-  onCancelClear,
-  onToggleShowKey,
-  onBaseUrlChange,
-  onTest,
-}: {
-  meta: (typeof PROVIDER_META)[number]
-  apiKeyState: { configured: boolean; masked: string }
-  baseUrlValue: string
-  apiKeyInput: string
-  isCleared: boolean
-  showKey: boolean
-  onApiKeyChange: (v: string) => void
-  onClearApiKey: () => void
-  onCancelClear: () => void
-  onToggleShowKey: () => void
-  onBaseUrlChange: (v: string) => void
-  onTest: () => void
-}) {
-  const configured = apiKeyState.configured
-
-  const placeholder = isCleared
-    ? '已清除（保存后生效）'
-    : configured
-      ? `已配置 ${apiKeyState.masked}，留空不修改`
-      : meta.keyPlaceholder
-
-  return (
-    <div
-      className={cn(
-        'rounded-xl border p-4 space-y-3 transition-colors',
-        configured
-          ? 'border-emerald-500/30 bg-emerald-500/[0.03]'
-          : 'border-border bg-card/40'
-      )}
-    >
-      {/* 厂商标题 */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-start gap-2.5 min-w-0">
-          <div
-            className={cn(
-              'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-              configured
-                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                : 'bg-muted text-muted-foreground'
-            )}
-          >
-            <Key className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-sm font-semibold">{meta.label}</span>
-              {meta.isDefault && (
-                <Badge className="h-5 text-[9px] px-1.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
-                  默认可用
-                </Badge>
-              )}
-              {configured ? (
-                <Badge className="h-5 text-[9px] px-1.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
-                  <CheckCircle2 className="h-2.5 w-2.5 mr-0.5" />
-                  已配置
-                </Badge>
-              ) : (
-                <Badge
-                  variant="outline"
-                  className="h-5 text-[9px] px-1.5 font-normal text-amber-600 dark:text-amber-400 border-amber-500/30"
-                >
-                  <AlertCircle className="h-2.5 w-2.5 mr-0.5" />
-                  未配置
-                </Badge>
-              )}
-            </div>
-            <div className="text-[11px] text-muted-foreground mt-0.5">{meta.desc}</div>
-          </div>
-        </div>
-        {configured && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={onTest}
-            className="h-7 text-[11px] shrink-0"
-          >
-            <Zap className="h-3 w-3 mr-1" />
-            测试
-          </Button>
-        )}
-      </div>
-
-      {/* API Key */}
-      <div className="space-y-1.5">
-        <Label className="text-xs flex items-center gap-1.5">
-          <Key className="h-3 w-3 text-emerald-500" />
-          API Key
-          {meta.required && <span className="text-rose-500">*</span>}
-          {!meta.required && (
-            <span className="text-[10px] text-muted-foreground">（可选）</span>
-          )}
-        </Label>
-        <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Input
-              type={showKey ? 'text' : 'password'}
-              value={isCleared ? '' : apiKeyInput}
-              placeholder={placeholder}
-              onChange={(e) => onApiKeyChange(e.target.value)}
-              disabled={isCleared}
-              className="pr-9 font-mono text-xs h-8"
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={onToggleShowKey}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-              aria-label={showKey ? '隐藏' : '显示'}
-            >
-              {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            </button>
-          </div>
-          {configured && !isCleared && apiKeyInput === '' && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onClearApiKey}
-              className="h-8 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 border-rose-500/30"
-            >
-              <Trash2 className="h-3 w-3 mr-1" />
-              清除
-            </Button>
-          )}
-          {isCleared && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onCancelClear}
-              className="h-8 text-xs"
-            >
-              <RotateCcw className="h-3 w-3 mr-1" />
-              取消
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Base URL */}
-      <div className="space-y-1.5">
-        <Label className="text-xs flex items-center gap-1.5">
-          <Server className="h-3 w-3 text-cyan-500" />
-          Base URL
-        </Label>
-        <Input
-          type="text"
-          value={baseUrlValue}
-          onChange={(e) => onBaseUrlChange(e.target.value)}
-          className="font-mono text-xs h-8"
-          spellCheck={false}
-        />
-      </div>
-
-      {/* 申请链接 */}
-      <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-        <span>申请 Key：</span>
-        <a
-          href={meta.docsUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 hover:underline"
-        >
-          {meta.docsLabel}
-          <ExternalLink className="h-3 w-3" />
-        </a>
-      </div>
-    </div>
-  )
-}
 
 // ============ 自定义 OpenAI 兼容服务商管理 ============
 interface CustomProvider {
@@ -2181,19 +1824,7 @@ export function SettingsView() {
   // mount 时从服务器加载的快照（用于 dirty 检查 + 重置）
   const [snapshot, setSnapshot] = useState<{
     values: Record<string, string>
-    apiKeys: Record<string, { configured: boolean; masked: string }>
-    baseUrls: Record<string, string>
-  }>({ values: {}, apiKeys: {}, baseUrls: {} })
-
-  // API Key 输入：用户输入的新值（未保存）
-  const [apiKeyInputs, setApiKeyInputs] = useState<Record<string, string>>({})
-  // 用户点击"清除"的厂商
-  const [apiKeyCleared, setApiKeyCleared] = useState<Set<string>>(new Set())
-  // 显示/隐藏 API Key
-  const [showApiKey, setShowApiKey] = useState<Record<string, boolean>>({})
-
-  // 厂商配置状态（来自 /api/settings/providers）
-  const [providerStatus, setProviderStatus] = useState<Record<string, boolean>>({})
+  }>({ values: {} })
 
   // 自定义服务商模型
   const [customProviderModels, setCustomProviderModels] = useState<Array<{ id: string; name: string; providerName: string }>>([])
@@ -2208,40 +1839,15 @@ export function SettingsView() {
   // ============ 加载配置 ============
   useEffect(() => {
     let cancelled = false
-    Promise.all([
-      api<SettingsResponse>('/api/settings'),
-      // providers 接口失败时不阻断主流程，降级为从 settings 中推导
-      api<ProvidersResponse>('/api/settings/providers').catch(() => null),
-    ])
-      .then(([s, p]) => {
+    api<SettingsResponse>('/api/settings')
+      .then((s) => {
         if (cancelled) return
         const vals: Record<string, string> = {}
-        const apiKeys: Record<string, { configured: boolean; masked: string }> = {}
-        const baseUrls: Record<string, string> = {}
-        // 降级状态：从 settings 的 configured 字段推导
-        const fallbackStatus: Record<string, boolean> = {}
         for (const [k, v] of Object.entries(s.settings || {})) {
-          if (v.secret && k.endsWith('.apiKey')) {
-            const providerKey = k.replace('provider.', '').replace('.apiKey', '')
-            apiKeys[providerKey] = { configured: !!v.configured, masked: v.value || '' }
-            fallbackStatus[providerKey] = !!v.configured
-          } else if (k.startsWith('provider.') && k.endsWith('.baseUrl')) {
-            const providerKey = k.replace('provider.', '').replace('.baseUrl', '')
-            baseUrls[providerKey] = v.value
-            vals[k] = v.value
-          } else {
-            vals[k] = v.value
-          }
+          if (!v.secret) vals[k] = v.value
         }
-        // ZAI 在当前环境始终可用
-        fallbackStatus.zai = true
         setValues(vals)
-        setSnapshot({
-          values: { ...vals },
-          apiKeys,
-          baseUrls: { ...baseUrls },
-        })
-        setProviderStatus(p?.providers || fallbackStatus)
+        setSnapshot({ values: { ...vals } })
         setLoading(false)
       })
       .catch((e) => {
@@ -2249,9 +1855,7 @@ export function SettingsView() {
         toast.error('加载设置失败', { description: e.message })
         setLoading(false)
       })
-    return () => {
-      cancelled = true
-    }
+    return () => { cancelled = true }
   }, [])
 
   // ============ 同步主题到 next-themes（仅初次加载完成后） ============
@@ -2293,60 +1897,15 @@ export function SettingsView() {
   // ============ 计算脏字段 ============
   const dirty = useMemo(() => {
     const changed: Record<string, string> = {}
-    // 非敏感字段（含 baseUrl）
     for (const k of Object.keys(values)) {
       if (values[k] !== snapshot.values[k]) {
         changed[k] = values[k]
       }
     }
-    // API Key 字段（不在 values 中，单独处理）
-    for (const p of PROVIDER_META) {
-      const apiKeyKey = `provider.${p.key}.apiKey`
-      const input = apiKeyInputs[p.key] ?? ''
-      if (apiKeyCleared.has(p.key)) {
-        changed[apiKeyKey] = '__CLEAR__'
-      } else if (input.trim() !== '') {
-        changed[apiKeyKey] = input.trim()
-      }
-    }
     return changed
-  }, [values, snapshot, apiKeyInputs, apiKeyCleared])
+  }, [values, snapshot])
 
   const dirtyCount = Object.keys(dirty).length
-
-  // ============ 厂商 API Key 状态变更 ============
-  const onApiKeyChange = (providerKey: string, v: string) => {
-    setApiKeyInputs((prev) => ({ ...prev, [providerKey]: v }))
-    // 用户重新输入则取消"清除"标记
-    if (apiKeyCleared.has(providerKey)) {
-      setApiKeyCleared((prev) => {
-        const n = new Set(prev)
-        n.delete(providerKey)
-        return n
-      })
-    }
-  }
-
-  const onClearApiKey = (providerKey: string) => {
-    setApiKeyCleared((prev) => new Set(prev).add(providerKey))
-    setApiKeyInputs((prev) => {
-      const n = { ...prev }
-      delete n[providerKey]
-      return n
-    })
-  }
-
-  const onCancelClear = (providerKey: string) => {
-    setApiKeyCleared((prev) => {
-      const n = new Set(prev)
-      n.delete(providerKey)
-      return n
-    })
-  }
-
-  const onToggleShowKey = (providerKey: string) => {
-    setShowApiKey((prev) => ({ ...prev, [providerKey]: !prev[providerKey] }))
-  }
 
   // ============ 保存 ============
   const handleSave = async () => {
@@ -2360,37 +1919,12 @@ export function SettingsView() {
         method: 'PUT',
         body: JSON.stringify({ settings: dirty }),
       })
-      // 用返回的脱敏结果更新快照
       const newVals = { ...values }
-      const newApiKeys = { ...snapshot.apiKeys }
-      const newBaseUrls = { ...snapshot.baseUrls }
       for (const [k, v] of Object.entries(res.settings || {})) {
-        if (v.secret && k.endsWith('.apiKey')) {
-          const providerKey = k.replace('provider.', '').replace('.apiKey', '')
-          newApiKeys[providerKey] = { configured: !!v.configured, masked: v.value || '' }
-        } else if (k.startsWith('provider.') && k.endsWith('.baseUrl')) {
-          const providerKey = k.replace('provider.', '').replace('.baseUrl', '')
-          newBaseUrls[providerKey] = v.value
-          newVals[k] = v.value
-        } else {
-          newVals[k] = v.value
-        }
+        if (!v.secret) newVals[k] = v.value
       }
       setValues(newVals)
-      setSnapshot({
-        values: { ...newVals },
-        apiKeys: newApiKeys,
-        baseUrls: newBaseUrls,
-      })
-      setApiKeyInputs({})
-      setApiKeyCleared(new Set())
-      // 刷新厂商配置状态（失败时降级为从 settings 推导，已在 load 时实现）
-      try {
-        const p = await api<ProvidersResponse>('/api/settings/providers')
-        setProviderStatus(p.providers || {})
-      } catch {
-        // 忽略状态刷新失败，下次 mount 时会重新拉取
-      }
+      setSnapshot({ values: { ...newVals } })
       toast.success('设置已保存', {
         description: `${dirtyCount} 项配置已更新`,
       })
@@ -2404,25 +1938,13 @@ export function SettingsView() {
   // ============ 放弃修改 ============
   const handleDiscard = () => {
     setValues({ ...snapshot.values })
-    setApiKeyInputs({})
-    setApiKeyCleared(new Set())
     toast.info('已放弃所有修改')
-  }
-
-  // ============ 测试连接 ============
-  const handleTestConnection = (providerKey: string, label: string) => {
-    toast.info('请到对话中测试', {
-      description: `${label} 已配置，可在对话视图选择对应模型测试`,
-    })
   }
 
   // ============ 加载中骨架 ============
   if (loading) {
     return <SettingsSkeleton />
   }
-
-  // 已配置的厂商数量（来自 /api/settings/providers）
-  const configuredProviderCount = Object.values(providerStatus).filter(Boolean).length
 
   // 解析当前值（带 fallback）
   const temperature = getNumber('agent.defaultTemperature', 0.7)
@@ -2534,37 +2056,16 @@ export function SettingsView() {
                 <SelectValue placeholder="选择已配置的模型" />
               </SelectTrigger>
               <SelectContent className="max-h-72">
-                {/* 已配置 API Key 的内置服务商模型 */}
-                {AVAILABLE_MODELS.filter(m => {
-                  const providerKey = `provider.${m.provider}.apiKey`
-                  return snapshot.apiKeys?.[providerKey]?.configured
-                }).map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    <span className="flex items-center gap-2">
-                      <span className="font-medium">{m.name}</span>
-                      {m.badge && (
-                        <span className={cn('text-[9px] px-1 rounded', BADGE_STYLES[m.badge].className)}>
-                          {BADGE_STYLES[m.badge].label}
-                        </span>
-                      )}
-                    </span>
-                  </SelectItem>
-                ))}
-                {/* 自定义服务商模型 */}
                 {customProviderModels.map((m) => (
                   <SelectItem key={m.id} value={m.id}>
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{m.name}</span>
-                      <span className="text-[9px] px-1 rounded bg-violet-500/10 text-violet-600 dark:text-violet-400">自定义</span>
+                      <span className="text-[9px] text-muted-foreground">{m.providerName}</span>
                     </span>
                   </SelectItem>
                 ))}
-                {/* 空状态 */}
-                {AVAILABLE_MODELS.filter(m => {
-                  const providerKey = `provider.${m.provider}.apiKey`
-                  return snapshot.apiKeys?.[providerKey]?.configured
-                }).length === 0 && customProviderModels.length === 0 && (
-                  <SelectItem value="_none" disabled>请先配置服务商 API Key</SelectItem>
+                {customProviderModels.length === 0 && (
+                  <SelectItem value="_none" disabled>请先在下方配置自定义服务商</SelectItem>
                 )}
               </SelectContent>
             </Select>
@@ -2575,67 +2076,7 @@ export function SettingsView() {
       {/* 账号安全（密码 + OTP 二次验证）— 在通用设置之后、厂商配置之前 */}
       <AccountSecuritySection />
 
-      {/* 2. 厂商 API 配置 */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm font-semibold flex items-center gap-2">
-            <div className="flex h-6 w-6 items-center justify-center rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-              <Plug className="h-3.5 w-3.5" />
-            </div>
-            厂商 API 配置
-          </CardTitle>
-          <CardDescription className="text-xs">
-            配置各厂商 API Key 以启用对应模型，所有 Key 加密存储不会明文返回
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {PROVIDER_META.map((meta) => {
-              const apiKeyState = snapshot.apiKeys[meta.key] || {
-                configured: false,
-                masked: '',
-              }
-              const baseUrlKey = `provider.${meta.key}.baseUrl`
-              const baseUrlValue =
-                values[baseUrlKey] ?? snapshot.baseUrls[meta.key] ?? meta.defaultBaseUrl
-
-              return (
-                <ProviderCard
-                  key={meta.key}
-                  meta={meta}
-                  apiKeyState={apiKeyState}
-                  baseUrlValue={baseUrlValue}
-                  apiKeyInput={apiKeyInputs[meta.key] ?? ''}
-                  isCleared={apiKeyCleared.has(meta.key)}
-                  showKey={!!showApiKey[meta.key]}
-                  onApiKeyChange={(v) => onApiKeyChange(meta.key, v)}
-                  onClearApiKey={() => onClearApiKey(meta.key)}
-                  onCancelClear={() => onCancelClear(meta.key)}
-                  onToggleShowKey={() => onToggleShowKey(meta.key)}
-                  onBaseUrlChange={(v) => setValue(baseUrlKey, v)}
-                  onTest={() => handleTestConnection(meta.key, meta.label)}
-                />
-              )
-            })}
-          </div>
-
-          <Separator className="my-4" />
-
-          <div className="flex items-start gap-2 text-[11px] text-muted-foreground">
-            <Info className="h-3.5 w-3.5 mt-0.5 shrink-0 text-cyan-500" />
-            <div className="space-y-1">
-              <div>
-                敏感字段（API Key）保存策略：留空 = 不修改；输入新值 = 更新；点击"清除" = 删除。
-              </div>
-              <div>
-                已配置 <span className="font-mono text-emerald-600 dark:text-emerald-400">{configuredProviderCount}</span> / {PROVIDER_META.length} 个厂商。
-              </div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* 2.5 自定义 OpenAI 兼容服务商 */}
+      {/* 自定义 OpenAI 兼容服务商 */}
       <CustomProvidersSection />
 
       {/* 2.5.1 模型价格配置（DB 自定义价格，优先于内置） */}
@@ -2891,8 +2332,8 @@ export function SettingsView() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {[
               { label: '平台版本', value: PLATFORM_VERSION, icon: SettingsIcon },
-              { label: '可用模型', value: `${AVAILABLE_MODELS.length} 款`, icon: Cpu },
-              { label: '已配置厂商', value: `${configuredProviderCount} / ${PROVIDER_META.length}`, icon: Plug },
+              { label: '自定义模型', value: `${customProviderModels.length} 款`, icon: Cpu },
+              { label: '自定义服务商', value: '自定义管理', icon: Plug },
               { label: '运行环境', value: 'Next.js 16 · TS 5', icon: Bot },
             ].map((item) => {
               const Icon = item.icon

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { invalidateProviderConfigCache } from '@/lib/llm'
-import { isSSRFSafe, encryptApiKey } from '@/lib/security'
+import { isSSRFSafe, encryptApiKey, decryptApiKey } from '@/lib/crypto'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,7 +38,7 @@ export async function GET() {
     id: p.id,
     name: p.name,
     baseUrl: p.baseUrl,
-    apiKeyMasked: p.apiKey ? maskKey(p.apiKey) : '',
+    apiKeyMasked: p.apiKey ? maskKey(decryptApiKey(p.apiKey)) : '',
     apiKeyConfigured: !!p.apiKey,
     models: normalizeModels(JSON.parse(p.models || '[]')),
     enabled: p.enabled,
@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
         id: provider.id,
         name: provider.name,
         baseUrl: provider.baseUrl,
-        apiKeyMasked: provider.apiKey ? maskKey(provider.apiKey) : '',
+          apiKeyMasked: provider.apiKey ? maskKey(decryptApiKey(provider.apiKey)) : '',
         apiKeyConfigured: !!provider.apiKey,
         models: normalizeModels(JSON.parse(provider.models || '[]')),
         enabled: provider.enabled,

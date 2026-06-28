@@ -1,14 +1,11 @@
 import { db } from '@/lib/db'
-import { ALL_MODELS } from '@/lib/models'
 import { LRUCache } from '@/lib/cache'
-import { FALLBACK_MODEL, MAX_TOKENS } from '@/lib/constants'
+import { FALLBACK_MODEL, HERMES_ZHIPU_MODEL_ID, HERMES_ZHIPU_PROVIDER_ID, MAX_TOKENS } from '@/lib/constants'
+import { decryptApiKey, encryptApiKey } from '@/lib/crypto'
 
 // ====================================================
-// 通用多厂商模型路由：所有厂商统一走 OpenAI 兼容接口
-// 不依赖任何特定 SDK，只需配置 baseUrl + apiKey 即可
-// 国产厂商（11家）：智谱GLM、通义千问、月之暗面Kimi、百度文心、讯飞星火、MiniMax、百川、零一万物、腾讯混元、字节豆包、DeepSeek
-// 海外厂商（4家）：OpenAI、Anthropic、Google、Mistral
-// 自定义服务商：用户可添加任意 OpenAI 兼容 API（OneAPI/LiteLLM/Ollama/OpenRouter 等）
+// 统一模型路由：只使用自定义 OpenAI 兼容服务商。
+// Hermes 默认服务商由 ensureHermesZhipuProvider 自动维护，默认指向智谱 API。
 // ====================================================
 
 // chatCompletion 统一返回类型：包含内容与 token 明细
@@ -20,24 +17,19 @@ export interface ChatCompletionResult {
   totalTokens: number   // 总 token
 }
 
-export type Provider =
-  | 'zai' | 'qwen' | 'moonshot' | 'ernie' | 'spark'
-  | 'minimax' | 'baichuan' | 'yi' | 'hunyuan' | 'doubao'
-  | 'deepseek'
-  | 'openai' | 'anthropic' | 'google' | 'mistral'
-  | 'custom'  // 自定义 OpenAI 兼容服务商
-
-// OpenAI 兼容的厂商（直接复用 callOpenAICompatible）
-const OPENAI_COMPATIBLE_PROVIDERS: Set<Provider> = new Set([
-  'qwen', 'moonshot', 'ernie', 'spark',
-  'minimax', 'baichuan', 'yi', 'hunyuan', 'doubao',
-  'deepseek', 'openai', 'mistral',
-])
+export type Provider = 'custom'
 
 interface ProviderConfig {
   apiKey: string
   baseUrl: string
 }
+
+const HERMES_ZHIPU_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4'
+const HERMES_ZHIPU_MODELS = [
+  { id: HERMES_ZHIPU_MODEL_ID, name: 'GLM-4.6', inputPrice: 0.6, outputPrice: 2.2 },
+  { id: 'glm-4.5', name: 'GLM-4.5', inputPrice: 0.5, outputPrice: 1.8 },
+  { id: 'glm-4-flash', name: 'GLM-4-Flash', inputPrice: 0, outputPrice: 0 },
+]
 
 // 缓存配置，避免每次请求都查库（5分钟过期，使用 LRU 缓存层）
 const providerConfigCache = new LRUCache<string, Map<string, ProviderConfig>>({
@@ -71,69 +63,98 @@ export function invalidateProviderConfigCache() {
   providerConfigCache.clear()
 }
 
+async function ensureHermesZhipuProvider() {
+  const existing = await db.customProvider.findUnique({ where: { id: HERMES_ZHIPU_PROVIDER_ID } })
+  const legacyCfg = (await loadProviderConfigs()).get('zai')
+  const apiKey = legacyCfg?.apiKey || process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY || ''
+  const baseUrl = (legacyCfg?.baseUrl || HERMES_ZHIPU_BASE_URL).replace(/\/$/, '')
+  const data = {
+    name: '智谱 Z.AI',
+    baseUrl,
+    models: JSON.stringify(HERMES_ZHIPU_MODELS),
+    enabled: true,
+    ...(apiKey ? { apiKey: existing?.apiKey || encryptApiKey(apiKey) } : {}),
+  }
+
+  if (existing) {
+    const shouldUpdate = existing.name !== data.name || existing.baseUrl !== baseUrl || existing.models !== data.models || !existing.enabled || (!existing.apiKey && apiKey)
+    if (shouldUpdate) {
+      return db.customProvider.update({ where: { id: HERMES_ZHIPU_PROVIDER_ID }, data })
+    }
+    return existing
+  }
+
+  return db.customProvider.create({
+    data: {
+      id: HERMES_ZHIPU_PROVIDER_ID,
+      ...data,
+      apiKey: apiKey ? encryptApiKey(apiKey) : '',
+    },
+  })
+}
+
 // 根据 model id 判断厂商
 export function getProviderByModel(model: string): Provider {
   const m = model.toLowerCase()
-  // 自定义服务商：格式 custom:{providerId}:{modelId}
   if (m.startsWith('custom:')) return 'custom'
-  // 智谱 GLM
-  if (m.startsWith('glm-') || m.startsWith('chatglm')) return 'zai'
-  // 阿里通义千问
-  if (m.startsWith('qwen')) return 'qwen'
-  // 月之暗面 Kimi
-  if (m.startsWith('moonshot-') || m.startsWith('kimi')) return 'moonshot'
-  // 百度文心
-  if (m.startsWith('ernie')) return 'ernie'
-  // 科大讯飞星火（4.0Ultra, generalv3.5, generalv3, lite）
-  if (m.startsWith('4.0ultra') || m.startsWith('generalv') || m === 'lite') return 'spark'
-  // MiniMax
-  if (m.startsWith('minimax-') || m.startsWith('abab')) return 'minimax'
-  // 百川
-  if (m.startsWith('baichuan')) return 'baichuan'
-  // 零一万物
-  if (m.startsWith('yi-') || m.startsWith('yi-large') || m.startsWith('yi-medium') || m.startsWith('yi-spark')) return 'yi'
-  // 腾讯混元
-  if (m.startsWith('hunyuan')) return 'hunyuan'
-  // 字节豆包
-  if (m.startsWith('doubao')) return 'doubao'
-  // DeepSeek
-  if (m.startsWith('deepseek')) return 'deepseek'
-  // OpenAI
-  if (m.startsWith('gpt-') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4')) return 'openai'
-  // Anthropic
-  if (m.startsWith('claude-')) return 'anthropic'
-  // Google
-  if (m.startsWith('gemini-')) return 'google'
-  // Mistral
-  if (m.startsWith('mistral-') || m.startsWith('mixtral-')) return 'mistral'
-  return 'zai' // 默认 provider，但实际调用时会检查是否已配置
+  return 'custom'
 }
 
 // 获取默认模型（从 Setting 读取用户配置的默认模型，不硬编码智谱）
 export async function getDefaultModel(): Promise<{ model: string; provider: Provider } | null> {
+  await ensureHermesZhipuProvider()
   try {
     const setting = await db.setting.findUnique({ where: { key: 'general.defaultModel' } })
     if (setting?.value) {
       const model = setting.value
-      const provider = getProviderByModel(model)
-      // 检查该 provider 是否已配置
-      if (await isProviderConfigured(provider)) {
-        return { model, provider }
+      if (await isModelAvailable(model)) {
+        return { model, provider: 'custom' }
       }
     }
   } catch {}
-  // 遍历所有已配置的 provider，找第一个可用的
-  const configs = await loadProviderConfigs()
-  for (const [provider, cfg] of configs) {
-    if (cfg.apiKey) {
-      // 找该 provider 下的第一个模型
-      const models = getModelsByProvider(provider)
-      if (models.length > 0) {
-        return { model: models[0].id, provider: provider as Provider }
-      }
+  const customProviders = await getCustomProviderModels()
+  for (const provider of customProviders) {
+    const firstModel = provider.models[0]
+    if (firstModel) {
+      return { model: `custom:${provider.providerId}:${firstModel.id}`, provider: 'custom' }
     }
   }
-  return null // 无可用模型
+  const hermes = await db.customProvider.findUnique({ where: { id: HERMES_ZHIPU_PROVIDER_ID } })
+  if (hermes?.enabled) {
+    return { model: FALLBACK_MODEL, provider: 'custom' }
+  }
+  return null
+}
+
+async function resolveCustomProviderModel(model: string): Promise<{
+  providerId: string
+  providerName: string
+  baseUrl: string
+  apiKey: string
+  modelId: string
+} | null> {
+  await ensureHermesZhipuProvider()
+  const parsed = parseCustomModel(model)
+  if (parsed) {
+    const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
+    if (!cp || !cp.enabled || !cp.apiKey) return null
+    return {
+      providerId: cp.id,
+      providerName: cp.name,
+      baseUrl: cp.baseUrl,
+      apiKey: decryptApiKey(cp.apiKey),
+      modelId: parsed.modelId,
+    }
+  }
+
+  return findCustomProviderForModel(model)
+}
+
+function getCustomModelConfigError(model: string): string {
+  if (parseCustomModel(model)) {
+    return `模型 ${model} 关联的自定义服务商不可用，请检查服务商是否启用并配置 API Key`
+  }
+  return `模型 ${model} 未关联到可用的自定义服务商，请在「设置 → 自定义服务商」中添加该模型`
 }
 
 /**
@@ -152,42 +173,17 @@ export async function resolveModel(agentModel?: string): Promise<string> {
   return FALLBACK_MODEL
 }
 
-// 按 provider 获取模型列表
-export function getModelsByProvider(provider: string) {
-  return ALL_MODELS.filter(
-    (m) => m.provider === provider && m.available
-  )
-}
-
 // 判断某厂商是否已配置可用
 export async function isProviderConfigured(provider: Provider): Promise<boolean> {
-  if (provider === 'zai') {
-    // 检查是否配置了 API Key
-    const configs = await loadProviderConfigs()
-    const cfg = configs.get('zai')
-    return !!(cfg && cfg.apiKey) || !!process.env.ZAI_API_KEY || !!process.env.ZHIPU_API_KEY
-  }
-  if (provider === 'custom') return true // 自定义服务商有独立的启用判断
-  const configs = await loadProviderConfigs()
-  const cfg = configs.get(provider)
-  return !!(cfg && cfg.apiKey)
+  if (provider !== 'custom') return false
+  await ensureHermesZhipuProvider()
+  const count = await db.customProvider.count({ where: { enabled: true, apiKey: { not: '' } } })
+  return count > 0
 }
 
 // 判断某 model 是否可用（厂商已配置）
 export async function isModelAvailable(model: string): Promise<boolean> {
-  const provider = getProviderByModel(model)
-  if (provider === 'custom') {
-    // 解析 custom:{providerId}:{modelId}，检查对应自定义服务商是否已配置 apiKey 且 enabled
-    const parsed = parseCustomModel(model)
-    if (!parsed) return false
-    const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
-    return !!(cp && cp.enabled && cp.apiKey)
-  }
-  // 内置 provider 已配置则可用
-  if (await isProviderConfigured(provider)) return true
-  // 回退：检查自定义服务商是否提供了该模型
-  const customProvider = await findCustomProviderForModel(model)
-  return !!customProvider
+  return !!(await resolveCustomProviderModel(model))
 }
 
 // 解析自定义模型 ID：custom:{providerId}:{modelId} → { providerId, modelId }
@@ -204,8 +200,7 @@ export function parseCustomModel(modelId: string): { providerId: string; modelId
   return { providerId, modelId: modelPart }
 }
 
-// 查找自定义服务商中提供了指定模型 ID 的服务商（用于内置 provider 未配置时的回退）
-// 例如：用户在商汤（自定义服务商）配置了 deepseek-chat 模型，但未配置内置 deepseek provider
+// 查找自定义服务商中提供了指定模型 ID 的服务商，用于兼容历史保存的裸模型 ID。
 export async function findCustomProviderForModel(modelId: string): Promise<{
   providerId: string
   providerName: string
@@ -224,7 +219,7 @@ export async function findCustomProviderForModel(modelId: string): Promise<{
           providerId: p.id,
           providerName: p.name,
           baseUrl: p.baseUrl,
-          apiKey: p.apiKey,
+          apiKey: decryptApiKey(p.apiKey),
           modelId: found.id,
         }
       }
@@ -268,56 +263,18 @@ export interface PlatformModelConfig {
 
 export async function getPlatformModelConfig(model?: string): Promise<PlatformModelConfig | null> {
   let resolvedModel = model
-  let provider: Provider
-
-  if (resolvedModel) {
-    provider = getProviderByModel(resolvedModel)
-  } else {
+  if (!resolvedModel) {
     const defaultModel = await getDefaultModel()
     if (!defaultModel) return null
     resolvedModel = defaultModel.model
-    provider = defaultModel.provider
   }
 
-  // 自定义服务商
-  if (provider === 'custom') {
-    const parsed = parseCustomModel(resolvedModel)
-    if (!parsed) return null
-    const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
-    if (!cp || !cp.enabled || !cp.apiKey) return null
-    const baseUrl = cp.baseUrl.replace(/\/$/, '')
-    return {
-      model: parsed.modelId,
-      provider: 'custom',
-      baseUrl,
-      apiKey: cp.apiKey,
-      endpoint: `${baseUrl}/chat/completions`,
-    }
-  }
-
-  // 内置厂商
-  const configs = await loadProviderConfigs()
-  const cfg = configs.get(provider)
-  if (!cfg || !cfg.apiKey) {
-    // ZAI 兜底：环境变量
-    if (provider === 'zai' && (process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY)) {
-      const apiKey = process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY!
-      const baseUrl = 'https://open.bigmodel.cn/api/paas/v4'
-      return {
-        model: resolvedModel,
-        provider: 'zai',
-        baseUrl,
-        apiKey,
-        endpoint: `${baseUrl}/chat/completions`,
-      }
-    }
-    return null
-  }
-
+  const cfg = await resolveCustomProviderModel(resolvedModel)
+  if (!cfg) return null
   const baseUrl = cfg.baseUrl.replace(/\/$/, '')
   return {
-    model: resolvedModel,
-    provider,
+    model: cfg.modelId,
+    provider: 'custom',
     baseUrl,
     apiKey: cfg.apiKey,
     endpoint: `${baseUrl}/chat/completions`,
@@ -358,10 +315,10 @@ async function callZAI(
   })
 }
 
-// OpenAI 兼容接口（通义千问/Kimi/文心/星火/MiniMax/百川/零一万物/混元/豆包/DeepSeek/OpenAI/Mistral）
+// OpenAI 兼容接口
 async function callOpenAICompatible(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: Provider }
+  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string }
 ): Promise<ChatCompletionResult> {
   const baseUrl = options.baseUrl.replace(/\/$/, '')
   const url = `${baseUrl}/chat/completions`
@@ -475,84 +432,28 @@ export async function chatCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: { model?: string; temperature?: number } = {}
 ): Promise<ChatCompletionResult> {
-  // 如果未指定模型，尝试获取用户配置的默认模型
   let model = options.model
   if (!model) {
     const defaultModel = await getDefaultModel()
     if (defaultModel) {
       model = defaultModel.model
     } else {
-      throw new Error('未配置任何可用的模型。请在「设置 → 厂商配置」中配置至少一个服务商的 API Key，或在智能体编辑中选择模型。')
+      throw new Error('未配置任何可用的模型。请在「设置 → 自定义服务商」中配置服务商、API Key 和模型。')
     }
   }
-  const provider = getProviderByModel(model)
   const temperature = options.temperature ?? 0.7
-
-  // ZAI 走原生 SDK
-  if (provider === 'zai') {
-    return callZAI(messages, { model, temperature })
+  const cfg = await resolveCustomProviderModel(model)
+  if (!cfg) {
+    throw new Error(getCustomModelConfigError(model))
   }
 
-  // 自定义服务商：解析 custom:{providerId}:{modelId}
-  if (provider === 'custom') {
-    const parsed = parseCustomModel(model)
-    if (!parsed) {
-      throw new Error(`自定义模型格式错误，应为 custom:{服务商ID}:{模型ID}，实际：${model}`)
-    }
-    const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
-    if (!cp) {
-      throw new Error(`自定义服务商不存在（ID: ${parsed.providerId}）`)
-    }
-    if (!cp.enabled) {
-      throw new Error(`自定义服务商「${cp.name}」已禁用`)
-    }
-    if (!cp.apiKey) {
-      throw new Error(`自定义服务商「${cp.name}」未配置 API Key`)
-    }
-    return callOpenAICompatible(messages, {
-      model: parsed.modelId, // 传给 API 的是真实 model id，不含 custom: 前缀
-      temperature,
-      apiKey: cp.apiKey,
-      baseUrl: cp.baseUrl,
-      provider: 'custom',
-    })
-  }
-
-  // 其他厂商需要配置 API Key
-  const configs = await loadProviderConfigs()
-  const cfg = configs.get(provider)
-  if (!cfg || !cfg.apiKey) {
-    // 回退：查找自定义服务商是否提供了该模型（如商汤提供 deepseek-chat）
-    const customProvider = await findCustomProviderForModel(model)
-    if (customProvider) {
-      return callOpenAICompatible(messages, {
-        model: customProvider.modelId,
-        temperature,
-        apiKey: customProvider.apiKey,
-        baseUrl: customProvider.baseUrl,
-        provider: 'custom',
-      })
-    }
-    throw new Error(`模型 ${model} 需要配置 ${provider} 厂商的 API Key，请在「设置 → 厂商配置」中填写，或在自定义服务商中添加该模型`)
-  }
-
-  // Anthropic 专用接口
-  if (provider === 'anthropic') {
-    return callAnthropic(messages, { model, temperature, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl })
-  }
-
-  // Google Gemini 专用接口
-  if (provider === 'google') {
-    return callGoogle(messages, { model, temperature, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl })
-  }
-
-  // OpenAI 兼容接口（所有国产厂商 + OpenAI + Mistral + DeepSeek）
-  if (OPENAI_COMPATIBLE_PROVIDERS.has(provider)) {
-    return callOpenAICompatible(messages, { model, temperature, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, provider })
-  }
-
-  // 兜底
-  return callZAI(messages, { model, temperature })
+  return callOpenAICompatible(messages, {
+    model: cfg.modelId,
+    temperature,
+    apiKey: cfg.apiKey,
+    baseUrl: cfg.baseUrl,
+    provider: 'custom',
+  })
 }
 
 // ====================================================
@@ -571,7 +472,7 @@ export interface StreamChunk {
 // OpenAI 兼容接口的流式实现（适用于所有 OPENAI_COMPATIBLE_PROVIDERS + ZAI + custom）
 async function* streamOpenAICompatible(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: Provider }
+  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string }
 ): AsyncGenerator<StreamChunk> {
   const baseUrl = options.baseUrl.replace(/\/$/, '')
   const url = `${baseUrl}/chat/completions`
@@ -842,91 +743,24 @@ export async function* streamChatCompletion(
     if (defaultModel) {
       model = defaultModel.model
     } else {
-      yield { type: 'error', error: '未配置任何可用的模型' }
+      yield { type: 'error', error: '未配置任何可用的模型，请先配置自定义服务商、API Key 和模型' }
       return
     }
   }
-  const provider = getProviderByModel(model)
   const temperature = options.temperature ?? 0.7
-
-  // ZAI
-  if (provider === 'zai') {
-    const settings = await db.setting.findMany({ where: { key: { startsWith: 'provider.zai.' } } })
-    const cfg: Record<string, string> = {}
-    for (const s of settings) {
-      const m = s.key.match(/^provider\.zai\.(\w+)$/)
-      if (m) cfg[m[1]] = s.value
-    }
-    const apiKey = cfg.apiKey || process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY || ''
-    const baseUrl = (cfg.baseUrl || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/$/, '')
-    if (!apiKey) {
-      yield { type: 'error', error: '智谱 GLM 未配置 API Key' }
-      return
-    }
-    yield* streamOpenAICompatible(messages, { model: model || FALLBACK_MODEL, temperature, apiKey, baseUrl, provider: 'zai' })
+  const cfg = await resolveCustomProviderModel(model)
+  if (!cfg) {
+    yield { type: 'error', error: getCustomModelConfigError(model) }
     return
   }
 
-  // 自定义服务商
-  if (provider === 'custom') {
-    const parsed = parseCustomModel(model)
-    if (!parsed) {
-      yield { type: 'error', error: `自定义模型格式错误：${model}` }
-      return
-    }
-    const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
-    if (!cp || !cp.enabled || !cp.apiKey) {
-      yield { type: 'error', error: `自定义服务商不可用` }
-      return
-    }
-    yield* streamOpenAICompatible(messages, { model: parsed.modelId, temperature, apiKey: cp.apiKey, baseUrl: cp.baseUrl, provider: 'custom' })
-    return
-  }
-
-  // 其他厂商
-  const configs = await loadProviderConfigs()
-  const cfg = configs.get(provider)
-  if (!cfg || !cfg.apiKey) {
-    // 回退：查找自定义服务商是否提供了该模型（如商汤提供 deepseek-chat）
-    const customProvider = await findCustomProviderForModel(model)
-    if (customProvider) {
-      yield* streamOpenAICompatible(messages, {
-        model: customProvider.modelId,
-        temperature,
-        apiKey: customProvider.apiKey,
-        baseUrl: customProvider.baseUrl,
-        provider: 'custom',
-      })
-      return
-    }
-    yield { type: 'error', error: `模型 ${model} 需要配置 ${provider} 厂商的 API Key，或在自定义服务商中添加该模型` }
-    return
-  }
-
-  if (provider === 'anthropic') {
-    yield* streamAnthropic(messages, { model, temperature, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl })
-    return
-  }
-
-  // Google Gemini 暂不支持流式（走非流式兜底）
-  if (provider === 'google') {
-    const result = await callGoogle(messages, { model, temperature, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl })
-    // 分段 yield 模拟流式
-    const chunkSize = 40
-    for (let i = 0; i < result.content.length; i += chunkSize) {
-      yield { type: 'token', content: result.content.slice(i, i + chunkSize) }
-    }
-    yield { type: 'done', usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, totalTokens: result.totalTokens } }
-    return
-  }
-
-  if (OPENAI_COMPATIBLE_PROVIDERS.has(provider)) {
-    yield* streamOpenAICompatible(messages, { model, temperature, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, provider })
-    return
-  }
-
-  // 兜底
-  yield { type: 'error', error: `不支持的模型：${model}` }
+  yield* streamOpenAICompatible(messages, {
+    model: cfg.modelId,
+    temperature,
+    apiKey: cfg.apiKey,
+    baseUrl: cfg.baseUrl,
+    provider: 'custom',
+  })
 }
 
 // webSearch 已移除 ZAI SDK 依赖

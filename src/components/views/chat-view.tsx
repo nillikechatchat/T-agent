@@ -9,7 +9,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
 import { getAgentTypeInfo } from '@/lib/agents'
-import { AVAILABLE_MODELS, getModelInfo } from '@/lib/models'
+import { AVAILABLE_MODELS } from '@/lib/models'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -171,17 +171,22 @@ export function ChatView() {
     return agents[0] ?? null
   }, [agents, selectedAgentId])
 
-  // 按服务商分组的可用模型（用于对话内切换模型下拉框）
+  // 按服务商分组的自定义模型（用于对话内切换模型下拉框）
+  const [customModels, setCustomModels] = useState<Array<{ id: string; name: string; providerName: string }>>([])
+  useEffect(() => {
+    api<{ models: Array<{ id: string; name: string; providerName: string }> }>('/api/providers/custom/models')
+      .then((d) => setCustomModels(d.models || []))
+      .catch(() => {})
+  }, [])
   const modelsByProvider = useMemo(() => {
-    const map = new Map<string, { label: string; models: typeof AVAILABLE_MODELS }>()
-    for (const m of AVAILABLE_MODELS) {
-      if (!map.has(m.provider)) {
-        map.set(m.provider, { label: m.providerLabel, models: [] })
-      }
-      map.get(m.provider)!.models.push(m)
+    const map = new Map<string, { label: string; models: Array<{ id: string; name: string }> }>()
+    for (const m of customModels) {
+      const key = m.providerName
+      if (!map.has(key)) map.set(key, { label: key, models: [] })
+      map.get(key)!.models.push({ id: m.id, name: m.name })
     }
     return Array.from(map.entries()).map(([key, val]) => ({ key, ...val }))
-  }, [])
+  }, [customModels])
 
   // 加载智能体列表
   useEffect(() => {
@@ -300,8 +305,8 @@ export function ChatView() {
       setAgents((prev) =>
         prev.map((a) => (a.id === currentAgent.id ? { ...a, model: modelId } : a))
       )
-      const info = getModelInfo(modelId)
-      toast.success(`模型已切换为 ${info?.name ?? modelId}`)
+      const displayName = modelId.startsWith('custom:') ? modelId.split(':').pop() : modelId
+      toast.success(`模型已切换为 ${displayName}`)
     } catch (e) {
       toast.error('切换模型失败', { description: (e as Error).message })
     } finally {
