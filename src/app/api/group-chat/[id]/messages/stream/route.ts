@@ -140,10 +140,10 @@ ${groupSystemPromptExtra}`
   })) {
     if (chunk.type === 'token' && chunk.content) {
       fullReply += chunk.content
-      send({ type: 'token', content: chunk.content })
+      send({ type: 'token', content: chunk.content, agentId: agent.id })
     } else if (chunk.type === 'thinking' && chunk.content) {
       fullThinking += chunk.content
-      send({ type: 'thinking', content: chunk.content })
+      send({ type: 'thinking', content: chunk.content, agentId: agent.id })
     } else if (chunk.type === 'done') {
       inputTokens = chunk.usage?.inputTokens ?? 0
       outputTokens = chunk.usage?.outputTokens ?? 0
@@ -153,6 +153,7 @@ ${groupSystemPromptExtra}`
           send({
             type: 'tool_call',
             tool: 'workflow',
+            agentId: agent.id,
             args: {
               workflowName: wf.workflowName,
               success: wf.success,
@@ -166,7 +167,7 @@ ${groupSystemPromptExtra}`
     } else if (chunk.type === 'error') {
       failed = true
       fullReply = `⚠️ ${agent.name} 调用失败：${chunk.error}`
-      send({ type: 'token', content: fullReply })
+      send({ type: 'token', content: fullReply, agentId: agent.id })
       logger.error('智能体流式调用失败', { agentId: agent.id, error: chunk.error })
       break
     }
@@ -368,7 +369,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             agentId: '',
             agentName: '系统提示',
           })
-          send({ type: 'token', content: hintContent })
+          send({ type: 'token', content: hintContent, agentId: '' })
           send({
             type: 'agent_done',
             agentId: '',
@@ -498,7 +499,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                 tokens: 0,
               },
             })
-            send({ type: 'token', content: errContent })
+            send({ type: 'token', content: errContent, agentId: agent.id })
             send({
               type: 'agent_done',
               agentId: agent.id,
@@ -532,7 +533,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             },
           })
           send({ type: 'agent_start', agentId: '', agentName: '系统提示' })
-          send({ type: 'token', content: warnContent })
+          send({ type: 'token', content: warnContent, agentId: '' })
           send({
             type: 'agent_done',
             agentId: '',

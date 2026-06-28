@@ -792,6 +792,29 @@ export function ChatView() {
     let currentAgentMsgId: string | null = null
     let totalAgents = 0
     let successAgents = 0
+    // ref 用于在闭包中读取最新的 groupMessages（避免闭包陈旧导致按 agentId 定位失败）
+    let groupMessagesRef: GroupMessage[] = []
+    setGroupMessages((prev) => {
+      groupMessagesRef = prev
+      return prev
+    })
+
+    /**
+     * 按 agentId 定位当前正在 streaming 的占位消息 ID
+     * 优先级：json.agentId → currentAgentMsgId（兜底时序）
+     * 这样即使 agent_start 未到达或时序错乱，token 也能正确路由到对应 agent 的气泡
+     */
+    const resolveTargetMsgId = (jsonAgentId: string | undefined): string | null => {
+      if (jsonAgentId !== undefined && jsonAgentId !== '') {
+        // 显式按 agentId 定位（同一 agent 只允许一个正在 streaming 的占位）
+        const target = groupMessagesRef.find(
+          (m) => m.agentId === jsonAgentId && m.isStreaming
+        )
+        if (target) return target.id
+      }
+      // 兜底：使用时序变量（向后兼容旧后端）
+      return currentAgentMsgId
+    }
 
     try {
       // 使用流式接口（SSE）
@@ -808,6 +831,9 @@ export function ChatView() {
       const reader = res.body!.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
+
+      // 同步 groupMessages 到 ref 的辅助函数（每次 setGroupMessages 后调用）
+      const syncRef = () => setGroupMessages((prev) => { groupMessagesRef = prev; return prev })
 
       while (true) {
         const { done, value } = await reader.read()
@@ -836,43 +862,80 @@ export function ChatView() {
                 createdAt: new Date().toISOString(),
                 isStreaming: true,
               }
-              setGroupMessages((prev) => [...prev, placeholder])
-            } else if (json.type === 'thinking' && currentAgentMsgId) {
-              // 追加思考内容到当前流式消息
-              setGroupMessages((prev) => prev.map((m) =>
-                m.id === currentAgentMsgId ? { ...m, thinking: (m.thinking || '') + json.content } : m
-              ))
-            } else if (json.type === 'token' && currentAgentMsgId) {
-              // 追加回复内容到当前流式消息
-              setGroupMessages((prev) => prev.map((m) =>
-                m.id === currentAgentMsgId ? { ...m, content: m.content + json.content } : m
-              ))
-            } else if (json.type === 'tool_call' && currentAgentMsgId) {
-              // 工具调用：追加到当前智能体消息（折叠展示）
-              setGroupMessages((prev) => prev.map((m) =>
-                m.id === currentAgentMsgId
-                  ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args }] }
-                  : m
-              ))
-            } else if (json.type === 'agent_done' && currentAgentMsgId) {
+              setGroupMessages((prev) => {
+                const next = [...prev, placeholder]
+                groupMessagesRef = next
+                return next
+              })
+            } else if (json.type === 'thinking') {
+              // 追加思考内容到当前流式消息（优先按 agentId 定位）
+              const targetId = resolveTargetMsgId(json.agentId)
+              if (targetId) {
+                setGroupMessages((prev) => {
+                  const next = prev.map((m) =>
+                    m.id === targetId ? { ...m, thinking: (m.thinking || '') + json.content } : m
+                  )
+                  groupMessagesRef = next
+                  return next
+                })
+              }
+            } else if (json.type === 'token') {
+              // 追加回复内容到当前流式消息（优先按 agentId 定位）
+              const targetId = resolveTargetMsgId(json.agentId)
+              if (targetId) {
+                setGroupMessages((prev) => {
+                  const next = prev.map((m) =>
+                    m.id === targetId ? { ...m, content: m.content + json.content } : m
+                  )
+                  groupMessagesRef = next
+                  return next
+                })
+              }
+            } else if (json.type === 'tool_call') {
+              // 工具调用：追加到当前智能体消息（优先按 agentId 定位）
+              const targetId = resolveTargetMsgId(json.agentId)
+              if (targetId) {
+                setGroupMessages((prev) => {
+                  const next = prev.map((m) =>
+                    m.id === targetId
+                      ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args }] }
+                      : m
+                  )
+                  groupMessagesRef = next
+                  return next
+                })
+              }
+            } else if (json.type === 'agent_done') {
               // 单个智能体回复完成：标记为非流式，更新 tokens
-              setGroupMessages((prev) => prev.map((m) =>
-                m.id === currentAgentMsgId ? { ...m, isStreaming: false, tokens: json.tokens ?? 0 } : m
-              ))
-              currentAgentMsgId = null
+              const targetId = resolveTargetMsgId(json.agentId)
+              if (targetId) {
+                setGroupMessages((prev) => {
+                  const next = prev.map((m) =>
+                    m.id === targetId ? { ...m, isStreaming: false, tokens: json.tokens ?? 0 } : m
+                  )
+                  groupMessagesRef = next
+                  return next
+                })
+              }
+              if (currentAgentMsgId === targetId) currentAgentMsgId = null
             } else if (json.type === 'done') {
               // 全部完成
               totalAgents = json.totalAgents ?? 0
               successAgents = json.successAgents ?? 0
             } else if (json.type === 'error') {
               // 错误：标记当前流式消息为完成并显示错误
-              if (currentAgentMsgId) {
-                setGroupMessages((prev) => prev.map((m) =>
-                  m.id === currentAgentMsgId
-                    ? { ...m, content: m.content || `抱歉，出错了：${json.message}`, isStreaming: false }
-                    : m
-                ))
-                currentAgentMsgId = null
+              const targetId = resolveTargetMsgId(json.agentId)
+              if (targetId) {
+                setGroupMessages((prev) => {
+                  const next = prev.map((m) =>
+                    m.id === targetId
+                      ? { ...m, content: m.content || `抱歉，出错了：${json.message}`, isStreaming: false }
+                      : m
+                  )
+                  groupMessagesRef = next
+                  return next
+                })
+                if (currentAgentMsgId === targetId) currentAgentMsgId = null
               }
               toast.error('群聊回复失败', { description: json.message })
             }
@@ -886,25 +949,41 @@ export function ChatView() {
           if (!line.startsWith('data: ')) continue
           try {
             const json = JSON.parse(line.slice(6))
-            if (json.type === 'thinking' && currentAgentMsgId) {
-              setGroupMessages((prev) => prev.map((m) =>
-                m.id === currentAgentMsgId ? { ...m, thinking: (m.thinking || '') + json.content } : m
-              ))
-            } else if (json.type === 'token' && currentAgentMsgId) {
-              setGroupMessages((prev) => prev.map((m) =>
-                m.id === currentAgentMsgId ? { ...m, content: m.content + json.content } : m
-              ))
-            } else if (json.type === 'tool_call' && currentAgentMsgId) {
-              setGroupMessages((prev) => prev.map((m) =>
-                m.id === currentAgentMsgId
-                  ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args }] }
-                  : m
-              ))
-            } else if (json.type === 'agent_done' && currentAgentMsgId) {
-              setGroupMessages((prev) => prev.map((m) =>
-                m.id === currentAgentMsgId ? { ...m, isStreaming: false, tokens: json.tokens ?? 0 } : m
-              ))
-              currentAgentMsgId = null
+            if (json.type === 'thinking') {
+              const targetId = resolveTargetMsgId(json.agentId)
+              if (targetId) {
+                setGroupMessages((prev) => prev.map((m) =>
+                  m.id === targetId ? { ...m, thinking: (m.thinking || '') + json.content } : m
+                ))
+                syncRef()
+              }
+            } else if (json.type === 'token') {
+              const targetId = resolveTargetMsgId(json.agentId)
+              if (targetId) {
+                setGroupMessages((prev) => prev.map((m) =>
+                  m.id === targetId ? { ...m, content: m.content + json.content } : m
+                ))
+                syncRef()
+              }
+            } else if (json.type === 'tool_call') {
+              const targetId = resolveTargetMsgId(json.agentId)
+              if (targetId) {
+                setGroupMessages((prev) => prev.map((m) =>
+                  m.id === targetId
+                    ? { ...m, toolCalls: [...(m.toolCalls || []), { tool: json.tool, args: json.args }] }
+                    : m
+                ))
+                syncRef()
+              }
+            } else if (json.type === 'agent_done') {
+              const targetId = resolveTargetMsgId(json.agentId)
+              if (targetId) {
+                setGroupMessages((prev) => prev.map((m) =>
+                  m.id === targetId ? { ...m, isStreaming: false, tokens: json.tokens ?? 0 } : m
+                ))
+                syncRef()
+                if (currentAgentMsgId === targetId) currentAgentMsgId = null
+              }
             } else if (json.type === 'done') {
               totalAgents = json.totalAgents ?? 0
               successAgents = json.successAgents ?? 0
