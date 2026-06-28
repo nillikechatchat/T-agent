@@ -6,12 +6,10 @@
 
 /**
  * 默认回退模型 ID
- * 当智能体未配置模型、或模型配置无效时使用此模型。
- * 默认指向 Hermes 自动维护的智谱自定义服务商。
+ * 为空字符串表示未配置，由 resolveModel() 抛错引导用户到
+ * 「设置 → 通用设置 → 默认模型」或「设置 → 自定义服务商」中配置。
  */
-export const HERMES_ZHIPU_PROVIDER_ID = 'hermes-zhipu'
-export const HERMES_ZHIPU_MODEL_ID = 'glm-4.6'
-export const FALLBACK_MODEL = `custom:${HERMES_ZHIPU_PROVIDER_ID}:${HERMES_ZHIPU_MODEL_ID}`
+export const FALLBACK_MODEL = ''
 
 /**
  * LLM 单次回复最大 token 数

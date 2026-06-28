@@ -28,7 +28,6 @@ import {
   scheduleMemoryExtraction
 } from '@/lib/memory-context'
 import { buildKnowledgeContext } from '@/lib/knowledge'
-import { FALLBACK_MODEL } from '@/lib/constants'
 import { initAgentConfigFiles } from '@/lib/agent-config'
 import { piEvolve, isPiAgent } from '@/lib/pi-evolution'
 
@@ -306,7 +305,8 @@ export async function hermesChat(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: HermesOptions = {}
 ): Promise<{ reply: string; workflowsExecuted: WorkflowExecutionResult[]; inputTokens: number; outputTokens: number; totalTokens: number }> {
-  const { model = FALLBACK_MODEL, temperature = 0.7, agentId, conversationId } = options
+  const { temperature = 0.7, agentId, conversationId } = options
+  const model = options.model || await resolveModel()
 
   // 查询 agent 的运行时配置
   let runtimeType: RuntimeType = 'built-in'

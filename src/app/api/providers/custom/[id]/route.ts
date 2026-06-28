@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { invalidateProviderConfigCache } from '@/lib/llm'
 import { decryptApiKey, encryptApiKey, isSSRFSafe } from '@/lib/crypto'
 
 export const dynamic = 'force-dynamic'
@@ -84,7 +83,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   const updated = await db.customProvider.update({ where: { id }, data })
-  invalidateProviderConfigCache()
   return NextResponse.json({
     provider: {
       id: updated.id,
@@ -102,6 +100,5 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   await db.customProvider.delete({ where: { id } })
-  invalidateProviderConfigCache()
   return NextResponse.json({ ok: true })
 }

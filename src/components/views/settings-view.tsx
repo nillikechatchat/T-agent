@@ -45,7 +45,6 @@ import {
   InputOTPGroup,
   InputOTPSlot,
 } from '@/components/ui/input-otp'
-import { FALLBACK_MODEL } from '@/lib/constants'
 import {
   Dialog,
   DialogContent,
@@ -1758,7 +1757,7 @@ function ModelPricingSection() {
                 <Input
                   value={formModelKey}
                   onChange={(e) => setFormModelKey(e.target.value)}
-                  placeholder={`例如：${FALLBACK_MODEL} 或 custom:xxx:model-id`}
+                  placeholder={`例如：custom:your-provider:gpt-4o 或 custom:xxx:model-id`}
                   className="font-mono text-xs h-8"
                 />
               </div>

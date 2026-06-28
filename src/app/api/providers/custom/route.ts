@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { invalidateProviderConfigCache } from '@/lib/llm'
 import { isSSRFSafe, encryptApiKey, decryptApiKey } from '@/lib/crypto'
 
 export const dynamic = 'force-dynamic'
@@ -70,7 +69,6 @@ export async function POST(req: NextRequest) {
         enabled: true,
       },
     })
-    invalidateProviderConfigCache()
     return NextResponse.json({
       provider: {
         id: provider.id,

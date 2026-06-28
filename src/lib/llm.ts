@@ -1,11 +1,10 @@
 import { db } from '@/lib/db'
-import { LRUCache } from '@/lib/cache'
-import { FALLBACK_MODEL, HERMES_ZHIPU_MODEL_ID, HERMES_ZHIPU_PROVIDER_ID, MAX_TOKENS } from '@/lib/constants'
-import { decryptApiKey, encryptApiKey } from '@/lib/crypto'
+import { MAX_TOKENS } from '@/lib/constants'
+import { decryptApiKey } from '@/lib/crypto'
 
 // ====================================================
 // 统一模型路由：只使用自定义 OpenAI 兼容服务商。
-// Hermes 默认服务商由 ensureHermesZhipuProvider 自动维护，默认指向智谱 API。
+// 默认模型由用户在「设置 → 通用设置 → 默认模型」中配置，不再硬编码智谱。
 // ====================================================
 
 // chatCompletion 统一返回类型：包含内容与 token 明细
@@ -15,86 +14,11 @@ export interface ChatCompletionResult {
   inputTokens: number   // prompt_tokens（输入 token）
   outputTokens: number  // completion_tokens（输出 token）
   totalTokens: number   // 总 token
+  // 原生 function calling 返回的工具调用（非流式）
+  toolCalls?: Array<{ id: string; function: { name: string; arguments: string } }>
 }
 
 export type Provider = 'custom'
-
-interface ProviderConfig {
-  apiKey: string
-  baseUrl: string
-}
-
-const HERMES_ZHIPU_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4'
-const HERMES_ZHIPU_MODELS = [
-  { id: HERMES_ZHIPU_MODEL_ID, name: 'GLM-4.6', inputPrice: 0.6, outputPrice: 2.2 },
-  { id: 'glm-4.5', name: 'GLM-4.5', inputPrice: 0.5, outputPrice: 1.8 },
-  { id: 'glm-4-flash', name: 'GLM-4-Flash', inputPrice: 0, outputPrice: 0 },
-]
-
-// 缓存配置，避免每次请求都查库（5分钟过期，使用 LRU 缓存层）
-const providerConfigCache = new LRUCache<string, Map<string, ProviderConfig>>({
-  maxSize: 10,
-  defaultTtl: 5 * 60 * 1000,
-})
-
-async function loadProviderConfigs(): Promise<Map<string, ProviderConfig>> {
-  const cached = providerConfigCache.get('configs')
-  if (cached) return cached
-
-  const settings = await db.setting.findMany({
-    where: { category: 'provider' },
-  })
-  const map = new Map<string, ProviderConfig>()
-  for (const s of settings) {
-    const m = s.key.match(/^provider\.(\w+)\.(apiKey|baseUrl)$/)
-    if (!m) continue
-    const [, provider, field] = m
-    if (!map.has(provider)) map.set(provider, { apiKey: '', baseUrl: '' })
-    const cfg = map.get(provider)!
-    if (field === 'apiKey') cfg.apiKey = s.value
-    else cfg.baseUrl = s.value
-  }
-  providerConfigCache.set('configs', map)
-  return map
-}
-
-// 清除缓存（设置更新后调用）
-export function invalidateProviderConfigCache() {
-  providerConfigCache.clear()
-}
-
-async function ensureHermesZhipuProvider() {
-  const existing = await db.customProvider.findUnique({ where: { id: HERMES_ZHIPU_PROVIDER_ID } })
-  // apiKey 来源：环境变量（ZAI_API_KEY 或 ZHIPU_API_KEY）
-  // 注意：不读取已废弃的 Setting 表 provider.zai（前端重构后已改用 CustomProvider 表）
-  // 注意：不覆盖已存在的 apiKey（用户在前端自定义服务商界面配置的 key 优先保留）
-  const envApiKey = process.env.ZAI_API_KEY || process.env.ZHIPU_API_KEY || ''
-  const baseUrl = HERMES_ZHIPU_BASE_URL.replace(/\/$/, '')
-  const data = {
-    name: '智谱 Z.AI',
-    baseUrl,
-    models: JSON.stringify(HERMES_ZHIPU_MODELS),
-    enabled: true,
-    // 仅在环境变量有值且现有 apiKey 为空时填充（不覆盖用户前端配置的 key）
-    ...(envApiKey && !existing?.apiKey ? { apiKey: encryptApiKey(envApiKey) } : {}),
-  }
-
-  if (existing) {
-    const shouldUpdate = existing.name !== data.name || existing.baseUrl !== baseUrl || existing.models !== data.models || !existing.enabled
-    if (shouldUpdate) {
-      return db.customProvider.update({ where: { id: HERMES_ZHIPU_PROVIDER_ID }, data })
-    }
-    return existing
-  }
-
-  return db.customProvider.create({
-    data: {
-      id: HERMES_ZHIPU_PROVIDER_ID,
-      ...data,
-      apiKey: envApiKey ? encryptApiKey(envApiKey) : '',
-    },
-  })
-}
 
 // 根据 model id 判断厂商
 export function getProviderByModel(model: string): Provider {
@@ -105,7 +29,6 @@ export function getProviderByModel(model: string): Provider {
 
 // 获取默认模型（从 Setting 读取用户配置的默认模型，不硬编码智谱）
 export async function getDefaultModel(): Promise<{ model: string; provider: Provider } | null> {
-  await ensureHermesZhipuProvider()
   try {
     const setting = await db.setting.findUnique({ where: { key: 'general.defaultModel' } })
     if (setting?.value) {
@@ -122,11 +45,6 @@ export async function getDefaultModel(): Promise<{ model: string; provider: Prov
       return { model: `custom:${provider.providerId}:${firstModel.id}`, provider: 'custom' }
     }
   }
-  const hermes = await db.customProvider.findUnique({ where: { id: HERMES_ZHIPU_PROVIDER_ID } })
-  // 必须同时满足 enabled + apiKey 非空，否则不返回（避免返回不可用的 FALLBACK_MODEL）
-  if (hermes?.enabled && hermes.apiKey) {
-    return { model: FALLBACK_MODEL, provider: 'custom' }
-  }
   return null
 }
 
@@ -137,7 +55,6 @@ async function resolveCustomProviderModel(model: string): Promise<{
   apiKey: string
   modelId: string
 } | null> {
-  await ensureHermesZhipuProvider()
   const parsed = parseCustomModel(model)
   if (parsed) {
     const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
@@ -156,10 +73,6 @@ async function resolveCustomProviderModel(model: string): Promise<{
 
 function getCustomModelConfigError(model: string): string {
   if (parseCustomModel(model)) {
-    // 针对 hermes-zhipu 给出更具体的引导
-    if (model.startsWith(`custom:${HERMES_ZHIPU_PROVIDER_ID}:`)) {
-      return `智谱 GLM 服务商未配置 API Key，请在「设置 → 自定义服务商」中编辑 hermes-zhipu 服务商填写 API Key，或设置环境变量 ZAI_API_KEY`
-    }
     return `模型 ${model} 关联的自定义服务商不可用，请检查服务商是否启用并配置 API Key`
   }
   return `模型 ${model} 未关联到可用的自定义服务商，请在「设置 → 自定义服务商」中添加该模型`
@@ -177,14 +90,13 @@ export async function resolveModel(agentModel?: string): Promise<string> {
     const def = await getDefaultModel()
     if (def) return def.model
   } catch {}
-  // 3. 最后才 fallback
-  return FALLBACK_MODEL
+  // 3. 未配置默认模型，抛错引导用户配置
+  throw new Error('未配置默认模型，请到「设置 → 通用设置 → 默认模型」中选择，或在「设置 → 自定义服务商」中配置 API Key')
 }
 
 // 判断某厂商是否已配置可用
 export async function isProviderConfigured(provider: Provider): Promise<boolean> {
   if (provider !== 'custom') return false
-  await ensureHermesZhipuProvider()
   const count = await db.customProvider.count({ where: { enabled: true, apiKey: { not: '' } } })
   return count > 0
 }
@@ -312,6 +224,7 @@ async function callOpenAICompatible(
     model: options.model,
     messages,
     temperature: options.temperature ?? 0.7,
+    max_tokens: MAX_TOKENS, // 非流式也要设置，避免模型默认值过小导致截断
   }
 
   const res = await fetch(url, {
@@ -329,11 +242,13 @@ async function callOpenAICompatible(
   const content = message?.content ?? ''
   // 思考链：GLM/DeepSeek 等模型在 reasoning_content 中返回思考内容
   const thinking = message?.reasoning_content ?? ''
+  // 原生 function calling 返回的工具调用
+  const toolCalls = message?.tool_calls
   // 从 OpenAI 兼容响应中提取 token 用量
   const inputTokens = data.usage?.prompt_tokens ?? 0
   const outputTokens = data.usage?.completion_tokens ?? 0
   const totalTokens = data.usage?.total_tokens ?? (inputTokens + outputTokens)
-  return { content, thinking, inputTokens, outputTokens, totalTokens }
+  return { content, thinking, inputTokens, outputTokens, totalTokens, toolCalls }
 }
 
 // Anthropic（Claude 系列）
@@ -443,11 +358,15 @@ export async function chatCompletion(
 // 最后 yield 一个 { type: 'done', usage } 事件携带 token 统计
 // ====================================================
 export interface StreamChunk {
-  type: 'token' | 'thinking' | 'done' | 'error'
+  type: 'token' | 'thinking' | 'done' | 'error' | 'tool_call'
   content?: string
   usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
   error?: string
   truncated?: boolean // 回复是否因 max_tokens 截断
+  // tool_call 事件字段
+  tool?: string
+  args?: Record<string, unknown>
+  result?: unknown
 }
 
 // OpenAI 兼容接口的流式实现（适用于所有 OPENAI_COMPATIBLE_PROVIDERS + ZAI + custom）
@@ -525,6 +444,8 @@ async function* streamOpenAICompatible(
   let inThinking = false // 是否在 think 标签内
   let thinkBuffer = '' // 累积缓冲（用于跨 chunk 的标签检测）
   let truncated = false // 是否因 max_tokens 截断
+  // 工具调用增量累积器（OpenAI function calling 分片传输，按 index 累积）
+  const toolCallAccumulators = new Map<number, { id: string; name: string; arguments: string }>()
 
   try {
     while (true) {
@@ -605,6 +526,30 @@ async function* streamOpenAICompatible(
                       thinkBuffer = thinkBuffer.slice(-MAX_START_LEN)
                     }
                     break
+                  }
+                }
+              }
+            }
+            // 工具调用增量（OpenAI function calling）
+            const toolCallsDelta = json.choices?.[0]?.delta?.tool_calls
+            if (toolCallsDelta && Array.isArray(toolCallsDelta)) {
+              for (const tc of toolCallsDelta) {
+                const idx = tc.index ?? 0
+                // 累积 arguments（分片传输）
+                if (!toolCallAccumulators.has(idx)) {
+                  toolCallAccumulators.set(idx, { id: tc.id || '', name: '', arguments: '' })
+                }
+                const acc = toolCallAccumulators.get(idx)!
+                if (tc.id) acc.id = tc.id
+                if (tc.function?.name) acc.name = tc.function.name
+                if (tc.function?.arguments) acc.arguments += tc.function.arguments
+                // 当 arguments 是完整 JSON 时（以 } 结尾），yield tool_call
+                if (acc.arguments && acc.arguments.endsWith('}')) {
+                  try {
+                    const args = JSON.parse(acc.arguments)
+                    yield { type: 'tool_call', tool: acc.name, args }
+                  } catch {
+                    // JSON 不完整，继续累积
                   }
                 }
               }
