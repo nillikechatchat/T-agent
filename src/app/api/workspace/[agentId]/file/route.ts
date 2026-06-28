@@ -34,6 +34,7 @@ function getImageMime(ext: string): string {
 }
 
 // GET /api/workspace/[agentId]/file?path=xxx — 读取文件内容
+// GET /api/workspace/[agentId]/file?path=xxx&download=1 — 下载文件（返回二进制流）
 // 文本文件返回 { content, type: 'text' }
 // 图片文件返回 { content: base64, type: 'image', mime }
 export async function GET(
@@ -48,9 +49,40 @@ export async function GET(
     const { agentId } = await params
     const { searchParams } = new URL(req.url)
     const filePath = searchParams.get('path')
+    const wantDownload = searchParams.get('download') === '1'
 
     if (!filePath) {
       return NextResponse.json({ error: 'path 查询参数必填' }, { status: 400 })
+    }
+
+    // 下载模式：直接返回文件二进制流（含所有文件类型）
+    if (wantDownload) {
+      if (!validatePath(filePath)) {
+        return NextResponse.json({ error: `非法的文件路径: ${filePath}` }, { status: 400 })
+      }
+      const workspacePath = getWorkspacePath(agentId)
+      const fullPath = path.join(workspacePath, filePath)
+      try {
+        const buffer = await fs.readFile(fullPath)
+        const fileName = path.basename(filePath)
+        // 推断 MIME（未知类型用通用二进制）
+        const mime = getImageMime(path.extname(filePath).toLowerCase())
+        // RFC 5987 编码文件名，支持中文等非 ASCII 字符
+        const encodedName = encodeURIComponent(fileName)
+        return new NextResponse(buffer, {
+          status: 200,
+          headers: {
+            'Content-Type': mime || 'application/octet-stream',
+            'Content-Disposition': `attachment; filename="${fileName}"; filename*=UTF-8''${encodedName}`,
+            'Content-Length': String(buffer.length),
+          },
+        })
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+          return NextResponse.json({ error: '文件不存在' }, { status: 404 })
+        }
+        throw e
+      }
     }
 
     // 获取文件扩展名（小写）

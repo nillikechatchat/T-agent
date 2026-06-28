@@ -385,10 +385,21 @@ async function* streamOpenAICompatible(
     max_tokens: 8192, // 设置最大输出 token，避免模型默认值过小导致截断
   }
 
-  // 注：原 GLM-4.6/4.5 主动传 thinking:{type:'enabled'} 的逻辑已移除。
-  // 该参数会导致部分 GLM endpoint 返回特殊响应格式（思考阶段 content 为空、
-  // reasoning_content 字段名差异），使前端 token 流式渲染失败（只收到 done、无 token）。
-  // 现统一走标准 OpenAI 兼容流程；若模型默认返回 reasoning_content，下方解析逻辑仍能捕获。
+  // GLM-4.6/4.5 系列模型：主动请求开启思考模式
+  // 不传此参数，模型可能不返回 reasoning_content，ThinkingBlock 永远不显示
+  const modelId = options.model.toLowerCase()
+  if (modelId.startsWith('glm-4.6') || modelId.startsWith('glm-4.5')) {
+    body.thinking = { type: 'enabled' }
+    // 思考模式下 temperature 建议设为 1.0（智谱官方推荐）
+    body.temperature = 1.0
+  }
+
+  // MiniMax 模型：强制使用标准 SSE 格式
+  // MiniMax 默认 use_standard_sse=false，返回非标准 SSE（单 \n 分隔、无 data: 前缀），
+  // 导致按标准 SSE 解析失败，前端只收到 done 事件无 token，表现为无流式输出
+  if (modelId.startsWith('minimax') || modelId.startsWith('abab')) {
+    body.use_standard_sse = true
+  }
 
   // 网络错误转中文提示，避免英文 "fetch failed" 让用户困惑
   let res: Response
@@ -448,16 +459,27 @@ async function* streamOpenAICompatible(
       const { done, value } = await reader.read()
       if (done) break
       buffer += decoder.decode(value, { stream: true })
-      // SSE 以 \n\n 分隔事件
+      // SSE 以 \n\n 分隔事件（标准格式）
+      // 兼容 MiniMax 等厂商的非标准 SSE：单 \n 分隔且无 data: 前缀
       const events = buffer.split('\n\n')
       buffer = events.pop() || '' // 保留最后未完整的块
       for (const evt of events) {
         const lines = evt.split('\n')
         for (const line of lines) {
           const trimmed = line.trim()
-          if (!trimmed.startsWith('data:')) continue
-          const data = trimmed.slice(5).trim()
-          if (data === '[DONE]') continue
+          if (!trimmed) continue
+          // 提取数据：优先标准 "data:" 前缀，否则尝试直接解析整行（兼容非标准 SSE）
+          let data = ''
+          if (trimmed.startsWith('data:')) {
+            data = trimmed.slice(5).trim()
+          } else if (trimmed.startsWith('event:')) {
+            // MiniMax 可能用 event: 标记事件类型，跳过此行
+            continue
+          } else {
+            // 非标准 SSE：整行可能是 JSON
+            data = trimmed
+          }
+          if (data === '[DONE]' || !data) continue
           try {
             const json = JSON.parse(data)
             // 思考链增量（GLM/DeepSeek 等模型在 reasoning_content 中返回）
@@ -570,7 +592,39 @@ async function* streamOpenAICompatible(
   } finally {
     reader.releaseLock()
   }
-  // flush 剩余 buffer（标签未闭合或流提前结束时）
+  // flush 残留 buffer（非标准 SSE 的最后一批可能未以 \n\n 结尾）
+  if (buffer.trim()) {
+    for (const line of buffer.split('\n')) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      let data = ''
+      if (trimmed.startsWith('data:')) {
+        data = trimmed.slice(5).trim()
+      } else if (trimmed.startsWith('event:')) {
+        continue
+      } else {
+        data = trimmed
+      }
+      if (data === '[DONE]' || !data) continue
+      try {
+        const json = JSON.parse(data)
+        const reasoningDelta = json.choices?.[0]?.delta?.reasoning_content
+        if (reasoningDelta) yield { type: 'thinking', content: reasoningDelta }
+        const deltaContent = json.choices?.[0]?.delta?.content
+        if (deltaContent) {
+          thinkBuffer += deltaContent
+        }
+        if (json.usage) {
+          inputTokens = json.usage.prompt_tokens ?? inputTokens
+          outputTokens = json.usage.completion_tokens ?? outputTokens
+          totalTokens = json.usage.total_tokens ?? (inputTokens + outputTokens)
+        }
+      } catch {
+        // 忽略
+      }
+    }
+  }
+  // flush 剩余 thinkBuffer（标签未闭合或流提前结束时）
   if (thinkBuffer) {
     if (inThinking) {
       yield { type: 'thinking', content: thinkBuffer }

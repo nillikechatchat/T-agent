@@ -61,6 +61,7 @@ import {
   HardDrive,
   RefreshCw,
   BookmarkPlus,
+  Download,
 } from 'lucide-react'
 
 // ----------------------------------------------------
@@ -463,6 +464,20 @@ export function WorkspaceView() {
     }
   }, [selectedFile, fileContent])
 
+  // 下载当前文件（调用后端 /file?path=xxx&download=1，浏览器原生触发下载）
+  const handleDownload = useCallback(() => {
+    if (!selectedAgentId || !selectedFile) return
+    // 浏览器原生下载：带 download 参数的 GET 请求，响应 Content-Disposition: attachment 自动触发下载
+    const url = `/api/workspace/${selectedAgentId}/file?path=${encodeURIComponent(selectedFile)}&download=1`
+    // 创建临时链接点击触发下载（避免 SPA 路由劫持）
+    const a = document.createElement('a')
+    a.href = url
+    a.download = selectedFile.split('/').pop() || selectedFile
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+  }, [selectedAgentId, selectedFile])
+
   // 新建文件
   const handleCreateFile = useCallback(async () => {
     if (!selectedAgentId) return
@@ -763,6 +778,16 @@ export function WorkspaceView() {
               >
                 <BookmarkPlus className="h-3.5 w-3.5 mr-1" />
                 收录到知识库
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 p-0"
+                onClick={handleDownload}
+                disabled={!selectedFile}
+                title="下载"
+              >
+                <Download className="h-3 w-3" />
               </Button>
               <Button
                 size="sm"
