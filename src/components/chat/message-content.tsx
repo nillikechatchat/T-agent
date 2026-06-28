@@ -508,7 +508,24 @@ function ChartRenderer({ code, language }: { code: string; language: string }) {
 
 // ====================================================
 // 主组件
+// ----------------------------------------------------
+// 性能优化（编程之禅·简洁 / 系统之美·单一职责）：
+//   流式期间（isStreaming && content 非空）走"纯文本快速通道"，
+//   只做 whitespace-pre-wrap 文本追加，跳过 a2ui 正则解析 +
+//   ReactMarkdown + SyntaxHighlighter 的重算。
+//   流式结束后（isStreaming 变 false）一次性渲染完整 Markdown。
+//   一条 2000 token 的回复，原本要跑 2000 次全量 Markdown 解析，
+//   现在只跑 1 次。
 // ====================================================
+
+// 启发式判断：content 是否包含 Markdown 结构标记。
+// 流式中只要没出现结构标记，就走纯文本快速通道；
+// 一旦出现（代码块/列表/标题/表格等），切到完整渲染保留格式。
+function hasMarkdownStructure(text: string): boolean {
+  // 代码块开头 / 有序列表 / 无序列表 / 标题 / 表格 / 引用 / 水平线
+  return /(^|\n)(```|>\s|\s*[-*+]\s|\s*\d+\.\s|#{1,6}\s|\|)|```$/.test(text)
+}
+
 export function MessageContent({
   content,
   thinking,
@@ -522,7 +539,12 @@ export function MessageContent({
   toolCalls?: Array<{ tool: string; args: Record<string, unknown>; result?: unknown }>
   truncated?: boolean
 }) {
+  // 流式快速通道：流式中且 content 尚未出现 Markdown 结构标记时，
+  // 跳过 segments useMemo 与 ReactMarkdown 重算，直接渲染纯文本。
+  const useFastPath = !!(isStreaming && content && !hasMarkdownStructure(content))
+
   // 预处理：提取 a2ui 代码块，分割为 Markdown 段落和 a2ui 卡片
+  // 快速通道下 content 不变也不走这段，useMemo 自动跳过重算
   const segments = useMemo(() => {
     const parts: Array<{ type: 'markdown' | 'a2ui'; content: string; card?: A2UICard }> = []
     const regex = /```a2ui\n([\s\S]*?)```/g
@@ -554,118 +576,122 @@ export function MessageContent({
       {/* 工具调用折叠块 */}
       <ToolCallBlock toolCalls={toolCalls || []} />
 
-      {/* 内容渲染 */}
-      {segments.map((seg, i) => {
-        if (seg.type === 'a2ui' && seg.card) {
-          return <A2UICardView key={i} card={seg.card} />
-        }
-        return (
-          <ReactMarkdown
-            key={i}
-            remarkPlugins={[remarkGfm]}
-            components={{
-              code({ className, children, ...props }) {
-                const match = /language-(\w+)/.exec(className || '')
-                const isInline = !match && !String(children).includes('\n')
-                if (isInline) {
+      {/* 内容渲染：流式快速通道 vs 完整 Markdown */}
+      {useFastPath ? (
+        <div className="whitespace-pre-wrap break-words leading-relaxed">{content}</div>
+      ) : (
+        segments.map((seg, i) => {
+          if (seg.type === 'a2ui' && seg.card) {
+            return <A2UICardView key={i} card={seg.card} />
+          }
+          return (
+            <ReactMarkdown
+              key={i}
+              remarkPlugins={[remarkGfm]}
+              components={{
+                code({ className, children, ...props }) {
+                  const match = /language-(\w+)/.exec(className || '')
+                  const isInline = !match && !String(children).includes('\n')
+                  if (isInline) {
+                    return (
+                      <code className="rounded bg-muted px-1 py-0.5 text-[11px] font-mono" {...props}>
+                        {children}
+                      </code>
+                    )
+                  }
+                  const lang = match?.[1] || 'text'
+                  const codeStr = String(children).replace(/\n$/, '')
+
+                  // 信息图渲染：chart 语言
+                  if (lang === 'chart') {
+                    return <ChartRenderer code={codeStr} language={lang} />
+                  }
+
                   return (
-                    <code className="rounded bg-muted px-1 py-0.5 text-[11px] font-mono" {...props}>
-                      {children}
-                    </code>
+                    <SyntaxHighlighter
+                      style={oneDark as Record<string, React.CSSProperties>}
+                      language={lang}
+                      PreTag="div"
+                      customStyle={{
+                        margin: '8px 0',
+                        borderRadius: '8px',
+                        fontSize: '11px',
+                        maxWidth: '100%',
+                        overflow: 'auto',
+                      }}
+                    >
+                      {codeStr}
+                    </SyntaxHighlighter>
                   )
-                }
-                const lang = match?.[1] || 'text'
-                const codeStr = String(children).replace(/\n$/, '')
-
-                // 信息图渲染：chart 语言
-                if (lang === 'chart') {
-                  return <ChartRenderer code={codeStr} language={lang} />
-                }
-
-                return (
-                  <SyntaxHighlighter
-                    style={oneDark as Record<string, React.CSSProperties>}
-                    language={lang}
-                    PreTag="div"
-                    customStyle={{
-                      margin: '8px 0',
-                      borderRadius: '8px',
-                      fontSize: '11px',
-                      maxWidth: '100%',
-                      overflow: 'auto',
-                    }}
-                  >
-                    {codeStr}
-                  </SyntaxHighlighter>
-                )
-              },
-              p({ children }) {
-                return <p className="mb-1.5 last:mb-0 leading-relaxed">{children}</p>
-              },
-              h1({ children }) {
-                return <h1 className="text-base font-bold mt-2 mb-1.5 first:mt-0">{children}</h1>
-              },
-              h2({ children }) {
-                return <h2 className="text-sm font-bold mt-2 mb-1 first:mt-0">{children}</h2>
-              },
-              h3({ children }) {
-                return <h3 className="text-[13px] font-semibold mt-1.5 mb-1 first:mt-0">{children}</h3>
-              },
-              ul({ children }) {
-                return <ul className="list-disc pl-4 mb-1.5 space-y-0.5">{children}</ul>
-              },
-              ol({ children }) {
-                return <ol className="list-decimal pl-4 mb-1.5 space-y-0.5">{children}</ol>
-              },
-              li({ children }) {
-                return <li className="leading-relaxed">{children}</li>
-              },
-              blockquote({ children }) {
-                return <blockquote className="border-l-2 border-emerald-500/40 pl-2 my-1.5 italic text-muted-foreground">{children}</blockquote>
-              },
-              a({ href, children }) {
-                return <a href={href} target="_blank" rel="noopener noreferrer" className="text-emerald-600 dark:text-emerald-400 underline underline-offset-2 hover:opacity-80">{children}</a>
-              },
-              img({ src, alt }) {
-                return (
-                  <img
-                    src={typeof src === 'string' ? src : ''}
-                    alt={alt || ''}
-                    loading="lazy"
-                    className="max-w-full rounded-lg my-2 cursor-pointer hover:opacity-90 transition-opacity"
-                    onClick={(e) => {
-                      // 点击放大
-                      const img = e.currentTarget
-                      if (img.style.maxWidth === '100%') {
-                        img.style.maxWidth = 'none'
-                      } else {
-                        img.style.maxWidth = '100%'
-                      }
-                    }}
-                  />
-                )
-              },
-              table({ children }) {
-                return <div className="overflow-x-auto my-2"><table className="w-full text-[11px] border-collapse">{children}</table></div>
-              },
-              th({ children }) {
-                return <th className="border border-border bg-muted/50 px-2 py-1 text-left font-semibold">{children}</th>
-              },
-              td({ children }) {
-                return <td className="border border-border px-2 py-1">{children}</td>
-              },
-              hr() {
-                return <hr className="my-2 border-border" />
-              },
-              strong({ children }) {
-                return <strong className="font-semibold">{children}</strong>
-              },
-            }}
-          >
-            {seg.content}
-          </ReactMarkdown>
-        )
-      })}
+                },
+                p({ children }) {
+                  return <p className="mb-1.5 last:mb-0 leading-relaxed">{children}</p>
+                },
+                h1({ children }) {
+                  return <h1 className="text-base font-bold mt-2 mb-1.5 first:mt-0">{children}</h1>
+                },
+                h2({ children }) {
+                  return <h2 className="text-sm font-bold mt-2 mb-1 first:mt-0">{children}</h2>
+                },
+                h3({ children }) {
+                  return <h3 className="text-[13px] font-semibold mt-1.5 mb-1 first:mt-0">{children}</h3>
+                },
+                ul({ children }) {
+                  return <ul className="list-disc pl-4 mb-1.5 space-y-0.5">{children}</ul>
+                },
+                ol({ children }) {
+                  return <ol className="list-decimal pl-4 mb-1.5 space-y-0.5">{children}</ol>
+                },
+                li({ children }) {
+                  return <li className="leading-relaxed">{children}</li>
+                },
+                blockquote({ children }) {
+                  return <blockquote className="border-l-2 border-emerald-500/40 pl-2 my-1.5 italic text-muted-foreground">{children}</blockquote>
+                },
+                a({ href, children }) {
+                  return <a href={href} target="_blank" rel="noopener noreferrer" className="text-emerald-600 dark:text-emerald-400 underline underline-offset-2 hover:opacity-80">{children}</a>
+                },
+                img({ src, alt }) {
+                  return (
+                    <img
+                      src={typeof src === 'string' ? src : ''}
+                      alt={alt || ''}
+                      loading="lazy"
+                      className="max-w-full rounded-lg my-2 cursor-pointer hover:opacity-90 transition-opacity"
+                      onClick={(e) => {
+                        // 点击放大
+                        const img = e.currentTarget
+                        if (img.style.maxWidth === '100%') {
+                          img.style.maxWidth = 'none'
+                        } else {
+                          img.style.maxWidth = '100%'
+                        }
+                      }}
+                    />
+                  )
+                },
+                table({ children }) {
+                  return <div className="overflow-x-auto my-2"><table className="w-full text-[11px] border-collapse">{children}</table></div>
+                },
+                th({ children }) {
+                  return <th className="border border-border bg-muted/50 px-2 py-1 text-left font-semibold">{children}</th>
+                },
+                td({ children }) {
+                  return <td className="border border-border px-2 py-1">{children}</td>
+                },
+                hr() {
+                  return <hr className="my-2 border-border" />
+                },
+                strong({ children }) {
+                  return <strong className="font-semibold">{children}</strong>
+                },
+              }}
+            >
+              {seg.content}
+            </ReactMarkdown>
+          )
+        })
+      )}
 
       {/* 流式输出时的打字光标 */}
       {isStreaming && content && <span className="typing-cursor" />}

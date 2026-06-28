@@ -485,6 +485,18 @@ export function ChatView() {
     }
   }
 
+  // onResend 稳定化（系统之美·松耦合）：
+  // 用 ref 包裹 handleSend，让 handleResendMessage 只依赖 currentConv?.id，
+  // 流式期间 handleSend 内部 state（input/uploadedFile 等）变化不会导致
+  // handleResendMessage 引用变化，从而 MessageBubble 的 React.memo 完全生效。
+  const handleSendRef = useRef(handleSend)
+  handleSendRef.current = handleSend
+  const handleResendMessage = useCallback((message: Message) => {
+    if (message.role === 'user' && currentConv?.id) {
+      handleSendRef.current(message.content, currentConv.id)
+    }
+  }, [currentConv?.id])
+
   // 计算 @ 提及候选列表
   // 单聊模式：工作流 + 全部智能体
   // 群聊模式：仅当前群聊中的智能体（支持智能体之间 @ 对话）
@@ -1517,7 +1529,7 @@ export function ChatView() {
                   />
                 ) : (
                   messages.map((msg) => (
-                    <MessageBubble key={msg.id} message={msg} agentName={currentAgent.name} agentType={currentAgent.type} onResend={msg.role === 'user' ? () => handleSend(msg.content, currentConv?.id) : undefined} />
+                    <MessageBubble key={msg.id} message={msg} agentName={currentAgent.name} agentType={currentAgent.type} onResend={msg.role === 'user' ? handleResendMessage : undefined} />
                   ))
                 )}
                 {sending && !messages.some((m) => m.isStreaming) && <TypingIndicator agentName={currentAgent.name} agentType={currentAgent.type} />}

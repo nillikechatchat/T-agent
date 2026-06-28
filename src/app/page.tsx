@@ -1,26 +1,52 @@
 'use client'
 
+import dynamic from 'next/dynamic'
+import type { ComponentType } from 'react'
 import { Sidebar } from '@/components/app/sidebar'
 import { Header } from '@/components/app/header'
 import { Footer } from '@/components/app/footer'
 import { useAppStore } from '@/lib/store'
-import { DashboardView } from '@/components/views/dashboard-view'
-import { AgentsView } from '@/components/views/agents-view'
-import { ChatView } from '@/components/views/chat-view'
-import { TasksView } from '@/components/views/tasks-view'
-import { SettingsView } from '@/components/views/settings-view'
-import { SkillsView } from '@/components/views/skills-view'
-import { AnalyticsView } from '@/components/views/analytics-view'
-import { WorkflowsView } from '@/components/views/workflows-view'
-import { KnowledgeView } from '@/components/views/knowledge-view'
-import { WorkspaceView } from '@/components/views/workspace-view'
-import { MemoryView } from '@/components/views/memory-view'
-import { FeedView } from '@/components/views/feed-view'
-import { UsersView } from '@/components/views/users-view'
 import { AgentDetailPanel } from '@/components/app/agent-detail-panel'
 import { CommandPalette } from '@/components/app/command-palette'
 import { ErrorBoundary, ViewErrorBoundary } from '@/components/error-boundary'
 import { cn } from '@/lib/utils'
+
+// ====================================================
+// 视图懒加载（编程之禅·简洁 / 系统之美·模块化）
+// ----------------------------------------------------
+// 首屏只加载当前视图的代码 chunk，切换视图时按需加载，
+// 避免一次性打包 13 个视图导致首屏 bundle 臃肿。
+// ssr:false 因为都是 'use client' 组件，无需 SSR。
+// loading 期间显示统一的加载骨架。
+// ====================================================
+const viewLoading = () => (
+  <div className="flex items-center justify-center py-12">
+    <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
+  </div>
+)
+const dyn = (
+  // 模块可能导出非组件成员（类型/常量），用 unknown 索引签名兼容所有模块
+  loader: () => Promise<{ [key: string]: unknown }>,
+  name: string
+) =>
+  dynamic(() => loader().then((m) => ({ default: m[name] as ComponentType })), {
+    ssr: false,
+    loading: viewLoading,
+  })
+
+const DashboardView = dyn(() => import('@/components/views/dashboard-view'), 'DashboardView')
+const AgentsView = dyn(() => import('@/components/views/agents-view'), 'AgentsView')
+const ChatView = dyn(() => import('@/components/views/chat-view'), 'ChatView')
+const TasksView = dyn(() => import('@/components/views/tasks-view'), 'TasksView')
+const SettingsView = dyn(() => import('@/components/views/settings-view'), 'SettingsView')
+const SkillsView = dyn(() => import('@/components/views/skills-view'), 'SkillsView')
+const AnalyticsView = dyn(() => import('@/components/views/analytics-view'), 'AnalyticsView')
+const WorkflowsView = dyn(() => import('@/components/views/workflows-view'), 'WorkflowsView')
+const KnowledgeView = dyn(() => import('@/components/views/knowledge-view'), 'KnowledgeView')
+const WorkspaceView = dyn(() => import('@/components/views/workspace-view'), 'WorkspaceView')
+const MemoryView = dyn(() => import('@/components/views/memory-view'), 'MemoryView')
+const FeedView = dyn(() => import('@/components/views/feed-view'), 'FeedView')
+const UsersView = dyn(() => import('@/components/views/users-view'), 'UsersView')
 
 export default function Home() {
   const { view } = useAppStore()
@@ -28,6 +54,9 @@ export default function Home() {
   // Chat view manages its own full-height layout without the standard padding wrapper
   const isFullHeightView = view === 'chat' || view === 'workflows'
 
+  // 注意：去除 key={view}（编程之禅·简洁）。
+  // 原本 key={view} 会强制整个子树 remount，但条件渲染 {view === 'x' && <XView />}
+  // 本身已保证切换时旧组件卸载、新组件挂载，key 是多余的，徒增 remount 开销。
   return (
     <ErrorBoundary>
       <div className="flex h-screen overflow-hidden bg-background">
@@ -37,14 +66,14 @@ export default function Home() {
           <Header />
           <main className="flex-1 overflow-y-auto scrollbar-thin">
             {isFullHeightView ? (
-              <div key={view} className="h-full view-fade-in">
+              <div className="h-full view-fade-in">
                 <ViewErrorBoundary name={view}>
                   {view === 'chat' && <ChatView />}
                   {view === 'workflows' && <WorkflowsView />}
                 </ViewErrorBoundary>
               </div>
             ) : (
-              <div key={view} className={cn('mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 view-fade-in')}>
+              <div className={cn('mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 view-fade-in')}>
                 <ViewErrorBoundary name={view}>
                 {view === 'dashboard' && <DashboardView />}
                 {view === 'agents' && <AgentsView />}

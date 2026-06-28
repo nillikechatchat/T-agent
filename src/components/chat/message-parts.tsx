@@ -1,5 +1,6 @@
 // 单聊消息相关展示组件：消息气泡、打字指示器、欢迎区、空消息快捷提示
 
+import { memo, useCallback } from 'react'
 import { cn } from '@/lib/utils'
 import { getAgentTypeInfo, type AgentType } from '@/lib/agents'
 import { Button } from '@/components/ui/button'
@@ -12,8 +13,15 @@ import type { Message } from './types'
 
 // ====================================================
 // 单条消息气泡
+// ----------------------------------------------------
+// 性能优化（编程之禅·简洁 / 系统之美·单一职责）：
+//   1. React.memo 包裹 → 流式 token 触发 setMessages 时，
+//      仅 content 变化的消息（正在 streaming 的）会重渲染，
+//      历史消息浅比较相等直接跳过，避免全量消息列表重算。
+//   2. onResend 改为接收 message 参数 + 父组件 useCallback 稳定化，
+//      避免每次渲染创建新闭包导致 memo 失效。
 // ====================================================
-export function MessageBubble({
+export const MessageBubble = memo(function MessageBubble({
   message,
   agentName,
   agentType,
@@ -22,16 +30,20 @@ export function MessageBubble({
   message: Message
   agentName: string
   agentType: string
-  onResend?: () => void
+  onResend?: (message: Message) => void
 }) {
   const isUser = message.role === 'user'
   const info = getAgentTypeInfo(agentType)
   const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
 
-  const handleCopy = () => {
+  const handleCopy = useCallback(() => {
     navigator.clipboard.writeText(message.content)
     toast.success('已复制')
-  }
+  }, [message.content])
+
+  const handleResend = useCallback(() => {
+    onResend?.(message)
+  }, [onResend, message])
 
   return (
     <div className={cn('group flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')}>
@@ -93,7 +105,7 @@ export function MessageBubble({
               <Copy className="h-3 w-3" />
             </Button>
             {isUser && onResend && (
-              <Button size="icon" variant="ghost" className="h-6 w-6" onClick={onResend} title="重发" aria-label="重发消息">
+              <Button size="icon" variant="ghost" className="h-6 w-6" onClick={handleResend} title="重发" aria-label="重发消息">
                 <RotateCcw className="h-3 w-3" />
               </Button>
             )}
@@ -102,7 +114,7 @@ export function MessageBubble({
       </div>
     </div>
   )
-}
+})
 
 // ====================================================
 // 打字指示器
