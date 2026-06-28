@@ -10,6 +10,114 @@ import { chatCompletion, resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
 
 // ----------------------------------------------------
+// 记忆治理常量
+// ----------------------------------------------------
+
+/**
+ * 记忆总量上限：超过此数量触发自动遗忘
+ * 防止 token 膨胀导致上下文污染和行为漂移
+ */
+const MEMORY_LIMIT = 500
+
+/**
+ * 遗忘阈值：超过 MEMORY_LIMIT 时，按 importance 升序清理至阈值内
+ */
+const FORGET_BATCH = 50
+
+/**
+ * 去重相似度阈值：Jaccard 相似度 >= 此值视为重复
+ */
+const DEDUP_SIMILARITY_THRESHOLD = 0.7
+
+/**
+ * 时间衰减阈值：N 天未访问且 importance < 0.5 的记忆候选遗忘
+ */
+const STALE_DAYS = 30
+
+/**
+ * 防污染：内容最小长度
+ */
+const MIN_CONTENT_LENGTH = 5
+
+/**
+ * 防污染：内容最大长度（超出截断）
+ */
+const MAX_CONTENT_LENGTH = 2000
+
+/**
+ * 防污染黑名单关键词（出现则拒绝写入）
+ */
+const POLLUTION_MARKERS = [
+  '<script', 'javascript:', 'onerror=', 'onload=',
+  'sql injection', 'drop table', '--',
+  'http://', 'https://', // 避免把 URL 当作事实存储
+]
+
+// ----------------------------------------------------
+// 记忆治理辅助函数
+// ----------------------------------------------------
+
+/**
+ * 计算两个字符串的 Jaccard 相似度（基于字符 bigram）
+ * 用于去重：相似度 >= 0.7 视为重复
+ */
+function jaccardSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0
+  if (a === b) return 1
+  const bigrams = (s: string) => {
+    const set = new Set<string>()
+    const str = s.toLowerCase().replace(/\s+/g, '')
+    for (let i = 0; i < str.length - 1; i++) {
+      set.add(str.slice(i, i + 2))
+    }
+    return set
+  }
+  const setA = bigrams(a)
+  const setB = bigrams(b)
+  if (setA.size === 0 && setB.size === 0) return 1
+  let intersection = 0
+  for (const bg of setA) if (setB.has(bg)) intersection++
+  const union = setA.size + setB.size - intersection
+  return union === 0 ? 0 : intersection / union
+}
+
+/**
+ * 防污染校验：检查内容是否合法
+ * 返回 { valid, reason }
+ */
+function validateMemoryContent(content: string): { valid: boolean; reason?: string } {
+  if (!content || typeof content !== 'string') {
+    return { valid: false, reason: '内容为空' }
+  }
+  const trimmed = content.trim()
+  if (trimmed.length < MIN_CONTENT_LENGTH) {
+    return { valid: false, reason: `内容过短（< ${MIN_CONTENT_LENGTH} 字符）` }
+  }
+  const lower = content.toLowerCase()
+  for (const marker of POLLUTION_MARKERS) {
+    if (lower.includes(marker)) {
+      return { valid: false, reason: `包含污染标记：${marker}` }
+    }
+  }
+  // 乱码检测：连续非 ASCII 非 CJK 字符占比 > 50%
+  const nonReadable = (content.match(/[^\x00-\x7f\u4e00-\u9fa5，。！？、；：""''（）【】《》]/g) || []).length
+  if (content.length > 20 && nonReadable / content.length > 0.5) {
+    return { valid: false, reason: '疑似乱码' }
+  }
+  return { valid: true }
+}
+
+/**
+ * 截断内容到最大长度
+ */
+function truncateContent(content: string): string {
+  if (content.length > MAX_CONTENT_LENGTH) {
+    return content.slice(0, MAX_CONTENT_LENGTH) + '…'
+  }
+  return content
+}
+
+// ----------------------------------------------------
 // 类型定义
 // ----------------------------------------------------
 
@@ -213,15 +321,26 @@ class MemoryModule {
 
   /**
    * 创建记忆
+   * 防污染：校验内容合法性，截断过长内容
+   * 抛出 Error 表示内容被拒绝（调用方可选择 catch 忽略）
    */
   async create(input: MemoryCreateInput): Promise<MemoryItem> {
+    // 防污染校验
+    const check = validateMemoryContent(input.content)
+    if (!check.valid) {
+      throw new Error(`记忆内容被拒绝：${check.reason}`)
+    }
+
+    const content = truncateContent(input.content)
+    const summary = input.summary ? truncateContent(input.summary) : ''
+
     const memory = await db.memory.create({
       data: {
         agentId: input.agentId,
         type: input.type || 'short_term',
         category: input.category || 'general',
-        content: input.content,
-        summary: input.summary || '',
+        content,
+        summary,
         importance: input.importance ?? 0.5,
         source: input.source || 'manual',
         sourceId: input.sourceId || '',
@@ -229,7 +348,127 @@ class MemoryModule {
         metadata: input.metadata || '{}',
       },
     })
+
+    // 异步触发去重检查（不阻塞写入返回）
+    this.deduplicate(input.agentId).catch(() => {})
+
+    // 异步触发遗忘检查（超过上限时清理）
+    this.forget(input.agentId).catch(() => {})
+
     return memory as MemoryItem
+  }
+
+  /**
+   * 去重：基于 Jaccard 相似度合并重复记忆
+   * 保留 importance 更高的那条，另一条合并到保留项的 metadata.duplicates 中后删除
+   * 返回被合并删除的记忆数量
+   */
+  async deduplicate(agentId: string): Promise<number> {
+    try {
+      // 取出该 agent 所有 long_term 记忆（short_term 允许临时重复）
+      const memories = await db.memory.findMany({
+        where: { agentId, type: 'long_term' },
+        orderBy: [{ importance: 'desc' }, { createdAt: 'asc' }],
+        select: { id: true, content: true, summary: true, importance: true, metadata: true },
+      })
+
+      const toDelete: Array<{ id: string; mergeInto: string }> = []
+      const kept = new Set<string>()
+
+      for (let i = 0; i < memories.length; i++) {
+        if (kept.has(memories[i].id)) continue
+        for (let j = i + 1; j < memories.length; j++) {
+          if (kept.has(memories[j].id)) continue
+          const sim = jaccardSimilarity(memories[i].content, memories[j].content)
+          if (sim >= DEDUP_SIMILARITY_THRESHOLD) {
+            // 保留 importance 更高的（i 已按 importance desc 排序，所以保留 i）
+            toDelete.push({ id: memories[j].id, mergeInto: memories[i].id })
+            kept.add(memories[j].id)
+          }
+        }
+      }
+
+      if (toDelete.length === 0) return 0
+
+      // 将被删除记忆的 ID 记录到保留项的 metadata.duplicates（版本回滚依据）
+      for (const item of toDelete) {
+        try {
+          const target = memories.find((m) => m.id === item.mergeInto)
+          if (!target) continue
+          let metadata: Record<string, unknown> = {}
+          try { metadata = JSON.parse(target.metadata || '{}') } catch {}
+          const dups = Array.isArray(metadata.duplicates) ? metadata.duplicates as string[] : []
+          if (!dups.includes(item.id)) dups.push(item.id)
+          metadata.duplicates = dups
+          metadata.lastDedupAt = new Date().toISOString()
+          await db.memory.update({
+            where: { id: item.mergeInto },
+            data: { metadata: JSON.stringify(metadata) },
+          })
+          await db.memory.delete({ where: { id: item.id } })
+        } catch {
+          // 单条删除失败跳过
+        }
+      }
+
+      return toDelete.length
+    } catch (e) {
+      console.error('[localRuntime.memory.deduplicate] error:', (e as Error).message)
+      return 0
+    }
+  }
+
+  /**
+   * 遗忘：基于重要性 + 时间衰减清理低价值记忆
+   * 1. 超过 MEMORY_LIMIT 时，按 importance 升序清理最低价值的
+   * 2. 超过 STALE_DAYS 未访问且 importance < 0.5 的，标记为遗忘候选并清理
+   * 返回被遗忘的记忆数量
+   */
+  async forget(agentId: string, opts?: { force?: boolean }): Promise<number> {
+    try {
+      const count = await db.memory.count({ where: { agentId } })
+      let toDeleteIds: string[] = []
+
+      // 1. 超过上限：按 importance 升序清理
+      if (count > MEMORY_LIMIT) {
+        const overflow = count - MEMORY_LIMIT + FORGET_BATCH
+        const lowValue = await db.memory.findMany({
+          where: { agentId },
+          orderBy: [{ importance: 'asc' }, { lastAccessed: 'asc' }],
+          take: overflow,
+          select: { id: true },
+        })
+        toDeleteIds.push(...lowValue.map((m) => m.id))
+      }
+
+      // 2. 时间衰减：N 天未访问且 importance < 0.5
+      // 仅在 force=true（做梦触发）时执行，避免每次创建记忆都触发
+      if (opts?.force) {
+        const staleThreshold = new Date(Date.now() - STALE_DAYS * 24 * 60 * 60 * 1000)
+        const stale = await db.memory.findMany({
+          where: {
+            agentId,
+            importance: { lt: 0.5 },
+            lastAccessed: { lt: staleThreshold },
+            // 保留经验沉淀类记忆（category='experience'）避免丢失教训
+            category: { not: 'experience' },
+          },
+          select: { id: true },
+        })
+        toDeleteIds.push(...stale.map((m) => m.id))
+      }
+
+      toDeleteIds = [...new Set(toDeleteIds)]
+      if (toDeleteIds.length === 0) return 0
+
+      const result = await db.memory.deleteMany({
+        where: { id: { in: toDeleteIds } },
+      })
+      return result.count
+    } catch (e) {
+      console.error('[localRuntime.memory.forget] error:', (e as Error).message)
+      return 0
+    }
   }
 
   /**
@@ -358,6 +597,9 @@ class MemoryModule {
 // ----------------------------------------------------
 // 做梦模块
 // ----------------------------------------------------
+
+// MemoryModule 实例（提升到 DreamModule 之前，避免循环引用）
+const memoryModule = new MemoryModule()
 
 class DreamModule {
   /**
@@ -528,6 +770,21 @@ class DreamModule {
         summary = parts.length > 0 ? parts.join('，') : '做梦完成（无记忆变更）'
       }
 
+      // 记忆治理：做梦时触发强制遗忘 + 去重（清理低价值/重复记忆）
+      try {
+        const forgottenMore = await memoryModule.forget(agentId, { force: true })
+        const deduped = await memoryModule.deduplicate(agentId)
+        if (forgottenMore > 0) {
+          forgotten += forgottenMore
+          summary += `，治理遗忘 ${forgottenMore} 条`
+        }
+        if (deduped > 0) {
+          summary += `，去重 ${deduped} 条`
+        }
+      } catch {
+        // 治理失败不影响做梦主流程
+      }
+
       // 更新 dream 记录为完成
       const updated = await db.dream.update({
         where: { id: dream.id },
@@ -608,7 +865,7 @@ async function getStats(agentId: string): Promise<RuntimeStats> {
 // ----------------------------------------------------
 
 export const localRuntime = {
-  memory: new MemoryModule(),
+  memory: memoryModule,
   dream: new DreamModule(),
   getStats,
 }

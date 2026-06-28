@@ -8,7 +8,7 @@
 
 *借鉴 [SCALE OS](https://scale-os.hongmaple.top/) 方法论，以"物理约束替代提示词自律"为核心哲学*
 
-[![Version](https://img.shields.io/badge/version-v7.7.1-emerald?style=flat-square&logo=semver)](https://gitcode.com/u012823422/T-agent)
+[![Version](https://img.shields.io/badge/version-v7.8.0-emerald?style=flat-square&logo=semver)](https://gitcode.com/u012823422/T-agent)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square&logo=opensourceinitiative)](https://gitcode.com/u012823422/T-agent)
 [![Build](https://img.shields.io/badge/build-passing-brightgreen?style=flat-square&logo=githubactions)](https://gitcode.com/u012823422/T-agent)
 [![Tests](https://img.shields.io/badge/tests-116%2F116-brightgreen?style=flat-square&logo=vitest)](https://gitcode.com/u012823422/T-agent)

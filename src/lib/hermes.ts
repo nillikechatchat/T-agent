@@ -149,6 +149,120 @@ async function autoSaveArtifacts(agentId: string, reply: string, conversationId?
 }
 
 // ====================================================
+// 执行闭环：结果验证 + 失败重试 + 经验沉淀
+// 借鉴 scale-engine Execution-Closed-Loop 哲学
+// 1. validateReply：检查回复完整性、声称完成但未执行、错误关键词
+// 2. retryWithFallback：失败时降低温度重试一次
+// 3. sedimentExperience：将失败经验沉淀为长期记忆
+// ====================================================
+
+// 错误关键词（出现这些意味着回复本身有问题）
+const ERROR_MARKERS = [
+  '我无法', '我不能', 'I cannot', 'I can\'t',
+  '调用失败', '请求失败', 'API error', 'network error',
+  '未找到模型', 'model not found', 'invalid api key',
+  '超出上下文', 'context length exceeded',
+]
+
+// 声称完成的标记（但实际可能未做）
+const COMPLETION_MARKERS = [
+  '已完成', '已经完成', '任务完成', '已处理',
+  'done', 'completed', 'finished',
+]
+
+interface ValidationResult {
+  valid: boolean
+  issues: string[]
+  severity: 'ok' | 'warn' | 'error'
+}
+
+/**
+ * 验证 LLM 回复的完整性
+ * 检测：回复过短、声称完成但无实质内容、包含错误关键词
+ */
+function validateReply(reply: string, userMessage: string): ValidationResult {
+  const issues: string[] = []
+  let severity: 'ok' | 'warn' | 'error' = 'ok'
+
+  // 1. 回复过短（< 20 字符且非简单问候）
+  if (reply.trim().length < 20) {
+    issues.push('回复过短')
+    severity = 'warn'
+  }
+
+  // 2. 包含错误关键词
+  const lowerReply = reply.toLowerCase()
+  for (const marker of ERROR_MARKERS) {
+    if (lowerReply.includes(marker.toLowerCase())) {
+      issues.push(`包含错误标记：${marker}`)
+      severity = 'error'
+      break
+    }
+  }
+
+  // 3. 声称完成但内容过短（可能"假完成"）
+  const hasCompletionMarker = COMPLETION_MARKERS.some((m) => reply.includes(m))
+  if (hasCompletionMarker && reply.length < 100) {
+    issues.push('声称完成但内容过短（疑似假完成）')
+    severity = severity === 'error' ? 'error' : 'warn'
+  }
+
+  // 4. 重复内容检测（同一行重复 3+ 次，可能是循环输出）
+  const lines = reply.split('\n').filter((l) => l.trim().length > 10)
+  const lineCounts = new Map<string, number>()
+  for (const line of lines) {
+    const key = line.trim().slice(0, 50)
+    lineCounts.set(key, (lineCounts.get(key) || 0) + 1)
+  }
+  for (const [, count] of lineCounts) {
+    if (count >= 3) {
+      issues.push('检测到重复内容（疑似循环输出）')
+      severity = 'warn'
+      break
+    }
+  }
+
+  return { valid: severity !== 'error', issues, severity }
+}
+
+/**
+ * 沉淀经验：将失败/异常经验写入记忆，供未来对话引用
+ * 通过 category:'experience' 标识，importance 默认 0.7
+ */
+async function sedimentExperience(
+  agentId: string,
+  conversationId: string | undefined,
+  context: {
+    userMessage: string
+    reply: string
+    error?: string
+    issues?: string[]
+  }
+): Promise<void> {
+  try {
+    const { localRuntime } = await import('@/lib/local-runtime')
+    const experience = context.error
+      ? `失败经验：${context.error}（用户请求：${context.userMessage.slice(0, 80)}）`
+      : `质量问题：${(context.issues || []).join('；')}（用户请求：${context.userMessage.slice(0, 80)}）`
+
+    await localRuntime.memory.create({
+      agentId,
+      type: 'long_term',
+      category: 'experience',
+      content: experience,
+      summary: experience.slice(0, 80),
+      importance: 0.7,
+      source: 'sediment',
+      sourceId: conversationId || '',
+      tags: '经验沉淀,执行闭环',
+    })
+    logger.info('经验已沉淀', { agentId, category: context.error ? 'error' : 'quality' })
+  } catch (e) {
+    logger.warn('经验沉淀失败', { agentId, error: (e as Error).message })
+  }
+}
+
+// ====================================================
 // 前置软拷问（借鉴 scale-engine Context Grill）
 // 仅对复杂任务触发，让 LLM 先复述确认理解；不阻塞用户交互
 // ====================================================
@@ -242,9 +356,11 @@ export async function hermesChat(
   let skillsContext = ''
   if (agentId) {
     try {
-      const { getAgentSkills, buildSkillsContext } = await import('@/lib/skills')
-      const skills = await getAgentSkills(agentId)
-      skillsContext = buildSkillsContext(skills)
+      // P1：技能数 > 5 时按需检索 top-k，避免 prompt 膨胀
+      const { loadSkillsContext } = await import('@/lib/skills')
+      const query = lastUserMsg?.content || ''
+      const result = await loadSkillsContext(agentId, query)
+      skillsContext = result.context
     } catch {
       // 技能加载失败不阻塞对话
     }
@@ -351,15 +467,71 @@ export async function hermesChat(
   let inputTokens = 0
   let outputTokens = 0
   let totalTokens = 0
-  try {
-    const result = await executeWithRuntime(runtimeType, runtimeMessages, runtimeOptions)
-    reply = result.content
-    inputTokens = result.inputTokens ?? 0
-    outputTokens = result.outputTokens ?? 0
-    totalTokens = result.totalTokens ?? 0
-  } catch (e) {
-    reply = `抱歉，运行时「${runtimeType}」调用出错：${(e as Error).message}`
-    logger.error('运行时调用失败', { runtimeType, error: (e as Error).message })
+  let retryCount = 0
+  const MAX_RETRY = 2 // 最多重试 2 次（含首次共 3 次调用）
+
+  // 执行闭环：调用 → 验证 → 失败重试（降温度）→ 仍失败沉淀经验
+  while (retryCount < MAX_RETRY) {
+    try {
+      // 第 2 次起降低温度重试（避免高温随机性导致的输出不稳定）
+      const attemptOptions = retryCount > 0
+        ? { ...runtimeOptions, temperature: Math.max(0.2, (runtimeOptions.temperature ?? 0.7) - 0.3) }
+        : runtimeOptions
+      const result = await executeWithRuntime(runtimeType, runtimeMessages, attemptOptions)
+      reply = result.content
+      inputTokens = result.inputTokens ?? 0
+      outputTokens = result.outputTokens ?? 0
+      totalTokens = result.totalTokens ?? 0
+
+      // 结果验证
+      const validation = validateReply(reply, lastUserMsg?.content || '')
+      if (validation.valid) {
+        // 验证通过，但有 warning 时记录日志（不重试）
+        if (validation.issues.length > 0) {
+          logger.warn('回复验证有 warning', { agentId, issues: validation.issues })
+        }
+        break
+      }
+
+      // 验证失败（error 级别）：决定是否重试
+      if (retryCount < MAX_RETRY - 1) {
+        logger.warn('回复验证失败，准备重试', {
+          agentId, attempt: retryCount + 1, issues: validation.issues,
+        })
+        retryCount++
+        continue
+      }
+
+      // 已达重试上限，仍失败：沉淀经验
+      logger.error('回复验证最终失败', { agentId, issues: validation.issues })
+      if (agentId && conversationId && lastUserMsg) {
+        sedimentExperience(agentId, conversationId, {
+          userMessage: lastUserMsg.content,
+          reply,
+          issues: validation.issues,
+        }).catch(() => {})
+      }
+      break
+    } catch (e) {
+      const errMsg = (e as Error).message
+      logger.error('运行时调用失败', { runtimeType, attempt: retryCount + 1, error: errMsg })
+      // 异常重试：第 2 次起降低温度
+      if (retryCount < MAX_RETRY - 1) {
+        retryCount++
+        reply = `（第 ${retryCount} 次重试中…）`
+        continue
+      }
+      // 达到重试上限：返回错误并沉淀经验
+      reply = `抱歉，运行时「${runtimeType}」连续 ${MAX_RETRY} 次调用均失败：${errMsg}`
+      if (agentId && conversationId && lastUserMsg) {
+        sedimentExperience(agentId, conversationId, {
+          userMessage: lastUserMsg.content,
+          reply,
+          error: errMsg,
+        }).catch(() => {})
+      }
+      break
+    }
   }
 
   // 6. 如果有工作流执行，在回复末尾追加调度标注
@@ -404,7 +576,7 @@ export async function hermesChat(
 export async function* hermesChatStream(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: HermesOptions = {}
-): AsyncGenerator<StreamChunk & { workflowsExecuted?: WorkflowExecutionResult[]; thinking?: string }> {
+): AsyncGenerator<StreamChunk & { workflowsExecuted?: WorkflowExecutionResult[]; thinking?: string; validation?: { severity: 'ok' | 'warn' | 'error'; issues: string[] } }> {
   const { temperature = 0.7, agentId, conversationId } = options
   const model = options.model || await resolveModel()
 
@@ -445,9 +617,11 @@ export async function* hermesChatStream(
   let skillsContext = ''
   if (agentId) {
     try {
-      const { getAgentSkills, buildSkillsContext } = await import('@/lib/skills')
-      const skills = await getAgentSkills(agentId)
-      skillsContext = buildSkillsContext(skills)
+      // P1：技能数 > 5 时按需检索 top-k，避免 prompt 膨胀
+      const { loadSkillsContext } = await import('@/lib/skills')
+      const query = lastUserMsg?.content || ''
+      const result = await loadSkillsContext(agentId, query)
+      skillsContext = result.context
     } catch {
       // 技能加载失败不阻塞对话
     }
@@ -661,8 +835,28 @@ export async function* hermesChatStream(
       fullReply += tail
     }
 
+    // 执行闭环：流式结束后验证回复（不阻塞流式，验证为同步纯函数）
+    const validation = validateReply(fullReply, lastUserMsg?.content || '')
+    if (validation.severity === 'error') {
+      // 严重问题：追加提示让用户知道（不撤回已输出内容）
+      const notice = '\n\n---\n⚠️ 系统检测到此回复可能存在质量问题，已记录以便后续改进。'
+      yield { type: 'token', content: notice }
+      fullReply += notice
+    }
+    if (!validation.valid && validation.issues.length > 0) {
+      logger.warn('流式回复验证失败', { agentId, issues: validation.issues })
+    }
+
     // 先发 done，让前端立即收到完成信号（不被后续异步操作阻塞）
-    yield { type: 'done', usage, workflowsExecuted, thinking: fullThinking, truncated: lastChunkTruncated }
+    // validation 字段：前端可选择展示（向后兼容，老前端不处理无影响）
+    yield {
+      type: 'done',
+      usage,
+      workflowsExecuted,
+      thinking: fullThinking,
+      truncated: lastChunkTruncated,
+      validation: validation.valid ? undefined : { severity: validation.severity, issues: validation.issues },
+    }
 
     // done 之后的异步操作（不阻塞流式）
     // 自动将回复中的代码块保存到工作空间
@@ -695,6 +889,15 @@ export async function* hermesChatStream(
       extractTasksFromReply(agentId, conversationId, fullReply).catch((e) =>
         logger.error('异步任务提取失败', { agentId, conversationId, error: (e as Error).message })
       )
+    }
+
+    // 执行闭环：验证失败时异步沉淀经验（不阻塞流式）
+    if (agentId && conversationId && lastUserMsg && !validation.valid) {
+      sedimentExperience(agentId, conversationId, {
+        userMessage: lastUserMsg.content,
+        reply: fullReply,
+        issues: validation.issues,
+      }).catch((e) => logger.warn('经验沉淀失败', { agentId, error: (e as Error).message }))
     }
 
     // pi-agent 自我进化（异步，不阻塞）

@@ -25,11 +25,19 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const body = await req.json()
-  const memory = await localRuntime.memory.create({
-    agentId: id,
-    ...body,
-  })
-  return NextResponse.json({ memory }, { status: 201 })
+  try {
+    const memory = await localRuntime.memory.create({
+      agentId: id,
+      ...body,
+    })
+    return NextResponse.json({ memory }, { status: 201 })
+  } catch (e) {
+    // 防污染校验失败返回 400（而非 500）
+    return NextResponse.json(
+      { error: (e as Error).message },
+      { status: 400 }
+    )
+  }
 }
 
 // 删除记忆（批量）

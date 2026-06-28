@@ -377,18 +377,100 @@ registerBuiltinTool(memorySearchTool)
 registerBuiltinTool(memorySaveTool)
 
 // ----------------------------------------------------
-// 工具调用统一入口（含 ToolGuard 检查）
+// 工具调用统一入口（含 ToolGuard 检查 + 熔断器）
 // ----------------------------------------------------
+
+/**
+ * 工具熔断器：连续失败 N 次后自动禁用一段时间
+ * 防止 ReAct 循环对故障工具的暴力重试导致资源浪费
+ * 状态保存在内存中（进程级），重启后清空
+ */
+interface CircuitBreakerState {
+  failures: number
+  tripped: boolean
+  tripUntil: number // 熔断恢复时间戳
+}
+const circuitBreakers = new Map<string, CircuitBreakerState>()
+const CB_FAILURE_THRESHOLD = 5 // 连续失败 5 次触发熔断
+const CB_RESET_TIMEOUT = 60_000 // 熔断后 60 秒尝试恢复（half-open）
+
+/** 检查工具是否被熔断 */
+function checkCircuitBreaker(toolName: string): { ok: boolean; reason?: string } {
+  const cb = circuitBreakers.get(toolName)
+  if (!cb || !cb.tripped) return { ok: true }
+  // 检查是否过了恢复时间（half-open 探活）
+  if (Date.now() > cb.tripUntil) {
+    cb.tripped = false
+    cb.failures = 0
+    return { ok: true }
+  }
+  const remainSec = Math.ceil((cb.tripUntil - Date.now()) / 1000)
+  return {
+    ok: false,
+    reason: `工具「${toolName}」已熔断（连续失败 ${CB_FAILURE_THRESHOLD} 次），请 ${remainSec} 秒后重试`,
+  }
+}
+
+/** 记录工具失败（达到阈值则熔断） */
+function recordToolFailure(toolName: string): void {
+  let cb = circuitBreakers.get(toolName)
+  if (!cb) {
+    cb = { failures: 0, tripped: false, tripUntil: 0 }
+    circuitBreakers.set(toolName, cb)
+  }
+  cb.failures++
+  if (cb.failures >= CB_FAILURE_THRESHOLD && !cb.tripped) {
+    cb.tripped = true
+    cb.tripUntil = Date.now() + CB_RESET_TIMEOUT
+  }
+}
+
+/** 记录工具成功（清除熔断状态） */
+function recordToolSuccess(toolName: string): void {
+  circuitBreakers.delete(toolName)
+}
+
+/** 查询工具熔断状态（供外部监控/展示） */
+export function getToolCircuitBreakerStatus(): Array<{ tool: string; failures: number; tripped: boolean; remainSec: number }> {
+  const now = Date.now()
+  return Array.from(circuitBreakers.entries()).map(([tool, cb]) => ({
+    tool,
+    failures: cb.failures,
+    tripped: cb.tripped,
+    remainSec: cb.tripped ? Math.max(0, Math.ceil((cb.tripUntil - now) / 1000)) : 0,
+  }))
+}
+
 export async function executeTool(
   agentId: string,
   toolName: string,
   args: Record<string, unknown>
 ): Promise<ToolCallResult> {
+  // 1. 熔断检查（连续失败工具自动禁用）
+  const cbCheck = checkCircuitBreaker(toolName)
+  if (!cbCheck.ok) {
+    return { success: false, output: '', error: cbCheck.reason }
+  }
+
+  // 2. 工具存在性检查
   const tool = builtinTools.get(toolName)
   if (!tool) {
     return { success: false, output: '', error: `工具「${toolName}」不存在` }
   }
-  return tool.execute(agentId, args)
+
+  // 3. 执行工具（shellTool 内部已有 ToolGuard + 危险命令检查）
+  try {
+    const result = await tool.execute(agentId, args)
+    if (result.success) {
+      recordToolSuccess(toolName)
+    } else {
+      recordToolFailure(toolName)
+    }
+    return result
+  } catch (e) {
+    recordToolFailure(toolName)
+    return { success: false, output: '', error: (e as Error).message }
+  }
 }
 
 // 构建工具说明文档（注入 system prompt）

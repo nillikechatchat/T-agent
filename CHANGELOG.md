@@ -4,6 +4,52 @@
 
 ---
 
+## v7.8.0（2026-06-28）
+
+### 执行闭环 + 记忆治理
+
+借鉴 scale-engine Execution-Closed-Loop 哲学，补齐"调用→验证→重试→沉淀"完整闭环，并治理记忆膨胀与污染。
+
+**P0-1 执行闭环（hermes.ts）**
+- 新增 `validateReply()`：检测回复过短、错误关键词（我无法/API error 等）、声称完成但内容过短（疑似假完成）、重复内容（循环输出）
+- 新增 `sedimentExperience()`：将失败/异常经验写入记忆（category:'experience'，importance:0.7），供未来对话引用避免重蹈覆辙
+- `hermesChat`（非流式）：增加最多 2 次重试机制，第 2 次起降低温度 0.3（避免高温随机性导致输出不稳定），达到上限仍失败则沉淀经验
+- `hermesChatStream`（流式）：在 yield done 前验证回复，验证失败时在 done 中带 `validation` 字段（向后兼容，老前端不处理无影响），严重错误追加提示 token，done 后异步沉淀经验
+
+**P0-2 记忆治理（local-runtime.ts）**
+- 防污染：`MemoryModule.create()` 新增内容校验（最小长度 5、黑名单关键词 `<script`/`javascript:`/URL 等、乱码检测），超长内容截断到 2000 字符
+- 去重：新增 `deduplicate()` 方法，基于 Jaccard 字符 bigram 相似度（阈值 0.7）合并重复记忆，保留 importance 更高的，被删除项 ID 记录到保留项 `metadata.duplicates`（版本回滚依据）
+- 遗忘：新增 `forget()` 方法，超过 MEMORY_LIMIT（500 条）时按 importance 升序清理，做梦触发时启用时间衰减（30 天未访问且 importance<0.5），保留 category='experience' 经验记忆避免丢失教训
+- `MemoryModule.create()` 异步触发去重+遗忘检查（不阻塞写入返回）
+- `DreamModule.dream()` 接入记忆治理：做梦完成后强制触发遗忘+去重，并在摘要中体现
+- `memories/route.ts` POST 增加 try-catch，防污染校验失败返回 400（而非 500）
+
+**门禁检查**
+- Gate 1 模型配置：新增 `resolveModel` 导入到 hermes.ts，未硬编码模型 ID ✅
+- Gate 2 智能体隔离：所有新增查询带 agentId ✅
+- Gate 3 流式完整性：验证为同步纯函数不阻塞，经验沉淀在 done 后异步 ✅
+- Gate 4 模块关联：done 事件新增 validation 字段向后兼容，chat-view.tsx 无需改动 ✅
+- Gate 5 版本号同步：7 处全部更新到 v7.8.0 ✅
+
+### P1-1 Skills 按需检索（skills.ts）
+- 新增 `retrieveSkillsByQuery()`：基于用户消息检索 top-k 相关技能，评分维度=关键词命中 content/tags/description(+3/次) + 整句命中 name(+5) + 标签完全匹配(+5/个) + 描述 Jaccard 相似度(0-3)
+- 新增 `compareVersion()`：同名技能冲突时保留版本号最大的
+- 新增 `loadSkillsContext()`：技能数 > 5 时自动切换按需检索，否则全量加载（保持原逻辑）
+- hermes.ts 两处技能加载改用 `loadSkillsContext`，避免 prompt 膨胀
+
+### P1-2 工具调用熔断（tools.ts）
+- 新增工具熔断器：连续失败 5 次自动禁用工具 60 秒，60 秒后 half-open 探活
+- `executeTool` 入口统一拦截：熔断检查 → 工具存在性检查 → 执行 → 记录成功/失败
+- 新增 `getToolCircuitBreakerStatus()`：供运维监控查询各工具熔断状态
+- 防止 ReAct 循环对故障工具暴力重试导致资源浪费
+
+### P2 可观测性（circuit-breaker/route.ts）
+- 新增 `GET /api/tools/circuit-breaker` API（需 requireSession 鉴权）
+- 返回所有已注册工具的熔断状态（failures/tripped/remainSec）+ 熔断总数
+- 供运维监控查询哪些工具因连续失败被自动禁用
+
+---
+
 ## v7.7.1（2026-06-27）
 
 ### 门禁全量排查修复

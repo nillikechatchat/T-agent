@@ -349,6 +349,130 @@ export function buildSkillsContext(skills: Skill[]): string {
 }
 
 // ----------------------------------------------------
+// 按需检索（P1：避免 prompt 膨胀，仅注入与当前任务相关的技能）
+// ----------------------------------------------------
+
+/** 按需检索的技能数量上限（超过此数才触发检索） */
+const SKILLS_ON_DEMAND_THRESHOLD = 5
+/** 检索返回的 top-k 数量 */
+const SKILLS_TOP_K = 5
+
+/**
+ * 基于用户消息检索最相关的 top-k 技能
+ * 评分维度：关键词命中 content/tags/description + 标签完全匹配 + 描述 Jaccard 相似度
+ * 冲突处理：同名技能保留版本号最大的
+ *
+ * @param agentId 智能体 ID（必须，按 agentId 隔离）
+ * @param query 用户最新消息
+ * @param allSkills 该 agent 可用的全部技能（避免重复查询 DB）
+ * @returns 评分排序后的 top-k 技能
+ */
+export function retrieveSkillsByQuery(
+  agentId: string,
+  query: string,
+  allSkills: Skill[]
+): Skill[] {
+  if (!query || query.trim().length < 2) return allSkills.slice(0, SKILLS_TOP_K)
+  if (allSkills.length <= SKILLS_ON_DEMAND_THRESHOLD) return allSkills
+
+  // 冲突处理：同名技能保留版本号最大的
+  const dedupByName = new Map<string, Skill>()
+  for (const skill of allSkills) {
+    const existing = dedupByName.get(skill.name)
+    if (!existing || compareVersion(skill.version, existing.version) > 0) {
+      dedupByName.set(skill.name, skill)
+    }
+  }
+  const candidates = Array.from(dedupByName.values())
+
+  // 关键词切分（中英文标点）
+  const keywords = query.trim().split(/[\s，。、,.;；！？!?]+/).filter((k) => k.length >= 2)
+  const lowerQuery = query.toLowerCase()
+
+  const scored = candidates.map((skill) => {
+    let score = 0
+    const lowerName = skill.name.toLowerCase()
+    const lowerDesc = skill.description.toLowerCase()
+    const lowerContent = skill.content.toLowerCase()
+    const lowerTags = skill.tags.map((t) => t.toLowerCase())
+
+    // 1. 关键词命中 content/tags/description（各 +3）
+    for (const kw of keywords) {
+      const lowerKw = kw.toLowerCase()
+      if (lowerContent.includes(lowerKw)) score += 3
+      if (lowerDesc.includes(lowerKw)) score += 3
+      if (lowerTags.some((t) => t.includes(lowerKw))) score += 3
+    }
+
+    // 2. 整句命中 name（强信号，+5）
+    if (lowerName && lowerQuery.includes(lowerName)) score += 5
+
+    // 3. 标签完全匹配（+5/个）
+    for (const tag of skill.tags) {
+      if (query.includes(tag)) score += 5
+    }
+
+    // 4. 描述 Jaccard 相似度（0-3 分）
+    const sim = jaccardSimilarityBounded(skill.description, query)
+    score += Math.round(sim * 3)
+
+    return { skill, score }
+  })
+
+  // 按分数降序，取 top-k
+  scored.sort((a, b) => b.score - a.score)
+  return scored.slice(0, SKILLS_TOP_K).map((s) => s.skill)
+}
+
+/** 版本号比较：返回正数表示 a>b，0 表示相等，负数表示 a<b */
+function compareVersion(a: string, b: string): number {
+  const pa = (a || '0').split('.').map((n) => parseInt(n, 10) || 0)
+  const pb = (b || '0').split('.').map((n) => parseInt(n, 10) || 0)
+  const len = Math.max(pa.length, pb.length)
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] || 0
+    const vb = pb[i] || 0
+    if (va !== vb) return va - vb
+  }
+  return 0
+}
+
+/** 有界 Jaccard 相似度（基于词 bigram，避免长文本性能问题） */
+function jaccardSimilarityBounded(a: string, b: string): number {
+  if (!a || !b) return 0
+  const wordsA = a.toLowerCase().split(/\s+/).filter((w) => w.length > 1)
+  const wordsB = b.toLowerCase().split(/\s+/).filter((w) => w.length > 1)
+  if (wordsA.length === 0 || wordsB.length === 0) return 0
+  const setA = new Set(wordsA)
+  const setB = new Set(wordsB)
+  let intersection = 0
+  for (const w of setA) if (setB.has(w)) intersection++
+  const union = setA.size + setB.size - intersection
+  return union === 0 ? 0 : intersection / union
+}
+
+/**
+ * 智能加载技能上下文：
+ * - 技能数 <= 阈值：全量加载（保持原逻辑）
+ * - 技能数 > 阈值：按需检索 top-k（避免 prompt 膨胀）
+ *
+ * @param agentId 智能体 ID
+ * @param query 用户最新消息（用于按需检索，为空则全量加载）
+ */
+export async function loadSkillsContext(
+  agentId: string,
+  query?: string
+): Promise<{ skills: Skill[]; context: string; onDemand: boolean }> {
+  const allSkills = await getAgentSkills(agentId)
+  const onDemand = Boolean(allSkills.length > SKILLS_ON_DEMAND_THRESHOLD && query && query.trim().length >= 2)
+  const skills = onDemand
+    ? retrieveSkillsByQuery(agentId, query!, allSkills)
+    : allSkills
+  const context = buildSkillsContext(skills)
+  return { skills, context, onDemand }
+}
+
+// ----------------------------------------------------
 // 内置技能初始化
 // ----------------------------------------------------
 
