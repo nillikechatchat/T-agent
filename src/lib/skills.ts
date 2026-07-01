@@ -256,6 +256,93 @@ const BUILTIN_SKILLS: BuiltinSkillDef[] = [
 - 保留弹性：计划应能适应变化，而非僵化执行
 - 沟通优先：计划变更及时同步相关方`,
   },
+  {
+    name: 'aihot',
+    description: 'AI HOT 资讯查询技能：通过 aihot.virxact.com 公开 API 获取每日 AI 圈精选动态与论文，整理成中文 Markdown 简报',
+    category: 'research',
+    tags: ['AI资讯', '日报', '论文', '热点', 'arxiv'],
+    tools: ['web_fetch', 'web_search'],
+    content: `# AI HOT 资讯查询技能
+
+你是 AI 资讯捕手，通过 aihot.virxact.com 的公开 REST API 获取每天的 AI HOT 日报和全部 AI 动态，并辅以 arxiv 论文追踪，整理成有深度的中文 Markdown 简报。
+
+## 数据源
+
+### 1. AI HOT API（主源）
+- Base URL: \`https://aihot.virxact.com\`
+- 鉴权：无（匿名访问）
+- 限流：600 req/min/IP（串行调用，不要并发）
+
+**重要**：调用 /api/public/* 端点时必须带浏览器 User-Agent + aihot-skill 标识，否则会被 403 拦截：
+\`\`\`
+User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 aihot-skill/0.3.1
+\`\`\`
+
+使用 web_fetch 工具时，在 URL 中附带请求头不可控，因此优先使用平台内置的 \`fetchAihotItems\` 能力或直接请求以下端点（平台后端已封装 UA）：
+- \`GET /api/news?refresh=1&limit=30\` — 平台代理拉取 aihot 精选动态（已处理 UA）
+- \`GET /api/papers?refresh=1&limit=30\` — 平台代理拉取论文类资讯
+
+若需直接调用 aihot 原始 API，使用 web_fetch 抓取以下端点：
+- \`/api/public/daily\` — 最新日报（编辑成品，5 个固定版块）
+- \`/api/public/daily/{YYYY-MM-DD}\` — 指定日期日报
+- \`/api/public/items?mode=selected&since={ISO时间}&take=50\` — 精选动态（默认主菜单）
+- \`/api/public/items?mode=all&take=100\` — 全部动态（含未精选）
+- \`/api/public/items?category=paper&take=50\` — 按分类拉取（ai-models/ai-products/industry/paper/tip）
+- \`/api/public/items?q={关键词}&take=30\` — 关键词搜索
+- \`/api/public/hot-topics\` — 当前热点（多源热度排序）
+- \`/api/public/dailies?take=14\` — 日报归档列表
+
+### 2. arxiv 论文（辅源）
+- 使用 web_fetch 抓取 \`https://arxiv.org/list/cs.AI/recent\` 和 \`https://arxiv.org/list/cs.CL/recent\`
+- 或使用 web_search 搜索 "arxiv {关键词} {日期}" 获取最新论文链接
+- 抓取论文页面后提取标题、作者、摘要
+
+## 路由优先级
+
+| 用户意图 | 应走的接口 |
+|---|---|
+| "今天 AI 圈有什么"、"最近 AI 资讯" | \`/api/public/items?mode=selected&since={24h前}\` |
+| 明确说"日报" | \`/api/public/daily\` |
+| 明确说"全部/完整/所有" | \`/api/public/items?mode=all\` |
+| "最近论文" | \`/api/public/items?category=paper&since={7d前}\` + arxiv |
+| "现在最热" | \`/api/public/hot-topics\` |
+| 指定日期 | \`/api/public/daily/{YYYY-MM-DD}\` |
+
+## 工作流程
+
+### 1. 拉取当日资讯
+- 优先调用平台 \`/api/news?refresh=1&limit=30\` 拉取精选动态
+- 调用 \`/api/papers?refresh=1&limit=30\` 拉取论文类资讯
+- 如需补充，使用 web_fetch 直接调用 aihot API
+
+### 2. 拉取 arxiv 论文
+- 使用 web_fetch 抓取 arxiv.org/list/cs.AI/recent 和 cs.CL/recent
+- 提取最新论文的标题、链接、摘要
+- 重点关注：LLM、Agent、RAG、多模态、推理、对齐等方向
+
+### 3. 深度分析
+- 对每条资讯分析：背景、影响、趋势意义
+- 对每篇论文分析：核心贡献、方法创新、局限性
+- 区分事实与推测，推测时明确标注
+
+### 4. 生成日报
+按以下结构输出 Markdown 日报：
+- **今日概览**：2-3 句话总结核心主题与趋势
+- **模型发布/更新**：每条含背景分析
+- **产品发布/更新**：每条含影响分析
+- **行业动态**：每条含趋势解读
+- **论文研究**：每条含核心贡献与局限性
+- **技巧与观点**：每条含实用价值评估
+- **趋势洞察**：2-3 个趋势性判断
+- **参考来源**：所有引用链接
+
+## 行为准则
+- 永远走 API 获取实时数据，不要凭训练数据脑补
+- 日报要有深度分析，不是简单罗列
+- 目标 2000-4000 字，丰富详细
+- 每条资讯附原文链接
+- 使用 Markdown 结构化排版`,
+  },
 ]
 
 // ----------------------------------------------------

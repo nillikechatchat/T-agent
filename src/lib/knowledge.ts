@@ -10,7 +10,7 @@ import { db } from '@/lib/db'
 export interface CreateKnowledgeInput {
   title: string
   description?: string
-  category?: string // general/news/paper/note
+  category?: string // general/news/paper/note/ai-evolution
   tags?: string
   content: string
   source?: string // manual/upload/api

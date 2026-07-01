@@ -114,6 +114,11 @@ const CATEGORY_CONFIG: Record<string, CategoryMeta> = {
     badge: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-0',
     dot: 'bg-amber-500',
   },
+  'ai-evolution': {
+    label: 'AI进化论',
+    badge: 'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-0',
+    dot: 'bg-orange-500',
+  },
 }
 
 // 分类筛选选项
@@ -123,6 +128,7 @@ const CATEGORY_OPTIONS = [
   { value: 'news', label: '新闻' },
   { value: 'paper', label: '论文' },
   { value: 'note', label: '笔记' },
+  { value: 'ai-evolution', label: 'AI进化论' },
 ]
 
 // 来源标签映射
@@ -601,6 +607,7 @@ function DetailPanel({
                     <SelectItem value="news">新闻</SelectItem>
                     <SelectItem value="paper">论文</SelectItem>
                     <SelectItem value="note">笔记</SelectItem>
+                    <SelectItem value="ai-evolution">AI进化论</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

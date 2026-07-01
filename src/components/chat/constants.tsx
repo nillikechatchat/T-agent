@@ -8,6 +8,7 @@ import {
   Sparkles,
   Network,
   Crown,
+  Radar,
 } from 'lucide-react'
 import type { AgentType } from '@/lib/agents'
 
@@ -20,6 +21,7 @@ export const TYPE_ICON_MAP: Record<string, typeof Bot> = {
   Sparkles,
   Network,
   Crown,
+  Radar,
 }
 
 // ---------- 建议提示词 ----------
@@ -32,6 +34,7 @@ export const SUGGESTIONS: Record<AgentType, string[]> = {
   coordinator: ['拆解"上线一个新功能"为子任务', '协调多个智能体完成周报', '规划下一次产品发布流程'],
   supervisor: ['帮我规划一个完整的智能体项目，并记住我的偏好', '协调多个智能体帮我调研并总结多智能体系统', '追踪我的任务进度，主动提醒未完成项'],
   pi: ['帮我分析并优化自身的行为模式', '回顾最近的对话并提炼改进点', '生成一份人格进化报告'],
+  hunter: ['生成今天的 AI 日报', '查看最近一周的 AI 论文', '分析本周 AI 行业趋势'],
 }
 
 // ---------- 时间格式化 ----------

@@ -213,6 +213,7 @@ export function calculateNextRun(
 
 // ----------------------------------------------------
 // 执行单个任务（调用 hermesChat 处理 prompt，保存结果）
+// AI捕手（hunter）任务执行成功后，自动将结果写入知识库「AI进化论」分类
 // ----------------------------------------------------
 export async function executeScheduledTask(taskId: string): Promise<{ success: boolean; reply: string; error?: string }> {
   const task = await db.task.findUnique({ where: { id: taskId } })
@@ -234,6 +235,34 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
         progress: 100,
       },
     })
+
+    // 后置：hunter 类型任务结果自动写入知识库「AI进化论」
+    // 不阻塞主流程，失败仅记日志
+    const agent = await db.agent.findUnique({
+      where: { id: task.agentId },
+      select: { type: true, name: true },
+    })
+    if (agent?.type === 'hunter' && reply.trim().length > 100) {
+      try {
+        const dateStr = new Date().toISOString().slice(0, 10)
+        await db.knowledgeBase.create({
+          data: {
+            title: `AI 日报 ${dateStr}`,
+            description: `${agent.name} 自动生成的 AI 前沿资讯日报`,
+            category: 'ai-evolution',
+            content: reply,
+            tags: 'AI日报,自动生成,aihot',
+            source: 'api',
+            agentId: task.agentId,
+            status: 'active',
+          },
+        })
+        logger.info('AI捕手日报已写入知识库', { taskId, agentId: task.agentId, dateStr })
+      } catch (e) {
+        logger.warn('AI捕手日报写入知识库失败', { taskId, error: (e as Error).message })
+      }
+    }
+
     return { success: true, reply }
   } catch (e) {
     const msg = (e as Error).message

@@ -85,6 +85,7 @@ import {
   CheckSquare,
   X,
   Layers,
+  Radar,
 } from 'lucide-react'
 
 // ---------- 类型定义 ----------
@@ -115,6 +116,7 @@ const TYPE_ICON_MAP: Record<string, typeof Bot> = {
   Sparkles,
   Network,
   Crown,
+  Radar,
 }
 
 // ---------- 状态点映射 ----------

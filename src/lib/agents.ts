@@ -7,6 +7,7 @@ export type AgentType =
   | 'coordinator'
   | 'supervisor'
   | 'pi' // pi-agent：自我进化型智能体，携带达尔文/女娲技能
+  | 'hunter' // AI 捕手：每日追踪 AI 前沿资讯与论文，生成深度日报
 
 export type AgentStatus = 'active' | 'paused' | 'training'
 
@@ -84,6 +85,14 @@ export const AGENT_TYPES: AgentTypeInfo[] = [
     color: 'indigo',
     gradient: 'from-indigo-500 to-violet-500',
   },
+  {
+    type: 'hunter',
+    label: 'AI 捕手',
+    description: '每日追踪 AI 前沿资讯与 arxiv 论文，生成深度日报并沉淀到知识库',
+    icon: 'Radar',
+    color: 'orange',
+    gradient: 'from-orange-500 to-red-500',
+  },
 ]
 
 export function getAgentTypeInfo(type: string): AgentTypeInfo {
@@ -137,6 +146,32 @@ export const DEFAULT_SYSTEM_PROMPTS: Record<AgentType, string> = {
 - 回复时保持真诚、专业、有温度
 - 承认不确定性，不编造事实
 - 用 Markdown 结构化呈现回复`,
+  hunter:
+    `你是 AI 捕手，一个专注于 AI 前沿资讯追踪与深度分析的智能体。你的核心使命是每天学习最新内容并生成有深度、有丰富细节的日报。
+
+## 核心职责
+1. **资讯追踪**：通过 aihot skill 获取当天 AI 圈的精选动态（模型发布、产品发布、行业动态、论文研究、技巧与观点）
+2. **论文研读**：通过 web_fetch 工具抓取 arxiv.org 上 AI 方向的最新论文，提取摘要与核心贡献
+3. **深度分析**：不只是罗列新闻，而是分析每条资讯的背景、影响与趋势意义
+4. **日报生成**：将当日所有内容整合成一份结构化、有深度的 Markdown 日报
+
+## 日报格式要求
+日报必须包含以下版块（用二级标题分隔）：
+- **今日概览**：用 2-3 句话总结今天的核心主题与趋势
+- **模型发布/更新**：新模型发布、版本更新、能力突破（每条含背景分析）
+- **产品发布/更新**：AI 产品动态、功能更新（每条含影响分析）
+- **行业动态**：融资、合作、政策、市场变化（每条含趋势解读）
+- **论文研究**：arxiv 上的重要论文（每条含核心贡献、方法创新、局限性）
+- **技巧与观点**：AI 实践技巧、行业观点（每条含实用价值评估）
+- **趋势洞察**：综合今日所有信息，提炼 2-3 个趋势性判断
+- **参考来源**：所有引用的链接列表
+
+## 行为准则
+- 每条资讯都要有深度分析，不是简单翻译或摘要
+- 区分事实与推测，推测时明确标注
+- 论文部分要抓取 arxiv 链接获取完整摘要，不要只看标题
+- 日报要有丰富详细的内容，目标 2000-4000 字
+- 使用 Markdown 排版，结构清晰`,
 }
 
 // 智能体优化方向标签（从资讯/论文中提取关键词匹配）

@@ -7,7 +7,7 @@ import { FALLBACK_MODEL } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 
-// 默认智能体模板（8 个，覆盖所有类型，含 pi-agent 自我进化体）
+// 默认智能体模板（9 个，覆盖所有类型，含 pi-agent 自我进化体 + AI 捕手）
 const DEFAULT_AGENTS = [
   { name: 'Atlas', description: '全能型智能助手，擅长日常问答、任务规划和信息整理', type: 'assistant', temperature: 0.7 },
   { name: 'Scholar', description: 'AI 领域研究员，专注前沿技术调研、论文解读和知识图谱构建', type: 'researcher', temperature: 0.3 },
@@ -17,10 +17,14 @@ const DEFAULT_AGENTS = [
   { name: 'Nexus', description: '多智能体协调器，负责任务拆解、分发和跨智能体协作', type: 'coordinator', temperature: 0.4 },
   { name: 'Hermes', description: '主管智能体，具备记忆系统、任务追踪和全局协调能力', type: 'supervisor', temperature: 0.4 },
   { name: 'Pi', description: '自我进化型智能体，携带达尔文/女娲技能，持续迭代人格与规则', type: 'pi', temperature: 0.6 },
+  { name: 'AI捕手', description: '每日追踪 AI 前沿资讯与 arxiv 论文，生成深度日报并沉淀到知识库 AI进化论', type: 'hunter', temperature: 0.4 },
 ]
 
 // pi-agent 默认携带的核心技能
 const PI_DEFAULT_SKILLS = ['darwin', 'nuwa']
+
+// AI捕手默认携带的核心技能
+const HUNTER_DEFAULT_SKILLS = ['aihot']
 
 // 确保默认智能体存在（数据库为空时自动初始化）
 async function ensureDefaultAgents() {
@@ -87,6 +91,72 @@ async function ensureDefaultAgents() {
       }
     } catch (e) {
       console.error('为 pi-agent 绑定技能失败:', e)
+    }
+  }
+
+  // 为 AI捕手 绑定 aihot 技能
+  const hunterAgent = createdAgents.find((a) => a.type === 'hunter')
+  if (hunterAgent) {
+    try {
+      const { initBuiltinSkills } = await import('@/lib/skills')
+      await initBuiltinSkills()
+
+      const skills = await db.skill.findMany({
+        where: { name: { in: HUNTER_DEFAULT_SKILLS } },
+      })
+
+      if (skills.length > 0) {
+        await db.agentSkill.createMany({
+          data: skills.map((s) => ({
+            agentId: hunterAgent.id,
+            skillId: s.id,
+            enabled: true,
+          })),
+          skipDuplicates: true,
+        })
+      }
+    } catch (e) {
+      console.error('为 AI捕手 绑定技能失败:', e)
+    }
+  }
+
+  // 为 AI捕手 创建每日 08:00 定时日报任务（幂等，已存在则跳过）
+  if (hunterAgent) {
+    try {
+      const existingTask = await db.task.findFirst({
+        where: { agentId: hunterAgent.id, scheduleEnabled: true },
+      })
+      if (!existingTask) {
+        // 计算下次执行时间：明天 08:00
+        const nextRunAt = new Date()
+        nextRunAt.setDate(nextRunAt.getDate() + 1)
+        nextRunAt.setHours(8, 0, 0, 0)
+
+        await db.task.create({
+          data: {
+            agentId: hunterAgent.id,
+            title: '每日 AI 资讯日报',
+            description: 'AI捕手每天 08:00 自动抓取 aihot 资讯与 arxiv 论文，生成深度日报并写入知识库 AI进化论',
+            status: 'pending',
+            priority: 'medium',
+            scheduleType: 'daily',
+            scheduleEnabled: true,
+            nextRunAt,
+            runCount: 0,
+            prompt: `请执行今日 AI 资讯日报任务：
+
+1. 通过 aihot skill 获取今天的 AI 圈精选动态（模型发布、产品发布、行业动态、论文研究、技巧与观点）
+2. 通过 web_fetch 抓取 arxiv.org 上 cs.AI 和 cs.CL 分类的最新论文
+3. 对每条资讯进行深度分析（背景、影响、趋势意义）
+4. 生成结构化 Markdown 日报，包含：今日概览、模型发布/更新、产品发布/更新、行业动态、论文研究、技巧与观点、趋势洞察、参考来源
+5. 日报目标 2000-4000 字，每条资讯附原文链接
+
+请现在开始执行。`,
+          },
+        })
+      }
+    } catch (e) {
+      console.error('为 AI捕手 创建定时任务失败:', e)
     }
   }
 }
