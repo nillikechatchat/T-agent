@@ -69,7 +69,7 @@ const BUILTIN_PLUGINS: PluginMeta[] = [
     installConfig: {
       skillName: 'web-research',
       skillContent: '# 网络研究技能\n\n你具备网络搜索能力，可以：\n1. 搜索互联网获取最新信息\n2. 整理搜索结果\n3. 引用来源',
-      tools: ['web_fetch', 'web_search'],
+      tools: ['web_fetch'],
     },
     installCount: 0,
     rating: 4.5,

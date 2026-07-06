@@ -10,23 +10,6 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { action, params } = body
 
-    // 联网检索（使用 aihot API 获取最新 AI 资讯）
-    if (action === 'web_search') {
-      const query = params?.query || ''
-      const items = await fetchAihotItems({ mode: 'selected', q: query, take: 5 })
-      return NextResponse.json({
-        results: items.map((item, i) => ({
-          rank: i + 1,
-          title: item.title,
-          url: item.url,
-          snippet: item.snippet,
-          source: item.source,
-          date: item.publishedAt,
-        })),
-        query,
-      })
-    }
-
     // 快捷指令列表
     if (action === 'quick_commands') {
       return NextResponse.json({

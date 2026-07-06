@@ -79,6 +79,7 @@ export interface HermesOptions {
   temperature?: number
   agentId?: string // 当前对话绑定的智能体（用于读取其配置）
   conversationId?: string // 当前会话 ID（用于排除自身，避免记忆循环）
+  maxToolTurns?: number // 工具调用循环上限（默认 12，参考竞品：Vercel AI SDK 5~20、LangChain 15）
 }
 
 // 重新导出工作流类型（向后兼容）
@@ -472,7 +473,7 @@ export async function hermesChat(
   const runtimeOptions: RuntimeOptions = {
     model,
     temperature,
-    maxTurns: 8,
+    maxTurns: options.maxToolTurns ?? 12,
     systemPrompt: fullSystemPrompt,
     timeout: runtimeConfig.timeout as number | undefined,
     workingDir: runtimeConfig.workingDir as string | undefined,
@@ -778,7 +779,7 @@ export async function* hermesChatStream(
     }
 
     const runtimeOptions: RuntimeOptions = {
-      model, temperature, maxTurns: 8, systemPrompt: fullSystemPrompt,
+      model, temperature, maxTurns: options.maxToolTurns ?? 12, systemPrompt: fullSystemPrompt,
       timeout: runtimeConfig.timeout as number | undefined,
       workingDir: runtimeConfig.workingDir as string | undefined,
       provider: runtimeConfig.provider as string | undefined,
@@ -866,7 +867,15 @@ export async function* hermesChatStream(
   // 5. built-in 运行时：真流式 + 工具执行循环
   // 接入物理约束引擎：9 大反惰性检测器在工具调用与 LLM 回复节点生效
   // 工具调用全链路流式：LLM 声明 tool_call → 立即 yield「工具开始」→ executeTool() → yield「工具结果」→ 追加 tool role 消息 → 再次调用 LLM → 直到无 tool_call
-  const constraintEngine = createConstraintEngine({ agentId: agentId || '' })
+  // 工具循环上限（参考竞品：Vercel AI SDK 5~20、LangChain 15、OpenAI/Claude 无硬限默认 10~20）
+  const MAX_TOOL_TURNS = options.maxToolTurns ?? 12
+
+  const constraintEngine = createConstraintEngine({
+    agentId: agentId || '',
+    // 每轮工具调用约触发 3 次 FSM 转换（observing→thinking→acting→observing），
+    // maxTransitions 需 >= MAX_TOOL_TURNS × 3 + 初始转换余量，避免长任务被误拦截
+    maxTransitions: MAX_TOOL_TURNS * 3 + 6,
+  })
 
   // 构建 OpenAI function calling 工具定义（让 LLM 原生决定何时调用工具）
   const openaiTools = convertToolsToOpenAI(listBuiltinTools())
@@ -882,7 +891,6 @@ export async function* hermesChatStream(
     let fullThinking = ''
     let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     let lastChunkTruncated = false // 是否因 max_tokens 截断
-    const MAX_TOOL_TURNS = 10 // 工具循环上限，防止死循环
     let toolTurn = 0
 
     // 工具执行循环：LLM 输出 tool_call → 执行工具 → 追加结果 → 再次调用 LLM → 直到无 tool_call

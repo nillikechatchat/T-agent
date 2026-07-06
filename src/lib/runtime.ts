@@ -402,7 +402,7 @@ class HermesRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
     const toolsUsed: string[] = []
-    const maxTurns = options.maxTurns || 8
+    const maxTurns = options.maxTurns || 12
     const agentId = options.agentId || ''
 
     // === 1. Rails beforeExecute 钩子 ===

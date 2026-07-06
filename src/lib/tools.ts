@@ -198,51 +198,7 @@ const shellTool: BuiltinTool = {
   },
 }
 
-// 6. Web 搜索工具（简化版：通过 HTTP 请求公开搜索 API）
-const webSearchTool: BuiltinTool = {
-  definition: {
-    name: 'web_search',
-    description: '搜索互联网获取信息（简化实现，返回搜索结果摘要）。',
-    parameters: [
-      { name: 'query', type: 'string', description: '搜索关键词', required: true },
-      { name: 'num', type: 'number', description: '返回结果数量（默认 5）' },
-    ],
-    category: 'web',
-  },
-  async execute(_agentId, args) {
-    const query = String(args.query || '')
-    if (!query) return { success: false, output: '', error: 'query 参数必填' }
-    const num = Math.min(Number(args.num) || 5, 10)
-
-    try {
-      // 使用 DuckDuckGo Instant Answer API（无需 API Key）
-      const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`
-      const res = await fetch(url, { signal: AbortSignal.timeout(10000) })
-      if (!res.ok) return { success: false, output: '', error: `搜索失败：${res.status}` }
-      const data = await res.json()
-
-      const results: string[] = []
-      if (data.AbstractText) {
-        results.push(`## 摘要\n${data.AbstractText}`)
-      }
-      if (data.RelatedTopics && Array.isArray(data.RelatedTopics)) {
-        for (const topic of data.RelatedTopics.slice(0, num)) {
-          if (topic.Text) {
-            results.push(`- ${topic.Text}`)
-          }
-        }
-      }
-      if (results.length === 0) {
-        return { success: true, output: `未找到关于「${query}」的即时结果，建议使用更具体的关键词。` }
-      }
-      return { success: true, output: results.join('\n') }
-    } catch (e) {
-      return { success: false, output: '', error: `搜索出错：${(e as Error).message}` }
-    }
-  },
-}
-
-// 7. 网页抓取工具
+// 6. 网页抓取工具
 const webFetchTool: BuiltinTool = {
   definition: {
     name: 'web_fetch',
@@ -367,7 +323,6 @@ registerBuiltinTool(writeFileTool)
 registerBuiltinTool(listFilesTool)
 registerBuiltinTool(deleteFileTool)
 registerBuiltinTool(shellTool)
-registerBuiltinTool(webSearchTool)
 registerBuiltinTool(webFetchTool)
 registerBuiltinTool(memorySearchTool)
 registerBuiltinTool(memorySaveTool)

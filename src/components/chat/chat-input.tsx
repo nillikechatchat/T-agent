@@ -8,7 +8,6 @@ import {
   Search,
   Hash,
   Paperclip,
-  Globe,
   Eraser,
   Send,
   FileText,
@@ -42,9 +41,6 @@ export interface ChatInputProps {
   uploadedFile: UploadedFile | null
   onFileUpload: (e: React.ChangeEvent<HTMLInputElement>) => void
   onClearUploadedFile: () => void
-  // 联网检索（仅单聊）
-  webSearchEnabled: boolean
-  onToggleWebSearch: () => void
   // 快捷指令（仅单聊）
   onQuickCommand: (cmd: string) => void
   // 上下文（用于 placeholder / 发送按钮 disabled 判断）
@@ -70,8 +66,6 @@ export function ChatInput({
   uploadedFile,
   onFileUpload,
   onClearUploadedFile,
-  webSearchEnabled,
-  onToggleWebSearch,
   onQuickCommand,
   currentAgent,
   currentGroupConv,
@@ -202,19 +196,6 @@ export function ChatInput({
                 title="上传文件"
               >
                 <Paperclip className="h-3.5 w-3.5" />
-              </Button>
-              {/* 联网检索 */}
-              <Button
-                size="sm"
-                variant="ghost"
-                className={cn('h-7 w-7 p-0 focus-visible:ring-2 focus-visible:ring-emerald-500/40', webSearchEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground')}
-                onClick={onToggleWebSearch}
-                disabled={sending}
-                aria-label={webSearchEnabled ? '关闭联网检索' : '开启联网检索'}
-                aria-pressed={webSearchEnabled}
-                title={webSearchEnabled ? '联网检索已开启' : '点击开启联网检索'}
-              >
-                <Globe className="h-3.5 w-3.5" />
               </Button>
             </>
           )}

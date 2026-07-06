@@ -147,8 +147,6 @@ export function ChatView() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const [uploadedFile, setUploadedFile] = useState<UploadedFile | null>(null)
-  const [webSearchEnabled, setWebSearchEnabled] = useState(false)
-
   // 群聊模式（持久化）
   const [groupMode, setGroupMode] = useState(false)
   const [groupConversations, setGroupConversations] = useState<GroupConversation[]>([])
@@ -354,11 +352,6 @@ export function ChatView() {
     if (uploadedFile) {
       content = `${content}\n\n📎 附件：${uploadedFile.name}\n${uploadedFile.content ? `\n文件内容：\n${uploadedFile.content.slice(0, 10000)}` : ''}`
       setUploadedFile(null)
-    }
-
-    // 联网检索：在内容前插入搜索指令
-    if (webSearchEnabled) {
-      content = `[联网检索已开启，请基于最新信息回复]\n${content}`
     }
 
     // 乐观更新：先追加用户消息
@@ -1576,8 +1569,6 @@ export function ChatView() {
             uploadedFile={uploadedFile}
             onFileUpload={handleFileUpload}
             onClearUploadedFile={() => setUploadedFile(null)}
-            webSearchEnabled={webSearchEnabled}
-            onToggleWebSearch={() => setWebSearchEnabled(!webSearchEnabled)}
             onQuickCommand={handleQuickCommand}
             currentAgent={currentAgent}
             currentGroupConv={currentGroupConv}

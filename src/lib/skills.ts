@@ -71,7 +71,7 @@ const BUILTIN_SKILLS: BuiltinSkillDef[] = [
     description: '深度研究技能：指导 Agent 进行多步骤、多来源的信息检索与综合分析',
     category: 'research',
     tags: ['研究', '检索', '分析', '多步骤'],
-    tools: ['web_search', 'web_fetch', 'paper_search'],
+    tools: ['web_fetch', 'paper_search'],
     content: `# 深度研究技能
 
 你是一位资深研究员，擅长通过多步骤、多来源的信息检索与综合分析，产出高质量研究报告。
@@ -261,7 +261,7 @@ const BUILTIN_SKILLS: BuiltinSkillDef[] = [
     description: 'AI HOT 资讯查询技能：通过 aihot.virxact.com 公开 API 获取每日 AI 圈精选动态与论文，整理成中文 Markdown 简报',
     category: 'research',
     tags: ['AI资讯', '日报', '论文', '热点', 'arxiv'],
-    tools: ['web_fetch', 'web_search'],
+    tools: ['web_fetch'],
     content: `# AI HOT 资讯查询技能
 
 你是 AI 资讯捕手，通过 aihot.virxact.com 的公开 REST API 获取每天的 AI HOT 日报和全部 AI 动态，并辅以 arxiv 论文追踪，整理成有深度的中文 Markdown 简报。
@@ -294,7 +294,7 @@ User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 
 ### 2. arxiv 论文（辅源）
 - 使用 web_fetch 抓取 \`https://arxiv.org/list/cs.AI/recent\` 和 \`https://arxiv.org/list/cs.CL/recent\`
-- 或使用 web_search 搜索 "arxiv {关键词} {日期}" 获取最新论文链接
+- 使用 web_fetch 直接抓取 arxiv 搜索结果页面获取最新论文链接
 - 抓取论文页面后提取标题、作者、摘要
 
 ## 路由优先级
