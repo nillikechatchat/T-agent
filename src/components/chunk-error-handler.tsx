@@ -22,15 +22,23 @@ export function ChunkErrorHandler() {
   useEffect(() => {
     let reloaded = false
 
+    const performReload = () => {
+      if (reloaded) return
+      reloaded = true
+      try {
+        sessionStorage.setItem('__chunk_error_reload', Date.now().toString())
+      } catch {}
+      // 使用 cache-busting query 参数，避免浏览器/CDN 仍返回缓存的旧 HTML
+      const url = new URL(window.location.href)
+      url.searchParams.set('__r', Date.now().toString())
+      window.location.replace(url.toString())
+    }
+
     const handleError = (event: ErrorEvent) => {
       const message = event.message || (event.error as Error | undefined)?.message || ''
       if (isChunkError(message) && !reloaded) {
-        reloaded = true
-        console.warn('[ChunkErrorHandler] 检测到 chunk 加载失败，即将刷新页面', message)
-        // 给其它上报/降级逻辑留出时间
-        setTimeout(() => {
-          window.location.reload()
-        }, 500)
+        console.warn('[ChunkErrorHandler] 检测到 chunk 加载失败，即将强制刷新', message)
+        performReload()
       }
     }
 
@@ -42,11 +50,8 @@ export function ChunkErrorHandler() {
           ? reason.message
           : String(reason)
       if (isChunkError(message) && !reloaded) {
-        reloaded = true
-        console.warn('[ChunkErrorHandler] 检测到动态导入失败，即将刷新页面', message)
-        setTimeout(() => {
-          window.location.reload()
-        }, 500)
+        console.warn('[ChunkErrorHandler] 检测到动态导入失败，即将强制刷新', message)
+        performReload()
       }
     }
 
