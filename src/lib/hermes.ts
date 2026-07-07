@@ -80,6 +80,18 @@ export interface HermesOptions {
   agentId?: string // 当前对话绑定的智能体（用于读取其配置）
   conversationId?: string // 当前会话 ID（用于排除自身，避免记忆循环）
   maxToolTurns?: number // 工具调用循环上限（默认 12，参考竞品：Vercel AI SDK 5~20、LangChain 15）
+  // 流式中断断点续跑
+  resumeSnapshot?: StreamSnapshot // 恢复已有检查点继续生成
+  onCheckpoint?: (snapshot: StreamSnapshot) => void | Promise<void> // 每轮工具循环后回调检查点
+}
+
+// 流式中断检查点快照
+export interface StreamSnapshot {
+  chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string; tool_calls?: unknown[]; tool_call_id?: string }>
+  fullReply: string
+  fullThinking: string
+  toolTurn: number
+  usage: { inputTokens: number; outputTokens: number; totalTokens: number }
 }
 
 // 重新导出工作流类型（向后兼容）
@@ -604,6 +616,13 @@ export async function* hermesChatStream(
   const { temperature = 0.7, agentId, conversationId } = options
   const model = options.model || await resolveModel()
 
+  logger.info('流式对话开始', {
+    agentId,
+    conversationId,
+    model,
+    messageCount: messages.length,
+  })
+
   // 1. 构建记忆上下文
   let memoryContext = ''
   if (agentId && conversationId) {
@@ -721,6 +740,14 @@ export async function* hermesChatStream(
     if (agent?.type) agentType = agent.type
     try { runtimeConfig = JSON.parse(agent?.runtimeConfig || '{}') } catch {}
   }
+
+  logger.info('智能体元信息', {
+    agentId,
+    conversationId,
+    runtimeType,
+    agentName,
+    agentType,
+  })
 
   // 前置软拷问：复杂任务先复述确认（借鉴 scale-engine Context Grill，不阻塞用户）
   if (lastUserMsg && isComplexTask(lastUserMsg.content)) {
@@ -881,17 +908,29 @@ export async function* hermesChatStream(
   const openaiTools = convertToolsToOpenAI(listBuiltinTools())
 
   // 可变消息列表（支持 tool role 消息追加，驱动多轮工具循环）
-  const chatMessages: ChatMessage[] = runtimeMessages.map((m) => ({
+  let chatMessages: ChatMessage[] = runtimeMessages.map((m) => ({
     role: m.role,
     content: m.content,
   }))
 
+  // 流式中断断点续跑：若提供检查点，恢复上下文
+  let toolTurn = 0
+  let fullReply = options.resumeSnapshot?.fullReply ?? ''
+  let fullThinking = options.resumeSnapshot?.fullThinking ?? ''
+  let usage = options.resumeSnapshot?.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+  if (options.resumeSnapshot?.chatMessages) {
+    chatMessages = options.resumeSnapshot.chatMessages as ChatMessage[]
+    toolTurn = options.resumeSnapshot.toolTurn
+    logger.info('从检查点恢复', {
+      agentId,
+      conversationId,
+      toolTurn,
+      fullReplyLength: fullReply.length,
+    })
+  }
+
   try {
-    let fullReply = ''
-    let fullThinking = ''
-    let usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     let lastChunkTruncated = false // 是否因 max_tokens 截断
-    let toolTurn = 0
 
     // 工具执行循环：LLM 输出 tool_call → 执行工具 → 追加结果 → 再次调用 LLM → 直到无 tool_call
     while (toolTurn <= MAX_TOOL_TURNS) {
@@ -1016,6 +1055,12 @@ export async function* hermesChatStream(
       )
 
       // yield「工具结果」事件并按原始顺序追加 tool role 消息
+      logger.info('工具执行完成', {
+        agentId,
+        conversationId,
+        toolTurn,
+        tools: pendingToolCalls.map((tc) => tc.name),
+      })
       for (const tc of pendingToolCalls) {
         const r = toolResults.find((x) => x.callId === tc.id)!
         // yield「工具结果」事件（带 callId，前端按 callId 更新占位条目为"完成"）
@@ -1028,6 +1073,15 @@ export async function* hermesChatStream(
         })
       }
       // 循环继续：LLM 基于工具结果再次回复
+      if (options.onCheckpoint) {
+        await options.onCheckpoint({
+          chatMessages: chatMessages as StreamSnapshot['chatMessages'],
+          fullReply,
+          fullThinking,
+          toolTurn,
+          usage,
+        })
+      }
     }
 
     if (workflowsExecuted.length > 0) {
@@ -1109,6 +1163,11 @@ export async function* hermesChatStream(
       )
     }
   } catch (e) {
+    logger.error('流式对话异常', {
+      agentId,
+      conversationId,
+      error: (e as Error).message,
+    })
     yield { type: 'error', error: (e as Error).message }
     // 补发 done 确保前端退出流式循环
     yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }

@@ -200,18 +200,32 @@ model Task {
 model AgentRun {
   id           String   @id @default(cuid())
   agentId      String
-  status       String   @default("success") // success, failed, timeout
+  status       String   @default("success") // success, failed, timeout, interrupted
   tokensUsed   Int      @default(0)
   inputTokens  Int      @default(0) // 输入 token 数（用于精确成本计算）
   outputTokens Int      @default(0) // 输出 token 数
   duration     Int      @default(0) // ms
   model        String   @default("") // 使用的模型
   cost         Float    @default(0) // 本次运行成本（元）
+  snapshot     String?  // 流式中断时的上下文快照 JSON
   createdAt    DateTime @default(now())
   agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
 
   @@index([agentId, createdAt])
   @@index([createdAt])
+}
+
+// 流式对话中断检查点（按会话维度的最近快照）
+model StreamCheckpoint {
+  id             String   @id @default(cuid())
+  agentId        String
+  conversationId String
+  snapshot       String   // JSON: { chatMessages, fullReply, fullThinking, toolTurn, ... }
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([agentId, conversationId])
+  @@index([agentId, conversationId])
 }
 
 model NewsArticle {

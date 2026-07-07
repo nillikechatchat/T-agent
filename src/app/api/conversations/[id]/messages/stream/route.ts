@@ -1,11 +1,15 @@
 import { NextRequest } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { db } from '@/lib/db'
-import { hermesChatStream } from '@/lib/hermes'
+import { hermesChatStream, type StreamSnapshot } from '@/lib/hermes'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { rateLimit } from '@/lib/rate-limit'
 import { resolveModel } from '@/lib/llm'
+import { recordLlmCall } from '@/lib/metrics'
+import { createNamedLogger } from '@/lib/logger'
 import type { WorkflowExecutionResult } from '@/lib/workflow-engine'
+
+const logger = createNamedLogger('chat-stream')
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -51,22 +55,55 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           return
         }
 
-        // 2. 保存用户消息
-        const userMsg = await db.message.create({
-          data: {
-            conversationId: id,
-            role: 'user',
-            content,
-            tokens: Math.ceil(content.length / 3),
-          },
+        logger.info('收到流式对话请求', {
+          userId: session.userId,
+          agentId: conversation.agentId,
+          conversationId: id,
+          isResume,
         })
 
+        // 2. 保存用户消息（“继续”为恢复指令，不重复保存）
+        const isResume = content.trim() === '继续'
+        let userMsg
+        if (!isResume) {
+          userMsg = await db.message.create({
+            data: {
+              conversationId: id,
+              role: 'user',
+              content,
+              tokens: Math.ceil(content.length / 3),
+            },
+          })
+        }
+
         // 3. 获取历史消息
-        const history = await db.message.findMany({
+        let history = await db.message.findMany({
           where: { conversationId: id },
           orderBy: { createdAt: 'asc' },
           take: 20,
         })
+
+        // 若存在流式中断检查点则恢复上下文
+        let resumeSnapshot: StreamSnapshot | undefined
+        if (isResume) {
+          const checkpoint = await db.streamCheckpoint.findUnique({
+            where: { agentId_conversationId: { agentId: conversation.agentId, conversationId: id } },
+          })
+          if (checkpoint?.snapshot) {
+            try {
+              resumeSnapshot = JSON.parse(checkpoint.snapshot) as StreamSnapshot
+            } catch {
+              // 快照解析失败则忽略
+            }
+          }
+          if (!resumeSnapshot) {
+            send({ type: 'error', message: '未找到可恢复的中断上下文' })
+            send({ type: 'done' })
+            return
+          }
+          // 恢复时不使用历史消息，直接使用快照中的 chatMessages
+          history = []
+        }
 
         const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
           { role: 'system', content: conversation.agent.systemPrompt },
@@ -80,66 +117,110 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const modelUsed = await resolveModel(conversation.agent.model)
 
         // 4. 真流式调用 hermesChatStream
-        let fullReply = ''
-        let fullThinking = ''
-        let inputTokens = 0
-        let outputTokens = 0
-        let totalTokens = 0
+        let fullReply = resumeSnapshot?.fullReply ?? ''
+        let fullThinking = resumeSnapshot?.fullThinking ?? ''
+        let inputTokens = resumeSnapshot?.usage.inputTokens ?? 0
+        let outputTokens = resumeSnapshot?.usage.outputTokens ?? 0
+        let totalTokens = resumeSnapshot?.usage.totalTokens ?? 0
         let truncated = false // 回复是否因 max_tokens 截断
         let workflowsExecuted: WorkflowExecutionResult[] = []
+        let aborted = false
 
-        for await (const chunk of hermesChatStream(llmMessages, {
-          temperature: conversation.agent.temperature,
-          model: modelUsed,
-          agentId: conversation.agentId,
-          conversationId: id,
-        })) {
-          if (chunk.type === 'token' && chunk.content) {
-            fullReply += chunk.content
-            send({ type: 'token', content: chunk.content })
-          } else if (chunk.type === 'thinking' && chunk.content) {
-            fullThinking += chunk.content
-            send({ type: 'thinking', content: chunk.content })
-          } else if (chunk.type === 'tool_call') {
-            // 透传工具调用事件给前端（LLM function calling + 非 built-in 运行时工具调用）
-            // callId 用于前端关联「工具开始」（result: undefined）与「工具结果」两个阶段
-            send({
-              type: 'tool_call',
-              tool: chunk.tool,
-              args: chunk.args,
-              callId: chunk.callId,
-              result: chunk.result,
-            })
-          } else if (chunk.type === 'done') {
-            inputTokens = chunk.usage?.inputTokens ?? 0
-            outputTokens = chunk.usage?.outputTokens ?? 0
-            totalTokens = chunk.usage?.totalTokens ?? 0
-            if (chunk.truncated) truncated = true
-            if (chunk.workflowsExecuted) {
-              workflowsExecuted = chunk.workflowsExecuted as typeof workflowsExecuted
-              // 发送工具调用通知
-              for (const wf of workflowsExecuted) {
-                send({
-                  type: 'tool_call',
-                  tool: 'workflow',
-                  args: {
-                    workflowName: wf.workflowName,
-                    success: wf.success,
-                    steps: wf.steps.length,
-                    totalTokens: wf.totalTokens,
-                    totalDuration: wf.totalDuration,
-                  },
-                })
+        try {
+          for await (const chunk of hermesChatStream(llmMessages, {
+            temperature: conversation.agent.temperature,
+            model: modelUsed,
+            agentId: conversation.agentId,
+            conversationId: id,
+            resumeSnapshot,
+            onCheckpoint: async (snapshot) => {
+              await db.streamCheckpoint.upsert({
+                where: { agentId_conversationId: { agentId: conversation.agentId, conversationId: id } },
+                create: {
+                  agentId: conversation.agentId,
+                  conversationId: id,
+                  snapshot: JSON.stringify(snapshot),
+                },
+                update: { snapshot: JSON.stringify(snapshot) },
+              })
+            },
+          })) {
+            if (chunk.type === 'token' && chunk.content) {
+              fullReply += chunk.content
+              send({ type: 'token', content: chunk.content })
+            } else if (chunk.type === 'thinking' && chunk.content) {
+              fullThinking += chunk.content
+              send({ type: 'thinking', content: chunk.content })
+            } else if (chunk.type === 'tool_call') {
+              // 透传工具调用事件给前端（LLM function calling + 非 built-in 运行时工具调用）
+              // callId 用于前端关联「工具开始」（result: undefined）与「工具结果」两个阶段
+              send({
+                type: 'tool_call',
+                tool: chunk.tool,
+                args: chunk.args,
+                callId: chunk.callId,
+                result: chunk.result,
+              })
+            } else if (chunk.type === 'done') {
+              inputTokens = chunk.usage?.inputTokens ?? 0
+              outputTokens = chunk.usage?.outputTokens ?? 0
+              totalTokens = chunk.usage?.totalTokens ?? 0
+              if (chunk.truncated) truncated = true
+              if (chunk.workflowsExecuted) {
+                workflowsExecuted = chunk.workflowsExecuted as typeof workflowsExecuted
+                // 发送工具调用通知
+                for (const wf of workflowsExecuted) {
+                  send({
+                    type: 'tool_call',
+                    tool: 'workflow',
+                    args: {
+                      workflowName: wf.workflowName,
+                      success: wf.success,
+                      steps: wf.steps.length,
+                      totalTokens: wf.totalTokens,
+                      totalDuration: wf.totalDuration,
+                    },
+                  })
+                }
               }
+            } else if (chunk.type === 'error') {
+              send({ type: 'error', message: chunk.error })
+              send({ type: 'done' })  // 补发 done 确保前端退出流式循环
+              return
             }
-          } else if (chunk.type === 'error') {
-            send({ type: 'error', message: chunk.error })
-            send({ type: 'done' })  // 补发 done 确保前端退出流式
-            return
+          }
+        } catch (e) {
+          const err = e as Error
+          if (err.name === 'AbortError' || err.message?.includes('abort')) {
+            aborted = true
+            send({ type: 'error', message: '流式响应被中断，可发送“继续”恢复生成' })
+          } else {
+            send({ type: 'error', message: err.message })
+          }
+          send({ type: 'done' })
+          return
+        } finally {
+          if (!aborted) {
+            // 正常完成：清理检查点
+            await db.streamCheckpoint.deleteMany({
+              where: { agentId: conversation.agentId, conversationId: id },
+            }).catch(() => {})
           }
         }
 
         const duration = Date.now() - start
+
+        // 记录 LLM 调用指标与日志
+        recordLlmCall({ duration, tokens: totalTokens, model: modelUsed, success: !aborted })
+        logger.info('流式对话完成', {
+          agentId: conversation.agentId,
+          conversationId: id,
+          userId: session.userId,
+          duration,
+          tokens: totalTokens,
+          model: modelUsed,
+          aborted,
+        })
 
         // 5. 保存助手回复
         const assistantMsg = await db.message.create({
@@ -167,13 +248,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         await db.agentRun.create({
           data: {
             agentId: conversation.agentId,
-            status: failed ? 'failed' : 'success',
-            tokensUsed: totalTokens || (userMsg.tokens + assistantMsg.tokens),
+            status: aborted ? 'interrupted' : failed ? 'failed' : 'success',
+            tokensUsed: totalTokens || ((userMsg?.tokens ?? 0) + assistantMsg.tokens),
             inputTokens,
             outputTokens,
             duration,
             model: modelUsed,
             cost,
+            snapshot: aborted ? JSON.stringify(resumeSnapshot) : undefined,
           },
         })
 

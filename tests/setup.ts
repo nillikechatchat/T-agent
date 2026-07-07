@@ -68,6 +68,11 @@ vi.mock('@/lib/db', () => ({
       create: vi.fn(),
       findMany: vi.fn(),
     },
+    streamCheckpoint: {
+      findUnique: vi.fn(),
+      upsert: vi.fn(),
+      deleteMany: vi.fn(),
+    },
     taskLoop: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),

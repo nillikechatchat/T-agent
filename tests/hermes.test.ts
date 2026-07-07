@@ -3,6 +3,7 @@ import {
   HERMES_SYSTEM_PROMPT,
   parseWorkflowMentions,
   type HermesOptions,
+  type StreamSnapshot,
 } from '@/lib/hermes'
 
 describe('HERMES_SYSTEM_PROMPT 系统提示常量', () => {
@@ -45,6 +46,26 @@ describe('HermesOptions 类型导出（编译期校验）', () => {
   it('空对象也应符合 HermesOptions（所有字段可选）', () => {
     const opts: HermesOptions = {}
     expect(opts).toEqual({})
+  })
+
+  it('应支持流式中断检查点续跑选项', () => {
+    const snapshot: StreamSnapshot = {
+      chatMessages: [{ role: 'system', content: 'sys' }],
+      fullReply: 'already',
+      fullThinking: 'think',
+      toolTurn: 2,
+      usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
+    }
+    const opts: HermesOptions = {
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      resumeSnapshot: snapshot,
+      onCheckpoint: (s) => {
+        expect(s).toBeDefined()
+      },
+    }
+    expect(opts.resumeSnapshot?.toolTurn).toBe(2)
+    expect(opts.resumeSnapshot?.fullReply).toBe('already')
   })
 })
 

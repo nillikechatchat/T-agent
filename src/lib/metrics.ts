@@ -17,10 +17,12 @@ interface Metrics {
   statusCounts: Record<string, number>
   // 按路径分类的请求数
   pathCounts: Record<string, number>
-  // 启动时间
-  startedAt: number
-  // 最后更新时间
-  lastUpdatedAt: number
+  // LLM 调用指标
+  llmCallCount: number
+  llmErrorCount: number
+  llmTokenSum: number
+  llmDurationSum: number
+  llmModelCounts: Record<string, number>
 }
 
 // 全局指标实例
@@ -34,6 +36,11 @@ const metrics: Metrics = {
   pathCounts: {},
   startedAt: Date.now(),
   lastUpdatedAt: Date.now(),
+  llmCallCount: 0,
+  llmErrorCount: 0,
+  llmTokenSum: 0,
+  llmDurationSum: 0,
+  llmModelCounts: {},
 }
 
 // 获取指标快照
@@ -57,7 +64,49 @@ export function getMetrics(): Metrics & {
     avgResponseTime,
     errorRate,
     memoryUsage: process.memoryUsage(),
+    avgLlmTokens: metrics.llmCallCount > 0 ? metrics.llmTokenSum / metrics.llmCallCount : 0,
+    avgLlmDuration: metrics.llmCallCount > 0 ? metrics.llmDurationSum / metrics.llmCallCount : 0,
+    llmErrorRate: metrics.llmCallCount > 0 ? metrics.llmErrorCount / metrics.llmCallCount : 0,
   }
+}
+
+/**
+ * 记录一次 LLM 调用指标
+ */
+export function recordLlmCall(options: {
+  duration: number
+  tokens: number
+  model: string
+  success: boolean
+}): void {
+  metrics.llmCallCount++
+  metrics.llmTokenSum += options.tokens
+  metrics.llmDurationSum += options.duration
+  metrics.llmModelCounts[options.model] = (metrics.llmModelCounts[options.model] || 0) + 1
+  if (!options.success) {
+    metrics.llmErrorCount++
+  }
+  metrics.lastUpdatedAt = Date.now()
+}
+
+/**
+ * 重置指标（测试专用）
+ */
+export function resetMetrics(): void {
+  metrics.requestCount = 0
+  metrics.errorCount = 0
+  metrics.responseTimeSum = 0
+  metrics.responseTimeMax = 0
+  metrics.responseTimeMin = Infinity
+  metrics.statusCounts = {}
+  metrics.pathCounts = {}
+  metrics.startedAt = Date.now()
+  metrics.lastUpdatedAt = Date.now()
+  metrics.llmCallCount = 0
+  metrics.llmErrorCount = 0
+  metrics.llmTokenSum = 0
+  metrics.llmDurationSum = 0
+  metrics.llmModelCounts = {}
 }
 
 // ====================================================
