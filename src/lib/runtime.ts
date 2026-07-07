@@ -300,18 +300,29 @@ class BuiltinRuntime implements RuntimeAdapter {
 
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
-    const result = await chatCompletion(
-      messages.map((m) => ({ role: m.role, content: m.content })),
-      { model: options.model, temperature: options.temperature }
-    )
-    return {
-      content: result.content,
-      turns: 1,
-      stoppedReason: 'completed',
-      durationMs: Date.now() - start,
-      inputTokens: result.inputTokens,
-      outputTokens: result.outputTokens,
-      totalTokens: result.totalTokens,
+    try {
+      const result = await chatCompletion(
+        messages.map((m) => ({ role: m.role, content: m.content })),
+        { model: options.model, temperature: options.temperature }
+      )
+      return {
+        content: result.content,
+        turns: 1,
+        stoppedReason: 'completed',
+        durationMs: Date.now() - start,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        totalTokens: result.totalTokens,
+      }
+    } catch (e) {
+      const msg = (e as Error).message
+      return {
+        content: `模型调用失败：${msg}`,
+        turns: 0,
+        stoppedReason: 'error',
+        durationMs: Date.now() - start,
+        errorMessage: msg,
+      }
     }
   }
 

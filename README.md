@@ -131,13 +131,16 @@ chmod +x install.sh
 ./install.sh
 ```
 
-### Docker 部署
+### 生产部署
+
+详见 [DEPLOY.md](./DEPLOY.md)。核心命令：
 
 ```bash
-docker-compose up -d
+bun run build
+bun run start
 ```
 
-### 手动安装
+### 手动安装（开发环境）
 
 ```bash
 bun install

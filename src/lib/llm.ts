@@ -250,12 +250,28 @@ async function callOpenAICompatible(
     max_tokens: MAX_TOKENS, // 非流式也要设置，避免模型默认值过小导致截断
   }
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT.LLM_NON_STREAM),
-  })
+  let res: Response
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT.LLM_NON_STREAM),
+    })
+  } catch (fetchError) {
+    const err = fetchError as Error
+    let errorMsg = '网络请求失败'
+    if (err.name === 'TimeoutError' || err.message.includes('timeout')) {
+      errorMsg = `请求超时（${TIMEOUT.LLM_NON_STREAM / 1000}秒），请检查网络或模型服务是否可用`
+    } else if (err.message.includes('fetch failed')) {
+      errorMsg = `无法连接到模型服务：${baseUrl}。请检查：1) API Key 是否已配置 2) 网络是否能访问该地址 3) 模型服务是否正常`
+    } else if (err.message.includes('ECONNREFUSED')) {
+      errorMsg = '连接被拒绝，模型服务可能未启动或端口错误'
+    } else if (err.message.includes('ENOTFOUND')) {
+      errorMsg = '域名解析失败，请检查网络 DNS 配置'
+    }
+    throw new Error(errorMsg)
+  }
   if (!res.ok) {
     const txt = await res.text()
     throw new Error(`${options.provider || options.baseUrl} 调用失败 (${res.status}): ${txt.slice(0, 300)}`)
@@ -649,23 +665,40 @@ async function* streamAnthropic(
   const systemMsg = messages.find((m) => m.role === 'system')
   const chatMessages = messages.filter((m) => m.role !== 'system')
   const url = `${options.baseUrl.replace(/\/$/, '')}/v1/messages`
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': options.apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: options.model,
-      max_tokens: MAX_TOKENS,
-      system: systemMsg?.content,
-      messages: chatMessages.map((m) => ({ role: m.role, content: m.content })),
-      temperature: options.temperature ?? 0.7,
-      stream: true,
-    }),
-    signal: AbortSignal.timeout(TIMEOUT.LLM_STREAM),
-  })
+  let res: Response
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': options.apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: options.model,
+        max_tokens: MAX_TOKENS,
+        system: systemMsg?.content,
+        messages: chatMessages.map((m) => ({ role: m.role, content: m.content })),
+        temperature: options.temperature ?? 0.7,
+        stream: true,
+      }),
+      signal: AbortSignal.timeout(TIMEOUT.LLM_STREAM),
+    })
+  } catch (fetchError) {
+    const err = fetchError as Error
+    let errorMsg = 'Anthropic 网络请求失败'
+    if (err.name === 'TimeoutError' || err.message.includes('timeout')) {
+      errorMsg = `Anthropic 请求超时（${TIMEOUT.LLM_STREAM / 1000}秒），请检查网络或模型服务是否可用`
+    } else if (err.message.includes('fetch failed')) {
+      errorMsg = `无法连接到 Anthropic 模型服务：${options.baseUrl}。请检查：1) API Key 是否已配置 2) 网络是否能访问该地址`
+    } else if (err.message.includes('ECONNREFUSED')) {
+      errorMsg = '连接被拒绝，Anthropic 模型服务可能未启动或端口错误'
+    } else if (err.message.includes('ENOTFOUND')) {
+      errorMsg = '域名解析失败，请检查网络 DNS 配置'
+    }
+    yield { type: 'error', error: errorMsg }
+    return
+  }
   if (!res.ok) {
     const txt = await res.text()
     throw new Error(`Anthropic 流式调用失败 (${res.status}): ${txt.slice(0, 300)}`)
@@ -767,9 +800,14 @@ export async function fetchAihotItems(options: {
   params.set('take', String(options.take || 50))
   if (options.q) params.set('q', options.q)
 
-  const res = await fetch(`${AIHOT_BASE}/api/public/items?${params.toString()}`, {
-    headers: { 'User-Agent': AIHOT_UA },
-  })
+  let res: Response
+  try {
+    res = await fetch(`${AIHOT_BASE}/api/public/items?${params.toString()}`, {
+      headers: { 'User-Agent': AIHOT_UA },
+    })
+  } catch {
+    throw new Error(`无法连接到 AI 资讯服务（${AIHOT_BASE}），请检查网络连接`)
+  }
   if (!res.ok) throw new Error(`aihot API ${res.status}`)
   const data = await res.json()
   return (data.items || []).map((item: Record<string, unknown>) => ({
