@@ -1,10 +1,14 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 // 列出工作流执行历史（可选按 workflowId / success / 搜索词 / 时间范围筛选）
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const url = new URL(req.url)
   const workflowId = url.searchParams.get('workflowId')
   const success = url.searchParams.get('success')
@@ -67,8 +71,14 @@ export async function GET(req: Request) {
 }
 
 // 批量删除执行历史
-export async function DELETE(req: Request) {
+export async function DELETE(req: NextRequest) {
   try {
+    const session = await requireSession(req)
+    if (!session.ok) return session.response
+    if (session.role !== 'admin') {
+      return NextResponse.json({ error: '只有管理员可以删除工作流执行记录' }, { status: 403 })
+    }
+
     const body = await req.json()
     const { ids } = body as { ids?: string[]; all?: boolean }
     if (Array.isArray(ids) && ids.length > 0) {

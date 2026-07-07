@@ -5,6 +5,7 @@ import { hermesChatStream } from '@/lib/hermes'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { rateLimit } from '@/lib/rate-limit'
 import { resolveModel } from '@/lib/llm'
+import type { WorkflowExecutionResult } from '@/lib/workflow-engine'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -45,6 +46,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           send({ type: 'error', message: '会话不存在' })
           return
         }
+        if (session.role !== 'admin' && conversation.createdBy !== session.userId) {
+          send({ type: 'error', message: '无权发送消息' })
+          return
+        }
 
         // 2. 保存用户消息
         const userMsg = await db.message.create({
@@ -81,13 +86,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         let outputTokens = 0
         let totalTokens = 0
         let truncated = false // 回复是否因 max_tokens 截断
-        let workflowsExecuted: Array<{
-          workflowName: string
-          success: boolean
-          steps: Array<{ length: number }>
-          totalTokens: number
-          totalDuration: number
-        }> = []
+        let workflowsExecuted: WorkflowExecutionResult[] = []
 
         for await (const chunk of hermesChatStream(llmMessages, {
           temperature: conversation.agent.temperature,

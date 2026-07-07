@@ -3,12 +3,22 @@ import { db } from '@/lib/db'
 import { hermesChat } from '@/lib/hermes'
 import { resolveModel } from '@/lib/llm'
 import { getModelPricing, calculateCost } from '@/lib/models'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(_req)
+  if (!session.ok) return session.response
+
   const { id } = await params
+  const conversation = await db.conversation.findUnique({ where: { id } })
+  if (!conversation) return NextResponse.json({ error: '会话不存在' }, { status: 404 })
+  if (session.role !== 'admin' && conversation.createdBy !== session.userId) {
+    return NextResponse.json({ error: '无权查看' }, { status: 403 })
+  }
+
   const messages = await db.message.findMany({
     where: { conversationId: id },
     orderBy: { createdAt: 'asc' },
@@ -17,6 +27,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const body = await req.json()
   const { content } = body
@@ -27,6 +40,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     include: { agent: true },
   })
   if (!conversation) return NextResponse.json({ error: '会话不存在' }, { status: 404 })
+  if (session.role !== 'admin' && conversation.createdBy !== session.userId) {
+    return NextResponse.json({ error: '无权发送消息' }, { status: 403 })
+  }
 
   // Save user message
   const userMsg = await db.message.create({

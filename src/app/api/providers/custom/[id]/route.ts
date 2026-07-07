@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { decryptApiKey, encryptApiKey, isSSRFSafe } from '@/lib/crypto'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,7 +35,10 @@ function maskKey(key: string): string {
 }
 
 // GET /api/providers/custom/[id] — 单个详情（apiKey 脱敏）
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const p = await db.customProvider.findUnique({ where: { id } })
   if (!p) return NextResponse.json({ error: '未找到' }, { status: 404 })
@@ -57,10 +61,16 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 // apiKey: 空字符串=不修改, "__CLEAR__"=清空, 非空=更新
 // models 支持 [{ id, name, inputPrice?, outputPrice? }]，价格为元/百万 token
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const body = await req.json()
   const existing = await db.customProvider.findUnique({ where: { id } })
   if (!existing) return NextResponse.json({ error: '未找到' }, { status: 404 })
+  if (session.role !== 'admin' && existing.createdBy !== session.userId && existing.createdBy !== '') {
+    return NextResponse.json({ error: '无权修改' }, { status: 403 })
+  }
 
   const data: Record<string, unknown> = {}
   if (body.name !== undefined) data.name = String(body.name)
@@ -97,8 +107,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 }
 
 // DELETE /api/providers/custom/[id] — 删除
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
+  const existing = await db.customProvider.findUnique({ where: { id } })
+  if (!existing) return NextResponse.json({ error: '未找到' }, { status: 404 })
+  if (session.role !== 'admin' && existing.createdBy !== session.userId && existing.createdBy !== '') {
+    return NextResponse.json({ error: '无权删除' }, { status: 403 })
+  }
+
   await db.customProvider.delete({ where: { id } })
   return NextResponse.json({ ok: true })
 }

@@ -82,7 +82,7 @@ export async function executeWorkflow(
     inDegree.set(e.to, (inDegree.get(e.to) || 0) + 1)
   }
   const queue = nodes.filter((n) => (inDegree.get(n.id) || 0) === 0)
-  const order = []
+  const order: typeof nodes = []
   while (queue.length > 0) {
     const node = queue.shift()!
     order.push(node)
@@ -125,7 +125,9 @@ export async function executeWorkflow(
     }
 
     const upstreamEdges = edges.filter((e) => e.to === node.id)
-    const upstreamOutputs = upstreamEdges.map((e) => outputs.get(e.from)).filter(Boolean)
+    const upstreamOutputs = upstreamEdges
+      .map((e) => outputs.get(e.from))
+      .filter((o): o is string => typeof o === 'string' && o.length > 0)
     let nodeInput = ''
     if (i === 0 || upstreamOutputs.length === 0) {
       nodeInput = input

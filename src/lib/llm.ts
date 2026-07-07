@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { MAX_TOKENS } from '@/lib/constants'
+import { MAX_TOKENS, TIMEOUT } from '@/lib/constants'
 import { decryptApiKey } from '@/lib/crypto'
 
 // ====================================================
@@ -254,7 +254,7 @@ async function callOpenAICompatible(
     method: 'POST',
     headers,
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(120000),
+    signal: AbortSignal.timeout(TIMEOUT.LLM_NON_STREAM),
   })
   if (!res.ok) {
     const txt = await res.text()
@@ -366,13 +366,13 @@ async function* streamOpenAICompatible(
         Authorization: `Bearer ${options.apiKey}`,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(300000),
+      signal: AbortSignal.timeout(TIMEOUT.LLM_STREAM),
     })
   } catch (fetchError) {
     const err = fetchError as Error
     let errorMsg = '网络请求失败'
     if (err.name === 'TimeoutError' || err.message.includes('timeout')) {
-      errorMsg = '请求超时（300秒），请检查网络或模型服务是否可用'
+      errorMsg = `请求超时（${TIMEOUT.LLM_STREAM / 1000}秒），请检查网络或模型服务是否可用`
     } else if (err.message.includes('fetch failed')) {
       errorMsg = `无法连接到模型服务：${baseUrl}。请检查：1) API Key 是否已配置 2) 网络是否能访问该地址 3) 模型服务是否正常`
     } else if (err.message.includes('ECONNREFUSED')) {
@@ -664,7 +664,7 @@ async function* streamAnthropic(
       temperature: options.temperature ?? 0.7,
       stream: true,
     }),
-    signal: AbortSignal.timeout(300000),
+    signal: AbortSignal.timeout(TIMEOUT.LLM_STREAM),
   })
   if (!res.ok) {
     const txt = await res.text()

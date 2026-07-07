@@ -52,6 +52,23 @@ export const MAX_REPLY_AGENTS = 10
 export const RATE_LIMIT_CHAT_PER_MIN = 20
 
 /**
+ * 超时配置（毫秒）
+ * 统一集中管理，避免各业务文件硬编码不一致
+ */
+export const TIMEOUT = {
+  LLM_NON_STREAM: 120_000,        // 非流式 LLM 调用
+  LLM_STREAM: 300_000,            // 流式 LLM 调用
+  MCP: 30_000,                    // MCP 工具调用
+  SHELL: 30_000,                  // shell 工具执行
+  WEB_FETCH: 15_000,              // 网页抓取
+  CLI_DEFAULT: 120_000,           // CLI 运行时默认
+  CLI_OPENCLAW: 180_000,          // OpenClaw/Kimi/MiniMax/MiMo 运行时
+  CLI_ATOMCODE: 300_000,          // AtomCode 运行时
+  UPLOAD: 30_000,                 // 文件上传
+  CHAT_TOOLS: 60_000,             // 对话工具调用
+} as const
+
+/**
  * 应用版本号（与 CHANGELOG.md 保持同步）
  */
 export const APP_VERSION = '7.8.0'

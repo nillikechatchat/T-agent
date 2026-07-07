@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,6 +42,9 @@ async function ensureDefaults() {
 
 // GET /api/settings — 获取所有配置（敏感字段脱敏）
 export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   await ensureDefaults()
   const settings = await db.setting.findMany()
   const result: Record<string, { value: string; configured?: boolean; secret: boolean; category: string }> = {}
@@ -60,6 +64,12 @@ export async function GET(req: NextRequest) {
 // 敏感字段：值为空字符串表示不修改；值为非空表示更新；值为 "__CLEAR__" 表示清空
 export async function PUT(req: NextRequest) {
   try {
+    const session = await requireSession(req)
+    if (!session.ok) return session.response
+    if (session.role !== 'admin') {
+      return NextResponse.json({ error: '只有管理员可以修改系统设置' }, { status: 403 })
+    }
+
     const body = await req.json()
     const { settings } = body as { settings: Record<string, string> }
     if (!settings || typeof settings !== 'object') {

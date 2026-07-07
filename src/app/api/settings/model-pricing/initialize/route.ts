@@ -12,6 +12,9 @@ const USD_TO_CNY = 7.2
 export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '只有管理员可以初始化模型价格' }, { status: 403 })
+  }
 
   let count = 0
   for (const m of AVAILABLE_MODELS) {

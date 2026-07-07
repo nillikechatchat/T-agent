@@ -19,6 +19,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '只有管理员可以修改模型价格' }, { status: 403 })
+  }
 
   try {
     const body = await req.json()

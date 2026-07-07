@@ -8,6 +8,9 @@ export const dynamic = 'force-dynamic'
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '只有管理员可以修改模型价格' }, { status: 403 })
+  }
 
   const { id } = await params
   const existing = await db.modelPricing.findUnique({ where: { id } })
@@ -30,6 +33,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '只有管理员可以修改模型价格' }, { status: 403 })
+  }
 
   const { id } = await params
   await db.modelPricing.delete({ where: { id } })

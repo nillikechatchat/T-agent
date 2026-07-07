@@ -670,7 +670,7 @@ export function ChatView() {
       return
     }
     try {
-      const res = await api<{ systemPrompt: string; label: string; searchResults?: number; triggerDream?: boolean; agentId?: string }>('/api/chat/tools', {
+      const res = await api<{ systemPrompt: string; label: string; triggerDream?: boolean; agentId?: string }>('/api/chat/tools', {
         method: 'POST',
         body: JSON.stringify({
           action: 'execute_command',
@@ -681,9 +681,6 @@ export function ChatView() {
       if (res.systemPrompt) {
         const combined = `[快捷指令: ${res.label}]\n${res.systemPrompt}\n\n请基于以上信息回复。`
         handleSend(combined)
-      }
-      if (res.searchResults !== undefined) {
-        toast.success(`联网检索完成，获取 ${res.searchResults} 条结果`)
       }
       // 处理 /做梦 快捷指令：触发后端做梦流程
       if (res.triggerDream && currentAgent?.id) {

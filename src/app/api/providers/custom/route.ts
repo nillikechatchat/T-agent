@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { isSSRFSafe, encryptApiKey, decryptApiKey } from '@/lib/crypto'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +30,10 @@ function normalizeModels(models: unknown): CustomModel[] {
 }
 
 // GET /api/providers/custom — 列出所有自定义服务商（apiKey 脱敏）
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const providers = await db.customProvider.findMany({
     orderBy: { createdAt: 'desc' },
   })
@@ -51,6 +55,9 @@ export async function GET() {
 // models 支持 [{ id, name, inputPrice?, outputPrice? }]，价格为元/百万 token
 export async function POST(req: NextRequest) {
   try {
+    const session = await requireSession(req)
+    if (!session.ok) return session.response
+
     const body = await req.json()
     const { name, baseUrl, apiKey, models } = body
     if (!name || !baseUrl) {
@@ -67,6 +74,7 @@ export async function POST(req: NextRequest) {
         apiKey: apiKey ? encryptApiKey(String(apiKey)) : '',
         models: JSON.stringify(normalizeModels(models)),
         enabled: true,
+        createdBy: session.userId,
       },
     })
     return NextResponse.json({
@@ -74,7 +82,7 @@ export async function POST(req: NextRequest) {
         id: provider.id,
         name: provider.name,
         baseUrl: provider.baseUrl,
-          apiKeyMasked: provider.apiKey ? maskKey(decryptApiKey(provider.apiKey)) : '',
+        apiKeyMasked: provider.apiKey ? maskKey(decryptApiKey(provider.apiKey)) : '',
         apiKeyConfigured: !!provider.apiKey,
         models: normalizeModels(JSON.parse(provider.models || '[]')),
         enabled: provider.enabled,

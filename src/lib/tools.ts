@@ -9,6 +9,7 @@ import { promisify } from 'util'
 import { readFile, writeFile, listFiles, deleteFile } from '@/lib/workspace'
 import { getDefaultToolGuard } from '@/lib/tool-guard'
 import { isSSRFSafe, checkCommandSafety } from '@/lib/security'
+import { TIMEOUT } from '@/lib/constants'
 
 const execFileAsync = promisify(execFile)
 
@@ -157,7 +158,7 @@ const shellTool: BuiltinTool = {
     // 1. 安全检查：危险命令模式拦截（来自 security.ts）
     const safetyCheck = checkCommandSafety(command)
     if (!safetyCheck.safe) {
-      return { success: false, output: '', error: `命令被安全拦截：${safety.reason}` }
+      return { success: false, output: '', error: `命令被安全拦截：${safetyCheck.reason}` }
     }
 
     // 2. ToolGuard 规则检查（修复：必须 await）
@@ -176,7 +177,7 @@ const shellTool: BuiltinTool = {
       const { stdout, stderr } = await execFileAsync(
         process.platform === 'win32' ? 'cmd' : 'sh',
         process.platform === 'win32' ? ['/c', command] : ['-c', command],
-        { timeout: 30000, maxBuffer: 1024 * 1024, cwd }
+        { timeout: TIMEOUT.SHELL, maxBuffer: 1024 * 1024, cwd }
       )
       const output = (stdout || '').toString().trim()
       const errOutput = (stderr || '').toString().trim()
@@ -185,7 +186,7 @@ const shellTool: BuiltinTool = {
         output: output + (errOutput ? `\n[stderr]\n${errOutput.slice(0, 2000)}` : ''),
       }
     } catch (e) {
-      const err = e as NodeJS.ErrnoException & { stderr?: string; code?: string | number }
+      const err = e as NodeJS.ErrnoException & { stderr?: string; code?: string | number; signal?: string }
       if (err.signal === 'SIGTERM' || err.message?.includes('TIMEDOUT')) {
         return { success: false, output: '', error: '命令执行超时（30 秒）' }
       }
@@ -221,10 +222,7 @@ const webFetchTool: BuiltinTool = {
     }
 
     try {
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(15000),
-        headers: { 'User-Agent': 'T-Agent/1.0 (Agent Runtime)' },
-      })
+      const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT.WEB_FETCH), headers: { 'User-Agent': 'T-Agent/1.0 (Agent Runtime)' } })
       if (!res.ok) return { success: false, output: '', error: `抓取失败：${res.status}` }
       const html = await res.text()
       // 简易 HTML 转文本：去标签 + 压缩空白

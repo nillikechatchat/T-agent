@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { fetchAihotItems } from '@/lib/llm'
+import { requireSession } from '@/lib/session-guard'
+import { TIMEOUT } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -7,6 +9,9 @@ export const maxDuration = 60
 // 对话工具调用：联网检索 + 快捷指令处理
 export async function POST(req: NextRequest) {
   try {
+    const session = await requireSession(req)
+    if (!session.ok) return session.response
+
     const body = await req.json()
     const { action, params } = body
 

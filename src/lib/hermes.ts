@@ -994,20 +994,36 @@ export async function* hermesChatStream(
         })),
       })
 
-      // 执行每个工具：executeTool → yield「工具结果」事件 → 追加 tool role 消息
+      // 执行每个工具：并行执行（同轮 tool_call 彼此独立），按原始顺序追加 tool role 消息
+      const toolResults = await Promise.all(
+        pendingToolCalls.map(async (tc) => {
+          try {
+            const result = await executeTool(agentId || '', tc.name, tc.args)
+            return { callId: tc.id, name: tc.name, args: tc.args, result }
+          } catch (e) {
+            return {
+              callId: tc.id,
+              name: tc.name,
+              args: tc.args,
+              result: { success: false, output: '', error: (e as Error).message } as {
+                success: boolean
+                output: string
+                error?: string
+              },
+            }
+          }
+        })
+      )
+
+      // yield「工具结果」事件并按原始顺序追加 tool role 消息
       for (const tc of pendingToolCalls) {
-        let result: { success: boolean; output: string; error?: string }
-        try {
-          result = await executeTool(agentId || '', tc.name, tc.args)
-        } catch (e) {
-          result = { success: false, output: '', error: (e as Error).message }
-        }
+        const r = toolResults.find((x) => x.callId === tc.id)!
         // yield「工具结果」事件（带 callId，前端按 callId 更新占位条目为"完成"）
-        yield { type: 'tool_call', tool: tc.name, args: tc.args, callId: tc.id, result }
+        yield { type: 'tool_call', tool: tc.name, args: tc.args, callId: tc.id, result: r.result }
         // 追加 tool role 消息（OpenAI 协议要求，让 LLM 基于结果继续回复）
         chatMessages.push({
           role: 'tool',
-          content: JSON.stringify(result),
+          content: JSON.stringify(r.result),
           tool_call_id: tc.id,
         })
       }

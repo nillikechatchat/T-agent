@@ -3,12 +3,17 @@ import { writeFile, mkdir } from 'fs/promises'
 import { existsSync } from 'fs'
 import path from 'path'
 import { validateUploadedFile } from '@/lib/security'
+import { requireSession } from '@/lib/session-guard'
+import { TIMEOUT } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await requireSession(req)
+    if (!session.ok) return session.response
+
     const formData = await req.formData()
     const file = formData.get('file') as File | null
     if (!file) {

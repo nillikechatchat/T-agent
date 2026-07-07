@@ -1,16 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 // 回滚到指定版本：将智能体配置恢复为该版本快照，并创建当前配置的新快照
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const body = await req.json()
   const { versionId } = body as { versionId: string }
 
   if (!versionId) {
     return NextResponse.json({ error: 'versionId 必填' }, { status: 400 })
+  }
+
+  const agent = await db.agent.findUnique({ where: { id } })
+  if (!agent) {
+    return NextResponse.json({ error: '智能体不存在' }, { status: 404 })
+  }
+  if (session.role !== 'admin' && agent.createdBy !== session.userId && agent.createdBy !== '') {
+    return NextResponse.json({ error: '无权操作' }, { status: 403 })
   }
 
   const target = await db.agentVersion.findUnique({ where: { id: versionId } })

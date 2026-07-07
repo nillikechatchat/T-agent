@@ -2,33 +2,67 @@ import { NextRequest, NextResponse } from 'next/server'
 import { isRequestSecure } from '@/lib/cookie-utils'
 
 // ====================================================
-// Next.js 16 Proxy（原 middleware，已重命名）
-// 只做轻量级、Edge 兼容的操作：
-// 1. 公开路径放行
-// 2. 静态资源放行
-// 3. cookie 存在性检查（不验证有效性，有效性在 Node Runtime 验证）
-// 4. CSRF 校验（写操作必须携带 X-CSRF-Token header，与 cookie 一致）
-//    - 对于已登录但缺少 CSRF cookie 的请求，自动生成并下发 token
-//    - 首次请求跳过校验，后续请求正常校验
-// 5. 添加安全响应头
+// Next.js Middleware（全局入口）
+// Edge Runtime 兼容，只做轻量级检查：
+// 1. 公开路径 / 静态资源放行
+// 2. API 路由必须携带 session cookie（有效性由具体路由的 requireSession 二次校验）
+// 3. 写操作 CSRF 校验
+// 4. 安全响应头
+// 5. 高危接口限流兜底
 //
-// 严禁在此 import 任何 Node.js 模块（crypto/bcrypt/Prisma 等），
-// 否则 Turbopack 会反复报 "Edge Runtime" 错误并导致 dev server 不稳定。
+// 注意：此处不访问 Prisma/Node 模块，避免 Edge Runtime 不兼容。
 // ====================================================
 
-const PUBLIC_PATHS = ['/login', '/api/auth', '/api/matrix/incoming', '/api/health', '/api/api-docs', '/api/openapi.json']
+const PUBLIC_PATHS = [
+  '/login',
+  '/api/auth',
+  '/api/matrix/incoming',
+  '/api/health',
+  '/api/api-docs',
+  '/api/openapi.json',
+  '/api/route',
+]
+
 const SESSION_COOKIE = 't-agent-session'
 const CSRF_COOKIE = 't-agent-csrf'
 const CSRF_HEADER = 'x-csrf-token'
-
-// 需要 CSRF 校验的 HTTP 方法
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
-// Edge Runtime 兼容的 CSRF token 生成（使用 Web Crypto API）
+// 需要额外限流兜底的高危接口（路径前缀）
+const RATE_LIMITED_PATHS = [
+  '/api/conversations/',
+  '/api/group-chat/',
+  '/api/mcp/call',
+  '/api/workflows/run',
+  '/api/tasks/',
+  '/api/chat/upload',
+  '/api/agents/batch',
+]
+
+// 内存限流窗口（仅单实例生效；多实例生产环境建议换 Redis）
+const rateLimitMap = new Map<string, { count: number; resetAt: number }>()
+const RATE_LIMIT_MAX = 60
+const RATE_LIMIT_WINDOW_MS = 60_000
+
+function isPublicPath(pathname: string): boolean {
+  return PUBLIC_PATHS.some((p) => pathname.startsWith(p))
+}
+
+function isStaticAsset(pathname: string): boolean {
+  return (
+    pathname.startsWith('/_next') ||
+    pathname.endsWith('.svg') ||
+    pathname.endsWith('.ico') ||
+    pathname.endsWith('.png') ||
+    pathname.endsWith('.jpg') ||
+    pathname.endsWith('.jpeg') ||
+    pathname.endsWith('.webp')
+  )
+}
+
 function generateEdgeCsrfToken(): string {
   const array = new Uint8Array(32)
   crypto.getRandomValues(array)
-  // 转为 base64url
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
   let result = ''
   for (let i = 0; i < array.length; i += 3) {
@@ -43,86 +77,110 @@ function generateEdgeCsrfToken(): string {
   return result
 }
 
+function getClientIp(req: NextRequest): string {
+  const forwarded = req.headers.get('x-forwarded-for')
+  if (forwarded) return forwarded.split(',')[0].trim()
+  return req.headers.get('x-real-ip') ?? 'anonymous'
+}
+
+function checkRateLimit(req: NextRequest): boolean {
+  const pathname = req.nextUrl.pathname
+  if (!RATE_LIMITED_PATHS.some((p) => pathname.startsWith(p))) return true
+  // SSE 流式端点不限流（避免中断长连接）
+  if (pathname.endsWith('/stream') || pathname.endsWith('/sse')) return true
+
+  const key = `${getClientIp(req)}:${pathname}`
+  const now = Date.now()
+  const entry = rateLimitMap.get(key)
+  if (!entry || now > entry.resetAt) {
+    rateLimitMap.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS })
+    return true
+  }
+  entry.count++
+  return entry.count <= RATE_LIMIT_MAX
+}
+
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl
 
-  // 1. 公开路径放行
-  if (PUBLIC_PATHS.some((p) => pathname.startsWith(p))) {
+  // 1. 公开路径 / 静态资源放行
+  if (isPublicPath(pathname) || isStaticAsset(pathname)) {
     return NextResponse.next()
   }
 
-  // 2. 静态资源放行
-  if (
-    pathname.startsWith('/_next') ||
-    pathname.endsWith('.svg') ||
-    pathname.endsWith('.ico') ||
-    pathname.endsWith('.png') ||
-    pathname.endsWith('.jpg') ||
-    pathname.endsWith('.webp')
-  ) {
-    return NextResponse.next()
-  }
-
-  // 3. cookie 存在性检查（仅看有没有，不查内存 session —— 那是 Node Runtime 的事）
-  const sessionToken = req.cookies.get(SESSION_COOKIE)?.value
-  if (!sessionToken) {
-    if (pathname.startsWith('/api/')) {
-      return NextResponse.json({ error: '未登录', code: 'UNAUTHORIZED' }, { status: 401 })
+  // 2. API 路由必须携带 session cookie
+  if (pathname.startsWith('/api/')) {
+    const sessionToken = req.cookies.get(SESSION_COOKIE)?.value
+    if (!sessionToken) {
+      return NextResponse.json(
+        { error: '未登录或会话已过期', code: 'UNAUTHORIZED' },
+        { status: 401 }
+      )
     }
-    const loginUrl = new URL('/login', req.url)
-    return NextResponse.redirect(loginUrl)
+
+    // 3. 高危接口限流兜底
+    if (!checkRateLimit(req)) {
+      return NextResponse.json(
+        { error: '请求过于频繁，请稍后再试', code: 'RATE_LIMITED' },
+        { status: 429 }
+      )
+    }
+  } else {
+    // 非 API 页面路由：无 cookie 重定向到登录页
+    const sessionToken = req.cookies.get(SESSION_COOKIE)?.value
+    if (!sessionToken) {
+      const loginUrl = new URL('/login', req.url)
+      return NextResponse.redirect(loginUrl)
+    }
   }
 
   // 4. CSRF 校验（仅对 /api/ 写操作，排除 SSE 流式端点）
-  let shouldSkipCsrf = false
   let newCsrfToken: string | null = null
+  let shouldSkipCsrf = false
 
   if (pathname.startsWith('/api/') && WRITE_METHODS.has(req.method.toUpperCase())) {
-    // SSE 流式端点豁免
     const isSseEndpoint = pathname.endsWith('/stream') || pathname.endsWith('/sse')
     if (!isSseEndpoint) {
       const cookieToken = req.cookies.get(CSRF_COOKIE)?.value
       const headerToken = req.headers.get(CSRF_HEADER)
 
       if (!cookieToken) {
-        // CSRF cookie 不存在 → 自动生成并下发，跳过当前请求校验
-        // 这样用户刷新页面后首次写操作不会报错
         newCsrfToken = generateEdgeCsrfToken()
         shouldSkipCsrf = true
       } else if (!headerToken || cookieToken !== headerToken) {
-        // cookie 存在但 header 不匹配 → 可能是前端遗漏，也自动刷新
         newCsrfToken = generateEdgeCsrfToken()
         shouldSkipCsrf = true
       }
     }
   }
 
-  // 5. 添加安全响应头
+  // 5. 安全响应头
   const res = NextResponse.next()
   res.headers.set('X-Content-Type-Options', 'nosniff')
   res.headers.set('X-Frame-Options', 'DENY')
-  res.headers.set('X-XSS-Protection', '1; mode=block')
   res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
 
-  // 如果需要下发新的 CSRF token
   if (newCsrfToken) {
     res.cookies.set(CSRF_COOKIE, newCsrfToken, {
-      httpOnly: false, // 前端 JS 需要读取
+      httpOnly: false,
       secure: isRequestSecure(req),
       sameSite: 'lax',
       path: '/',
-      maxAge: 7 * 24 * 60 * 60, // 7 天
+      maxAge: 7 * 24 * 60 * 60,
     })
   }
 
-  // 如果 CSRF 校验未跳过且失败，返回 403
-  if (!shouldSkipCsrf && pathname.startsWith('/api/') && WRITE_METHODS.has(req.method.toUpperCase())) {
+  // 兜底的 CSRF 拒绝
+  if (
+    !shouldSkipCsrf &&
+    pathname.startsWith('/api/') &&
+    WRITE_METHODS.has(req.method.toUpperCase())
+  ) {
     const isSseEndpoint = pathname.endsWith('/stream') || pathname.endsWith('/sse')
     if (!isSseEndpoint) {
       const cookieToken = req.cookies.get(CSRF_COOKIE)?.value
       const headerToken = req.headers.get(CSRF_HEADER)
       if (cookieToken && (!headerToken || cookieToken !== headerToken)) {
-        // 这种情况不应该发生（上面已经处理了），但作为兜底
         return NextResponse.json(
           { error: 'CSRF token 缺失或无效', code: 'CSRF_INVALID' },
           { status: 403 }
@@ -135,6 +193,5 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // 排除静态资源、图片、favicon
   matcher: ['/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|webp|ico)$).*)'],
 }

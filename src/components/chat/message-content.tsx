@@ -5,8 +5,44 @@
 import { useMemo, useState, useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
-import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter'
+import oneDark from 'react-syntax-highlighter/dist/cjs/styles/prism/one-dark'
+import tsx from 'react-syntax-highlighter/dist/cjs/languages/prism/tsx'
+import typescript from 'react-syntax-highlighter/dist/cjs/languages/prism/typescript'
+import javascript from 'react-syntax-highlighter/dist/cjs/languages/prism/javascript'
+import python from 'react-syntax-highlighter/dist/cjs/languages/prism/python'
+import bash from 'react-syntax-highlighter/dist/cjs/languages/prism/bash'
+import json from 'react-syntax-highlighter/dist/cjs/languages/prism/json'
+import yaml from 'react-syntax-highlighter/dist/cjs/languages/prism/yaml'
+import sql from 'react-syntax-highlighter/dist/cjs/languages/prism/sql'
+import go from 'react-syntax-highlighter/dist/cjs/languages/prism/go'
+import rust from 'react-syntax-highlighter/dist/cjs/languages/prism/rust'
+import java from 'react-syntax-highlighter/dist/cjs/languages/prism/java'
+import cpp from 'react-syntax-highlighter/dist/cjs/languages/prism/cpp'
+import css from 'react-syntax-highlighter/dist/cjs/languages/prism/css'
+import html from 'react-syntax-highlighter/dist/cjs/languages/prism/markup'
+
+SyntaxHighlighter.registerLanguage('tsx', tsx)
+SyntaxHighlighter.registerLanguage('typescript', typescript)
+SyntaxHighlighter.registerLanguage('javascript', javascript)
+SyntaxHighlighter.registerLanguage('python', python)
+SyntaxHighlighter.registerLanguage('bash', bash)
+SyntaxHighlighter.registerLanguage('json', json)
+SyntaxHighlighter.registerLanguage('yaml', yaml)
+SyntaxHighlighter.registerLanguage('sql', sql)
+SyntaxHighlighter.registerLanguage('go', go)
+SyntaxHighlighter.registerLanguage('rust', rust)
+SyntaxHighlighter.registerLanguage('java', java)
+SyntaxHighlighter.registerLanguage('cpp', cpp)
+SyntaxHighlighter.registerLanguage('css', css)
+SyntaxHighlighter.registerLanguage('html', html)
+SyntaxHighlighter.registerLanguage('jsx', javascript)
+SyntaxHighlighter.registerLanguage('ts', typescript)
+SyntaxHighlighter.registerLanguage('js', javascript)
+SyntaxHighlighter.registerLanguage('py', python)
+SyntaxHighlighter.registerLanguage('sh', bash)
+SyntaxHighlighter.registerLanguage('yml', yaml)
+SyntaxHighlighter.registerLanguage('shell', bash)
 import { cn } from '@/lib/utils'
 import {
   Bot,

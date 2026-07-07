@@ -6,10 +6,14 @@ import { Sidebar } from '@/components/app/sidebar'
 import { Header } from '@/components/app/header'
 import { Footer } from '@/components/app/footer'
 import { useAppStore } from '@/lib/store'
-import { AgentDetailPanel } from '@/components/app/agent-detail-panel'
 import { CommandPalette } from '@/components/app/command-palette'
 import { ErrorBoundary, ViewErrorBoundary } from '@/components/error-boundary'
 import { cn } from '@/lib/utils'
+
+const AgentDetailPanel = dynamic(
+  () => import('@/components/app/agent-detail-panel').then((m) => ({ default: m.AgentDetailPanel })),
+  { ssr: false }
+)
 
 // ====================================================
 // 视图懒加载（编程之禅·简洁 / 系统之美·模块化）

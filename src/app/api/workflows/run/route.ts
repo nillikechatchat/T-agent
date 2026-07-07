@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -56,6 +57,9 @@ function topoSort(nodes: RunNode[], edges: RunEdge[]): RunNode[] {
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await requireSession(req)
+    if (!session.ok) return session.response
+
     const body = await req.json()
     const { nodes = [], edges = [], input = '', workflowName = '未命名工作流' } = body as {
       nodes: RunNode[]
@@ -114,7 +118,7 @@ export async function POST(req: NextRequest) {
       const upstreamEdges = edges.filter((e) => e.to === node.id)
       const upstreamOutputs = upstreamEdges
         .map((e) => outputs.get(e.from))
-        .filter(Boolean)
+        .filter((o): o is string => typeof o === 'string' && o.length > 0)
 
       let nodeInput = ''
       if (i === 0 || upstreamOutputs.length === 0) {

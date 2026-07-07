@@ -8,6 +8,7 @@
 
 import { spawn, type ChildProcess } from 'child_process'
 import { db } from '@/lib/db'
+import { TIMEOUT } from '@/lib/constants'
 
 // ----------------------------------------------------
 // 类型定义
@@ -477,11 +478,11 @@ class McpClientManager {
     }
 
     return new Promise((resolve, reject) => {
-      // 超时保护（默认 30 秒）
+      // 超时保护（默认 TIMEOUT.MCP 毫秒）
       const timer = setTimeout(() => {
         meta.pending.delete(rpcId)
         reject(new Error(`stdio 请求超时: ${method}`))
-      }, 30000)
+      }, TIMEOUT.MCP)
 
       meta.pending.set(rpcId, {
         resolve: (v) => {
@@ -548,7 +549,7 @@ class McpClientManager {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(req),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(TIMEOUT.MCP),
     })
 
     if (!resp.ok) {

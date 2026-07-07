@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { localRuntime, type DreamType } from '@/lib/local-runtime'
 import { getDefaultModel } from '@/lib/llm'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
 // 列出做梦记录
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(_req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const dreams = await localRuntime.dream.list(id)
   return NextResponse.json({ dreams })
@@ -14,6 +18,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
 // 触发做梦
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const body = await req.json().catch(() => ({}))
   const type = (body.type || 'consolidation') as DreamType

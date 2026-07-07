@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { localRuntime, type MemoryType } from '@/lib/local-runtime'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 // 列出智能体的记忆
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const url = new URL(req.url)
   const type = url.searchParams.get('type') as MemoryType | null
@@ -23,6 +27,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
 // 创建记忆
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const body = await req.json()
   try {
@@ -66,6 +73,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
 // 删除记忆（批量）
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const url = new URL(req.url)
   const memoryId = url.searchParams.get('memoryId')

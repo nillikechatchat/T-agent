@@ -80,14 +80,17 @@ async function ensureDefaultAgents() {
 
       // 绑定到 pi-agent
       if (skills.length > 0) {
-        await db.agentSkill.createMany({
-          data: skills.map((s) => ({
-            agentId: piAgent.id,
-            skillId: s.id,
-            enabled: true,
-          })),
-          skipDuplicates: true,
-        })
+        try {
+          await db.agentSkill.createMany({
+            data: skills.map((s) => ({
+              agentId: piAgent.id,
+              skillId: s.id,
+              enabled: true,
+            })),
+          })
+        } catch {
+          // 已存在则忽略唯一约束冲突
+        }
       }
     } catch (e) {
       console.error('为 pi-agent 绑定技能失败:', e)
@@ -106,14 +109,17 @@ async function ensureDefaultAgents() {
       })
 
       if (skills.length > 0) {
-        await db.agentSkill.createMany({
-          data: skills.map((s) => ({
-            agentId: hunterAgent.id,
-            skillId: s.id,
-            enabled: true,
-          })),
-          skipDuplicates: true,
-        })
+        try {
+          await db.agentSkill.createMany({
+            data: skills.map((s) => ({
+              agentId: hunterAgent.id,
+              skillId: s.id,
+              enabled: true,
+            })),
+          })
+        } catch {
+          // 已存在则忽略唯一约束冲突
+        }
       }
     } catch (e) {
       console.error('为 AI捕手 绑定技能失败:', e)

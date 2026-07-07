@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
-import { getDefaultToolGuard } from '@/lib/tool-guard'
+import { getDefaultToolGuard, type GuardAction } from '@/lib/tool-guard'
 
 export const dynamic = 'force-dynamic'
+
+const VALID_ACTIONS: GuardAction[] = ['allow', 'deny', 'approve', 'log']
 
 // GET /api/tool-guard/rules — 返回所有工具安全规则
 export async function GET(req: NextRequest) {
@@ -34,13 +36,19 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       )
     }
+    if (!VALID_ACTIONS.includes(action)) {
+      return NextResponse.json(
+        { error: `action 必须是 ${VALID_ACTIONS.join('/')} 之一` },
+        { status: 400 }
+      )
+    }
 
     const guard = await getDefaultToolGuard()
     await guard.addRule({
       name: String(name),
       toolName: String(toolName),
       pattern: String(pattern),
-      action: String(action),
+      action: action as GuardAction,
       reason: String(reason || ''),
       enabled: enabled !== undefined ? Boolean(enabled) : true,
       priority: typeof priority === 'number' ? priority : 100,

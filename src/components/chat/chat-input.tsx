@@ -253,7 +253,6 @@ export function ChatInput({
               <span className="text-cyan-600 dark:text-cyan-400 shrink-0 hidden sm:inline">· /指令</span>
               <span className="text-violet-600 dark:text-violet-400 shrink-0 hidden md:inline">· 创建任务</span>
               <span className="text-amber-600 dark:text-amber-400 shrink-0 hidden md:inline">· 📎文件上传</span>
-              {webSearchEnabled && <span className="text-violet-600 dark:text-violet-400 shrink-0">· 🌐联网</span>}
             </>
           )}
         </span>

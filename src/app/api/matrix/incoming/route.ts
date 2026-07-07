@@ -124,7 +124,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    await processIncomingMessage(body)
+    await processIncomingMessage({ ...body, roomId, body: messageText })
   } catch (e) {
     console.error('[matrix/incoming] 处理消息失败:', (e as Error).message)
     // 处理失败不影响 200 响应（bridge 不重试）

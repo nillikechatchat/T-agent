@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 // 获取单次执行详情（含步骤 JSON）
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const run = await db.workflowRun.findUnique({
     where: { id },
@@ -31,7 +35,13 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 }
 
 // 删除执行记录
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '只有管理员可以删除工作流执行记录' }, { status: 403 })
+  }
+
   const { id } = await params
   await db.workflowRun.delete({ where: { id } })
   return NextResponse.json({ ok: true })

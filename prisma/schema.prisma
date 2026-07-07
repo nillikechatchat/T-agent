@@ -152,6 +152,7 @@ model Conversation {
   agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
   messages  Message[]
 
+  @@index([agentId])
   @@index([createdBy])
 }
 
@@ -191,6 +192,7 @@ model Task {
   updatedAt       DateTime @updatedAt
   agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
 
+  @@index([agentId])
   @@index([scheduleEnabled, nextRunAt])
   @@index([createdBy])
 }
@@ -305,8 +307,11 @@ model CustomProvider {
   apiKey    String                  // API Key（明文存储，前端脱敏展示）
   models    String   @default("[]") // JSON 数组：[{id, name, inputPrice?, outputPrice?}]，支持价格配置
   enabled   Boolean  @default(true)
+  createdBy String   @default("")  // 创建者用户 ID（空字符串表示系统默认）
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([createdBy])
 }
 
 // 模型价格配置：用户可自定义任意模型的价格（覆盖内置默认价格）

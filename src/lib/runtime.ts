@@ -24,6 +24,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { randomUUID } from 'crypto'
 import { chatCompletion } from '@/lib/llm'
+import { TIMEOUT } from '@/lib/constants'
 
 const execFileAsync = promisify(execFile)
 
@@ -74,10 +75,10 @@ async function getCLIVersion(command: string, versionArgs: string[] = ['--versio
 }
 
 // 构建安全环境变量（过滤敏感 API Key）
-function buildSafeEnv(extra?: Record<string, string>): Record<string, string> {
-  const safeEnv: Record<string, string> = {}
+function buildSafeEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
+  const safeEnv: NodeJS.ProcessEnv = { NODE_ENV: process.env.NODE_ENV }
   for (const key of ['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TERM', 'SYSTEMROOT', 'TEMP', 'TMP']) {
-    if (process.env[key]) safeEnv[key] = process.env[key]!
+    if (process.env[key]) safeEnv[key] = process.env[key]
   }
   if (extra) Object.assign(safeEnv, extra)
   return safeEnv
@@ -150,7 +151,7 @@ async function runCLI(
   args: string[],
   options: CLIExecOptions = {}
 ): Promise<{ stdout: string; stderr: string }> {
-  const { timeout = 120000, cwd, env, maxBuffer = 5 * 1024 * 1024 } = options
+  const { timeout = TIMEOUT.CLI_DEFAULT, cwd, env, maxBuffer = 5 * 1024 * 1024 } = options
   const safeEnv = buildSafeEnv(env)
   const { stdout, stderr } = await execFileAsync(command, args, {
     timeout,
@@ -235,7 +236,7 @@ export interface RuntimeOptions {
   temperature?: number
   maxTurns?: number // agent 循环最大轮次
   systemPrompt?: string
-  timeout?: number // 执行超时（毫秒），默认 120000
+  timeout?: number // 执行超时（毫秒），默认 TIMEOUT.CLI_DEFAULT
   workingDir?: string // 工作目录
   // 运行时特有配置
   hermesProfile?: string // Hermes profile 名称
@@ -660,7 +661,7 @@ class OpenClawRuntime implements RuntimeAdapter {
         prompt,
         'inline',
         '--prompt-file',
-        { timeout: options.timeout ?? 180000, cwd: options.workingDir, env: modelEnv }
+        { timeout: options.timeout ?? TIMEOUT.CLI_OPENCLAW, cwd: options.workingDir, env: modelEnv }
       )
       return {
         content: stdout.trim(),
@@ -742,7 +743,7 @@ class KimiCodeRuntime implements RuntimeAdapter {
     try {
       const { stdout, stderr } = await runCLIWithPrompt(
         'kimi', args, prompt, 'inline', '--prompt-file',
-        { timeout: options.timeout ?? 180000, cwd: options.workingDir, env: modelEnv }
+        { timeout: options.timeout ?? TIMEOUT.CLI_OPENCLAW, cwd: options.workingDir, env: modelEnv }
       )
       return { content: stdout.trim(), turns: 1, stoppedReason: 'completed', durationMs: Date.now() - start, stderr: stderr.trim() || undefined }
     } catch (e) {
@@ -802,7 +803,7 @@ class MiniMaxCodeRuntime implements RuntimeAdapter {
     try {
       const { stdout, stderr } = await runCLIWithPrompt(
         'mmx', args, prompt, 'inline', '--prompt-file',
-        { timeout: options.timeout ?? 180000, cwd: options.workingDir, env: modelEnv }
+        { timeout: options.timeout ?? TIMEOUT.CLI_OPENCLAW, cwd: options.workingDir, env: modelEnv }
       )
       return { content: stdout.trim(), turns: 1, stoppedReason: 'completed', durationMs: Date.now() - start, stderr: stderr.trim() || undefined }
     } catch (e) {
@@ -862,7 +863,7 @@ class MiMoCodeRuntime implements RuntimeAdapter {
     try {
       const { stdout, stderr } = await runCLIWithPrompt(
         'mimo', args, prompt, 'inline', '--prompt-file',
-        { timeout: options.timeout ?? 180000, cwd: options.workingDir, env: modelEnv }
+        { timeout: options.timeout ?? TIMEOUT.CLI_OPENCLAW, cwd: options.workingDir, env: modelEnv }
       )
       return { content: stdout.trim(), turns: 1, stoppedReason: 'completed', durationMs: Date.now() - start, stderr: stderr.trim() || undefined }
     } catch (e) {
@@ -951,7 +952,7 @@ class AtomCodeRuntime implements RuntimeAdapter {
         prompt,
         'file', // 使用 --prompt-file 临时文件，支持长 prompt
         '--prompt-file',
-        { timeout: options.timeout ?? 300000, cwd: options.workingDir, env: modelEnv } // AtomCode agent 循环较长，给 5 分钟
+        { timeout: options.timeout ?? TIMEOUT.CLI_ATOMCODE, cwd: options.workingDir, env: modelEnv } // AtomCode agent 循环较长，给 5 分钟
       )
       return {
         content: stdout.trim(),

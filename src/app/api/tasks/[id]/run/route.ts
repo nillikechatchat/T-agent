@@ -1,16 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { executeScheduledTask } from '@/lib/scheduler'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 // 手动触发可能耗时较长（LLM 调用），放宽超时
 export const maxDuration = 300
 
 // POST /api/tasks/[id]/run —— 手动触发任务执行
-export async function POST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const { id } = await params
   const task = await db.task.findUnique({ where: { id } })
   if (!task) return NextResponse.json({ error: '任务不存在' }, { status: 404 })
+  if (session.role !== 'admin' && task.createdBy !== session.userId) {
+    return NextResponse.json({ error: '无权执行该任务' }, { status: 403 })
+  }
 
   const result = await executeScheduledTask(id)
   if (!result.success) {
