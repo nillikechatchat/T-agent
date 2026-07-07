@@ -28,12 +28,40 @@ const viewLoading = () => (
     <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
   </div>
 )
+
+const CHUNK_ERROR_PATTERNS = [
+  'Failed to load chunk',
+  'Loading chunk',
+  'Loading CSS chunk',
+  'Failed to fetch dynamically imported module',
+]
+
+function isChunkError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err)
+  return CHUNK_ERROR_PATTERNS.some((pattern) => message.includes(pattern))
+}
+
+async function loadWithRetry<T>(loader: () => Promise<T>): Promise<T> {
+  const maxAttempts = 3
+  let lastError: unknown
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await loader()
+    } catch (e) {
+      lastError = e
+      if (!isChunkError(e) || attempt === maxAttempts) break
+      await new Promise((resolve) => setTimeout(resolve, 300 * attempt))
+    }
+  }
+  throw lastError
+}
+
 const dyn = (
   // 模块可能导出非组件成员（类型/常量），用 unknown 索引签名兼容所有模块
   loader: () => Promise<{ [key: string]: unknown }>,
   name: string
 ) =>
-  dynamic(() => loader().then((m) => ({ default: m[name] as ComponentType })), {
+  dynamic(() => loadWithRetry(loader).then((m) => ({ default: m[name] as ComponentType })), {
     ssr: false,
     loading: viewLoading,
   })

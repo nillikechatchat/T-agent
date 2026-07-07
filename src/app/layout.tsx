@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
+import { ChunkErrorHandler } from "@/components/chunk-error-handler";
 
 // 系统字体回退 - 避免构建时 Google Fonts 网络请求
 const geistSans = {
@@ -32,6 +33,7 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
       >
+        <ChunkErrorHandler />
         <ThemeProvider>
           {children}
         </ThemeProvider>

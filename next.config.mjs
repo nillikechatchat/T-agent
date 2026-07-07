@@ -30,6 +30,28 @@ const nextConfig = {
       "@radix-ui/react-tooltip",
     ],
   },
+
+  // 防止旧版本 HTML 被浏览器/CDN 缓存，避免新版本部署后引用已删除的 chunk
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        has: [
+          {
+            type: 'header',
+            key: 'accept',
+            value: '(.*text/html.*)',
+          },
+        ],
+        headers: [
+          {
+            key: 'cache-control',
+            value: 'public, max-age=0, must-revalidate',
+          },
+        ],
+      },
+    ]
+  },
 };
 
 export default nextConfig;
