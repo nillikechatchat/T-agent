@@ -55,13 +55,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           return
         }
 
-        logger.info('收到流式对话请求', {
-          userId: session.userId,
-          agentId: conversation.agentId,
-          conversationId: id,
-          isResume,
-        })
-
         // 2. 保存用户消息（“继续”为恢复指令，不重复保存）
         const isResume = content.trim() === '继续'
         let userMsg
@@ -75,6 +68,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             },
           })
         }
+
+        logger.info('收到流式对话请求', {
+          userId: session.userId,
+          agentId: conversation.agentId,
+          conversationId: id,
+          isResume,
+        })
 
         // 3. 获取历史消息
         let history = await db.message.findMany({
