@@ -72,6 +72,8 @@ tool-results/
 
 # agent 工作上下文（开发过程记录）
 agent-ctx/
+workspaces/
+data/
 
 # 工作日志（开发过程记录）
 worklog.md

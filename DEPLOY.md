@@ -15,6 +15,53 @@ bun run start
 `npm run start` 会设置 `NODE_ENV=production` 并启动 `.next/standalone/server.js`，
 **不会**创建 `/_next/webpack-hmr` WebSocket，因此也不会出现 HMR 连接失败的报错。
 
+## Docker Compose 一键部署
+
+```bash
+# 复制并编辑环境变量
+cp .env.example .env
+# 编辑 .env，至少配置 DATABASE_URL、ADMIN_PASSWORD 等
+
+# 启动
+docker compose up -d
+```
+
+- 应用监听宿主机的 `3000` 端口
+- SQLite 数据会持久化到 `./data`
+- 容器内置 `/api/health` 健康检查
+
+### 带 Nginx 反向代理（80/443）
+
+```nginx
+upstream t_agent {
+    server 127.0.0.1:3000;
+}
+
+server {
+    listen 80;
+    server_name your-domain.com;
+
+    location / {
+        proxy_pass http://t_agent;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+生产环境不需要 WebSocket Upgrade，但保留这三行对 dev 和一般长连接都有好处：
+
+```nginx
+proxy_http_version 1.1;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection "upgrade";
+```
+
 ## 开发环境通过反向代理访问
 
 如果在开发环境（`bun run dev`）后面挂了 Nginx/Traefik 等反向代理，必须让代理支持 WebSocket Upgrade，否则会出现：
