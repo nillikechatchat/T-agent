@@ -8,10 +8,10 @@
 
 *借鉴 [SCALE OS](https://scale-os.hongmaple.top/) 方法论，以"物理约束替代提示词自律"为核心哲学*
 
-[![Version](https://img.shields.io/badge/version-v7.8.0-emerald?style=flat-square&logo=semver)](https://gitcode.com/u012823422/T-agent)
+[![Version](https://img.shields.io/badge/version-v7.8.1-emerald?style=flat-square&logo=semver)](https://gitcode.com/u012823422/T-agent)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square&logo=opensourceinitiative)](https://gitcode.com/u012823422/T-agent)
 [![Build](https://img.shields.io/badge/build-passing-brightgreen?style=flat-square&logo=githubactions)](https://gitcode.com/u012823422/T-agent)
-[![Tests](https://img.shields.io/badge/tests-116%2F116-brightgreen?style=flat-square&logo=vitest)](https://gitcode.com/u012823422/T-agent)
+[![Tests](https://img.shields.io/badge/tests-121%2F121-brightgreen?style=flat-square&logo=vitest)](https://gitcode.com/u012823422/T-agent)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?style=flat-square&logo=typescript)](https://www.typescriptlang.org)
 [![Prisma](https://img.shields.io/badge/Prisma-6-teal?style=flat-square&logo=prisma)](https://www.prisma.io)

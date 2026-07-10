@@ -4,6 +4,29 @@
 
 ---
 
+## v7.8.1（2026-07-10）
+
+### 优化与修复
+
+**阶段四：测试、稳定性与可观测性**
+- 新增 `tests/constraint.test.ts`：覆盖 FSM 状态机、非法转换、最大转换次数、ConstraintEngine 的 hook/detector 全链路
+- 新增 `tests/metrics.test.ts`：覆盖应用指标、LLM 调用统计、错误率、健康检查
+- 流式中断断点续跑：新增 `StreamCheckpoint` 模型、`StreamSnapshot` 类型、`resumeSnapshot/onCheckpoint` 选项，支持发送“继续”恢复生成
+- 监控与可观测增强：`recordLlmCall()` 指标、`resetMetrics()` 测试重置、hermes/stream 路由关键节点结构化日志
+- 修复 LLM 调用网络错误提示：超时、连接失败、域名解析等场景给出更友好的中文报错
+
+**生产与部署**
+- 修复 `next/script` `beforeInteractive` 在 App Router 根布局中的位置错误，改用原生 `<script>` 标签，解决登录按钮无法点击的问题
+- 新增 `ChunkErrorHandler` 与内联脚本兜底：chunk 加载失败时自动带缓存穿透参数刷新
+- 视图懒加载重试：`page.tsx` 的 `dyn()` 封装增加 3 次重试
+- 新增 `Dockerfile`、`docker-compose.yml`、`.dockerignore` 与 `DEPLOY.md` 生产部署文档
+- `src/proxy.ts` matcher 排除 `/_next/webpack-hmr`，避免 HMR WebSocket 被代理拦截
+
+**门禁检查**
+- Gate 5 版本号同步：7 处全部更新到 v7.8.1 ✅
+
+---
+
 ## v7.8.0（2026-06-28）
 
 ### 执行闭环 + 记忆治理
