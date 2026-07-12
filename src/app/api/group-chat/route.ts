@@ -139,7 +139,7 @@ export async function POST(req: NextRequest) {
     const orderedIds = uniqueAgentIds.filter((id) => agentMap.has(id))
 
     // 默认标题：用智能体名称拼接
-    const orderedAgentNames = orderedIds.map((id) => agentMap.get(id)!.name)
+    const orderedAgentNames = orderedIds.map((id) => (agentMap.get(id) as any).name)
     const fallbackTitle = orderedAgentNames.length > 3
       ? `${orderedAgentNames.slice(0, 3).join('、')} 等 ${orderedAgentNames.length} 人群聊`
       : orderedAgentNames.join('、') + ' 群聊'

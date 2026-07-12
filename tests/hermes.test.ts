@@ -29,7 +29,7 @@ describe('HERMES_SYSTEM_PROMPT 系统提示常量', () => {
   })
 })
 
-describe('HermesOptions 类型导出（编译期校验）', () => {
+describe('HermesOptions 类型（编译期校验）', () => {
   it('应可构造符合 HermesOptions 的对象', () => {
     const opts: HermesOptions = {
       model: 'glm-4.6',
@@ -67,6 +67,77 @@ describe('HermesOptions 类型导出（编译期校验）', () => {
     expect(opts.resumeSnapshot?.toolTurn).toBe(2)
     expect(opts.resumeSnapshot?.fullReply).toBe('already')
   })
+
+  it('应支持 maxToolTurns 限制工具调用轮数', () => {
+    const opts: HermesOptions = { maxToolTurns: 5 }
+    expect(opts.maxToolTurns).toBe(5)
+  })
+
+  it('应支持所有可选字段的边界值', () => {
+    const opts: HermesOptions = {
+      model: '',
+      temperature: 0,
+      maxToolTurns: 1,
+    }
+    expect(opts.model).toBe('')
+    expect(opts.temperature).toBe(0)
+    expect(opts.maxToolTurns).toBe(1)
+  })
+})
+
+describe('StreamSnapshot 断点续跑数据结构', () => {
+  it('应支持 JSON 序列化往返（兼容 checkpoint 持久化）', () => {
+    const snapshot: StreamSnapshot = {
+      chatMessages: [
+        { role: 'system', content: 'You are a helpful assistant.' },
+        { role: 'user', content: 'Hello' },
+        { role: 'assistant', content: 'Hi there!', tool_calls: [] },
+      ],
+      fullReply: 'Hi there!',
+      fullThinking: '',
+      toolTurn: 1,
+      usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+    }
+
+    const serialized = JSON.stringify(snapshot)
+    const deserialized: StreamSnapshot = JSON.parse(serialized)
+
+    expect(deserialized.chatMessages).toHaveLength(3)
+    expect(deserialized.chatMessages[0].role).toBe('system')
+    expect(deserialized.fullReply).toBe('Hi there!')
+    expect(deserialized.toolTurn).toBe(1)
+    expect(deserialized.usage.inputTokens).toBe(100)
+  })
+
+  it('toolTurn 初始值应为 0', () => {
+    const snapshot: StreamSnapshot = {
+      chatMessages: [],
+      fullReply: '',
+      fullThinking: '',
+      toolTurn: 0,
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    }
+    expect(snapshot.toolTurn).toBe(0)
+  })
+
+  it('应支持 tool_call_id 字段', () => {
+    const snapshot: StreamSnapshot = {
+      chatMessages: [
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ name: 'read_file', arguments: { path: 'test.txt' } }],
+          tool_call_id: 'call_abc123',
+        },
+      ],
+      fullReply: '',
+      fullThinking: '',
+      toolTurn: 1,
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    }
+    expect(snapshot.chatMessages[0].tool_call_id).toBe('call_abc123')
+    expect(snapshot.chatMessages[0].tool_calls).toHaveLength(1)
+  })
 })
 
 describe('parseWorkflowMentions 工作流 @ 解析（hermes 重新导出）', () => {
@@ -91,7 +162,6 @@ describe('parseWorkflowMentions 工作流 @ 解析（hermes 重新导出）', ()
   })
 
   it('太短的名称（少于 2 字符）不应被匹配', () => {
-    // 正则限制 {2,20}
     expect(parseWorkflowMentions('@a 测试')).toEqual([])
   })
 
@@ -108,5 +178,10 @@ describe('parseWorkflowMentions 工作流 @ 解析（hermes 重新导出）', ()
   it('应去除 @ 前缀只返回名称', () => {
     const result = parseWorkflowMentions('@测试工作流')
     expect(result[0]).not.toContain('@')
+  })
+
+  it('消息中含 @智能体名 应被正确解析为工作流名', () => {
+    const result = parseWorkflowMentions('@代码审查 @发布 ? 你的想法')
+    expect(result).toContain('代码审查')
   })
 })

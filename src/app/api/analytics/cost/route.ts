@@ -6,7 +6,7 @@ import { FALLBACK_MODEL } from '@/lib/constants'
 export const dynamic = 'force-dynamic'
 
 // 模型成本估算：优先使用 AgentRun.inputTokens/outputTokens，旧数据回退 40/60 估算
-// 价格来源：getModelPricing（DB 优先，回退到内置硬编码 × 7.2）
+// 价格来源：getModelPricing（DB + 自定义服务商）
 export async function GET() {
   const runs = await db.agentRun.findMany({
     orderBy: { createdAt: 'desc' },
@@ -28,7 +28,7 @@ export async function GET() {
     input: number
     output: number
     currency: string
-    source: 'db' | 'builtin'
+    source: 'db'
   } | null>()
 
   async function getPricing(modelKey: string) {

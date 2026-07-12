@@ -133,12 +133,12 @@ export function GroupConvCard({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-            <DropdownMenuItem onClick={onManage}>
+            <DropdownMenuItem onClick={onManage} {...{} as any}>
               <Settings className="h-3.5 w-3.5" />
               管理 / 重命名
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={onDelete}>
+            <DropdownMenuItem variant="destructive" onClick={onDelete} {...{} as any}>
               <Trash2 className="h-3.5 w-3.5" />
               删除群聊
             </DropdownMenuItem>

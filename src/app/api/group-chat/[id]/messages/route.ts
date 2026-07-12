@@ -197,7 +197,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       .filter((a): a is NonNullable<typeof a> => !!a)
 
     // 所有智能体信息（用于 @ 解析）
-    const allAgentInfos = orderedAgents.map((a) => ({ id: a.id, name: a.name }))
+    const allAgentInfos = orderedAgents.map((a: any) => ({ id: a.id, name: a.name }))
 
     // 3. 保存用户消息
     const userMessage = await db.groupMessage.create({
@@ -291,7 +291,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
       // 跳过已回复的智能体
       if (repliedAgentIds.has(current.id)) continue
-      const agent = agentMap.get(current.id)
+      const agent = agentMap.get(current.id) as any
       if (!agent) continue
 
       repliedAgentIds.add(current.id)

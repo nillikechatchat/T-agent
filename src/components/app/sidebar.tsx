@@ -30,18 +30,12 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip'
 import { useTheme } from 'next-themes'
 import { useEffect, useState } from 'react'
-import { AVAILABLE_MODELS } from '@/lib/models'
 
-// 将模型 ID 转换为用户可读的模型名称
-// 1. custom: 前缀的自定义模型：解析出真实模型 ID（最后一段）
-// 2. 回退：直接显示原始 ID
 function getModelDisplayName(modelId: string): string {
   if (modelId.startsWith('custom:')) {
     const parts = modelId.split(':')
     return parts[parts.length - 1]
   }
-  const builtin = AVAILABLE_MODELS.find((m) => m.id === modelId)
-  if (builtin) return builtin.name
   return modelId
 }
 

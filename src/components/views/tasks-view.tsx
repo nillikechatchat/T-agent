@@ -201,24 +201,24 @@ function TaskCard({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-              <DropdownMenuItem onClick={() => onEdit(task)}>
+              <DropdownMenuItem onClick={() => onEdit(task)} {...{} as any}>
                 <Pencil className="h-3.5 w-3.5" /> 编辑
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onRun(task.id)}>
+              <DropdownMenuItem onClick={() => onRun(task.id)} {...{} as any}>
                 <Play className="h-3.5 w-3.5 text-emerald-500" /> 立即执行
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => onStatusChange(task.id, 'in_progress')}>
+              <DropdownMenuItem onClick={() => onStatusChange(task.id, 'in_progress')} {...{} as any}>
                 <PlayCircle className="h-3.5 w-3.5 text-cyan-500" /> 标记进行中
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onStatusChange(task.id, 'completed')}>
+              <DropdownMenuItem onClick={() => onStatusChange(task.id, 'completed')} {...{} as any}>
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> 标记已完成
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onStatusChange(task.id, 'failed')}>
+              <DropdownMenuItem onClick={() => onStatusChange(task.id, 'failed')} {...{} as any}>
                 <XCircle className="h-3.5 w-3.5 text-rose-500" /> 标记失败
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onClick={() => onDelete(task.id)}>
+              <DropdownMenuItem variant="destructive" onClick={() => onDelete(task.id)} {...{} as any}>
                 <Trash2 className="h-3.5 w-3.5" /> 删除
               </DropdownMenuItem>
             </DropdownMenuContent>

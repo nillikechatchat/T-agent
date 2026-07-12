@@ -1,8 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
-  typescript: { ignoreBuildErrors: true },
-  reactStrictMode: false,
+  typescript: { ignoreBuildErrors: false },
+  reactStrictMode: true,
   allowedDevOrigins: ["*.space-z.ai", "*.z.ai", "*.monkeycode-ai.online", "36.151.150.131"],
 
   // 性能优化（系统之美·模块化）：

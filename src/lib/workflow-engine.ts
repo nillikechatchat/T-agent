@@ -111,7 +111,7 @@ export async function executeWorkflow(
 
   for (let i = 0; i < order.length; i++) {
     const node = order[i]
-    const agent = agentMap.get(node.agentId)
+    const agent = agentMap.get(node.agentId) as any
     if (!agent) {
       steps.push({
         agentName: node.agentName,

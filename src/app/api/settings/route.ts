@@ -82,7 +82,7 @@ export async function PUT(req: NextRequest) {
 
     const updates: Promise<unknown>[] = []
     for (const [key, value] of Object.entries(settings)) {
-      const existing = settingMap.get(key)
+      const existing = settingMap.get(key) as any
       if (!existing) continue
 
       let finalValue = value

@@ -5,19 +5,16 @@
 // ====================================================
 
 // 指标数据结构
-interface Metrics {
-  // 请求计数
+export interface Metrics {
   requestCount: number
   errorCount: number
-  // 响应时间（毫秒）
   responseTimeSum: number
   responseTimeMax: number
   responseTimeMin: number
-  // 按状态码分类
   statusCounts: Record<string, number>
-  // 按路径分类的请求数
   pathCounts: Record<string, number>
-  // LLM 调用指标
+  startedAt: number
+  lastUpdatedAt: number
   llmCallCount: number
   llmErrorCount: number
   llmTokenSum: number
@@ -48,6 +45,9 @@ export function getMetrics(): Metrics & {
   uptime: number
   avgResponseTime: number
   errorRate: number
+  avgLlmTokens: number
+  avgLlmDuration: number
+  llmErrorRate: number
   memoryUsage: NodeJS.MemoryUsage
 } {
   const uptime = Date.now() - metrics.startedAt

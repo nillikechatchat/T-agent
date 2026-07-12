@@ -26,6 +26,12 @@ describe('workspace 路径校验', () => {
 
   it('空路径应被拒绝', () => {
     expect(validatePath('')).toBe(false)
+    expect(validatePath('   ')).toBe(false)
+  })
+
+  it('纯空白字符应被拒绝', () => {
+    expect(validatePath('   ')).toBe(false)
+    expect(validatePath('\t')).toBe(false)
   })
 })
 
@@ -37,9 +43,45 @@ describe('workspace 安全边界', () => {
   })
 
   it('特殊字符路径应被拒绝', () => {
-    // Windows 盘符
     expect(validatePath('D:\\secret')).toBe(false)
-    // Unix 绝对路径
     expect(validatePath('/secret')).toBe(false)
+  })
+
+  it('. 开头合法文件目录应通过', () => {
+    expect(validatePath('.hidden')).toBe(true)
+    expect(validatePath('.config/settings.json')).toBe(true)
+  })
+
+  it('深度嵌套合法路径应通过', () => {
+    expect(validatePath('a/b/c/d/e/f/g/file.txt')).toBe(true)
+  })
+
+  it('当前目录 . 应通过', () => {
+    expect(validatePath('.')).toBe(true)
+  })
+
+  it('父目录 .. 应被拒', () => {
+    expect(validatePath('..')).toBe(false)
+  })
+})
+
+describe('路径穿越变体', () => {
+  it('编码后的路径穿越应被拒绝', () => {
+    expect(validatePath('..%2F..%2Fetc%2Fpasswd')).toBe(false)
+  })
+
+  it('Windows 风格的路径穿越应被拒绝', () => {
+    expect(validatePath('..\\Windows\\System32')).toBe(false)
+    expect(validatePath('..\\..\\secret')).toBe(false)
+  })
+
+  it('规范化后仍是路径穿越的应被拒绝', () => {
+    expect(validatePath('foo/../..')).toBe(false)
+    expect(validatePath('./../..')).toBe(false)
+  })
+
+  it('含 .. 前缀的文件名应被拒绝', () => {
+    expect(validatePath('..hidden')).toBe(false)
+    expect(validatePath('..config')).toBe(false)
   })
 })

@@ -1404,7 +1404,7 @@ export function WorkflowsView() {
                           : 'border-border group-hover:border-emerald-500/40',
                         active && 'border-emerald-500 shadow-lg shadow-emerald-500/20'
                       )}
-                      style={{ height: NODE_H }}
+                      style={{ height: NODE_H } as React.CSSProperties}
                     >
                       {/* 顶部渐变条 */}
                       <div

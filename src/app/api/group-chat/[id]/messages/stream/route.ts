@@ -306,7 +306,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           .map((aid) => agentMap.get(aid))
           .filter((a): a is NonNullable<typeof a> => !!a)
 
-        const allAgentInfos = orderedAgents.map((a) => ({ id: a.id, name: a.name }))
+        const allAgentInfos = orderedAgents.map((a: any) => ({ id: a.id, name: a.name }))
 
         // 3. 保存用户消息
         const userMessage = await db.groupMessage.create({
@@ -416,7 +416,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           chainDepth++
 
           if (repliedAgentIds.has(current.id)) continue
-          const agent = agentMap.get(current.id)
+          const agent = agentMap.get(current.id) as any
           if (!agent) continue
 
           repliedAgentIds.add(current.id)

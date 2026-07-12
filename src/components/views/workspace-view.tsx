@@ -222,7 +222,7 @@ function FileTreeItem({
         <button
           onClick={() => toggleDir(node.path)}
           className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-          style={{ paddingLeft: indent + 8 }}
+          style={{ paddingLeft: indent + 8 } as React.CSSProperties}
         >
           {expanded ? (
             <ChevronDown className="h-3.5 w-3.5 shrink-0" />
@@ -263,7 +263,7 @@ function FileTreeItem({
           ? 'bg-primary/10 text-primary font-medium'
           : 'text-muted-foreground hover:bg-accent hover:text-foreground',
       )}
-      style={{ paddingLeft: indent + 8 + 20 }}
+      style={{ paddingLeft: indent + 8 + 20 } as React.CSSProperties}
     >
       <FileIcon filePath={node.path} className="h-3.5 w-3.5 shrink-0" />
       <span className="truncate">{node.name}</span>
