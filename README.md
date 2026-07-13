@@ -8,10 +8,10 @@
 
 *借鉴 [SCALE OS](https://scale-os.hongmaple.top/) 方法论，以"物理约束替代提示词自律"为核心哲学*
 
-[![Version](https://img.shields.io/badge/version-v8.0.0-emerald?style=flat-square&logo=semver)](https://gitcode.com/u012823422/T-agent)
+[![Version](https://img.shields.io/badge/version-v7.8.2-emerald?style=flat-square&logo=semver)](https://gitcode.com/u012823422/T-agent)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square&logo=opensourceinitiative)](https://gitcode.com/u012823422/T-agent)
 [![Build](https://img.shields.io/badge/build-passing-brightgreen?style=flat-square&logo=githubactions)](https://gitcode.com/u012823422/T-agent)
-[![Tests](https://img.shields.io/badge/tests-121%2F121-brightgreen?style=flat-square&logo=vitest)](https://gitcode.com/u012823422/T-agent)
+[![Tests](https://img.shields.io/badge/tests-169%2F169-brightgreen?style=flat-square&logo=vitest)](https://gitcode.com/u012823422/T-agent)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?style=flat-square&logo=typescript)](https://www.typescriptlang.org)
 [![Prisma](https://img.shields.io/badge/Prisma-6-teal?style=flat-square&logo=prisma)](https://www.prisma.io)
@@ -47,7 +47,7 @@ T-agent 是一个**企业级 AI 智能体管理平台**，融合 SCALE OS 方法
 | **FSM 状态机** | `src/lib/constraint/fsm.ts` | 7 状态 + 合法转换映射，非法转换抛错 |
 | **Hook 拦截器** | `src/lib/constraint/hooks.ts` | 7 种 Hook 类型，优先级排序，任一拒绝即中止 |
 | **9 大检测器** | `src/lib/constraint/detectors.ts` | 偷懒/暴力重试/越权/幻觉/死循环/Token浪费/上下文丢失/过早终止/范围蔓延 |
-| **约束引擎** | `src/lib/constraint/index.ts` | 集成 FSM + Hook + 检测器 |
+| **约束引擎** | `src/lib/constraint/index.ts` | 集成 FSM + Hook + 9 大检测器 + riskScore 风险评分（0-1） |
 | **反惰性机制** | `src/lib/anti-lazy.ts` | 5 维检测 + 自动纠正提示注入 |
 
 ### 🧠 智能体核心能力
@@ -57,7 +57,8 @@ T-agent 是一个**企业级 AI 智能体管理平台**，融合 SCALE OS 方法
 - **Rails 钩子系统**：SafetyRail / TaskCompletionRail / TokenLimitRail / LoggingRail
 - **子智能体**：createSubagent + 独立工作区 + 异步执行
 - **任务循环控制**：follow_up / steer / abort
-- **记忆模块**：艾宾浩斯遗忘曲线 + 做梦整理 + 洞察生成
+- **记忆模块**：艾宾浩斯遗忘曲线 + 做梦整理 + 洞察生成 + **Shared Selective Memory**（同 tag 智能体经验共享）
+- **知识库**：RAG 检索增强 + `searchKnowledge` 语义搜索 + **agentId 隔离** + **同 tag 共享** + 记忆→知识库自动升级管线
 
 ### 🧩 技能生态（54+ 技能）
 
@@ -102,7 +103,7 @@ T-agent 是一个**企业级 AI 智能体管理平台**，融合 SCALE OS 方法
 系统选择 → Agent 选择 → 痛点诊断 → 架构预设 → 技能选择 → 偏好设置 → 生成配置
 ```
 
-- 8 个痛点检测：AI偷懒 / 暴力重试 / 幻觉 / 越权 / 上下文丢失 / 范围蔓延 / 过早终止 / Token浪费
+- 9 个痛点检测：AI偷懒 / 暴力重试 / 幻觉 / 越权 / 上下文丢失 / 范围蔓延 / 过早终止 / Token浪费 / 死循环
 - 自动生成 `AGENTS.md` / `CLAUDE.md` / 安装脚本
 
 ### ⌨️ CLI 工具链（8 个工具）
