@@ -25,6 +25,10 @@
 **门禁恢复**
 - FSM `maxTransitions` 改为 `Number.MAX_SAFE_INTEGER`，移除冗余次级阻断，以 `MAX_TOOL_TURNS` 为准一限制
 
+**构建与部署**
+- `prebuild` 脚本增加 `.next` 缓存清理，解决远程自动更新时的 stale cache 问题
+- `build` 脚本前置 `prisma generate`，避免 Prisma 客户端过期导致 `generate is not a function`
+
 **阶段四：测试、稳定性与可观测性**
 - 新增 `tests/constraint.test.ts`：覆盖 FSM 状态机、非法转换、最大转换次数、ConstraintEngine 的 hook/detector 全链路
 - 新增 `tests/metrics.test.ts`：覆盖应用指标、LLM 调用统计、错误率、健康检查

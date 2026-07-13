@@ -20,4 +20,12 @@
   - 自定义服务商支持关联模型信息（models JSON 数组含 id/name/价格）
   - 历史保存的裸模型 ID（如 glm-4.6、deepseek-chat）通过 findCustomProviderForModel 兼容匹配
   - 设置页只展示自定义服务商管理区域，移除内置厂商 API 配置卡片
-  - 默认模型选择器、智能体模型选择器、对话模型切换器均改为自定义服务商模型列表
+   - 默认模型选择器、智能体模型选择器、对话模型切换器均改为自定义服务商模型列表
+
+[代码变动必须同步文档与变更记录]
+- Date: 2026-07-13
+- Context: 用户要求每次代码修改都需配套文档和变更记录
+- Instructions:
+  - 任何代码改动必须同步更新 CHANGELOG.md 对应版本条目
+  - 涉及架构/模块变化的改动必须同步更新 ARCHITECTURE.md
+  - 版本号变更必须同步 package.json、constants.ts、version.ts、README.md、ARCHITECTURE.md（顶部+底部）、CONTRIBUTING.md、CHANGELOG.md 共 7 处
