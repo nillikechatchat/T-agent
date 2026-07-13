@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 19981 -H 0.0.0.0 2>&1 | tee dev.log",
-    "build": "next build && node -e \"const fs=require('fs');try{fs.cpSync('.next/static','.next/standalone/.next/static',{recursive:true});fs.cpSync('public','.next/standalone/public',{recursive:true})}catch(e){console.log('standalone copy skipped:',e.message)}\"",
+    "prebuild": "rm -rf .next",
+    "build": "prisma generate && next build && node -e \"const fs=require('fs');try{fs.cpSync('.next/static','.next/standalone/.next/static',{recursive:true});fs.cpSync('public','.next/standalone/public',{recursive:true})}catch(e){console.log('standalone copy skipped:',e.message)}\"",
     "start": "NODE_ENV=production bun .next/standalone/server.js 2>&1 | tee server.log",
     "lint": "eslint .",
     "test": "vitest run",
