@@ -79,6 +79,9 @@ export interface ConstraintRunResult {
   error?: string
   // 本步骤命中的检测器结果
   detections: DetectionResult[]
+  // 风险评分 0-1（基于检测器严重度加权计算）
+  // 0 = 无风险，<0.3 = 低风险，<0.6 = 中风险，>=0.6 = 高风险
+  riskScore: number
   // 是否被 Hook 拦截（pre-action 返回 allow:false）
   blocked: boolean
   // 拦截或失败原因
@@ -89,6 +92,27 @@ export interface ConstraintRunResult {
   state: AgentRunState
   // 当前完整历史（只读副本）
   history: RunHistoryEntry[]
+}
+
+// 严重度 → 风险分数映射
+const SEVERITY_SCORE: Record<string, number> = {
+  low: 0.1,
+  medium: 0.3,
+  high: 0.6,
+  critical: 0.9,
+}
+
+/**
+ * 计算综合风险评分 0-1
+ * 公式: max(各检测器分数) + 0.05 × (非低风险检测数 - 1)，上限 1.0
+ */
+export function computeRiskScore(detections: DetectionResult[]): number {
+  if (detections.length === 0) return 0
+  const scores = detections.map((d) => SEVERITY_SCORE[d.severity] ?? 0)
+  const base = Math.max(...scores)
+  const extraDetections = detections.filter((d) => d.severity !== 'low').length - 1
+  const cumulative = base + Math.max(0, extraDetections) * 0.05
+  return Math.min(1, Math.round(cumulative * 100) / 100)
 }
 
 // 约束引擎配置
@@ -336,11 +360,13 @@ export class ConstraintEngine {
 
   // 构建运行结果
   private buildResult(partial: Partial<ConstraintRunResult>): ConstraintRunResult {
+    const detections = partial.detections ?? []
     return {
       success: partial.success ?? false,
       result: partial.result,
       error: partial.error,
-      detections: partial.detections ?? [],
+      detections,
+      riskScore: computeRiskScore(detections),
       blocked: partial.blocked ?? false,
       blockReason: partial.blockReason,
       hasCriticalDetection: partial.hasCriticalDetection ?? false,

@@ -292,8 +292,53 @@ async function sedimentExperience(
       tags: '经验沉淀,执行闭环',
     })
     logger.info('经验已沉淀', { agentId, category: context.error ? 'error' : 'quality' })
+
+    // 自动升级：当同类经验累计 >= 3 条时，自动合成知识库条目
+    promoteExperienceToKnowledge(agentId).catch(() => {})
   } catch (e) {
     logger.warn('经验沉淀失败', { agentId, error: (e as Error).message })
+  }
+}
+
+async function promoteExperienceToKnowledge(agentId: string): Promise<void> {
+  try {
+    const { db } = await import('@/lib/db')
+    const { createKnowledge } = await import('@/lib/knowledge')
+
+    const experiences = await db.memory.findMany({
+      where: { agentId, category: 'experience', consolidated: false },
+      select: { id: true, content: true, importance: true },
+      orderBy: { createdAt: 'desc' },
+    })
+
+    if (experiences.length < 3) return
+
+    const totalImportance = experiences.reduce((s, e) => s + e.importance, 0)
+    if (totalImportance < 2.0) return
+
+    const title = `经验总结 · ${new Date().toISOString().slice(0, 10)}`
+    const content = experiences
+      .map((e) => `- ${e.content}`)
+      .join('\n')
+
+    await createKnowledge({
+      title,
+      category: 'ai-evolution',
+      content: `## 自动沉淀的经验记录\n\n${content}`,
+      tags: '经验总结,自动沉淀,执行闭环',
+      source: 'api',
+      agentId,
+    })
+
+    // 标记为已整合，避免重复升级
+    await db.memory.updateMany({
+      where: { id: { in: experiences.map((e) => e.id) } },
+      data: { consolidated: true },
+    })
+
+    logger.info('经验已自动升级至知识库', { agentId, experienceCount: experiences.length })
+  } catch (e) {
+    logger.warn('经验自动升级失败', { agentId, error: (e as Error).message })
   }
 }
 
@@ -973,6 +1018,7 @@ export async function* hermesChatStream(
               logger.warn('工具调用触发约束检测（非拦截）', {
                 agentId,
                 tool: chunk.tool,
+                riskScore: constraintResult.riskScore,
                 detections: constraintResult.detections.map((d) => `${d.severity}:${d.message}`),
               })
             }

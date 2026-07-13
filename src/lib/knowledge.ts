@@ -34,10 +34,11 @@ export interface UpdateKnowledgeInput {
 
 // 列表查询参数
 export interface ListKnowledgeParams {
+  agentId?: string
   category?: string
   search?: string
   status?: string
-  createdByFilter?: Array<Record<string, unknown>> // 用户隔离 OR 条件
+  createdByFilter?: Array<Record<string, unknown>>
 }
 
 // 计算字数：中文按字计算，整体取字符数
@@ -72,9 +73,11 @@ function computeSummary(content: string): string {
 // 列出知识库条目（支持分类筛选与搜索）
 // ====================================================
 export async function listKnowledge(params: ListKnowledgeParams = {}) {
-  const { category, search, status, createdByFilter } = params
-  // 构建 where 条件
+  const { agentId, category, search, status, createdByFilter } = params
   const where: Record<string, unknown> = {}
+  if (agentId) {
+    where.OR = [{ agentId }, { agentId: null }]
+  }
   if (category && category !== 'all') {
     where.category = category
   }
@@ -224,6 +227,8 @@ export async function searchKnowledge(query: string, limit: number = 5, agentId?
 // 用于注入到智能体的 system prompt 中实现 RAG 检索增强
 // ====================================================
 export async function buildKnowledgeContext(agentId: string, query: string): Promise<string> {
+  const q = query.trim()
+
   // 1. 查询与 agentId 关联的知识库条目（最多 10 条）
   const agentItems = await db.knowledgeBase.findMany({
     where: {
@@ -235,36 +240,12 @@ export async function buildKnowledgeContext(agentId: string, query: string): Pro
   })
 
   // 2. 按查询关键词搜索匹配的条目（仅当前 agent 专属 + 全局共享，最多 5 条）
-  // 修复：原 searchKnowledge 为全局搜索，会泄露其他 agent 的私有知识，改为按 agentId 过滤
-  const q = query.trim()
-  const searchItems = q
-    ? await db.knowledgeBase.findMany({
-        where: {
-          status: 'active',
-          AND: [
-            {
-              OR: [
-                { agentId: agentId }, // 当前 agent 专属条目
-                { agentId: null },    // 全局共享条目
-              ],
-            },
-            {
-              OR: [
-                { title: { contains: q } },
-                { description: { contains: q } },
-                { content: { contains: q } },
-                { tags: { contains: q } },
-                { summary: { contains: q } },
-              ],
-            },
-          ],
-        },
-        orderBy: { updatedAt: 'desc' },
-        take: 5,
-      })
-    : []
+  const searchItems = q ? await searchKnowledge(q, 5, agentId) : []
 
-  // 3. 合并去重（按 id）
+  // 3. Shared Selective Memory: 同 tag 智能体的知识库条目（最多 5 条）
+  const sharedItems = await getSharedKnowledge(agentId)
+
+  // 4. 合并去重（按 id）
   const seen = new Set<string>()
   const merged: Array<{
     id: string
@@ -274,7 +255,7 @@ export async function buildKnowledgeContext(agentId: string, query: string): Pro
     summary: string
     tags: string
   }> = []
-  for (const item of [...agentItems, ...searchItems]) {
+  for (const item of [...agentItems, ...searchItems, ...sharedItems]) {
     if (seen.has(item.id)) continue
     seen.add(item.id)
     merged.push({
@@ -289,13 +270,53 @@ export async function buildKnowledgeContext(agentId: string, query: string): Pro
 
   if (merged.length === 0) return ''
 
-  // 4. 拼接成上下文字符串
+  // 5. 拼接成上下文字符串
   const parts = merged.map((item, idx) => {
-    const header = `## 知识条目 ${idx + 1}：${item.title}`
+    const shared = sharedItems.some((s) => s.id === item.id)
+    const header = `## ${shared ? '[共享] ' : ''}知识条目 ${idx + 1}：${item.title}`
     const meta = `分类：${item.category}${item.tags ? ` | 标签：${item.tags}` : ''}`
     const body = item.content || item.summary || '（无内容）'
     return `${header}\n${meta}\n\n${body}`
   })
 
   return `以下是从知识库中检索到的相关资料，供你回答问题时参考：\n\n${parts.join('\n\n---\n\n')}`
+}
+
+/**
+ * Shared Selective Memory: 获取同 tag 智能体的知识库条目
+ * 当当前智能体有 tags 时，加载其他共享同一 tag 的智能体的知识库条目
+ */
+async function getSharedKnowledge(agentId: string) {
+  try {
+    const agent = await db.agent.findUnique({
+      where: { id: agentId },
+      select: { tags: true },
+    })
+    if (!agent?.tags) return []
+
+    const tagList = agent.tags.split(',').map((t) => t.trim()).filter(Boolean)
+    if (tagList.length === 0) return []
+
+    const peerAgents = await db.agent.findMany({
+      where: {
+        id: { not: agentId },
+        OR: tagList.map((tag) => ({ tags: { contains: tag } })),
+      },
+      select: { id: true },
+    })
+    if (peerAgents.length === 0) return []
+
+    const peerIds = peerAgents.map((a) => a.id)
+
+    return db.knowledgeBase.findMany({
+      where: {
+        agentId: { in: peerIds },
+        status: 'active',
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 5,
+    })
+  } catch {
+    return []
+  }
 }

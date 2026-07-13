@@ -6,6 +6,7 @@
 
 import { db } from '@/lib/db'
 import { hermesChat } from '@/lib/hermes'
+import { createKnowledge } from '@/lib/knowledge'
 import { createNamedLogger } from '@/lib/logger'
 
 const logger = createNamedLogger('scheduler')
@@ -245,17 +246,14 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
     if (agent?.type === 'hunter' && reply.trim().length > 100) {
       try {
         const dateStr = new Date().toISOString().slice(0, 10)
-        await db.knowledgeBase.create({
-          data: {
-            title: `AI 日报 ${dateStr}`,
-            description: `${agent.name} 自动生成的 AI 前沿资讯日报`,
-            category: 'ai-evolution',
-            content: reply,
-            tags: 'AI日报,自动生成,aihot',
-            source: 'api',
-            agentId: task.agentId,
-            status: 'active',
-          },
+        await createKnowledge({
+          title: `AI 日报 ${dateStr}`,
+          description: `${agent.name} 自动生成的 AI 前沿资讯日报`,
+          category: 'ai-evolution',
+          content: reply,
+          tags: 'AI日报,自动生成,aihot',
+          source: 'api',
+          agentId: task.agentId,
         })
         logger.info('AI捕手日报已写入知识库', { taskId, agentId: task.agentId, dateStr })
       } catch (e) {

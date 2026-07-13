@@ -230,18 +230,72 @@ class MemoryModule {
         take: 3,
       })) as MemoryItem[]
 
-      // 3. 合并去重：命中的在前，兜底高重要性记忆在后
+      // 3. Shared Selective Memory: 加载同 tag 智能体的经验记忆
+      const sharedMemories = (await this.getSharedExperience(agentId)) as MemoryItem[]
+
+      // 4. 合并去重：命中的在前，兜底高重要性记忆在后，共享经验末尾
       const matchedIds = new Set(matched.map((m) => m.id))
-      const all = [...matched, ...topMemories.filter((t) => !matchedIds.has(t.id))]
+      const all = [
+        ...matched,
+        ...topMemories.filter((t) => !matchedIds.has(t.id)),
+        ...sharedMemories.filter((s) => !matchedIds.has(s.id)),
+      ]
       if (all.length === 0) return ''
 
-      const lines = all.map((m, i) =>
-        `${i + 1}. [${m.category}] ${m.summary || m.content.slice(0, 120)}`
-      )
+      const lines = all.map((m, i) => {
+        const prefix = sharedMemories.some((s) => s.id === m.id)
+          ? '[共享经验] '
+          : ''
+        return `${i + 1}. ${prefix}[${m.category}] ${m.summary || m.content.slice(0, 120)}`
+      })
       return `\n\n## 历史记忆（与当前话题相关）\n${lines.join('\n')}\n`
     } catch (e) {
       console.error('[localRuntime.memory.buildContext] error:', (e as Error).message)
       return ''
+    }
+  }
+
+  /**
+   * Shared Selective Memory: 获取同 tag 智能体的高重要性经验记忆
+   * 当当前智能体有 tags 时，加载其他共享同一 tag 的智能体的经验记忆
+   */
+  private async getSharedExperience(
+    agentId: string
+  ): Promise<MemoryItem[]> {
+    try {
+      const agent = await db.agent.findUnique({
+        where: { id: agentId },
+        select: { tags: true },
+      })
+      if (!agent?.tags) return []
+
+      const tagList = agent.tags.split(',').map((t) => t.trim()).filter(Boolean)
+      if (tagList.length === 0) return []
+
+      // 找到 share 同一个 tag 的其他智能体（SQLite 不支持 array containment，用 LIKE）
+      const peerAgents = await db.agent.findMany({
+        where: {
+          id: { not: agentId },
+          // 任一个 tag 匹配
+          OR: tagList.map((tag) => ({ tags: { contains: tag } })),
+        },
+        select: { id: true },
+      })
+      if (peerAgents.length === 0) return []
+
+      const peerIds = peerAgents.map((a) => a.id)
+
+      return (await db.memory.findMany({
+        where: {
+          agentId: { in: peerIds },
+          category: 'experience',
+          importance: { gte: 0.6 },
+        },
+        orderBy: [{ importance: 'desc' }, { lastAccessed: 'desc' }],
+        take: 5,
+      })) as MemoryItem[]
+    } catch {
+      return []
     }
   }
 

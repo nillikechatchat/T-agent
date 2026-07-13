@@ -8,6 +8,23 @@
 
 ### 优化与修复
 
+**记忆沉淀与知识库对齐**
+- 记忆→知识库自动化管线：`sedimentExperience` 沉淀经验后自动检查同类经验累计（>=3 条且总重要性>=2.0），触发 `promoteExperienceToKnowledge` 合成知识库条目
+- `buildKnowledgeContext` 复用 `searchKnowledge()` 消除 30 行重复查询逻辑，确保 agentId 隔离一致性
+- `listKnowledge` 新增 `agentId` 过滤参数，支持按智能体维度查看知识库
+- scheduler 的 hunter 日报写入改用 `createKnowledge()` 替代直接 db 调用，自动补全 `summary`/`wordCount`
+
+**Shared Selective Memory（共享记忆）**
+- `buildContext` 新增 `getSharedExperience()`: 加载同 tag 智能体的高重要性（>=0.6）经验记忆，上下文标记 [共享经验]
+- `buildKnowledgeContext` 新增 `getSharedKnowledge()`: 加载同 tag 智能体的知识库条目，上下文标记 [共享]
+
+**TrustX 风险评分**
+- `ConstraintRunResult` 新增 `riskScore: number`（0-1 综合风险评分），`computeRiskScore()` 公开函数基于 9 大检测器严重度加权计算
+- hermes 工具调用约束检测日志追加 `riskScore` 字段
+
+**门禁恢复**
+- FSM `maxTransitions` 改为 `Number.MAX_SAFE_INTEGER`，移除冗余次级阻断，以 `MAX_TOOL_TURNS` 为准一限制
+
 **阶段四：测试、稳定性与可观测性**
 - 新增 `tests/constraint.test.ts`：覆盖 FSM 状态机、非法转换、最大转换次数、ConstraintEngine 的 hook/detector 全链路
 - 新增 `tests/metrics.test.ts`：覆盖应用指标、LLM 调用统计、错误率、健康检查
