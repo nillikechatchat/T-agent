@@ -4,6 +4,19 @@
 
 ---
 
+## v8.0.0（2026-07-14）
+
+### 构建修复
+
+- 修复 `npm run build` 报错 `TypeError: generate is not a function`
+- 根本原因：Next.js 16 默认使用 Turbopack 打包，`next.config.mjs` 中的 `turbopack: false` 无效（该字段是对象配置，非布尔开关）
+- 修复方案：`build` 脚本添加 `--webpack` 标志，显式使用 Webpack 打包
+
+**门禁检查**
+- Gate 5 版本号同步：7 处全部更新到 v8.0.0 ✅
+
+---
+
 ## v7.8.1（2026-07-10）
 
 ### 优化与修复

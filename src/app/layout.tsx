@@ -14,7 +14,7 @@ const geistMono = {
 };
 
 export const metadata: Metadata = {
-  title: "T-agent · 智能体管理平台 v7.8.1",
+  title: "T-agent · 智能体管理平台 v8.0.0",
   description: "一站式 AI 智能体管理平台：多运行时支持、记忆+做梦模块、工作流编排、Markdown 渲染、实时追踪 AI 前沿动态与论文。",
   keywords: ["AI Agent", "智能体平台", "LLM", "多智能体", "Agent Management", "Hermes", "OpenClaw", "记忆模块", "做梦模块"],
   authors: [{ name: "T-agent" }],

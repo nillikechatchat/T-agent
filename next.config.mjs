@@ -5,9 +5,6 @@ const nextConfig = {
   reactStrictMode: true,
   allowedDevOrigins: ["*.space-z.ai", "*.z.ai", "*.monkeycode-ai.online", "36.151.150.131"],
 
-  // Node 18 环境下 Turbopack 偶发 generate is not a function，回退 webpack
-  turbopack: false,
-
   // 性能优化（系统之美·模块化）：
   // optimizePackageImports 让 Next.js 只打包实际使用到的导出，
   // 避免整个图标库 / 组件库被打进首屏 bundle。
