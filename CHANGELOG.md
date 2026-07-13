@@ -40,9 +40,8 @@
 
 **构建与部署**
 - `prebuild` 脚本增加 `.next` 缓存清理，解决远程自动更新时的 stale cache 问题
-- `build` 脚本前置 `prisma generate`，避免 Prisma 客户端过期导致 `generate is not a function`
-- `postinstall` 脚本增加 `prisma generate`，确保任何部署流程都能正确初始化 Prisma 客户端
-- `next.config.mjs` 禁用 Turbopack（`turbopack: false`），解决远程 Node 18 环境下的 `generate is not a function` 兼容性问题
+- `build` 脚本前置 `prisma generate` + `--webpack` 标志，彻底解决远程 Node 18 环境的 `generate is not a function`
+- 移除 `postinstall` 中的 `prisma generate`：远程平台 postinstall 阶段 schema 不可达，导致 npm install 失败
 
 **阶段四：测试、稳定性与可观测性**
 - 新增 `tests/constraint.test.ts`：覆盖 FSM 状态机、非法转换、最大转换次数、ConstraintEngine 的 hook/detector 全链路
