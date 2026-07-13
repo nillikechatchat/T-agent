@@ -899,9 +899,9 @@ export async function* hermesChatStream(
 
   const constraintEngine = createConstraintEngine({
     agentId: agentId || '',
-    // 每轮工具调用约触发 3 次 FSM 转换（observing→thinking→acting→observing），
-    // maxTransitions 需 >= MAX_TOOL_TURNS × 3 + 初始转换余量，避免长任务被误拦截
-    maxTransitions: MAX_TOOL_TURNS * 3 + 6,
+    // 不设 FSM 转换次数硬上限 —— 外层 while (toolTurn <= MAX_TOOL_TURNS) 循环
+    // 已提供工具轮次约束，FSM 在此仅负责状态追踪 + 9 大检测器，不应作为次级阻断条件
+    maxTransitions: Number.MAX_SAFE_INTEGER,
   })
 
   // 构建 OpenAI function calling 工具定义（让 LLM 原生决定何时调用工具）

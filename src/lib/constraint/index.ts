@@ -95,7 +95,7 @@ export interface ConstraintRunResult {
 export interface ConstraintEngineOptions {
   agentId?: string
   runId?: string
-  // FSM 最大转换次数，默认 36（约支持 12 个 action 步骤，每步 3 次转换）
+  // FSM 最大转换次数，默认 36（由调用方根据工具轮次动态计算覆盖）
   maxTransitions?: number
   // 自定义检测器集合，默认使用全部 9 大检测器
   detectors?: Detector[]
