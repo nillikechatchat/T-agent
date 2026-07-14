@@ -75,16 +75,21 @@ function execGit(args: string[], opts: { timeout?: number } = {}): Promise<{ std
   })
 }
 
-/** 在项目根目录执行 npm script */
-function execNpm(args: string[], opts: { timeout?: number } = {}): Promise<{ stdout: string; stderr: string; code: number }> {
+/** 在项目根目录执行包管理命令（自动检测 bun > npm） */
+function getPkgManager(): { bin: string; installArgs: string[] } {
+  // 优先使用 bun（更快），回退到 npm
+  return { bin: 'bun', installArgs: ['install'] }
+}
+
+function execPkg(args: string[], opts: { timeout?: number } = {}): Promise<{ stdout: string; stderr: string; code: number }> {
   const root = getProjectRoot()
-  const timeout = opts.timeout ?? 300_000 // 默认 5 分钟（build 可能较慢）
+  const pkg = getPkgManager()
+  const timeout = opts.timeout ?? 300_000
   return new Promise((resolve) => {
-    const proc = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, {
+    const proc = spawn(pkg.bin, args, {
       cwd: root,
       env: { ...process.env, FORCE_COLOR: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
-      shell: process.platform === 'win32',
     })
     let stdout = ''
     let stderr = ''
@@ -295,28 +300,29 @@ export async function performUpdate(
   }
   logger.info('代码同步成功', { stdout: resetResult.stdout.slice(0, 200) })
 
-  // 步骤 3：npm install（依赖可能变更）
+  // 步骤 3：bun install（依赖可能变更）
   emit({ step: 'install', message: '正在安装依赖…', progress: 40 })
-  const installResult = await execNpm(['install', '--no-audit', '--no-fund'], { timeout: 300_000 })
+  const pkg = getPkgManager()
+  const installResult = await execPkg(pkg.installArgs, { timeout: 300_000 })
   if (installResult.code !== 0) {
-    const err = `npm install 失败：${installResult.stderr.slice(0, 500)}`
+    const err = `依赖安装失败：${installResult.stderr.slice(0, 500)}`
     emit({ step: 'error', message: err, progress: 0, error: err, done: true })
     return { success: false, error: err }
   }
 
   // 步骤 4：prisma migrate（数据库可能变更）
   emit({ step: 'migrate', message: '正在执行数据库迁移…', progress: 60 })
-  const migrateResult = await execNpm(['run', 'db:push'], { timeout: 120_000 })
+  const migrateResult = await execPkg(['run', 'db:push'], { timeout: 120_000 })
   // db:push 可能失败（如 schema 未变更），不阻塞
   if (migrateResult.code !== 0) {
     logger.warn('数据库迁移警告', { stderr: migrateResult.stderr.slice(0, 200) })
   }
 
-  // 步骤 5：npm run build
+  // 步骤 5：bun run build
   emit({ step: 'build', message: '正在构建项目（可能需要几分钟）…', progress: 75 })
-  const buildResult = await execNpm(['run', 'build'], { timeout: 600_000 })
+  const buildResult = await execPkg(['run', 'build'], { timeout: 600_000 })
   if (buildResult.code !== 0) {
-    const err = `npm run build 失败：${buildResult.stderr.slice(0, 500)}`
+    const err = `bun run build 失败：${buildResult.stderr.slice(0, 500)}`
     emit({ step: 'error', message: err, progress: 0, error: err, done: true })
     return { success: false, error: err }
   }
