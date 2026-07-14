@@ -72,7 +72,7 @@ case "$MODE" in
         ;;
     direct)
         # 直接部署模式：查找并重启现有进程
-        local pid_file="${ROOT_DIR}/.server.pid"
+        pid_file="${ROOT_DIR}/.server.pid"
         if [ -f "$pid_file" ]; then
             old_pid=$(cat "$pid_file")
             if kill -0 "$old_pid" 2>/dev/null; then
