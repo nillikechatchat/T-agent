@@ -274,15 +274,21 @@ export async function performUpdate(
     logger.warn('工作区有未提交改动，将尝试 pull', { changes: statusResult.stdout.trim().slice(0, 200) })
   }
 
-  // 步骤 2：git pull
+  // 步骤 2：git fetch + reset（避免 git pull 分支分叉问题）
   emit({ step: 'pull', message: '正在拉取远程最新代码…', progress: 20 })
-  const pullResult = await execGit(['pull', 'origin', 'main', '--no-rebase'], { timeout: 120_000 })
-  if (pullResult.code !== 0) {
-    const err = `git pull 失败：${pullResult.stderr || pullResult.stdout}`
+  const fetchResult = await execGit(['fetch', 'origin', 'main'], { timeout: 120_000 })
+  if (fetchResult.code !== 0) {
+    const err = `git fetch 失败：${fetchResult.stderr || fetchResult.stdout}`
     emit({ step: 'error', message: err, progress: 0, error: err, done: true })
     return { success: false, error: err }
   }
-  logger.info('git pull 成功', { stdout: pullResult.stdout.slice(0, 200) })
+  const resetResult = await execGit(['reset', '--hard', 'origin/main'], { timeout: 30_000 })
+  if (resetResult.code !== 0) {
+    const err = `git reset 失败：${resetResult.stderr || resetResult.stdout}`
+    emit({ step: 'error', message: err, progress: 0, error: err, done: true })
+    return { success: false, error: err }
+  }
+  logger.info('代码同步成功', { stdout: resetResult.stdout.slice(0, 200) })
 
   // 步骤 3：npm install（依赖可能变更）
   emit({ step: 'install', message: '正在安装依赖…', progress: 40 })
