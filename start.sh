@@ -18,16 +18,17 @@ echo "  目录: $ROOT_DIR"
 echo "============================================"
 echo
 
-# 检查 Node.js
-if ! command -v node &> /dev/null; then
-    echo "[ERROR] 未检测到 Node.js，请先安装 Node.js 18+"
+# 检查 bun
+if ! command -v bun &> /dev/null; then
+    echo "[ERROR] 未检测到 bun，请先安装 bun (curl -fsSL https://bun.sh/install | bash)"
     exit 1
 fi
+echo "[INFO] bun $(bun --version)"
 
 # 检查主项目依赖
 if [ ! -d "node_modules" ]; then
     echo "[INFO] 安装主项目依赖..."
-    npm install --legacy-peer-deps
+    bun install
 fi
 
 # 检查 .env 文件
@@ -39,13 +40,13 @@ fi
 
 # 同步数据库
 echo "[INFO] 同步数据库 schema..."
-npx prisma db push
+bunx prisma db push
 
 # 检查 Matrix Bridge 依赖
 SKIP_BRIDGE=false
 if [ ! -d "mini-services/matrix-bridge/node_modules" ]; then
     echo "[INFO] 安装 Matrix Bridge 依赖..."
-    (cd mini-services/matrix-bridge && npm install) || {
+    (cd mini-services/matrix-bridge && bun install) || {
         echo "[WARN] Matrix Bridge 依赖安装失败，将跳过 Bridge"
         SKIP_BRIDGE=true
     }
@@ -75,7 +76,7 @@ trap cleanup SIGINT SIGTERM
 # 启动 Matrix Bridge
 if [ "$SKIP_BRIDGE" = "false" ]; then
     echo "[INFO] 启动 Matrix Bridge（端口 3004）..."
-    (cd mini-services/matrix-bridge && npm run dev) &
+    (cd mini-services/matrix-bridge && bun run dev) &
     BRIDGE_PID=$!
     sleep 3
 else
@@ -89,10 +90,10 @@ echo "[INFO] 按 Ctrl+C 停止所有服务"
 echo
 
 if [ "$MODE" = "prod" ]; then
-    npm run start &
-else
-    npm run dev &
-fi
+    bun run start &
+  else
+    bun run dev &
+  fi
 PLATFORM_PID=$!
 
 # 等待子进程
