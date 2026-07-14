@@ -1,1 +1,0 @@
-process.env.PRISMA_SKIP_POSTINSTALL_GENERATE = 'true';
