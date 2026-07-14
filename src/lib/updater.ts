@@ -12,7 +12,7 @@ import { PLATFORM_VERSION } from '@/lib/version'
 
 const logger = createNamedLogger('updater')
 
-// 项目根目录（向上查找 package.json）
+// 项目根目录（向上查找 package.json，跳过 standalone 目录的构建产物）
 function getProjectRoot(): string {
   let dir = __dirname
   for (let i = 0; i < 20; i++) {
@@ -21,7 +21,12 @@ function getProjectRoot(): string {
       // 同步检查存在性（spawn 是异步的，这里用 fs.existsSync）
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const fsSync = require('fs')
-      if (fsSync.existsSync(pkg)) return dir
+      if (fsSync.existsSync(pkg)) {
+        // standalone 构建产物中的 package.json 没有 build 等脚本，跳过
+        const content = fsSync.readFileSync(pkg, 'utf-8')
+        const hasBuildScript = /"build"\s*:/.test(content)
+        if (hasBuildScript) return dir
+      }
     } catch {}
     const parent = path.dirname(dir)
     if (parent === dir) break
