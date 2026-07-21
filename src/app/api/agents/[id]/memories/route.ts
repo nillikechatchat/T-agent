@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { localRuntime, type MemoryType } from '@/lib/local-runtime'
 import { requireSession } from '@/lib/session-guard'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,6 +11,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!session.ok) return session.response
 
   const { id } = await params
+  if (!await requireAgentAccess(id, session)) return NextResponse.json({ error: '未找到' }, { status: 404 })
   const url = new URL(req.url)
   const type = url.searchParams.get('type') as MemoryType | null
   const limit = parseInt(url.searchParams.get('limit') || '50')
@@ -31,6 +33,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!session.ok) return session.response
 
   const { id } = await params
+  if (!await requireAgentAccess(id, session)) return NextResponse.json({ error: '未找到' }, { status: 404 })
   const body = await req.json()
   try {
     // pre_memory_write Hook：敏感信息过滤（密码/密钥等）
@@ -77,6 +80,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!session.ok) return session.response
 
   const { id } = await params
+  if (!await requireAgentAccess(id, session)) return NextResponse.json({ error: '未找到' }, { status: 404 })
   const url = new URL(req.url)
   const memoryId = url.searchParams.get('memoryId')
   const clearAll = url.searchParams.get('clearAll')

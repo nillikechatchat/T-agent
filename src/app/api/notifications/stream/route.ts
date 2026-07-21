@@ -1,11 +1,16 @@
 import { db } from '@/lib/db'
+import { NextRequest } from 'next/server'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
 // SSE 实时通知流：每 15 秒推送最新通知摘要
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
   const encoder = new TextEncoder()
+  const agentFilter = session.role === 'admin' ? {} : { agent: { createdBy: session.userId } }
 
   let intervalId: ReturnType<typeof setInterval> | null = null
   let heartbeatId: ReturnType<typeof setInterval> | null = null
@@ -38,27 +43,27 @@ export async function GET() {
 
           const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount] = await Promise.all([
             db.task.findMany({
-              where: { updatedAt: { gte: dayAgo } },
+              where: { updatedAt: { gte: dayAgo }, ...agentFilter },
               orderBy: { updatedAt: 'desc' },
               take: 6,
               include: { agent: { select: { name: true, type: true } } },
             }),
             db.agentRun.findMany({
-              where: { status: 'failed', createdAt: { gte: dayAgo } },
+              where: { status: 'failed', createdAt: { gte: dayAgo }, ...agentFilter },
               orderBy: { createdAt: 'desc' },
               take: 4,
               include: { agent: { select: { name: true } } },
             }),
             db.conversation.findMany({
-              where: { updatedAt: { gte: dayAgo } },
+              where: { updatedAt: { gte: dayAgo }, ...agentFilter },
               orderBy: { updatedAt: 'desc' },
               take: 3,
               include: { agent: { select: { name: true, type: true } }, _count: { select: { messages: true } } },
             }),
-            db.agent.count(),
-            db.task.count({ where: { status: { in: ['pending', 'in_progress'] } } }),
-            db.agentRun.count({ where: { createdAt: { gte: dayAgo } } }),
-            db.agentRun.count({ where: { createdAt: { gte: fiveMinAgo } } }),
+            db.agent.count(session.role === 'admin' ? undefined : { where: { createdBy: session.userId } }),
+            db.task.count({ where: { status: { in: ['pending', 'in_progress'] }, ...agentFilter } }),
+            db.agentRun.count({ where: { createdAt: { gte: dayAgo }, ...agentFilter } }),
+            db.agentRun.count({ where: { createdAt: { gte: fiveMinAgo }, ...agentFilter } }),
           ])
 
           // await 完成后再次检查 closed（流可能在查询期间被关闭）

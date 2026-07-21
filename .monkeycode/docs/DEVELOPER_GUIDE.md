@@ -219,7 +219,7 @@ bun run db:reset       # 重置数据库
 
 ### 智能体隔离
 
-所有数据查询必须按 `agentId` 隔离，确保智能体之间数据不会泄漏。
+所有数据查询必须按 `agentId` 隔离，确保智能体之间数据不会泄漏。面向用户的 Agent 资源路由须通过 `requireAgentAccess()` 验证 Session 与 Agent `createdBy` 的访问关系。
 
 ### 错误处理
 

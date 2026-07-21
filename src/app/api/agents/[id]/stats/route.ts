@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { requireSession } from '@/lib/session-guard'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
 // GET /api/agents/[id]/stats — 智能体详细运行统计
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
   const { id } = await params
-  const agent = await db.agent.findUnique({ where: { id }, select: { id: true } })
+  const agent = await requireAgentAccess(id, session)
   if (!agent) return NextResponse.json({ error: '未找到' }, { status: 404 })
 
   const runs = await db.agentRun.findMany({

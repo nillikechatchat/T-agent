@@ -285,6 +285,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           send({ type: 'done' }) // 补发 done 确保前端退出流式
           return
         }
+        if (session.role !== 'admin' && conversation.createdBy !== session.userId) {
+          send({ type: 'error', message: '群聊不存在' })
+          send({ type: 'done' })
+          return
+        }
 
         // 2. 获取会话的所有 agent
         const agentIds = parseAgentIds(conversation.agentIds)

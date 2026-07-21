@@ -30,14 +30,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const stream = new ReadableStream({
     async start(controller) {
       const encoder = new TextEncoder()
+      let finished = false
       const send = (data: unknown) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`))
+      }
+      const finish = (data: Record<string, unknown> = {}) => {
+        if (finished) return
+        finished = true
+        send({ type: 'done', ...data })
       }
       try {
         const { content } = body
         if (!content) {
           send({ type: 'error', message: 'content 必填' })
-          send({ type: 'done' }) // 补发 done 确保前端退出流式
+          finish()
           return
         }
 
@@ -48,10 +54,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         })
         if (!conversation) {
           send({ type: 'error', message: '会话不存在' })
+          finish()
           return
         }
         if (session.role !== 'admin' && conversation.createdBy !== session.userId) {
           send({ type: 'error', message: '无权发送消息' })
+          finish()
           return
         }
 
@@ -98,7 +106,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           }
           if (!resumeSnapshot) {
             send({ type: 'error', message: '未找到可恢复的中断上下文' })
-            send({ type: 'done' })
+            finish()
             return
           }
           // 恢复时不使用历史消息，直接使用快照中的 chatMessages
@@ -185,7 +193,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
               }
             } else if (chunk.type === 'error') {
               send({ type: 'error', message: chunk.error })
-              send({ type: 'done' })  // 补发 done 确保前端退出流式循环
+              finish()
               return
             }
           }
@@ -197,7 +205,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           } else {
             send({ type: 'error', message: err.message })
           }
-          send({ type: 'done' })
+          finish()
           return
         } finally {
           if (!aborted) {
@@ -222,55 +230,53 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           aborted,
         })
 
-        // 5. 保存助手回复
-        const assistantMsg = await db.message.create({
-          data: {
-            conversationId: id,
-            role: 'assistant',
-            content: fullReply,
-            tokens: Math.ceil(fullReply.length / 3),
-          },
-        })
+        // 客户端已经收齐模型输出，先结束 SSE，避免后续持久化延迟影响界面状态。
+        finish({ reply: fullReply, thinking: fullThinking, tokens: totalTokens, truncated })
 
-        // 6. 计算成本
-        let cost = 0
-        try {
-          const pricing = await getModelPricing(modelUsed)
-          if (pricing) {
-            cost = calculateCost(inputTokens, outputTokens, pricing.input, pricing.output)
+        void (async () => {
+          try {
+            const assistantMsg = await db.message.create({
+              data: {
+                conversationId: id,
+                role: 'assistant',
+                content: fullReply,
+                tokens: Math.ceil(fullReply.length / 3),
+              },
+            })
+            let cost = 0
+            const pricing = await getModelPricing(modelUsed)
+            if (pricing) cost = calculateCost(inputTokens, outputTokens, pricing.input, pricing.output)
+
+            const failed = fullReply.startsWith('抱歉') && fullReply.includes('出错')
+            await db.agentRun.create({
+              data: {
+                agentId: conversation.agentId,
+                status: aborted ? 'interrupted' : failed ? 'failed' : 'success',
+                tokensUsed: totalTokens || ((userMsg?.tokens ?? 0) + assistantMsg.tokens),
+                inputTokens,
+                outputTokens,
+                duration,
+                model: modelUsed,
+                cost,
+                snapshot: aborted ? JSON.stringify(resumeSnapshot) : undefined,
+              },
+            })
+            await db.agent.update({
+              where: { id: conversation.agentId },
+              data: { totalRuns: { increment: 1 } },
+            })
+            await db.conversation.update({ where: { id }, data: { updatedAt: new Date() } })
+          } catch (error) {
+            logger.error('流式对话完成后的持久化失败', {
+              agentId: conversation.agentId,
+              conversationId: id,
+              error: error instanceof Error ? error.message : String(error),
+            })
           }
-        } catch {
-          // 静默失败
-        }
-
-        // 7. 记录运行
-        const failed = fullReply.startsWith('抱歉') && fullReply.includes('出错')
-        await db.agentRun.create({
-          data: {
-            agentId: conversation.agentId,
-            status: aborted ? 'interrupted' : failed ? 'failed' : 'success',
-            tokensUsed: totalTokens || ((userMsg?.tokens ?? 0) + assistantMsg.tokens),
-            inputTokens,
-            outputTokens,
-            duration,
-            model: modelUsed,
-            cost,
-            snapshot: aborted ? JSON.stringify(resumeSnapshot) : undefined,
-          },
-        })
-
-        await db.agent.update({
-          where: { id: conversation.agentId },
-          data: { totalRuns: { increment: 1 } },
-        })
-
-        await db.conversation.update({ where: { id }, data: { updatedAt: new Date() } })
-
-        // 8. 发送完成事件
-        send({ type: 'done', reply: fullReply, thinking: fullThinking, tokens: totalTokens, truncated })
+        })()
       } catch (e) {
         send({ type: 'error', message: (e as Error).message })
-        send({ type: 'done' }) // 补发 done 确保前端退出流式
+        finish()
       } finally {
         controller.close()
       }

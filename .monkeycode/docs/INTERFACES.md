@@ -6,9 +6,9 @@ T-agent 提供 108 个 RESTful API 端点，按功能域组织。所有需要认
 
 ### 认证与鉴权
 
-公开端点（无需登录）：`/api`、`/api/health`、`/api/api-docs`、`/api/openapi.json`、`/api/notifications/stream`、`/api/analytics` 系列。
+公开端点（无需登录）：`/api`、`/api/health`、`/api/api-docs`、`/api/openapi.json`、`/api/analytics` 系列。
 
-其他端点通过 `requireSession()` 中间件校验 Session Cookie。
+其他端点通过 `requireSession()` 校验 Session Cookie。带 Agent ID 的资源路由还校验 Agent `createdBy`；普通用户的无权访问以 HTTP 404 返回。
 
 ### 智能体管理
 
@@ -275,7 +275,7 @@ T-agent 提供 108 个 RESTful API 端点，按功能域组织。所有需要认
 
 ### 通知流 (`/api/notifications/stream`)
 
-每 15 秒推送一次通知摘要，包含任务变动、运行告警、对话更新。心跳间隔 30 秒。
+每 15 秒推送一次通知摘要，包含任务变动、运行告警、对话更新。普通用户仅接收本人 Agent 关联摘要，管理员接收全局摘要。心跳间隔 30 秒。
 
 ## 前端状态管理 (Zustand Store)
 

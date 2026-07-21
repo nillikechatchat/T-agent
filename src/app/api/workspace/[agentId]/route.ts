@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { listFiles, writeFile, ensureWorkspace } from '@/lib/workspace'
 import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,6 +18,9 @@ export async function GET(
 
   try {
     const { agentId } = await params
+    if (!await requireAgentAccess(agentId, session)) {
+      return NextResponse.json({ error: '未找到' }, { status: 404 })
+    }
     const { searchParams } = new URL(req.url)
     const subdir = searchParams.get('subdir') || undefined
 
@@ -51,6 +55,9 @@ export async function POST(
 
   try {
     const { agentId } = await params
+    if (!await requireAgentAccess(agentId, session)) {
+      return NextResponse.json({ error: '未找到' }, { status: 404 })
+    }
     const body = (await req.json()) as { path?: string; content?: string }
 
     // 参数校验

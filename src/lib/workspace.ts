@@ -24,12 +24,22 @@ export interface WorkspaceInfo {
 // 工作区子目录结构
 const WORKSPACE_SUBDIRS = ['skills', 'memory', 'output', 'tools'] as const
 
+function isPathWithin(parentPath: string, targetPath: string): boolean {
+  const relative = path.relative(parentPath, targetPath)
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+}
+
 /**
  * 获取 Agent 工作区根路径
  * 位于项目根目录下的 workspaces/{agentId}
  */
 export function getWorkspacePath(agentId: string): string {
-  return path.join(process.cwd(), 'workspaces', agentId)
+  const workspacesRoot = path.resolve(process.cwd(), 'workspaces')
+  const workspacePath = path.resolve(workspacesRoot, agentId)
+  if (!isPathWithin(workspacesRoot, workspacePath)) {
+    throw new Error('非法的工作区路径')
+  }
+  return workspacePath
 }
 
 /**
@@ -162,7 +172,7 @@ async function assertPathWithinWorkspace(fullPath: string, workspacePath: string
   try {
     const realPath = await fs.realpath(fullPath)
     const realWorkspace = await fs.realpath(workspacePath)
-    if (!realPath.startsWith(realWorkspace)) {
+    if (!isPathWithin(realWorkspace, realPath)) {
       throw new Error(`路径越界：解析后的路径不在工作区内`)
     }
   } catch (e) {
@@ -172,7 +182,7 @@ async function assertPathWithinWorkspace(fullPath: string, workspacePath: string
       try {
         const realParent = await fs.realpath(parentDir)
         const realWorkspace = await fs.realpath(workspacePath)
-        if (!realParent.startsWith(realWorkspace)) {
+        if (!isPathWithin(realWorkspace, realParent)) {
           throw new Error(`路径越界：父目录不在工作区内`)
         }
       } catch {

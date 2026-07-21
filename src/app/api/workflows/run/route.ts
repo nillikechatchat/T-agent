@@ -74,7 +74,15 @@ export async function POST(req: NextRequest) {
 
     // 查询所有节点对应的智能体配置
     const agentIds = Array.from(new Set(nodes.map((n) => n.agentId)))
-    const agents = await db.agent.findMany({ where: { id: { in: agentIds } } })
+    const agents = await db.agent.findMany({
+      where: {
+        id: { in: agentIds },
+        ...(session.role === 'admin' ? {} : { createdBy: session.userId }),
+      },
+    })
+    if (agents.length !== agentIds.length) {
+      return NextResponse.json({ error: '工作流包含不可访问的智能体' }, { status: 404 })
+    }
     const agentMap = new Map(agents.map((a) => [a.id, a]))
 
     const order = topoSort(nodes, edges)

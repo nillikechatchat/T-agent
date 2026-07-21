@@ -173,6 +173,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!conversation) {
       return NextResponse.json({ error: '群聊不存在' }, { status: 404 })
     }
+    if (session.role !== 'admin' && conversation.createdBy !== session.userId) {
+      return NextResponse.json({ error: '群聊不存在' }, { status: 404 })
+    }
 
     // 2. 获取会话的所有 agent
     const agentIds = parseAgentIds(conversation.agentIds)

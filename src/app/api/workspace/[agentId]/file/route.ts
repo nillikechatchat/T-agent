@@ -8,6 +8,7 @@ import {
   getWorkspacePath,
   validatePath,
 } from '@/lib/workspace'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -47,6 +48,9 @@ export async function GET(
 
   try {
     const { agentId } = await params
+    if (!await requireAgentAccess(agentId, session)) {
+      return NextResponse.json({ error: '未找到' }, { status: 404 })
+    }
     const { searchParams } = new URL(req.url)
     const filePath = searchParams.get('path')
     const wantDownload = searchParams.get('download') === '1'
@@ -138,6 +142,9 @@ export async function DELETE(
 
   try {
     const { agentId } = await params
+    if (!await requireAgentAccess(agentId, session)) {
+      return NextResponse.json({ error: '未找到' }, { status: 404 })
+    }
     const { searchParams } = new URL(req.url)
     const filePath = searchParams.get('path')
 

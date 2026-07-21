@@ -28,7 +28,7 @@ T-agent 是一个全栈 AI 智能体管理平台，基于 Next.js 16 App Router 
 
 **数据存储**
 - SQLite (Prisma 6.11.1 ORM, 27 个数据模型)
-- 文件系统 (Agent 独立工作空间, 路径穿越防护)
+- 文件系统 (Agent 独立工作空间, 所有权与路径边界防护)
 
 **基础设施**
 - Docker (单容器部署)
@@ -281,8 +281,8 @@ sequenceDiagram
     end
     Hermes->>Hermes: validateReply() 执行闭环
     Hermes->>Hermes: sedimentExperience() 经验沉淀
-    Hermes->>DB: 保存消息 / 更新统计
     Hermes-->>Client: done 事件 (含 token 用量)
+    Hermes->>DB: 异步保存消息 / 更新统计
 ```
 
 ## 数据模型关系
@@ -319,7 +319,7 @@ erDiagram
 
 5. **SSE 流式通信**: 三个流式端点（对话/群聊/通知）使用 SSE 而非 WebSocket，减轻服务端状态管理负担，适配 HTTP 代理和负载均衡。
 
-6. **路径穿越防护**: Agent 工作空间文件操作通过 `normalize/path.resolve` + 白名单检查严格限制在沙盒目录内。
+6. **租户与路径边界**: Agent 派生资源通过 Session 与 `createdBy` 执行所有权校验；工作空间通过 `path.relative` 校验将实际路径限制在 Agent 沙盒目录内。
 
 7. **Dream 梦境机制**: 离线记忆整理（合并/洞察/排练/噩梦）通过后台调度器异步执行，不阻塞对话流。
 

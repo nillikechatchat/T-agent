@@ -11,6 +11,8 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main, develop]
+  schedule:
+    - cron: '0 3 * * 1'
 
 # 同一分支的新推送取消旧的运行
 concurrency:
@@ -48,7 +50,7 @@ jobs:
           DATABASE_URL: 'file:./prisma/test.db'
 
       - name: 单元测试
-        run: npm test
+        run: npm run test:coverage
         env:
           DATABASE_URL: 'file:./prisma/test.db'
           NODE_ENV: 'test'
@@ -123,11 +125,9 @@ jobs:
         run: npm ci --legacy-peer-deps
 
       - name: 依赖安全审计
-        run: npm audit --audit-level=high --omit=dev || true
-        continue-on-error: true
+        run: npm audit --audit-level=high --omit=dev
 
       - name: 检查敏感信息泄露
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        continue-on-error: true

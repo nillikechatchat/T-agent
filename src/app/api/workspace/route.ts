@@ -15,6 +15,7 @@ export async function GET(req: NextRequest) {
   try {
     // 查询全部智能体（按创建时间升序，与 /api/agents 保持一致）
     const agents = await db.agent.findMany({
+      ...(session.role === 'admin' ? {} : { where: { createdBy: session.userId } }),
       orderBy: { createdAt: 'asc' },
       select: {
         id: true,
