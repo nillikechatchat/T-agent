@@ -32,6 +32,10 @@ T-agent 提供 108 个 RESTful API 端点，按功能域组织。所有需要认
 | GET | `/api/agents/[id]/dreams` | 梦境记录 |
 | POST | `/api/agents/[id]/dreams` | 触发做梦 |
 | GET | `/api/agents/[id]/runtime-stats` | 运行时统计（记忆量+梦境数） |
+| GET | `/api/agents/[id]/evolution-runs` | 列出进化运行与候选摘要 |
+| POST | `/api/agents/[id]/evolution-runs` | 手动创建进化运行 |
+| POST | `/api/agents/[id]/evolution-rollbacks` | 回滚指定进化版本 |
+| POST | `/api/evolution-releases/[id]/approve` | 批准待发布的进化候选 |
 
 ### 认证
 

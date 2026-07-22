@@ -228,9 +228,9 @@ flowchart TB
 **被依赖**: hermes.ts
 
 ### 人格进化引擎 (Pi Evolution)
-**目的**: 智能体自我优化，通过对话评分和硬度分级（追加/更新/重构）自动改进人格文件和规则文件。
+**目的**: 智能体自我优化，通过对话评分和硬度分级（追加/更新/重构）自动改进人格文件和规则文件；进化记录使用评测候选、冻结评测集、受限候选配置、约束门禁和人工审批发布形成可审计闭环。
 **位置**: `src/lib/pi-evolution.ts`
-**关键文件**: `pi-evolution.ts`, `agent-config.ts`
+**关键文件**: `pi-evolution.ts`, `agent-config.ts`, `evolution/`
 **依赖**: db.ts, llm.ts, agent-config.ts
 **被依赖**: hermes.ts
 

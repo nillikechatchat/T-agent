@@ -8,6 +8,7 @@ import { db } from '@/lib/db'
 import { ensureWorkspace, writeFile, readFile } from '@/lib/workspace'
 import { chatCompletion, resolveModel } from '@/lib/llm'
 import { createNamedLogger } from '@/lib/logger'
+import { parseEvolutionCandidateConfig, type EvolutionCandidateConfig } from '@/lib/evolution/types'
 
 const logger = createNamedLogger('agent-config')
 
@@ -361,4 +362,28 @@ export async function refactorRulesFile(agentId: string, directions: string[]): 
   } catch (e) {
     logger.error('改进规则配置失败', { agentId, error: (e as Error).message })
   }
+}
+
+export async function applyEvolutionCandidateConfig(agentId: string, candidate: EvolutionCandidateConfig, note: string): Promise<number> {
+  const config = parseEvolutionCandidateConfig(candidate)
+  if (!config) throw new Error('无效的进化候选配置')
+  const agent = await db.agent.findUnique({ where: { id: agentId } })
+  if (!agent) throw new Error('智能体不存在')
+  const latest = await db.agentVersion.findFirst({ where: { agentId }, orderBy: { version: 'desc' } })
+  const version = (latest?.version || 0) + 1
+  await db.$transaction(async (tx) => {
+    await tx.agentVersion.create({ data: { agentId, version, name: agent.name, description: agent.description, systemPrompt: agent.systemPrompt, model: agent.model, temperature: agent.temperature, capabilities: agent.capabilities, tags: agent.tags, config: JSON.stringify(config), note } })
+    await tx.agent.update({ where: { id: agentId }, data: { temperature: config.temperature ?? agent.temperature } })
+  })
+  if (config.personality !== undefined) await writeFile(agentId, CONFIG_FILES.personality, config.personality)
+  if (config.rules !== undefined) await writeFile(agentId, CONFIG_FILES.rules, config.rules)
+  return version
+}
+
+export async function restoreEvolutionVersion(agentId: string, version: number, note: string): Promise<boolean> {
+  const snapshot = await db.agentVersion.findFirst({ where: { agentId, version } })
+  if (!snapshot) return false
+  const config = parseEvolutionCandidateConfig(JSON.parse(snapshot.config || '{}')) || { temperature: snapshot.temperature }
+  await applyEvolutionCandidateConfig(agentId, config, `进化回滚：${note}`)
+  return true
 }

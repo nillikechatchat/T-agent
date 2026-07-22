@@ -72,6 +72,10 @@ model Agent {
   memories     Memory[]
   dreams       Dream[]
   agentSkills  AgentSkill[]
+  evaluationCandidates EvaluationCandidate[]
+  evaluationCases      EvaluationCase[]
+  evolutionRuns        EvolutionRun[]
+  evolutionReleases    EvolutionRelease[]
 
   @@index([createdBy])
 }
@@ -139,6 +143,121 @@ model AgentVersion {
   note         String   @default("") // 版本备注
   createdAt    DateTime @default(now())
   agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+}
+
+// Pi 自我进化：从对话信号确认出的可复用评测候选
+model EvaluationCandidate {
+  id              String   @id @default(cuid())
+  agentId         String
+  source          String   // user_feedback, auto_score
+  inputSummary    String
+  outcome         String   @default("{}") // JSON: 分数、建议与来源元数据
+  category        String   @default("general")
+  redactionStatus String   @default("pending") // pending, redacted, clean
+  status          String   @default("pending") // pending, confirmed, rejected
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, status, createdAt])
+  @@index([agentId, category])
+}
+
+// 冻结评测集内的单个可执行样本
+model EvaluationCase {
+  id             String   @id @default(cuid())
+  agentId        String
+  sourceId       String   @default("")
+  datasetVersion Int      @default(1)
+  category       String   @default("general")
+  input          String
+  assertions     String   @default("[]") // JSON: 可重复评分断言
+  scoringConfig  String   @default("{}")
+  riskLevel      String   @default("standard") // standard, high
+  status         String   @default("active") // active, archived
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  agent          Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  evaluations    EvolutionEvaluation[]
+
+  @@index([agentId, datasetVersion, status])
+  @@index([agentId, category, createdAt])
+}
+
+// 一次基线、候选、评测与发布决策组成的进化运行
+model EvolutionRun {
+  id              String   @id @default(cuid())
+  agentId         String
+  status          String   @default("pending") // pending, running, completed, failed, insufficient_evidence, budget_exhausted
+  trigger         String   @default("automatic") // automatic, manual
+  targetCategory  String   @default("")
+  baselineVersion Int      @default(0)
+  datasetVersion  Int      @default(0)
+  budget          String   @default("{}")
+  result          String   @default("{}")
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  candidates      EvolutionCandidate[]
+
+  @@index([agentId, status, createdAt])
+  @@index([agentId, targetCategory])
+}
+
+// 相对基线版本生成并等待验证的受限配置候选
+model EvolutionCandidate {
+  id            String   @id @default(cuid())
+  runId         String
+  parentVersion Int      @default(0)
+  changeSummary String   @default("")
+  config        String   @default("{}") // JSON: personality, rules, temperature
+  policyResult  String   @default("{}")
+  status        String   @default("pending") // pending, evaluating, passed, invalid, rejected_by_policy, quality_gate_failed, risk_gate_failed, stale
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  run           EvolutionRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  evaluations   EvolutionEvaluation[]
+  releases      EvolutionRelease[]
+
+  @@index([runId, status])
+}
+
+// 候选或基线在冻结样本上的可审计评测记录
+model EvolutionEvaluation {
+  id              String   @id @default(cuid())
+  candidateId     String
+  caseId          String
+  score           Float
+  assertionResult String   @default("{}")
+  modelConfig     String   @default("{}")
+  evidence        String   @default("{}")
+  durationMs      Int      @default(0)
+  createdAt       DateTime @default(now())
+  candidate       EvolutionCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  evaluationCase  EvaluationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([candidateId, caseId])
+  @@index([caseId, createdAt])
+}
+
+// 通过质量和策略门禁后由管理员审批的发布记录
+model EvolutionRelease {
+  id               String   @id @default(cuid())
+  agentId          String
+  candidateId      String
+  status           String   @default("pending_approval") // pending_approval, approved, rejected, published, rolled_back
+  approvedBy       String   @default("")
+  publishedVersion Int      @default(0)
+  note             String   @default("")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  agent            Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  candidate        EvolutionCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, status, createdAt])
+  @@index([candidateId])
 }
 
 model Conversation {
