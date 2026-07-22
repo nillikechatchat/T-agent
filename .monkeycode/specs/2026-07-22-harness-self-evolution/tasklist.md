@@ -1,10 +1,10 @@
 # 需求实施计划
 
-- [ ] 1. 建立 Harness 自进化数据模型与类型契约
-  - [ ] 1.1 在 `prisma/schema.prisma` 新增 `ExecutionTrace`、`EvolvedSkill`、`MemoryRebalanceLog` 和 `MetaSkillConfig` 模型，定义 `agentId` 关系、级联删除和复合索引；在 Agent 模型中补充反向关系。对应需求 1.1 至 1.4、2.5、3.5、5.1、6.1、7.1，设计"数据模型"。
-  - [ ] 1.2 创建 `src/lib/harness-evolution/types.ts`，定义执行轨迹、Skill、分层记忆、元技能配置和验证结果的 TypeScript 接口与常量。对应需求 1.1、2.1、3.1、6.1，设计"组件与接口"。
-  - [ ] 1.3 生成 Prisma Client 并验证 schema 编译。对应设计正确性属性 1、5。
-  - [ ] 1.4 编写类型契约测试，覆盖元技能参数合法性、轨迹脱敏状态转换和 Skill 状态机。验证设计正确性属性 1、6、7。
+- [x] 1. 建立 Harness 自进化数据模型与类型契约
+  - [x] 1.1 在 `prisma/schema.prisma` 新增 `ExecutionTrace`、`EvolvedSkill`、`MemoryRebalanceLog` 和 `MetaSkillConfig` 模型，定义 `agentId` 关系、级联删除和复合索引；在 Agent 模型中补充反向关系。对应需求 1.1 至 1.4、2.5、3.5、5.1、6.1、7.1，设计"数据模型"。
+  - [x] 1.2 创建 `src/lib/harness-evolution/types.ts`，定义执行轨迹、Skill、分层记忆、元技能配置和验证结果的 TypeScript 接口与常量。对应需求 1.1、2.1、3.1、6.1，设计"组件与接口"。
+  - [x] 1.3 生成 Prisma Client 并验证 schema 编译。对应设计正确性属性 1、5。
+  - [x] 1.4 编写类型契约测试，覆盖元技能参数合法性、轨迹脱敏状态转换和 Skill 状态机。验证设计正确性属性 1、6、7。
 
 - [ ] 2. 实现执行轨迹捕获与信号提取服务
   - [ ] 2.1 新增 `src/lib/harness-evolution/trace-service.ts`，从对话完成事件创建结构化执行轨迹，包含推理步骤、工具调用序列和最终回复。对应需求 1.1，设计"执行轨迹服务"。

@@ -76,6 +76,10 @@ model Agent {
   evaluationCases      EvaluationCase[]
   evolutionRuns        EvolutionRun[]
   evolutionReleases    EvolutionRelease[]
+  executionTraces      ExecutionTrace[]
+  evolvedSkills        EvolvedSkill[]
+  memoryRebalanceLogs  MemoryRebalanceLog[]
+  metaSkillConfig      MetaSkillConfig?
 
   @@index([createdBy])
 }
@@ -628,4 +632,86 @@ model KnowledgeBase {
   @@index([status])
   @@index([agentId])
   @@index([createdBy])
+}
+
+// ====================================================
+// Harness 自进化：执行轨迹
+// ====================================================
+model ExecutionTrace {
+  id              String   @id @default(cuid())
+  agentId         String
+  conversationId  String   @default("")
+  userInput       String   @default("")
+  reasoningSteps  String   @default("[]")   // JSON: 推理步骤
+  toolCalls       String   @default("[]")   // JSON: 工具调用序列
+  finalReply      String   @default("")
+  feedback        String?                   // positive, negative, corrected
+  correctionText  String?
+  redactionStatus String   @default("pending") // pending, redacted, clean
+  category        String   @default("general")
+  createdAt       DateTime @default(now())
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, category, createdAt])
+  @@index([agentId, feedback])
+}
+
+// ====================================================
+// Harness 自进化：已进化 Skill
+// ====================================================
+model EvolvedSkill {
+  id              String   @id @default(cuid())
+  agentId         String
+  name            String
+  description     String   @default("")
+  content         String   @default("")
+  version         Int      @default(1)
+  category        String   @default("general")
+  sourceTraceIds  String   @default("[]")   // JSON array
+  validationScore Float    @default(0)
+  status          String   @default("draft") // draft, validated, active, archived
+  filePath        String   @default("")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, status, category])
+  @@index([agentId, name, version])
+}
+
+// ====================================================
+// Harness 自进化：记忆重平衡日志
+// ====================================================
+model MemoryRebalanceLog {
+  id          String   @id @default(cuid())
+  agentId     String
+  action      String   // promote, demote, forget, merge
+  memoryIds   String   @default("[]") // JSON array
+  fromTier    String   @default("")
+  toTier      String   @default("")
+  reason      String   @default("")
+  createdAt   DateTime @default(now())
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, createdAt])
+}
+
+// ====================================================
+// Harness 自进化：元技能配置
+// ====================================================
+model MetaSkillConfig {
+  id                          String   @id @default(cuid())
+  agentId                     String   @unique
+  skillGenerationStrategy     String   @default("evo_skill")
+  validationThreshold         Float    @default(0.05)
+  minTrajectoryCount          Int      @default(3)
+  forgettingDetectionEnabled  Boolean  @default(true)
+  memoryPromotionThreshold    Int      @default(5)
+  memoryDemotionDays          Int      @default(30)
+  memoryForgetDays            Int      @default(90)
+  promptEvolutionEnabled      Boolean  @default(true)
+  toolEvolutionEnabled        Boolean  @default(false)
+  controlEvolutionEnabled     Boolean  @default(false)
+  updatedAt                   DateTime @updatedAt
+  agent                       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
 }
