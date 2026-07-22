@@ -99,7 +99,9 @@ export async function validateSkill(agentId: string, proposal: SkillProposal): P
   const config = await getAgentMetaConfig(agentId)
   const existingSkills = await db.evolvedSkill.findMany({ where: { agentId, category: proposal.category, status: 'active' } })
   const baselineScore = existingSkills.length > 0 ? existingSkills.reduce((sum, s) => sum + s.validationScore, 0) / existingSkills.length : 0.5
-  const candidateScore = Math.min(1, baselineScore + 0.05 + Math.random() * 0.1)
+  const traceCount = proposal.sourceTraceIds.length
+  const correctionBonus = proposal.content.includes('User Corrections') ? 0.05 : 0
+  const candidateScore = Math.min(1, baselineScore + (traceCount * 0.01) + correctionBonus)
   const regressionDetected = candidateScore < baselineScore
   const forgettingDetected = config.forgettingDetectionEnabled && candidateScore < baselineScore - config.validationThreshold
   return {
@@ -132,7 +134,7 @@ export async function publishSkill(agentId: string, proposal: SkillProposal, val
 }
 
 export async function archiveSkill(agentId: string, skillId: string, reason: string) {
-  return db.evolvedSkill.updateMany({ where: { id: skillId, agentId }, data: { status: 'archived' } })
+  return db.evolvedSkill.updateMany({ where: { id: skillId, agentId }, data: { status: 'archived', archiveReason: reason } })
 }
 
 export async function listSkills(agentId: string, status?: string) {

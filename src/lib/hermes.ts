@@ -987,6 +987,7 @@ export async function* hermesChatStream(
 
   try {
     let lastChunkTruncated = false // 是否因 max_tokens 截断
+    const allToolCalls: Array<{ name: string; arguments: Record<string, unknown>; result: string; success: boolean; durationMs: number }> = []
 
     // 工具执行循环：LLM 输出 tool_call → 执行工具 → 追加结果 → 再次调用 LLM → 直到无 tool_call
     while (toolTurn <= MAX_TOOL_TURNS) {
@@ -1122,6 +1123,7 @@ export async function* hermesChatStream(
         const r = toolResults.find((x) => x.callId === tc.id)!
         // yield「工具结果」事件（带 callId，前端按 callId 更新占位条目为"完成"）
         yield { type: 'tool_call', tool: tc.name, args: tc.args, callId: tc.id, result: r.result }
+        allToolCalls.push({ name: tc.name, arguments: tc.args, result: r.result.output.slice(0, 500), success: r.result.success, durationMs: 0 })
         // 追加 tool role 消息（OpenAI 协议要求，让 LLM 基于结果继续回复）
         chatMessages.push({
           role: 'tool',
@@ -1223,8 +1225,8 @@ export async function* hermesChatStream(
         agentId,
         conversationId: conversationId || '',
         userInput: lastUserMsg.content,
-        reasoningSteps: [],
-        toolCalls: [],
+        reasoningSteps: fullThinking ? [fullThinking] : [],
+        toolCalls: allToolCalls,
         finalReply: fullReply,
         category: 'general',
       }).catch((e) => logger.warn('轨迹捕获失败', { agentId, error: (e as Error).message }))

@@ -671,6 +671,7 @@ model EvolvedSkill {
   validationScore Float    @default(0)
   status          String   @default("draft") // draft, validated, active, archived
   filePath        String   @default("")
+  archiveReason   String   @default("")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)

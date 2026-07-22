@@ -3,7 +3,7 @@ import { createNamedLogger } from '@/lib/logger'
 
 const logger = createNamedLogger('prompt-optimizer')
 
-export async function analyzeLowScores(agentId: string, threshold = 6) {
+export async function analyzeLowScores(agentId: string, _threshold = 6) {
   const recent = await db.executionTrace.findMany({
     where: { agentId, feedback: 'negative' },
     orderBy: { createdAt: 'desc' },

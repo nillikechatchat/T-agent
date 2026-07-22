@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { db } from '@/lib/db'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { requireSession } from '@/lib/session-guard'
 import { getSkillById, archiveSkill } from '@/lib/harness-evolution/skill-evolution'

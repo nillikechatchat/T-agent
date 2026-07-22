@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { db } from '@/lib/db'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { requireSession } from '@/lib/session-guard'
-import { listSkills, getSkillById, archiveSkill } from '@/lib/harness-evolution/skill-evolution'
-import { getMemoryTierStats, rebalanceMemories } from '@/lib/harness-evolution/memory-manager'
-import { getMetaSkillConfig, updateMetaSkillConfig } from '@/lib/harness-evolution/meta-skill'
+import { listSkills } from '@/lib/harness-evolution/skill-evolution'
+import { getMemoryTierStats } from '@/lib/harness-evolution/memory-manager'
+import { getMetaSkillConfig } from '@/lib/harness-evolution/meta-skill'
 
 export const dynamic = 'force-dynamic'
 
