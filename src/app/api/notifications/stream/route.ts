@@ -111,6 +111,26 @@ export async function GET(req: NextRequest) {
             })
           }
 
+          // Harness 自进化：已进化 Skill 通知
+          try {
+            const recentSkills = await db.evolvedSkill.findMany({
+              where: { createdAt: { gte: fiveMinAgo }, ...agentFilter },
+              take: 3,
+              include: { agent: { select: { name: true } } },
+            })
+            for (const s of recentSkills) {
+              notifications.push({
+                id: `skill-${s.id}`,
+                type: 'system',
+                title: `Skill 进化 · ${s.name}`,
+                desc: `v${s.version} · ${s.category} · 验证分数 ${(s.validationScore * 100).toFixed(0)}%`,
+                time: s.createdAt.toISOString(),
+                agentName: s.agent?.name,
+                severity: 'success',
+              })
+            }
+          } catch {}
+
           for (const c of recentConversations) {
             notifications.push({
               id: `chat-${c.id}`,

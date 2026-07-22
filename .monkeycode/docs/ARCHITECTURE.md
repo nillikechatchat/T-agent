@@ -234,6 +234,13 @@ flowchart TB
 **依赖**: db.ts, llm.ts, agent-config.ts
 **被依赖**: hermes.ts
 
+### Harness 自进化引擎
+**目的**: 多维度自进化平台，从执行轨迹中自动提炼 Skill、优化分层记忆和微调 Prompt，支持验证门禁、回归检测和元技能参数化。
+**位置**: `src/lib/harness-evolution/`
+**关键文件**: `trace-service.ts`, `skill-evolution.ts`, `memory-manager.ts`, `prompt-optimizer.ts`, `meta-skill.ts`, `types.ts`
+**依赖**: db.ts, agent-config.ts, workspace.ts, constraint/
+**被依赖**: hermes.ts, notifications API
+
 ### 安全边界
 **目的**: 工具调用的安全防线，包括 Shell 命令安全检查（19 种危险模式）、SSRF 内网地址防护、文件类型校验。
 **位置**: `src/lib/security.ts`, `src/lib/tool-guard.ts`, `src/lib/agent-hooks.ts`

@@ -17,6 +17,7 @@ import { executeWithRuntime, type RuntimeType, type RuntimeMessage, type Runtime
 import { executeTool, listBuiltinTools, type ToolDefinition } from '@/lib/tools'
 import { localRuntime } from '@/lib/local-runtime'
 import { createNamedLogger } from '@/lib/logger'
+import { createExecutionTrace } from '@/lib/harness-evolution/trace-service'
 import {
   parseWorkflowMentions,
   resolveWorkflow,
@@ -645,6 +646,16 @@ export async function hermesChat(
     piEvolveIfPi(agentId, lastUserMsg.content, reply).catch((e) =>
       logger.warn('Pi 进化失败', { agentId, error: (e as Error).message })
     )
+    // Harness 自进化：捕获执行轨迹（异步，不阻塞）
+    createExecutionTrace({
+      agentId,
+      conversationId,
+      userInput: lastUserMsg.content,
+      reasoningSteps: [],
+      toolCalls: [],
+      finalReply: reply,
+      category: 'general',
+    }).catch((e) => logger.warn('轨迹捕获失败', { agentId, error: (e as Error).message }))
   }
 
   return { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens }
@@ -1207,6 +1218,16 @@ export async function* hermesChatStream(
       piEvolveIfPi(agentId, lastUserMsg.content, fullReply).catch((e) =>
         logger.warn('Pi 进化失败', { agentId, error: (e as Error).message })
       )
+      // Harness 自进化：捕获执行轨迹（异步，不阻塞）
+      createExecutionTrace({
+        agentId,
+        conversationId: conversationId || '',
+        userInput: lastUserMsg.content,
+        reasoningSteps: [],
+        toolCalls: [],
+        finalReply: fullReply,
+        category: 'general',
+      }).catch((e) => logger.warn('轨迹捕获失败', { agentId, error: (e as Error).message }))
     }
   } catch (e) {
     logger.error('流式对话异常', {
