@@ -1,0 +1,82 @@
+import { db } from '@/lib/db'
+import { createNamedLogger } from '@/lib/logger'
+import type { ModelProviderData, ModelInfo, ProviderType } from '@/lib/protocol-stack/types'
+
+const logger = createNamedLogger('provider-registry')
+
+export async function addProvider(data: ModelProviderData) {
+  return db.modelProvider.create({
+    data: {
+      name: data.name,
+      type: data.type,
+      baseUrl: data.baseUrl,
+      apiKeyEnc: data.apiKey, // TODO: encrypt in production
+      models: JSON.stringify(data.models),
+    },
+  })
+}
+
+export async function updateProvider(id: string, data: Partial<ModelProviderData>) {
+  return db.modelProvider.update({
+    where: { id },
+    data: {
+      ...(data.name !== undefined && { name: data.name }),
+      ...(data.type !== undefined && { type: data.type }),
+      ...(data.baseUrl !== undefined && { baseUrl: data.baseUrl }),
+      ...(data.apiKey !== undefined && { apiKeyEnc: data.apiKey }),
+      ...(data.models !== undefined && { models: JSON.stringify(data.models) }),
+    },
+  })
+}
+
+export async function deleteProvider(id: string) {
+  return db.modelProvider.delete({ where: { id } })
+}
+
+export async function listProviders(type?: ProviderType) {
+  return db.modelProvider.findMany({
+    where: { status: 'active', ...(type ? { type } : {}) },
+    orderBy: { name: 'asc' },
+  })
+}
+
+export async function getProvider(id: string) {
+  return db.modelProvider.findFirst({ where: { id, status: 'active' } })
+}
+
+export async function getProviderModels(providerId: string): Promise<ModelInfo[]> {
+  const provider = await getProvider(providerId)
+  if (!provider) return []
+  try {
+    return JSON.parse(provider.models) as ModelInfo[]
+  } catch {
+    return []
+  }
+}
+
+export async function checkProviderHealth(providerId: string): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
+  const provider = await getProvider(providerId)
+  if (!provider) return { ok: false, latencyMs: 0, error: 'Provider not found' }
+  const start = Date.now()
+  try {
+    // Simple health check: try to fetch models list
+    const response = await fetch(`${provider.baseUrl}/models`, {
+      method: 'GET',
+      headers: { 'Authorization': `Bearer ${provider.apiKeyEnc}` },
+      signal: AbortSignal.timeout(10000),
+    })
+    const latencyMs = Date.now() - start
+    if (!response.ok) {
+      const error = `HTTP ${response.status}`
+      await db.modelProvider.update({ where: { id: providerId }, data: { healthCheck: JSON.stringify({ ok: false, latencyMs, error, checkedAt: new Date().toISOString() }) } })
+      return { ok: false, latencyMs, error }
+    }
+    await db.modelProvider.update({ where: { id: providerId }, data: { healthCheck: JSON.stringify({ ok: true, latencyMs, checkedAt: new Date().toISOString() }) } })
+    return { ok: true, latencyMs }
+  } catch (e) {
+    const latencyMs = Date.now() - start
+    const error = (e as Error).message
+    await db.modelProvider.update({ where: { id: providerId }, data: { healthCheck: JSON.stringify({ ok: false, latencyMs, error, checkedAt: new Date().toISOString() }) } })
+    return { ok: false, latencyMs, error }
+  }
+}

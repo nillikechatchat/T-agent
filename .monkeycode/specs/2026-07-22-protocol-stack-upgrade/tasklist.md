@@ -8,12 +8,12 @@
   - [x] 1.3 生成 Prisma Client 并验证 schema 编译。
   - [x] 1.4 编写类型契约测试，覆盖 Agent Card 结构验证、Model Provider 配置合法性。验证设计正确性。
 
-- [ ] 2. 实现多模型路由引擎
-  - [ ] 2.1 新增 `src/lib/model-router/provider-registry.ts`，实现 BYOK 多厂商管理，支持 OpenAI、Anthropic、Google、自定义 OpenAI 兼容服务商的 API Key 注册和健康检查。对应分析"多模型路由"。
-  - [ ] 2.2 新增 `src/lib/model-router/route-engine.ts`，实现按任务类型自动路由模型（轻量任务用便宜模型，复杂任务用强模型），支持 fallback 链。对应分析"多模型路由"。
-  - [ ] 2.3 新增 `src/lib/model-router/cost-tracker.ts`，实现 Token 消耗和成本追踪，支持按智能体/用户/时间维度聚合。对应分析"多模型路由"。
-  - [ ] 2.4 将现有 `resolveModel()` 改造为调用路由引擎，保持向后兼容。对应分析"多模型路由"。
-  - [ ] 2.5 编写路由引擎测试，覆盖 Provider 注册、健康检查、任务类型路由、fallback 链和成本计算。验证需求。
+- [x] 2. 实现多模型路由引擎
+  - [x] 2.1 新增 `src/lib/protocol-stack/provider-registry.ts`，实现 BYOK 多厂商管理，支持 OpenAI、Anthropic、Google、自定义 OpenAI 兼容服务商的 API Key 注册和健康检查。对应分析"多模型路由"。
+  - [x] 2.2 新增 `src/lib/protocol-stack/route-engine.ts`，实现按任务类型自动路由模型（轻量任务用便宜模型，复杂任务用强模型），支持 fallback 链。对应分析"多模型路由"。
+  - [x] 2.3 新增 `src/lib/protocol-stack/cost-tracker.ts`，实现 Token 消耗和成本追踪，支持按智能体/用户/时间维度聚合。对应分析"多模型路由"。
+  - [x] 2.4 将现有 `resolveModel()` 改造为调用路由引擎，保持向后兼容。对应分析"多模型路由"。
+  - [x] 2.5 编写路由引擎测试，覆盖 Provider 注册、健康检查、任务类型路由、fallback 链和成本计算。验证需求。
 
 - [ ] 3. 检查点 - 确保所有测试通过,如有疑问请询问用户
   - [ ] 3.1 运行 Prisma 生成和路由引擎测试，修复实现引入的失败。
