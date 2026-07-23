@@ -2,11 +2,11 @@
 
 基于技术改造分析 Phase 1 优先级最高的三个方向：MCP 2026 规范升级、A2A Agent Card 实现、多模型路由。
 
-- [ ] 1. 建立协议栈与路由数据模型
-  - [ ] 1.1 在 `prisma/schema.prisma` 新增 `AgentCard`、`ModelProvider`、`ModelRoute` 和 `AuditLog` 模型，定义 `agentId` 关系、级联删除和复合索引。对应分析"协议栈标准化"和"信任治理层"。
-  - [ ] 1.2 创建 `src/lib/protocol-stack/types.ts`，定义 Agent Card、Model Provider、Model Route 和审计日志的 TypeScript 接口与常量。对应分析"A2A 协议接入"和"多模型路由"。
-  - [ ] 1.3 生成 Prisma Client 并验证 schema 编译。
-  - [ ] 1.4 编写类型契约测试，覆盖 Agent Card 结构验证、Model Provider 配置合法性。验证设计正确性。
+- [x] 1. 建立协议栈与路由数据模型
+  - [x] 1.1 在 `prisma/schema.prisma` 新增 `AgentCard`、`ModelProvider`、`ModelRoute` 和 `AuditLog` 模型，定义 `agentId` 关系、级联删除和复合索引。对应分析"协议栈标准化"和"信任治理层"。
+  - [x] 1.2 创建 `src/lib/protocol-stack/types.ts`，定义 Agent Card、Model Provider、Model Route 和审计日志的 TypeScript 接口与常量。对应分析"A2A 协议接入"和"多模型路由"。
+  - [x] 1.3 生成 Prisma Client 并验证 schema 编译。
+  - [x] 1.4 编写类型契约测试，覆盖 Agent Card 结构验证、Model Provider 配置合法性。验证设计正确性。
 
 - [ ] 2. 实现多模型路由引擎
   - [ ] 2.1 新增 `src/lib/model-router/provider-registry.ts`，实现 BYOK 多厂商管理，支持 OpenAI、Anthropic、Google、自定义 OpenAI 兼容服务商的 API Key 注册和健康检查。对应分析"多模型路由"。

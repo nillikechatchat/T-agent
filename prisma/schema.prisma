@@ -80,6 +80,7 @@ model Agent {
   evolvedSkills        EvolvedSkill[]
   memoryRebalanceLogs  MemoryRebalanceLog[]
   metaSkillConfig      MetaSkillConfig?
+  agentCard            AgentCard?
 
   @@index([createdBy])
 }
@@ -715,4 +716,107 @@ model MetaSkillConfig {
   controlEvolutionEnabled     Boolean  @default(false)
   updatedAt                   DateTime @updatedAt
   agent                       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+}
+
+// ====================================================
+// 协议栈：A2A Agent Card
+// ====================================================
+model AgentCard {
+  id          String   @id @default(cuid())
+  agentId     String   @unique
+  name        String
+  description String   @default("")
+  version     String   @default("1.0.0")
+  url         String   @default("")
+  skills      String   @default("[]")   // JSON: 技能列表
+  capabilities String  @default("[]")   // JSON: 能力列表
+  authType    String   @default("none") // none, api_key, oauth2
+  authConfig  String   @default("{}")   // JSON: 认证配置
+  status      String   @default("active") // active, inactive
+  publishedAt DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([status])
+}
+
+// ====================================================
+// 多模型路由：Model Provider
+// ====================================================
+model ModelProvider {
+  id          String   @id @default(cuid())
+  name        String
+  type        String   // openai, anthropic, google, custom
+  baseUrl     String   @default("")
+  apiKeyEnc   String   @default("")   // 加密存储的 API Key
+  models      String   @default("[]") // JSON: 支持的模型列表
+  status      String   @default("active") // active, inactive, error
+  healthCheck String   @default("{}") // JSON: 最近一次健康检查结果
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([type, status])
+  @@index([name])
+}
+
+// ====================================================
+// 多模型路由：Model Route
+// ====================================================
+model ModelRoute {
+  id              String   @id @default(cuid())
+  name            String
+  taskType        String   @default("general") // general, code, research, creative, analysis
+  providerId      String
+  modelName       String
+  priority        Int      @default(0)   // 优先级，数值越高越优先
+  maxTokens       Int      @default(4096)
+  temperature     Float    @default(0.7)
+  enabled         Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([taskType, enabled])
+  @@index([providerId])
+}
+
+// ====================================================
+// 多模型路由：Model Call Log
+// ====================================================
+model ModelCallLog {
+  id              String   @id @default(cuid())
+  agentId         String   @default("")
+  providerId      String
+  modelName       String
+  taskType        String   @default("general")
+  inputTokens     Int      @default(0)
+  outputTokens    Int      @default(0)
+  costUsd         Float    @default(0)
+  latencyMs       Int      @default(0)
+  success         Boolean  @default(true)
+  errorMessage    String   @default("")
+  createdAt       DateTime @default(now())
+
+  @@index([agentId, createdAt])
+  @@index([providerId, createdAt])
+  @@index([taskType])
+}
+
+// ====================================================
+// 信任治理：审计日志
+// ====================================================
+model AuditLog {
+  id          String   @id @default(cuid())
+  agentId     String   @default("")
+  userId      String   @default("")
+  action      String   // agent.create, agent.update, tool.call, model.call, evolution.publish, etc.
+  resource    String   @default("") // 资源类型和ID
+  details     String   @default("{}") // JSON: 操作详情
+  ipAddress   String   @default("")
+  userAgent   String   @default("")
+  createdAt   DateTime @default(now())
+
+  @@index([agentId, createdAt])
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
 }
