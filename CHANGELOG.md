@@ -6,6 +6,16 @@
 
 ## 未发布
 
+### 协议栈升级与多模型路由
+
+- 新增多模型路由引擎，支持 BYOK 多厂商管理和按任务类型自动路由
+- 新增 Agent Card 实现（A2A 协议），支持 `/.well-known/agent.json` 端点
+- 新增 Model Provider 注册和健康检查
+- 新增 Model Route 配置和 fallback 链
+- 新增 Model Call Log 和成本追踪
+- 新增审计日志系统，支持操作记录和查询
+- 新增协议栈数据模型：AgentCard、ModelProvider、ModelRoute、ModelCallLog、AuditLog
+
 ### Harness 自进化引擎
 
 - 新增执行轨迹捕获、脱敏和信号提取服务，对话完成后异步记录结构化轨迹

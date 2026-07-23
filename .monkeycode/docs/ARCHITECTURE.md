@@ -241,6 +241,13 @@ flowchart TB
 **依赖**: db.ts, agent-config.ts, workspace.ts, constraint/
 **被依赖**: hermes.ts, notifications API
 
+### 协议栈与多模型路由
+**目的**: 标准化协议栈（A2A Agent Card、MCP 升级）和多模型路由引擎，支持 BYOK 多厂商管理、按任务类型自动路由和成本追踪。
+**位置**: `src/lib/protocol-stack/`
+**关键文件**: `types.ts`, `provider-registry.ts`, `route-engine.ts`, `cost-tracker.ts`, `agent-card.ts`, `audit-log.ts`
+**依赖**: db.ts, llm.ts
+**被依赖**: hermes.ts, API 路由
+
 ### 安全边界
 **目的**: 工具调用的安全防线，包括 Shell 命令安全检查（19 种危险模式）、SSRF 内网地址防护、文件类型校验。
 **位置**: `src/lib/security.ts`, `src/lib/tool-guard.ts`, `src/lib/agent-hooks.ts`
