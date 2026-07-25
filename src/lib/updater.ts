@@ -75,35 +75,54 @@ function execGit(args: string[], opts: { timeout?: number } = {}): Promise<{ std
   })
 }
 
+/** 检查命令是否可用 */
+function isCommandAvailable(bin: string): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { execSync } = require('child_process')
+    const isWin = process.platform === 'win32'
+    const cmd = isWin ? `where ${bin}` : `which ${bin}`
+    execSync(cmd, { stdio: 'ignore', timeout: 5000 })
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** 在项目根目录执行包管理命令（自动检测 bun > npm） */
 function getPkgManager(): { bin: string; installArgs: string[] } {
   // 优先使用 bun（更快），回退到 npm
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const fsSync = require('fs')
-  const path = require('path')
-  
-  // 检查 bun 是否可用
-  try {
-    const { execSync } = require('child_process')
-    execSync('bun --version', { stdio: 'ignore', timeout: 5000 })
+  if (isCommandAvailable('bun')) {
     return { bin: 'bun', installArgs: ['install'] }
-  } catch {
-    // bun 不可用，回退到 npm
-    logger.warn('bun 不可用，回退到 npm')
-    return { bin: 'npm', installArgs: ['install'] }
   }
+  // bun 不可用，回退到 npm
+  logger.warn('bun 不可用，回退到 npm')
+  return { bin: 'npm', installArgs: ['install'] }
 }
 
 function execPkg(args: string[], opts: { timeout?: number } = {}): Promise<{ stdout: string; stderr: string; code: number }> {
   const root = getProjectRoot()
   const pkg = getPkgManager()
   const timeout = opts.timeout ?? 300_000
+  
+  logger.info(`执行包管理命令`, { bin: pkg.bin, args, root })
+  
   return new Promise((resolve) => {
-    const proc = spawn(pkg.bin, args, {
-      cwd: root,
-      env: { ...process.env, FORCE_COLOR: '0' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    let proc
+    try {
+      proc = spawn(pkg.bin, args, {
+        cwd: root,
+        env: { ...process.env, FORCE_COLOR: '0' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    } catch (err) {
+      // spawn 同步抛出错误（如 ENOENT）
+      const errMsg = (err as Error).message
+      logger.error('spawn 同步错误', { bin: pkg.bin, error: errMsg })
+      resolve({ stdout: '', stderr: `无法执行 ${pkg.bin}：${errMsg}`, code: -1 })
+      return
+    }
+    
     let stdout = ''
     let stderr = ''
     let settled = false
@@ -128,7 +147,14 @@ function execPkg(args: string[], opts: { timeout?: number } = {}): Promise<{ std
       if (!settled) {
         settled = true
         clearTimeout(timer)
-        resolve({ stdout, stderr: err.message, code: -1 })
+        const errMsg = err.message
+        // ENOENT 错误：命令不存在
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          logger.error('命令不存在', { bin: pkg.bin, error: errMsg })
+          resolve({ stdout: '', stderr: `命令 ${pkg.bin} 不存在，请安装后重试`, code: -1 })
+        } else {
+          resolve({ stdout, stderr: errMsg, code: -1 })
+        }
       }
     })
   })
