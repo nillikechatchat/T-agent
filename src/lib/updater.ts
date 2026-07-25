@@ -436,14 +436,33 @@ export async function performUpdate(
       logger.warn('数据库迁移警告', { stderr: migrateResult.stderr.slice(0, 200) })
     }
 
-    // 步骤 5：构建项目（构建步骤强制使用 npm，bun 对复杂脚本兼容性差）
-    emit({ step: 'build', message: '正在构建项目（可能需要几分钟）…', progress: 75 })
-    const buildResult = await execCommand('npm', ['run', 'build'], { timeout: 600_000 })
+    // 步骤 5：构建项目（分步执行，避免复杂脚本兼容性问题）
+    emit({ step: 'build', message: '正在构建项目（可能需要几分钟）…', progress: 70 })
+    
+    // 5.1 prisma generate
+    emit({ step: 'build', message: '正在生成 Prisma Client…', progress: 72 })
+    const prismaResult = await execCommand('npx', ['prisma', 'generate'], { timeout: 60_000 })
+    if (prismaResult.code !== 0) {
+      logger.warn('prisma generate 警告', { stderr: prismaResult.stderr.slice(0, 200) })
+    }
+    
+    // 5.2 清理旧构建
+    emit({ step: 'build', message: '正在清理旧构建…', progress: 74 })
+    await execCommand('rm', ['-rf', '.next'], { timeout: 10_000 })
+    
+    // 5.3 next build
+    emit({ step: 'build', message: '正在执行 next build…', progress: 76 })
+    const buildResult = await execCommand('npx', ['next', 'build', '--webpack'], { timeout: 600_000 })
     if (buildResult.code !== 0) {
-      const err = `构建失败（npm run build）：${buildResult.stderr.slice(0, 500)}`
+      const err = `next build 失败：${buildResult.stderr.slice(0, 500)}`
       emit({ step: 'error', message: err, progress: 0, error: err, done: true })
       return { success: false, error: err }
     }
+    
+    // 5.4 复制 standalone 文件
+    emit({ step: 'build', message: '正在复制构建产物…', progress: 90 })
+    const copyScript = "const fs=require('fs');try{fs.cpSync('.next/static','.next/standalone/.next/static',{recursive:true});fs.cpSync('public','.next/standalone/public',{recursive:true})}catch(e){console.log('standalone copy skipped:',e.message)}"
+    await execCommand('node', ['-e', copyScript], { timeout: 30_000 })
 
     // 步骤 6：完成（重启由进程管理器或用户手动执行）
     const newRev = await execGit(['rev-parse', 'HEAD'])
