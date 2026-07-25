@@ -78,7 +78,20 @@ function execGit(args: string[], opts: { timeout?: number } = {}): Promise<{ std
 /** 在项目根目录执行包管理命令（自动检测 bun > npm） */
 function getPkgManager(): { bin: string; installArgs: string[] } {
   // 优先使用 bun（更快），回退到 npm
-  return { bin: 'bun', installArgs: ['install'] }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const fsSync = require('fs')
+  const path = require('path')
+  
+  // 检查 bun 是否可用
+  try {
+    const { execSync } = require('child_process')
+    execSync('bun --version', { stdio: 'ignore', timeout: 5000 })
+    return { bin: 'bun', installArgs: ['install'] }
+  } catch {
+    // bun 不可用，回退到 npm
+    logger.warn('bun 不可用，回退到 npm')
+    return { bin: 'npm', installArgs: ['install'] }
+  }
 }
 
 function execPkg(args: string[], opts: { timeout?: number } = {}): Promise<{ stdout: string; stderr: string; code: number }> {
@@ -140,6 +153,17 @@ export interface UpdateStatus {
   recentCommits: Array<{ hash: string; message: string; date: string }>
   /** 错误信息 */
   error?: string
+}
+
+// 更新锁：防止并发更新
+let updateInProgress = false
+
+/**
+ * 重置更新状态（允许重试）
+ */
+export function resetUpdateState(): void {
+  updateInProgress = false
+  logger.info('更新状态已重置')
 }
 
 /**
@@ -262,6 +286,15 @@ export interface UpdateProgress {
 export async function performUpdate(
   onProgress?: (p: UpdateProgress) => void
 ): Promise<{ success: boolean; error?: string; newCommit?: string; newVersion?: string }> {
+  // 检查是否有更新正在进行
+  if (updateInProgress) {
+    const err = '更新正在进行中，请等待完成或刷新页面后重试'
+    return { success: false, error: err }
+  }
+
+  // 设置更新锁
+  updateInProgress = true
+
   const emit = (p: Partial<UpdateProgress> & { step: UpdateProgress['step']; message: string; progress: number }) => {
     onProgress?.({
       step: p.step,
@@ -272,76 +305,85 @@ export async function performUpdate(
     })
   }
 
-  // 步骤 1：更新前检查
-  emit({ step: 'check', message: '正在检查工作区状态…', progress: 5 })
-  const statusResult = await execGit(['status', '--porcelain'])
-  if (statusResult.code !== 0) {
-    emit({ step: 'error', message: '检查工作区失败', progress: 0, error: statusResult.stderr, done: true })
-    return { success: false, error: statusResult.stderr }
-  }
-  // 有未提交改动时给出警告但不强制阻止（仅本地未提交文件，git pull 会自动 merge）
-  if (statusResult.stdout.trim().length > 0) {
-    logger.warn('工作区有未提交改动，将尝试 pull', { changes: statusResult.stdout.trim().slice(0, 200) })
-  }
-
-  // 步骤 2：git fetch + reset（避免 git pull 分支分叉问题）
-  emit({ step: 'pull', message: '正在拉取远程最新代码…', progress: 20 })
-  const fetchResult = await execGit(['fetch', 'origin', 'main'], { timeout: 120_000 })
-  if (fetchResult.code !== 0) {
-    const err = `git fetch 失败：${fetchResult.stderr || fetchResult.stdout}`
-    emit({ step: 'error', message: err, progress: 0, error: err, done: true })
-    return { success: false, error: err }
-  }
-  const resetResult = await execGit(['reset', '--hard', 'origin/main'], { timeout: 30_000 })
-  if (resetResult.code !== 0) {
-    const err = `git reset 失败：${resetResult.stderr || resetResult.stdout}`
-    emit({ step: 'error', message: err, progress: 0, error: err, done: true })
-    return { success: false, error: err }
-  }
-  logger.info('代码同步成功', { stdout: resetResult.stdout.slice(0, 200) })
-
-  // 步骤 3：bun install（依赖可能变更）
-  emit({ step: 'install', message: '正在安装依赖…', progress: 40 })
-  const pkg = getPkgManager()
-  const installResult = await execPkg(pkg.installArgs, { timeout: 300_000 })
-  if (installResult.code !== 0) {
-    const err = `依赖安装失败：${installResult.stderr.slice(0, 500)}`
-    emit({ step: 'error', message: err, progress: 0, error: err, done: true })
-    return { success: false, error: err }
-  }
-
-  // 步骤 4：prisma migrate（数据库可能变更）
-  emit({ step: 'migrate', message: '正在执行数据库迁移…', progress: 60 })
-  const migrateResult = await execPkg(['run', 'db:push'], { timeout: 120_000 })
-  // db:push 可能失败（如 schema 未变更），不阻塞
-  if (migrateResult.code !== 0) {
-    logger.warn('数据库迁移警告', { stderr: migrateResult.stderr.slice(0, 200) })
-  }
-
-  // 步骤 5：bun run build
-  emit({ step: 'build', message: '正在构建项目（可能需要几分钟）…', progress: 75 })
-  const buildResult = await execPkg(['run', 'build'], { timeout: 600_000 })
-  if (buildResult.code !== 0) {
-    const err = `bun run build 失败：${buildResult.stderr.slice(0, 500)}`
-    emit({ step: 'error', message: err, progress: 0, error: err, done: true })
-    return { success: false, error: err }
-  }
-
-  // 步骤 6：完成（重启由进程管理器或用户手动执行）
-  const newRev = await execGit(['rev-parse', 'HEAD'])
-  const newCommit = newRev.stdout.trim().slice(0, 7)
-
-  // 读取新版本号
-  let newVersion = APP_VERSION
   try {
-    delete require.cache[require.resolve('@/lib/constants')]
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const newConstants = require('@/lib/constants')
-    if (newConstants.APP_VERSION) newVersion = newConstants.APP_VERSION
-  } catch {}
+    // 步骤 1：更新前检查
+    emit({ step: 'check', message: '正在检查工作区状态…', progress: 5 })
+    const statusResult = await execGit(['status', '--porcelain'])
+    if (statusResult.code !== 0) {
+      emit({ step: 'error', message: '检查工作区失败', progress: 0, error: statusResult.stderr, done: true })
+      return { success: false, error: statusResult.stderr }
+    }
+    // 有未提交改动时给出警告但不强制阻止（仅本地未提交文件，git pull 会自动 merge）
+    if (statusResult.stdout.trim().length > 0) {
+      logger.warn('工作区有未提交改动，将尝试 pull', { changes: statusResult.stdout.trim().slice(0, 200) })
+    }
 
-  emit({ step: 'done', message: `更新完成！新版本 ${newVersion}（commit ${newCommit}）。请重启服务以应用更改。`, progress: 100 })
-  return { success: true, newCommit, newVersion }
+    // 步骤 2：git fetch + reset（避免 git pull 分支分叉问题）
+    emit({ step: 'pull', message: '正在拉取远程最新代码…', progress: 20 })
+    const fetchResult = await execGit(['fetch', 'origin', 'main'], { timeout: 120_000 })
+    if (fetchResult.code !== 0) {
+      const err = `git fetch 失败：${fetchResult.stderr || fetchResult.stdout}`
+      emit({ step: 'error', message: err, progress: 0, error: err, done: true })
+      return { success: false, error: err }
+    }
+    const resetResult = await execGit(['reset', '--hard', 'origin/main'], { timeout: 30_000 })
+    if (resetResult.code !== 0) {
+      const err = `git reset 失败：${resetResult.stderr || resetResult.stdout}`
+      emit({ step: 'error', message: err, progress: 0, error: err, done: true })
+      return { success: false, error: err }
+    }
+    logger.info('代码同步成功', { stdout: resetResult.stdout.slice(0, 200) })
+
+    // 步骤 3：安装依赖（自动检测 bun > npm）
+    emit({ step: 'install', message: '正在安装依赖…', progress: 40 })
+    const pkg = getPkgManager()
+    const installResult = await execPkg(pkg.installArgs, { timeout: 300_000 })
+    if (installResult.code !== 0) {
+      const err = `依赖安装失败（${pkg.bin}）：${installResult.stderr.slice(0, 500)}`
+      emit({ step: 'error', message: err, progress: 0, error: err, done: true })
+      return { success: false, error: err }
+    }
+
+    // 步骤 4：prisma migrate（数据库可能变更）
+    emit({ step: 'migrate', message: '正在执行数据库迁移…', progress: 60 })
+    const migrateResult = await execPkg(['run', 'db:push'], { timeout: 120_000 })
+    // db:push 可能失败（如 schema 未变更），不阻塞
+    if (migrateResult.code !== 0) {
+      logger.warn('数据库迁移警告', { stderr: migrateResult.stderr.slice(0, 200) })
+    }
+
+    // 步骤 5：构建项目
+    emit({ step: 'build', message: '正在构建项目（可能需要几分钟）…', progress: 75 })
+    const buildResult = await execPkg(['run', 'build'], { timeout: 600_000 })
+    if (buildResult.code !== 0) {
+      const err = `构建失败（${pkg.bin} run build）：${buildResult.stderr.slice(0, 500)}`
+      emit({ step: 'error', message: err, progress: 0, error: err, done: true })
+      return { success: false, error: err }
+    }
+
+    // 步骤 6：完成（重启由进程管理器或用户手动执行）
+    const newRev = await execGit(['rev-parse', 'HEAD'])
+    const newCommit = newRev.stdout.trim().slice(0, 7)
+
+    // 读取新版本号
+    let newVersion = APP_VERSION
+    try {
+      delete require.cache[require.resolve('@/lib/constants')]
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const newConstants = require('@/lib/constants')
+      if (newConstants.APP_VERSION) newVersion = newConstants.APP_VERSION
+    } catch {}
+
+    emit({ step: 'done', message: `更新完成！新版本 ${newVersion}（commit ${newCommit}）。请重启服务以应用更改。`, progress: 100 })
+    return { success: true, newCommit, newVersion }
+  } catch (e) {
+    const err = `更新异常：${(e as Error).message}`
+    emit({ step: 'error', message: err, progress: 0, error: err, done: true })
+    return { success: false, error: err }
+  } finally {
+    // 释放更新锁
+    updateInProgress = false
+  }
 }
 
 /**
