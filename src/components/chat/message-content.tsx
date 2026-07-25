@@ -2,7 +2,7 @@
 
 // 消息内容渲染：支持 Markdown 排版 + a2ui 富 UI 卡片 + think 思考折叠 + 信息图渲染
 
-import { useMemo, useState, useEffect, useRef } from 'react'
+import { useMemo, useState, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter'
@@ -44,6 +44,7 @@ SyntaxHighlighter.registerLanguage('sh', bash)
 SyntaxHighlighter.registerLanguage('yml', yaml)
 SyntaxHighlighter.registerLanguage('shell', bash)
 import { cn } from '@/lib/utils'
+import { CodeBlockToolbar } from './code-block-toolbar'
 import {
   Bot,
   CheckCircle2,
@@ -173,28 +174,37 @@ function parseA2UI(jsonStr: string): A2UICard | null {
 // 思考过程折叠组件
 // ====================================================
 function ThinkingBlock({ thinking, isStreaming }: { thinking: string; isStreaming?: boolean }) {
-  const [collapsed, setCollapsed] = useState(false)
-  const [wasStreaming, setWasStreaming] = useState(isStreaming)
-  const startTimeRef = useRef<number | null>(null)
-  const [duration, setDuration] = useState<number | null>(null)
+  const [userCollapsed, setUserCollapsed] = useState<boolean | null>(null)
+  const [streamEndTime, setStreamEndTime] = useState<number | null>(null)
+  const [startTime, setStartTime] = useState<number | null>(null)
 
   // 记录思考开始时间（thinking 首次有内容时）
   useEffect(() => {
-    if (thinking && startTimeRef.current === null) {
-      startTimeRef.current = Date.now()
+    if (thinking && thinking.trim() !== '' && startTime === null) {
+      const timer = setTimeout(() => {
+        setStartTime(Date.now())
+      }, 0)
+      return () => clearTimeout(timer)
     }
-  }, [thinking])
+  }, [thinking, startTime])
 
-  // 流式输出完成后自动折叠并计算思考用时
+  // 流式结束时记录结束时间
   useEffect(() => {
-    if (wasStreaming && !isStreaming) {
-      setCollapsed(true)
-      if (startTimeRef.current !== null) {
-        setDuration(Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000)))
-      }
+    if (!isStreaming && startTime !== null && streamEndTime === null) {
+      const timer = setTimeout(() => {
+        setStreamEndTime(Date.now())
+      }, 0)
+      return () => clearTimeout(timer)
     }
-    setWasStreaming(isStreaming)
-  }, [isStreaming, wasStreaming])
+  }, [isStreaming, startTime, streamEndTime])
+
+  // 流式结束后自动折叠
+  const collapsed = userCollapsed ?? (streamEndTime !== null)
+
+  // 计算思考用时
+  const duration = startTime !== null && streamEndTime !== null
+    ? Math.max(1, Math.round((streamEndTime - startTime) / 1000))
+    : null
 
   if (!thinking || thinking.trim() === '') return null
 
@@ -208,7 +218,7 @@ function ThinkingBlock({ thinking, isStreaming }: { thinking: string; isStreamin
   return (
     <div className="mb-2 rounded-lg border border-violet-500/20 bg-violet-500/5 overflow-hidden">
       <button
-        onClick={() => setCollapsed(!collapsed)}
+        onClick={() => setUserCollapsed(prev => prev === null ? !collapsed : !prev)}
         className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left hover:bg-violet-500/10 transition-colors"
       >
         {isStreaming ? (
@@ -246,102 +256,128 @@ function ThinkingBlock({ thinking, isStreaming }: { thinking: string; isStreamin
 // ====================================================
 // 信息图渲染组件（Mermaid 风格的简易图表）
 // ====================================================
-function ChartRenderer({ code, language }: { code: string; language: string }) {
-  // 解析简易图表语法：```chart\n{ type: "bar", ... }\n```
+
+type ChartDataItem = { label: string; value: number }
+
+function parseChartData(code: string): { type: string; title?: string; data: ChartDataItem[] } | null {
   try {
-    const data = JSON.parse(code)
-    if (data.type === 'bar' && Array.isArray(data.data)) {
-      const maxVal = Math.max(...data.data.map((d: { value: number }) => d.value), 1)
-      return (
-        <div className="my-2 rounded-lg border border-border bg-background/50 p-3">
-          {data.title && <div className="text-xs font-semibold mb-2">{data.title}</div>}
-          <div className="space-y-1.5">
-            {data.data.map((d: { label: string; value: number }, i: number) => (
-              <div key={i} className="flex items-center gap-2">
-                <span className="text-[10px] text-muted-foreground w-20 shrink-0 truncate">{d.label}</span>
-                <div className="flex-1 h-4 bg-muted/50 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all"
-                    style={{ width: `${(d.value / maxVal) * 100}%` }}
-                  />
-                </div>
-                <span className="text-[10px] font-mono tabular-nums w-10 text-right">{d.value}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )
-    }
-    if (data.type === 'pie' && Array.isArray(data.data)) {
-      const total = data.data.reduce((s: number, d: { value: number }) => s + d.value, 0) || 1
-      const colors = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899']
-      let acc = 0
-      return (
-        <div className="my-2 rounded-lg border border-border bg-background/50 p-3">
-          {data.title && <div className="text-xs font-semibold mb-2">{data.title}</div>}
-          <div className="flex items-center gap-3">
-            <svg viewBox="0 0 36 36" className="w-20 h-20 shrink-0">
-              {data.data.map((d: { label: string; value: number }, i: number) => {
-                const pct = d.value / total
-                const dashArray = `${pct * 100} ${100 - pct * 100}`
-                const dashOffset = -acc * 100
-                acc += pct
-                return (
-                  <circle
-                    key={i}
-                    cx="18" cy="18" r="15.915"
-                    fill="none"
-                    stroke={colors[i % colors.length]}
-                    strokeWidth="3"
-                    strokeDasharray={dashArray}
-                    strokeDashoffset={dashOffset}
-                    transform="rotate(-90 18 18)"
-                  />
-                )
-              })}
-            </svg>
-            <div className="space-y-1">
-              {data.data.map((d: { label: string; value: number }, i: number) => (
-                <div key={i} className="flex items-center gap-1.5 text-[10px]">
-                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: colors[i % colors.length] }} />
-                  <span className="text-muted-foreground">{d.label}</span>
-                  <span className="font-mono">{d.value} ({Math.round(d.value / total * 100)}%)</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )
-    }
-    if (data.type === 'line' && Array.isArray(data.data)) {
-      const maxVal = Math.max(...data.data.map((d: { value: number }) => d.value), 1)
-      const points = data.data.map((d: { value: number }, i: number) =>
-        `${(i / (data.data.length - 1)) * 100},${100 - (d.value / maxVal) * 90}`
-      ).join(' ')
-      return (
-        <div className="my-2 rounded-lg border border-border bg-background/50 p-3">
-          {data.title && <div className="text-xs font-semibold mb-2">{data.title}</div>}
-          <svg viewBox="0 0 100 100" className="w-full h-24" preserveAspectRatio="none">
-            <polyline
-              points={points}
-              fill="none"
-              stroke="#10b981"
-              strokeWidth="2"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          </svg>
-          <div className="flex justify-between mt-1">
-            {data.data.map((d: { label: string }, i: number) => (
-              <span key={i} className="text-[9px] text-muted-foreground">{d.label}</span>
-            ))}
-          </div>
-        </div>
-      )
+    const parsed = JSON.parse(code)
+    if (parsed && typeof parsed === 'object' && parsed.type && Array.isArray(parsed.data)) {
+      return parsed
     }
   } catch {}
-  // 解析失败，回退为代码块
+  return null
+}
+
+function BarChartView({ title, data }: { title?: string; data: ChartDataItem[] }) {
+  const maxVal = Math.max(...data.map(d => d.value), 1)
+  return (
+    <div className="my-2 rounded-lg border border-border bg-background/50 p-3">
+      {title && <div className="text-xs font-semibold mb-2">{title}</div>}
+      <div className="space-y-1.5">
+        {data.map((d, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <span className="text-[10px] text-muted-foreground w-20 shrink-0 truncate">{d.label}</span>
+            <div className="flex-1 h-4 bg-muted/50 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all"
+                style={{ width: `${(d.value / maxVal) * 100}%` }}
+              />
+            </div>
+            <span className="text-[10px] font-mono tabular-nums w-10 text-right">{d.value}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function PieChartView({ title, data }: { title?: string; data: ChartDataItem[] }) {
+  const total = data.reduce((s, d) => s + d.value, 0) || 1
+  const colors = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899']
+  const segments = data.reduce<Array<{ pct: number; dashArray: string; dashOffset: number }>>((acc, d) => {
+    const pct = d.value / total
+    const prevOffset = acc.length > 0 ? acc[acc.length - 1].dashOffset + acc[acc.length - 1].pct * 100 : 0
+    acc.push({
+      pct,
+      dashArray: `${pct * 100} ${100 - pct * 100}`,
+      dashOffset: -prevOffset,
+    })
+    return acc
+  }, [])
+
+  return (
+    <div className="my-2 rounded-lg border border-border bg-background/50 p-3">
+      {title && <div className="text-xs font-semibold mb-2">{title}</div>}
+      <div className="flex items-center gap-3">
+        <svg viewBox="0 0 36 36" className="w-20 h-20 shrink-0">
+          {data.map((d, i) => (
+            <circle
+              key={i}
+              cx="18" cy="18" r="15.915"
+              fill="none"
+              stroke={colors[i % colors.length]}
+              strokeWidth="3"
+              strokeDasharray={segments[i].dashArray}
+              strokeDashoffset={segments[i].dashOffset}
+              transform="rotate(-90 18 18)"
+            />
+          ))}
+        </svg>
+        <div className="space-y-1">
+          {data.map((d, i) => (
+            <div key={i} className="flex items-center gap-1.5 text-[10px]">
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: colors[i % colors.length] }} />
+              <span className="text-muted-foreground">{d.label}</span>
+              <span className="font-mono">{d.value} ({Math.round(d.value / total * 100)}%)</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function LineChartView({ title, data }: { title?: string; data: ChartDataItem[] }) {
+  const maxVal = Math.max(...data.map(d => d.value), 1)
+  const points = data.map((d, i) =>
+    `${(i / (data.length - 1)) * 100},${100 - (d.value / maxVal) * 90}`
+  ).join(' ')
+
+  return (
+    <div className="my-2 rounded-lg border border-border bg-background/50 p-3">
+      {title && <div className="text-xs font-semibold mb-2">{title}</div>}
+      <svg viewBox="0 0 100 100" className="w-full h-24" preserveAspectRatio="none">
+        <polyline
+          points={points}
+          fill="none"
+          stroke="#10b981"
+          strokeWidth="2"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+      <div className="flex justify-between mt-1">
+        {data.map((d, i) => (
+          <span key={i} className="text-[9px] text-muted-foreground">{d.label}</span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ChartRenderer({ code, language }: { code: string; language: string }) {
+  const chartData = parseChartData(code)
+
+  if (chartData) {
+    const { type, title, data } = chartData
+    if (type === 'bar') return <BarChartView title={title} data={data} />
+    if (type === 'pie') return <PieChartView title={title} data={data} />
+    if (type === 'line') return <LineChartView title={title} data={data} />
+  }
+
+  // 解析失败或不支持的图表类型，回退为代码块
   return (
     <SyntaxHighlighter
       style={oneDark as Record<string, React.CSSProperties>}
@@ -456,20 +492,23 @@ export function MessageContent({
                   }
 
                   return (
-                    <SyntaxHighlighter
-                      style={oneDark as Record<string, React.CSSProperties>}
-                      language={lang}
-                      PreTag="div"
-                      customStyle={{
-                        margin: '8px 0',
-                        borderRadius: '8px',
-                        fontSize: '11px',
-                        maxWidth: '100%',
-                        overflow: 'auto',
-                      }}
-                    >
-                      {codeStr}
-                    </SyntaxHighlighter>
+                    <div className="my-2 rounded-lg overflow-hidden border border-border/50">
+                      <CodeBlockToolbar code={codeStr} language={lang} />
+                      <SyntaxHighlighter
+                        style={oneDark as Record<string, React.CSSProperties>}
+                        language={lang}
+                        PreTag="div"
+                        customStyle={{
+                          margin: '0',
+                          borderRadius: '0 0 8px 8px',
+                          fontSize: '11px',
+                          maxWidth: '100%',
+                          overflow: 'auto',
+                        }}
+                      >
+                        {codeStr}
+                      </SyntaxHighlighter>
+                    </div>
                   )
                 },
                 p({ children }) {

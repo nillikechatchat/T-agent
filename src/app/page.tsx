@@ -15,6 +15,21 @@ const AgentDetailPanel = dynamic(
   { ssr: false }
 )
 
+const OnboardingWizard = dynamic(
+  () => import('@/components/app/onboarding-wizard').then((m) => ({ default: m.OnboardingWizard })),
+  { ssr: false }
+)
+
+const MobileNav = dynamic(
+  () => import('@/components/app/mobile-nav').then((m) => ({ default: m.MobileNav })),
+  { ssr: false }
+)
+
+const KeyboardShortcutsHelp = dynamic(
+  () => import('@/components/app/keyboard-shortcuts-help').then((m) => ({ default: m.KeyboardShortcutsHelp })),
+  { ssr: false }
+)
+
 // ====================================================
 // 视图懒加载（编程之禅·简洁 / 系统之美·模块化）
 // ----------------------------------------------------
@@ -92,11 +107,14 @@ export default function Home() {
   return (
     <ErrorBoundary>
       <div className="flex h-screen overflow-hidden bg-background">
+        <OnboardingWizard />
         <CommandPalette />
+        <KeyboardShortcutsHelp />
+        <MobileNav />
         <Sidebar />
         <div className="flex flex-1 flex-col overflow-hidden min-w-0">
           <Header />
-          <main className="flex-1 overflow-y-auto scrollbar-thin">
+          <main className="flex-1 overflow-y-auto scrollbar-thin pb-14 md:pb-0">
             {isFullHeightView ? (
               <div className="h-full view-fade-in">
                 <ViewErrorBoundary name={view}>

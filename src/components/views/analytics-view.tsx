@@ -16,6 +16,7 @@ import { UsageView } from './usage-view'
 import {
   BarChart3, MessageSquare, Zap, Activity,
   ArrowUpRight, ArrowDownRight, Bot, Sparkles, RefreshCw, Minus,
+  Route,
 } from 'lucide-react'
 
 // 概览数据类型（与 /api/analytics 返回结构对齐）
@@ -48,6 +49,60 @@ function fmtNum(n: number): string {
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M'
   if (n >= 1_000) return (n / 1_000).toFixed(1) + 'K'
   return String(n)
+}
+
+// 执行链路列表组件
+function TraceListView() {
+  const [traces, setTraces] = useState<Array<{ traceId: string; agentId: string; input: string; output: string; totalTokens: number; totalCost: number; duration: number; status: string; createdAt: string }>>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    api<{ traces: typeof traces }>('/api/analytics/traces?pageSize=20')
+      .then((data) => setTraces(data.traces || []))
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }, [])
+
+  if (loading) {
+    return <div className="space-y-2">{Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-16" />)}</div>
+  }
+
+  if (traces.length === 0) {
+    return (
+      <Card>
+        <CardContent className="p-8 text-center">
+          <Route className="h-8 w-8 mx-auto mb-2 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">暂无执行链路数据</p>
+          <p className="text-xs text-muted-foreground mt-1">智能体执行任务后会自动记录链路</p>
+        </CardContent>
+      </Card>
+    )
+  }
+
+  return (
+    <div className="space-y-2">
+      {traces.map((t) => (
+        <Card key={t.traceId} className="hover:border-emerald-500/40 transition-colors">
+          <CardContent className="p-3 flex items-center gap-3">
+            <div className={cn(
+              'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
+              t.status === 'completed' ? 'bg-emerald-500/10 text-emerald-500' : 'bg-rose-500/10 text-rose-500'
+            )}>
+              {t.status === 'completed' ? <Activity className="h-4 w-4" /> : <Minus className="h-4 w-4" />}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-sm truncate">{t.input || '无输入'}</div>
+              <div className="text-[10px] text-muted-foreground truncate">{t.output || '无输出'}</div>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-muted-foreground shrink-0">
+              <span className="flex items-center gap-1"><Zap className="h-3 w-3" />{fmtNum(t.totalTokens)}</span>
+              <span className="font-mono tabular-nums">{t.duration >= 1000 ? `${(t.duration / 1000).toFixed(1)}s` : `${t.duration}ms`}</span>
+            </div>
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  )
 }
 
 // 计算百分比变化（最近一天 vs 前一天）
@@ -285,8 +340,25 @@ export function AnalyticsView() {
         </div>
       )}
 
-      {/* 用量分析（最新动态已拆出为独立菜单） */}
-      <UsageView hideHeader />
+      {/* Tab 切换：用量分析 / 执行链路 */}
+      <Tabs defaultValue="usage" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="usage" className="text-xs">
+            <BarChart3 className="h-3.5 w-3.5 mr-1.5" />
+            用量分析
+          </TabsTrigger>
+          <TabsTrigger value="traces" className="text-xs">
+            <Route className="h-3.5 w-3.5 mr-1.5" />
+            执行链路
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="usage">
+          <UsageView hideHeader />
+        </TabsContent>
+        <TabsContent value="traces">
+          <TraceListView />
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

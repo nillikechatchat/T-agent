@@ -28,6 +28,7 @@ model User {
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
   sessions              Session[]
+  preferences           UserPreference[]
 }
 
 // Session 持久化（T-17 改 DB 后从内存 Map 切换到 DB 存储）
@@ -81,6 +82,8 @@ model Agent {
   memoryRebalanceLogs  MemoryRebalanceLog[]
   metaSkillConfig      MetaSkillConfig?
   agentCard            AgentCard?
+  observabilityTraces  ObservabilityTrace[]
+  collabModeConfig     CollabModeConfig?
 
   @@index([createdBy])
 }
@@ -819,4 +822,82 @@ model AuditLog {
   @@index([agentId, createdAt])
   @@index([userId, createdAt])
   @@index([action, createdAt])
+}
+
+// ====================================================
+// 平台体验优化：用户偏好设置
+// ====================================================
+model UserPreference {
+  id        String   @id @default(cuid())
+  userId    String
+  key       String   // e.g., 'dashboard.layout', 'collab.defaultMode'
+  value     String   // JSON string
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, key])
+  @@index([userId])
+}
+
+// ====================================================
+// 平台体验优化：全链路可观测追踪
+// ====================================================
+model ObservabilityTrace {
+  id          String   @id @default(cuid())
+  traceId     String   @unique
+  agentId     String
+  userId      String   @default("")
+  input       String   // 用户输入
+  output      String   @default("") // 最终输出
+  totalTokens Int      @default(0)
+  totalCost   Float    @default(0)
+  duration    Int      @default(0) // ms
+  status      String   @default("running") // running, completed, failed
+  spans       String   @default("[]") // JSON: TraceSpan[]
+  createdAt   DateTime @default(now())
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, createdAt])
+  @@index([userId, createdAt])
+  @@index([traceId])
+}
+
+// ====================================================
+// 平台体验优化：智能体市场模板
+// ====================================================
+model MarketTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  description String
+  category    String   // productivity, coding, research, creative, business
+  author      String
+  version     String   @default("1.0.0")
+  icon        String   @default("")
+  config      String   // JSON: Agent 配置模板
+  skills      String   @default("[]") // JSON: 依赖的技能列表
+  tools       String   @default("[]") // JSON: 依赖的工具列表
+  downloads   Int      @default(0)
+  rating      Float    @default(0)
+  ratingCount Int      @default(0)
+  featured    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+  @@index([featured, downloads])
+}
+
+// ====================================================
+// 平台体验优化：协作模式配置
+// ====================================================
+model CollabModeConfig {
+  id        String   @id @default(cuid())
+  agentId   String   @unique
+  mode      String   @default("on_exception") // confirm_each, on_exception, post_audit
+  rules     String   @default("[]") // JSON: 风险规则列表
+  timeout   Int      @default(300) // 确认超时秒数
+  agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }

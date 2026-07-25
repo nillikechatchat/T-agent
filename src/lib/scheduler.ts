@@ -332,8 +332,8 @@ export function initScheduler() {
   schedulerTimer = setInterval(() => {
     tick().catch((e) => logger.error('调度器 tick 失败', { error: (e as Error).message }))
   }, 60 * 1000)
-  if (schedulerTimer && typeof schedulerTimer.unref === 'function') {
-    schedulerTimer.unref() // 不阻止进程退出
+  if (schedulerTimer && typeof (schedulerTimer as unknown as NodeJS.Timeout).unref === 'function') {
+    (schedulerTimer as unknown as NodeJS.Timeout).unref() // 不阻止进程退出
   }
   logger.info('定时任务调度器已启动', { interval: '60s' })
 }

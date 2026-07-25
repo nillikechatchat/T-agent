@@ -15,6 +15,18 @@ export type ViewKey =
   | 'settings'    // 合并原 platform（系统设置 + 平台配置）
   | 'users'       // 用户管理（账号与权限管理）
 
+export type CollabMode = 'confirm_each' | 'on_exception' | 'post_audit'
+
+export interface PendingConfirmation {
+  id: string
+  agentId: string
+  toolName: string
+  toolArgs: Record<string, unknown>
+  riskLevel: 'low' | 'medium' | 'high'
+  description: string
+  requestedAt: number
+}
+
 interface AppState {
   view: ViewKey
   setView: (v: ViewKey) => void
@@ -31,6 +43,20 @@ interface AppState {
   setMobileSidebarOpen: (b: boolean) => void
   commandOpen: boolean
   setCommandOpen: (b: boolean) => void
+  // Onboarding
+  onboardingCompleted: boolean
+  setOnboardingCompleted: (v: boolean) => void
+  onboardingStep: number
+  setOnboardingStep: (s: number) => void
+  // Collab mode
+  collabMode: CollabMode
+  setCollabMode: (m: CollabMode) => void
+  pendingConfirmations: PendingConfirmation[]
+  addConfirmation: (c: PendingConfirmation) => void
+  resolveConfirmation: (id: string, approved: boolean) => void
+  // Observability
+  activeTraceId: string | null
+  setActiveTraceId: (id: string | null) => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -48,4 +74,21 @@ export const useAppStore = create<AppState>((set) => ({
   setMobileSidebarOpen: (b) => set({ mobileSidebarOpen: b }),
   commandOpen: false,
   setCommandOpen: (b) => set({ commandOpen: b }),
+  // Onboarding
+  onboardingCompleted: typeof window !== 'undefined' ? localStorage.getItem('onboarding-completed') === 'true' : true,
+  setOnboardingCompleted: (v) => {
+    if (typeof window !== 'undefined') localStorage.setItem('onboarding-completed', String(v))
+    set({ onboardingCompleted: v })
+  },
+  onboardingStep: 0,
+  setOnboardingStep: (s) => set({ onboardingStep: s }),
+  // Collab mode
+  collabMode: 'on_exception',
+  setCollabMode: (m) => set({ collabMode: m }),
+  pendingConfirmations: [],
+  addConfirmation: (c) => set((s) => ({ pendingConfirmations: [...s.pendingConfirmations, c] })),
+  resolveConfirmation: (id) => set((s) => ({ pendingConfirmations: s.pendingConfirmations.filter((c) => c.id !== id) })),
+  // Observability
+  activeTraceId: null,
+  setActiveTraceId: (id) => set({ activeTraceId: id }),
 }))

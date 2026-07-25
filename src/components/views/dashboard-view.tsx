@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { api } from '@/lib/api'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -25,6 +25,7 @@ import {
   Server,
   XCircle,
   Settings as SettingsIcon,
+  AlertTriangle,
 } from 'lucide-react'
 import {
   Area,
@@ -100,6 +101,34 @@ export function DashboardView() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [matrixStatus, setMatrixStatus] = useState<MatrixStatusBrief | null>(null)
   const [loading, setLoading] = useState(true)
+  const [layoutPrefs, setLayoutPrefs] = useState<Record<string, boolean>>({
+    stats: true,
+    charts: true,
+    agents: true,
+    tasks: true,
+  })
+
+  // 加载布局偏好
+  useEffect(() => {
+    api<{ value: string }>('/api/settings/pref?key=dashboard.layout')
+      .then((data) => {
+        if (data.value) {
+          try { setLayoutPrefs(JSON.parse(data.value)) } catch {}
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  // 保存布局偏好
+  const saveLayoutPref = useCallback((key: string, visible: boolean) => {
+    const next = { ...layoutPrefs, [key]: visible }
+    setLayoutPrefs(next)
+    fetch('/api/settings/pref', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'dashboard.layout', value: JSON.stringify(next) }),
+    }).catch(() => {})
+  }, [layoutPrefs])
 
   useEffect(() => {
     Promise.all([
@@ -133,6 +162,9 @@ export function DashboardView() {
     color: PIE_COLORS[i],
   })).filter((d) => d.value > 0)
 
+  const errorRate = ov.totalRuns > 0 ? ((ov.totalRuns - ov.totalRuns * ov.successRate / 100) / ov.totalRuns * 100) : 0
+  const hasHighErrorRate = errorRate > 10
+
   const stats = [
     {
       label: '智能体总数',
@@ -142,6 +174,7 @@ export function DashboardView() {
       gradient: 'from-emerald-500 to-teal-600',
       change: `+${ov.activeAgents} 活跃`,
       sub: '已部署智能体',
+      warning: false,
     },
     {
       label: '累计运行次数',
@@ -151,15 +184,17 @@ export function DashboardView() {
       gradient: 'from-cyan-500 to-blue-500',
       change: `${ov.totalConversations} 会话`,
       sub: '全部历史调用',
+      warning: false,
     },
     {
       label: '平均成功率',
       value: ov.successRate,
       suffix: '%',
       icon: CheckCircle2,
-      gradient: 'from-violet-500 to-purple-500',
+      gradient: hasHighErrorRate ? 'from-rose-500 to-red-500' : 'from-violet-500 to-purple-500',
       change: `${ov.avgDuration}ms 均耗时`,
-      sub: '近 14 天',
+      sub: hasHighErrorRate ? `错误率 ${errorRate.toFixed(1)}%` : '近 14 天',
+      warning: hasHighErrorRate,
     },
     {
       label: 'Token 消耗',
@@ -169,6 +204,7 @@ export function DashboardView() {
       gradient: 'from-amber-500 to-orange-500',
       change: `${ov.completedTasks} 任务完成`,
       sub: '近 14 天累计',
+      warning: false,
     },
   ]
 
@@ -210,6 +246,17 @@ export function DashboardView() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button
+              onClick={() => {
+                localStorage.removeItem('onboarding-completed')
+                window.location.reload()
+              }}
+              variant="outline"
+              size="sm"
+            >
+              <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+              快速开始
+            </Button>
             <Button
               onClick={() => setView('skills')}
               className="bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
@@ -332,7 +379,12 @@ export function DashboardView() {
             <Card key={s.label} className="relative overflow-hidden group hover:shadow-lg transition-shadow">
               <div className={cn('absolute -right-6 -top-6 h-24 w-24 rounded-full bg-gradient-to-br opacity-10 blur-2xl group-hover:opacity-20 transition-opacity', s.gradient)} />
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground">{s.label}</CardTitle>
+                <div className="flex items-center gap-1.5">
+                  <CardTitle className="text-xs font-medium text-muted-foreground">{s.label}</CardTitle>
+                  {s.warning && (
+                    <AlertTriangle className="h-3.5 w-3.5 text-rose-500 animate-pulse" />
+                  )}
+                </div>
                 <div className={cn('flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow-sm', s.gradient)}>
                   <Icon className="h-4 w-4" />
                 </div>

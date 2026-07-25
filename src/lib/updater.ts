@@ -334,8 +334,8 @@ export async function performUpdate(
   // 读取新版本号
   let newVersion = APP_VERSION
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
     delete require.cache[require.resolve('@/lib/constants')]
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const newConstants = require('@/lib/constants')
     if (newConstants.APP_VERSION) newVersion = newConstants.APP_VERSION
   } catch {}

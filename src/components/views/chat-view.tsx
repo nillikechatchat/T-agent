@@ -464,12 +464,14 @@ export function ChatView() {
   // 流式期间 handleSend 内部 state（input/uploadedFile 等）变化不会导致
   // handleResendMessage 引用变化，从而 MessageBubble 的 React.memo 完全生效。
   const handleSendRef = useRef(handleSend)
-  handleSendRef.current = handleSend
+  useEffect(() => {
+    handleSendRef.current = handleSend
+  }, [handleSend])
   const handleResendMessage = useCallback((message: Message) => {
     if (message.role === 'user' && currentConv?.id) {
       handleSendRef.current(message.content, currentConv.id)
     }
-  }, [currentConv?.id])
+  }, [currentConv])
 
   // 计算 @ 提及候选列表
   // 单聊模式：工作流 + 全部智能体

@@ -1,11 +1,12 @@
 // 单聊消息相关展示组件：消息气泡、打字指示器、欢迎区、空消息快捷提示
 
-import { memo, useCallback } from 'react'
+import { memo, useCallback, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { getAgentTypeInfo, type AgentType } from '@/lib/agents'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { MessageContent } from '@/components/chat/message-content'
+import { MessageContextMenu } from '@/components/chat/message-context-menu'
 import { Bot, Sparkles, ArrowRight, Copy, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
 import { TYPE_ICON_MAP, SUGGESTIONS, formatTime } from './constants'
@@ -26,15 +27,18 @@ export const MessageBubble = memo(function MessageBubble({
   agentName,
   agentType,
   onResend,
+  onDelete,
 }: {
   message: Message
   agentName: string
   agentType: string
   onResend?: (message: Message) => void
+  onDelete?: (messageId: string) => void
 }) {
   const isUser = message.role === 'user'
   const info = getAgentTypeInfo(agentType)
   const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
 
   const handleCopy = useCallback(() => {
     navigator.clipboard.writeText(message.content)
@@ -45,8 +49,29 @@ export const MessageBubble = memo(function MessageBubble({
     onResend?.(message)
   }, [onResend, message])
 
+  const handleContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    const x = Math.min(e.clientX, window.innerWidth - 150)
+    const y = Math.min(e.clientY, window.innerHeight - 150)
+    setContextMenu({ x, y })
+  }, [])
+
+  const closeContextMenu = useCallback(() => setContextMenu(null), [])
+
   return (
-    <div className={cn('group flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')}>
+    <div className={cn('group flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')} onContextMenu={handleContextMenu}>
+      {/* 右键菜单 */}
+      {contextMenu && (
+        <MessageContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          isUser={isUser}
+          onCopy={handleCopy}
+          onResend={isUser ? handleResend : undefined}
+          onDelete={onDelete ? () => onDelete(message.id) : undefined}
+          onClose={closeContextMenu}
+        />
+      )}
       {/* 头像 */}
       <Avatar className="h-7 w-7 shrink-0 shadow-sm">
         {isUser ? (
@@ -66,7 +91,7 @@ export const MessageBubble = memo(function MessageBubble({
       </Avatar>
 
       {/* 气泡 */}
-      <div className={cn('max-w-[78%] space-y-1 relative', isUser && 'items-end')}>
+      <div className={cn('max-w-[88%] sm:max-w-[78%] space-y-1 relative', isUser && 'items-end')}>
         <div
           className={cn(
             'text-[10px] text-muted-foreground px-1',

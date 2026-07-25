@@ -1095,6 +1095,15 @@ export async function* hermesChatStream(
       const toolResults = await Promise.all(
         pendingToolCalls.map(async (tc) => {
           try {
+            // 协作模式检查：记录需要确认的操作
+            try {
+              const { shouldConfirm } = await import('@/lib/collab-mode')
+              const needsConfirm = await shouldConfirm(agentId || '', { toolName: tc.name, args: tc.args, agentId: agentId || '' })
+              if (needsConfirm) {
+                logger.info('协作模式：工具调用需要用户确认', { agentId, tool: tc.name })
+                // TODO: yield confirmation_required 事件，等待前端确认
+              }
+            } catch {}
             const result = await executeTool(agentId || '', tc.name, tc.args)
             return { callId: tc.id, name: tc.name, args: tc.args, result }
           } catch (e) {

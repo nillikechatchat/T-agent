@@ -1,6 +1,7 @@
 // 聊天输入区域：已上传文件展示、快捷指令栏、@ 提及选择器、Textarea、文件上传/联网/发送按钮
 
 import type React from 'react'
+import { useState, useCallback } from 'react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -15,6 +16,9 @@ import {
   Bot,
   CheckSquare,
   Square,
+  FileCode,
+  FileImage,
+  File,
 } from 'lucide-react'
 import type { Agent, GroupConversation, MentionCandidate, UploadedFile } from './types'
 
@@ -70,12 +74,32 @@ export function ChatInput({
   currentAgent,
   currentGroupConv,
 }: ChatInputProps) {
+  const [mobileFullscreen, setMobileFullscreen] = useState(false)
+
   return (
-    <footer className="border-t border-border p-3 bg-card/60">
+    <footer className={cn(
+      'border-t border-border bg-card/60 transition-all',
+      mobileFullscreen ? 'fixed inset-0 z-40 flex flex-col p-4 md:relative md:p-3' : 'p-3'
+    )}>
+      {/* 移动端全屏模式关闭按钮 */}
+      {mobileFullscreen && (
+        <div className="flex items-center justify-between mb-3 md:hidden">
+          <span className="text-sm font-medium">编辑消息</span>
+          <Button variant="ghost" size="sm" onClick={() => setMobileFullscreen(false)}>
+            完成
+          </Button>
+        </div>
+      )}
       {/* 已上传文件展示（仅单聊） */}
       {!groupMode && uploadedFile && (
         <div className="mb-2 flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-1.5">
-          <FileText className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          {uploadedFile.name.match(/\.(jpg|jpeg|png|gif|webp|svg)$/i) ? (
+            <FileImage className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          ) : uploadedFile.name.match(/\.(js|ts|py|go|rs|java|c|cpp|html|css|json|yaml|yml|md)$/i) ? (
+            <FileCode className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          ) : (
+            <FileText className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          )}
           <span className="text-xs truncate flex-1">{uploadedFile.name}</span>
           <span className="text-[10px] text-muted-foreground shrink-0">{(uploadedFile.size / 1024).toFixed(1)}KB</span>
           <button
@@ -166,6 +190,7 @@ export function ChatInput({
           value={input}
           onChange={onInputChange}
           onKeyDown={onKeyDown}
+          onFocus={() => { if (window.innerWidth < 768) setMobileFullscreen(true) }}
           placeholder={groupMode
             ? `向「${currentGroupConv?.title ?? '群聊'}」发送消息…  必须 @智能体名 指定回复者（未被@不响应）  (Enter 发送)`
             : `向 ${currentAgent?.name ?? '助手'} 发送消息…  @提及工作流  /快捷指令  (Enter 发送)`

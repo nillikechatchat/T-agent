@@ -91,4 +91,5 @@ next.config.ts
 examples/
 
 # .env.example 例外
-!.env.example
+!.env.exampleprisma/prisma/
+.env
