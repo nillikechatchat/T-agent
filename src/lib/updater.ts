@@ -418,6 +418,22 @@ export async function performUpdate(
     }
     logger.info('代码同步成功', { stdout: resetResult.stdout.slice(0, 200) })
 
+    // 步骤 2.5：检查是否有数据库变更
+    const schemaChanged = await execGit(['diff', '--name-only', 'HEAD~1', 'HEAD', '--', 'prisma/schema.prisma'])
+    const hasDbChanges = schemaChanged.code === 0 && schemaChanged.stdout.trim().length > 0
+    
+    if (hasDbChanges) {
+      logger.info('检测到数据库 schema 变更，需要手动执行迁移')
+      emit({ 
+        step: 'error', 
+        message: '检测到数据库变更，请在服务器手动执行更新：\n1. git pull\n2. npm install\n3. npx prisma db push\n4. npm run build\n5. 重启服务', 
+        progress: 0, 
+        error: 'database_changes',
+        done: true 
+      })
+      return { success: false, error: 'database_changes' }
+    }
+
     // 步骤 3：安装依赖（自动检测 bun > npm）
     emit({ step: 'install', message: '正在安装依赖…', progress: 40 })
     const pkg = getPkgManager()
@@ -428,15 +444,8 @@ export async function performUpdate(
       return { success: false, error: err }
     }
 
-    // 步骤 4：prisma migrate（数据库可能变更）
-    emit({ step: 'migrate', message: '正在执行数据库迁移…', progress: 60 })
-    const migrateResult = await execPkg(['run', 'db:push'], { timeout: 120_000 })
-    // db:push 可能失败（如 schema 未变更），不阻塞
-    if (migrateResult.code !== 0) {
-      logger.warn('数据库迁移警告', { stderr: migrateResult.stderr.slice(0, 200) })
-    }
-
-    // 步骤 5：构建项目（分步执行，避免复杂脚本兼容性问题）
+    // 步骤 4：构建项目（分步执行，避免复杂脚本兼容性问题）
+    // 注意：无数据库变更时跳过迁移步骤，加快更新速度
     emit({ step: 'build', message: '正在构建项目（可能需要几分钟）…', progress: 70 })
     
     // 5.1 prisma generate
