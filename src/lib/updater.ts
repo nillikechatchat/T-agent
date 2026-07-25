@@ -160,6 +160,64 @@ function execPkg(args: string[], opts: { timeout?: number } = {}): Promise<{ std
   })
 }
 
+/** 执行指定命令（通用版本，不依赖 getPkgManager） */
+function execCommand(bin: string, args: string[], opts: { timeout?: number } = {}): Promise<{ stdout: string; stderr: string; code: number }> {
+  const root = getProjectRoot()
+  const timeout = opts.timeout ?? 300_000
+  
+  logger.info(`执行命令`, { bin, args, root })
+  
+  return new Promise((resolve) => {
+    let proc
+    try {
+      proc = spawn(bin, args, {
+        cwd: root,
+        env: { ...process.env, FORCE_COLOR: '0' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    } catch (err) {
+      const errMsg = (err as Error).message
+      logger.error('spawn 同步错误', { bin, error: errMsg })
+      resolve({ stdout: '', stderr: `无法执行 ${bin}：${errMsg}`, code: -1 })
+      return
+    }
+    
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true
+        proc.kill('SIGKILL')
+        resolve({ stdout, stderr: `timeout after ${timeout}ms`, code: -1 })
+      }
+    }, timeout)
+
+    proc.stdout.on('data', (d) => (stdout += d.toString()))
+    proc.stderr.on('data', (d) => (stderr += d.toString()))
+    proc.on('close', (code) => {
+      if (!settled) {
+        settled = true
+        clearTimeout(timer)
+        resolve({ stdout, stderr, code: code ?? 0 })
+      }
+    })
+    proc.on('error', (err) => {
+      if (!settled) {
+        settled = true
+        clearTimeout(timer)
+        const errMsg = err.message
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          logger.error('命令不存在', { bin, error: errMsg })
+          resolve({ stdout: '', stderr: `命令 ${bin} 不存在，请安装后重试`, code: -1 })
+        } else {
+          resolve({ stdout, stderr: errMsg, code: -1 })
+        }
+      }
+    })
+  })
+}
+
 export interface UpdateStatus {
   /** 是否有可用更新 */
   hasUpdate: boolean
@@ -378,11 +436,11 @@ export async function performUpdate(
       logger.warn('数据库迁移警告', { stderr: migrateResult.stderr.slice(0, 200) })
     }
 
-    // 步骤 5：构建项目
+    // 步骤 5：构建项目（构建步骤强制使用 npm，bun 对复杂脚本兼容性差）
     emit({ step: 'build', message: '正在构建项目（可能需要几分钟）…', progress: 75 })
-    const buildResult = await execPkg(['run', 'build'], { timeout: 600_000 })
+    const buildResult = await execCommand('npm', ['run', 'build'], { timeout: 600_000 })
     if (buildResult.code !== 0) {
-      const err = `构建失败（${pkg.bin} run build）：${buildResult.stderr.slice(0, 500)}`
+      const err = `构建失败（npm run build）：${buildResult.stderr.slice(0, 500)}`
       emit({ step: 'error', message: err, progress: 0, error: err, done: true })
       return { success: false, error: err }
     }
