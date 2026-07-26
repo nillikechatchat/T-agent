@@ -19,14 +19,16 @@ export async function GET(req: NextRequest) {
     const category = searchParams.get('category') || undefined
     const search = searchParams.get('search') || undefined
     const status = searchParams.get('status') || undefined
+    const page = parseInt(searchParams.get('page') || '1', 10) || 1
+    const pageSize = parseInt(searchParams.get('pageSize') || '20', 10) || 20
 
     // admin 可见所有，普通用户只能看自己的 + 系统默认的（createdBy 为空字符串）
     const createdByFilter = session.role === 'admin'
       ? undefined
       : [{ createdBy: session.userId }, { createdBy: '' }]
 
-    const items = await listKnowledge({ category, search, status, createdByFilter })
-    return NextResponse.json({ items, total: items.length })
+    const { items, total, page: currentPage, pageSize: ps } = await listKnowledge({ category, search, status, page, pageSize, createdByFilter })
+    return NextResponse.json({ items, total, page: currentPage, pageSize: ps })
   } catch (e) {
     return NextResponse.json(
       { error: '获取知识库列表失败', detail: (e as Error).message },

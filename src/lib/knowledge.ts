@@ -38,6 +38,8 @@ export interface ListKnowledgeParams {
   category?: string
   search?: string
   status?: string
+  page?: number
+  pageSize?: number
   createdByFilter?: Array<Record<string, unknown>>
 }
 
@@ -73,7 +75,7 @@ function computeSummary(content: string): string {
 // 列出知识库条目（支持分类筛选与搜索）
 // ====================================================
 export async function listKnowledge(params: ListKnowledgeParams = {}) {
-  const { agentId, category, search, status, createdByFilter } = params
+  const { agentId, category, search, status, page, pageSize, createdByFilter } = params
   const where: Record<string, unknown> = {}
   if (agentId) {
     where.OR = [{ agentId }, { agentId: null }]
@@ -84,11 +86,9 @@ export async function listKnowledge(params: ListKnowledgeParams = {}) {
   if (status) {
     where.status = status
   } else {
-    // 默认只查 active
     where.status = 'active'
   }
 
-  // 收集需要 AND 的 OR 条件（搜索 + 用户隔离），避免多个 OR 字段冲突
   const andConditions: Record<string, unknown>[] = []
   if (search && search.trim()) {
     const q = search.trim()
@@ -109,11 +109,19 @@ export async function listKnowledge(params: ListKnowledgeParams = {}) {
     where.AND = andConditions
   }
 
-  const items = await db.knowledgeBase.findMany({
-    where,
-    orderBy: { updatedAt: 'desc' },
-  })
-  return items
+  const take = pageSize && pageSize > 0 ? pageSize : 20
+  const skip = page && page > 0 ? (page - 1) * take : 0
+
+  const [items, total] = await Promise.all([
+    db.knowledgeBase.findMany({
+      where,
+      orderBy: { updatedAt: 'desc' },
+      take,
+      skip,
+    }),
+    db.knowledgeBase.count({ where }),
+  ])
+  return { items, total, page: page || 1, pageSize: take }
 }
 
 // ====================================================

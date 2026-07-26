@@ -340,4 +340,4 @@ git push origin feat/your-feature
 
 感谢所有为 T-agent 贡献代码、文档、建议和 Star 的朋友们！
 
-*Built with ❤️ and AI · T-agent v8.0.11*
+*Built with ❤️ and AI · T-agent v8.0.12*

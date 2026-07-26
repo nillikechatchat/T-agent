@@ -57,6 +57,10 @@ import {
   Inbox,
   Pencil,
   X,
+  ChevronLeft,
+  ChevronRight,
+  Archive,
+  RefreshCcw,
 } from 'lucide-react'
 
 // ---------- 类型定义 ----------
@@ -80,6 +84,8 @@ interface KnowledgeItem {
 interface ListResponse {
   items: KnowledgeItem[]
   total: number
+  page?: number
+  pageSize?: number
 }
 
 interface ItemResponse {
@@ -163,12 +169,26 @@ function formatRelativeTime(input: string): string {
 // ====================================================
 export function KnowledgeView() {
   const [items, setItems] = useState<KnowledgeItem[]>([])
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState<string>('all')
+  const [status, setStatus] = useState<string>('active')
+  const [page, setPage] = useState(1)
+  const [pageSize] = useState(20)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [deleteId, setDeleteId] = useState<string | null>(null)
+  const [agents, setAgents] = useState<{ id: string; name: string }[]>([])
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+
+  // 拉取 Agent 列表（用于创建时选择关联 Agent）
+  useEffect(() => {
+    api<{ agents: { id: string; name: string }[] }>('/api/agents')
+      .then((res) => setAgents(res.agents.map((a) => ({ id: a.id, name: a.name }))))
+      .catch(() => {})
+  }, [])
 
   // 拉取列表
   const fetchList = useCallback(async () => {
@@ -177,15 +197,18 @@ export function KnowledgeView() {
       const params = new URLSearchParams()
       if (category !== 'all') params.set('category', category)
       if (search.trim()) params.set('search', search.trim())
-      params.set('status', 'active')
+      if (status) params.set('status', status)
+      params.set('page', String(page))
+      params.set('pageSize', String(pageSize))
       const data = await api<ListResponse>(`/api/knowledge?${params.toString()}`)
       setItems(data.items || [])
+      setTotal(data.total || 0)
     } catch (e) {
       toast.error('加载知识库失败', { description: (e as Error).message })
     } finally {
       setLoading(false)
     }
-  }, [category, search])
+  }, [category, search, status, page, pageSize])
 
   useEffect(() => {
     fetchList()
@@ -193,10 +216,14 @@ export function KnowledgeView() {
 
   // 搜索防抖
   useEffect(() => {
+    setPage(1)
     const t = setTimeout(fetchList, 300)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search])
+
+  // 分类/状态变更时回到第 1 页
+  useEffect(() => { setPage(1) }, [category, status])
 
   // 当前选中的条目
   const selectedItem = useMemo(
@@ -244,7 +271,7 @@ export function KnowledgeView() {
             </div>
             <h2 className="text-2xl font-bold tracking-tight">知识库</h2>
             <Badge variant="outline" className="font-mono text-[10px]">
-              {items.length} 条
+              {total} 条
             </Badge>
           </div>
           <p className="text-sm text-muted-foreground">
@@ -259,7 +286,7 @@ export function KnowledgeView() {
         </div>
       </div>
 
-      {/* 工具栏：搜索 + 分类筛选 + 上传 */}
+      {/* 工具栏：搜索 + 分类筛选 + 状态筛选 + 上传 */}
       <div className="flex flex-col sm:flex-row gap-2">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -271,7 +298,7 @@ export function KnowledgeView() {
           />
         </div>
         <Select value={category} onValueChange={setCategory}>
-          <SelectTrigger className="w-full sm:w-36 h-9">
+          <SelectTrigger className="w-full sm:w-32 h-9">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -282,7 +309,17 @@ export function KnowledgeView() {
             ))}
           </SelectContent>
         </Select>
-        <UploadButton onUploaded={handleCreated} />
+        <Select value={status} onValueChange={(v) => { setStatus(v); setPage(1) }}>
+          <SelectTrigger className="w-full sm:w-28 h-9">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="active">活跃</SelectItem>
+            <SelectItem value="archived">已归档</SelectItem>
+            <SelectItem value="">全部</SelectItem>
+          </SelectContent>
+        </Select>
+        <UploadButton onUploaded={handleCreated} agentId="" />
       </div>
 
       {/* 主体：左右分栏 */}
@@ -317,27 +354,36 @@ export function KnowledgeView() {
             <ScrollArea className="h-[calc(100vh-280px)] min-h-[400px] pr-2">
               <div className="space-y-2">
                 {items.map((item, idx) => {
-                  const cat = CATEGORY_CONFIG[item.category] || CATEGORY_CONFIG.general
-                  const isSelected = item.id === selectedId
-                  return (
-                    <div
-                      key={item.id}
-                      onClick={() => setSelectedId(item.id)}
-                      className={cn(
-                        'group cursor-pointer rounded-xl border bg-card/50 p-3 transition-all hover:border-blue-500/40 hover:shadow-sm stagger-in',
-                        isSelected ? 'border-blue-500/60 ring-1 ring-blue-500/30 bg-blue-500/5' : 'border-border'
-                      )}
-                      style={{ animationDelay: `${Math.min(idx * 30, 300)}ms` }}
-                    >
-                      {/* 标题行 */}
-                      <div className="flex items-start justify-between gap-2 mb-1.5">
-                        <h3 className="text-sm font-semibold leading-snug line-clamp-1 flex-1">
-                          {item.title}
-                        </h3>
-                        <Badge className={cn('h-5 text-[10px] px-1.5 font-medium shrink-0', cat.badge)}>
-                          {cat.label}
-                        </Badge>
-                      </div>
+                                  const cat = CATEGORY_CONFIG[item.category] || CATEGORY_CONFIG.general
+                                  const isSelected = item.id === selectedId
+                                  const isArchived = item.status === 'archived'
+                                  return (
+                                    <div
+                                      key={item.id}
+                                      onClick={() => setSelectedId(item.id)}
+                                      className={cn(
+                                        'group cursor-pointer rounded-xl border bg-card/50 p-3 transition-all hover:border-blue-500/40 hover:shadow-sm stagger-in',
+                                        isSelected ? 'border-blue-500/60 ring-1 ring-blue-500/30 bg-blue-500/5' : 'border-border',
+                                        isArchived && 'opacity-60'
+                                      )}
+                                      style={{ animationDelay: `${Math.min(idx * 30, 300)}ms` }}
+                                    >
+                                      {/* 标题行 */}
+                                      <div className="flex items-start justify-between gap-2 mb-1.5">
+                                        <h3 className="text-sm font-semibold leading-snug line-clamp-1 flex-1">
+                                          {item.title}
+                                        </h3>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          {isArchived && (
+                                            <Badge className="h-5 text-[10px] px-1.5 font-medium bg-gray-400/15 text-gray-500 dark:text-gray-400 border-0">
+                                              已归档
+                                            </Badge>
+                                          )}
+                                          <Badge className={cn('h-5 text-[10px] px-1.5 font-medium', cat.badge)}>
+                                            {cat.label}
+                                          </Badge>
+                                        </div>
+                                      </div>
                       {/* 摘要 */}
                       <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed mb-2">
                         {item.summary || item.description || '暂无摘要'}
@@ -392,8 +438,33 @@ export function KnowledgeView() {
         </div>
       </div>
 
+      {/* 分页 */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={page <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </Button>
+          <span className="text-xs text-muted-foreground px-2">
+            {page} / {totalPages} 页（共 {total} 条）
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={page >= totalPages}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
+
       {/* 新建对话框 */}
-      <CreateDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={handleCreated} />
+      <CreateDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={handleCreated} agents={agents} />
 
       {/* 删除确认 */}
       <AlertDialog open={!!deleteId} onOpenChange={(open) => !open && setDeleteId(null)}>
@@ -553,6 +624,49 @@ function DetailPanel({
               </>
             ) : (
               <>
+                {item.status === 'archived' ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+                    onClick={async () => {
+                      try {
+                        const res = await api<ItemResponse>(`/api/knowledge/${item.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ status: 'active' }),
+                        })
+                        onUpdated(res.item)
+                        toast.success('已恢复为活跃状态')
+                      } catch (e) {
+                        toast.error('恢复失败', { description: (e as Error).message })
+                      }
+                    }}
+                  >
+                    <RefreshCcw className="h-3.5 w-3.5 mr-1" />
+                    恢复
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="border-amber-500/30 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
+                    onClick={async () => {
+                      try {
+                        const res = await api<ItemResponse>(`/api/knowledge/${item.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ status: 'archived' }),
+                        })
+                        onUpdated(res.item)
+                        toast.success('已归档')
+                      } catch (e) {
+                        toast.error('归档失败', { description: (e as Error).message })
+                      }
+                    }}
+                  >
+                    <Archive className="h-3.5 w-3.5 mr-1" />
+                    归档
+                  </Button>
+                )}
                 <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
                   <Pencil className="h-3.5 w-3.5 mr-1" />
                   编辑
@@ -713,24 +827,30 @@ function CreateDialog({
   open,
   onOpenChange,
   onCreated,
+  agents,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated: (item: KnowledgeItem) => void
+  agents: { id: string; name: string }[]
 }) {
   const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
   const [category, setCategory] = useState('general')
   const [tags, setTags] = useState('')
   const [content, setContent] = useState('')
+  const [agentId, setAgentId] = useState('')
   const [creating, setCreating] = useState(false)
 
   // 重置表单
   useEffect(() => {
     if (open) {
       setTitle('')
+      setDescription('')
       setCategory('general')
       setTags('')
       setContent('')
+      setAgentId('')
     }
   }, [open])
 
@@ -749,10 +869,12 @@ function CreateDialog({
         method: 'POST',
         body: JSON.stringify({
           title: title.trim(),
+          description: description.trim(),
           category,
           tags: tags.trim(),
           content,
           source: 'manual',
+          agentId: agentId || undefined,
         }),
       })
       onCreated(res.item)
@@ -778,6 +900,16 @@ function CreateDialog({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="输入标题…"
+              className="h-9"
+            />
+          </div>
+          {/* 描述 */}
+          <div>
+            <label className="text-xs text-muted-foreground mb-1 block">描述</label>
+            <Input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="输入简短描述（可选）…"
               className="h-9"
             />
           </div>
@@ -807,6 +939,23 @@ function CreateDialog({
               />
             </div>
           </div>
+          {/* 关联 Agent */}
+          {agents.length > 0 && (
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">关联智能体（可选）</label>
+              <Select value={agentId} onValueChange={setAgentId}>
+                <SelectTrigger className="h-9 w-full">
+                  <SelectValue placeholder="不指定（全局共享）" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="">不指定（全局共享）</SelectItem>
+                  {agents.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {/* 内容 */}
           <div>
             <label className="text-xs text-muted-foreground mb-1 block">内容（Markdown）</label>
@@ -845,7 +994,7 @@ function CreateDialog({
 // ====================================================
 // 文件上传按钮（支持 .md/.txt 文件）
 // ====================================================
-function UploadButton({ onUploaded }: { onUploaded: (item: KnowledgeItem) => void }) {
+function UploadButton({ onUploaded, agentId }: { onUploaded: (item: KnowledgeItem) => void; agentId?: string }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
 
@@ -876,6 +1025,7 @@ function UploadButton({ onUploaded }: { onUploaded: (item: KnowledgeItem) => voi
           sourceUrl: '',
           category: 'general',
           tags: '',
+          agentId: agentId || undefined,
         }),
       })
       onUploaded(res.item)
