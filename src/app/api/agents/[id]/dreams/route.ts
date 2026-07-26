@@ -2,26 +2,35 @@ import { NextRequest, NextResponse } from 'next/server'
 import { localRuntime, type DreamType } from '@/lib/local-runtime'
 import { getDefaultModel } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
-// 列出做梦记录
+async function checkAccess(id: string, session: Awaited<ReturnType<typeof requireSession>>) {
+  if (!session.ok) return session.response
+  const hasAccess = await requireAgentAccess(id, session)
+  if (!hasAccess) {
+    return NextResponse.json({ error: '无权访问此智能体' }, { status: 403 })
+  }
+  return null
+}
+
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(_req)
-  if (!session.ok) return session.response
+  const accessError = await checkAccess((await params).id, session)
+  if (accessError) return accessError
 
   const { id } = await params
   const dreams = await localRuntime.dream.list(id)
   return NextResponse.json({ dreams })
 }
 
-// 触发做梦
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
-
   const { id } = await params
+  const accessError = await checkAccess(id, session)
+  if (accessError) return accessError
   const body = await req.json().catch(() => ({}))
   const type = (body.type || 'consolidation') as DreamType
 

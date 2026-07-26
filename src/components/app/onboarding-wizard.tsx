@@ -56,7 +56,7 @@ const FEATURES = [
   { icon: Bot, title: '智能体管理', desc: '创建和管理多种类型的 AI 智能体', color: 'text-emerald-500' },
   { icon: MessageSquare, title: '流式对话', desc: '实时对话，支持 Markdown 和代码高亮', color: 'text-blue-500' },
   { icon: Workflow, title: '工作流编排', desc: '多智能体协作，可视化画布编排', color: 'text-violet-500' },
-  { icon: LayoutTemplate, title: '技能市场', desc: '丰富的技能模板，一键安装复用', color: 'text-amber-500' },
+  { icon: LayoutTemplate, title: '技能管理', desc: '丰富的技能模板，一键安装复用', color: 'text-amber-500' },
 ]
 
 function WelcomeStep() {

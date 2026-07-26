@@ -14,7 +14,7 @@ const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
   chat: { title: '智能体对话', subtitle: '与智能体进行多轮交互' },
   tasks: { title: '任务编排', subtitle: '任务分配、跟踪与执行' },
   workflows: { title: '工作流编排', subtitle: '多智能体协作画布' },
-  skills: { title: '技能市场', subtitle: '技能与模板管理' },
+  skills: { title: '技能管理', subtitle: '技能与模板管理' },
   knowledge: { title: '知识库', subtitle: '文档管理与智能体调用' },
   workspace: { title: '工作空间', subtitle: '文件预览与在线编辑' },
   memory: { title: '记忆与做梦', subtitle: '查看智能体记忆、触发做梦、管理记忆条目' },

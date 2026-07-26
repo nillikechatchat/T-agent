@@ -29,7 +29,7 @@ export function MobileNav() {
 
   const moreItems: Array<{ key: ViewKey; label: string }> = [
     { key: 'workflows', label: '工作流' },
-    { key: 'skills', label: '技能市场' },
+  { key: 'skills',    label: '技能管理' },
     { key: 'knowledge', label: '知识库' },
     { key: 'workspace', label: '工作空间' },
     { key: 'memory', label: '记忆' },

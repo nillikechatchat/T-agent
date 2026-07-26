@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { localRuntime, type MemoryType } from '@/lib/local-runtime'
 import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess } from '@/lib/agent-access'
+import { db } from '@/lib/db'
 
 export const dynamic = 'force-dynamic'
 
@@ -71,6 +72,55 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       { error: (e as Error).message },
       { status: 400 }
     )
+  }
+}
+
+// 更新记忆
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  const { id } = await params
+  if (!await requireAgentAccess(id, session)) return NextResponse.json({ error: '未找到' }, { status: 404 })
+
+  const url = new URL(req.url)
+  const memoryId = url.searchParams.get('memoryId')
+  if (!memoryId) return NextResponse.json({ error: 'memoryId 查询参数必填' }, { status: 400 })
+
+  const body = await req.json()
+
+  try {
+    // pre_memory_write Hook：敏感信息过滤
+    if (body.content) {
+      try {
+        const { runHooks } = await import('@/lib/agent-hooks')
+        const hookResult = await runHooks('pre_memory_write', {
+          agentId: id,
+          agentName: '',
+          agentType: '',
+          memoryContent: body.content,
+        })
+        if (!hookResult.allowed) {
+          return NextResponse.json({ error: hookResult.reason || '内容被安全策略拦截' }, { status: 400 })
+        }
+        if (hookResult.modifiedContent) body.content = hookResult.modifiedContent
+      } catch {}
+    }
+
+    await db.memory.update({
+      where: { id: memoryId },
+      data: {
+        ...(body.content !== undefined ? { content: body.content } : {}),
+        ...(body.summary !== undefined ? { summary: body.summary } : {}),
+        ...(body.importance !== undefined ? { importance: body.importance } : {}),
+        ...(body.tags !== undefined ? { tags: body.tags } : {}),
+        ...(body.category !== undefined ? { category: body.category } : {}),
+        ...(body.type !== undefined ? { type: body.type } : {}),
+      },
+    })
+    return NextResponse.json({ ok: true })
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 400 })
   }
 }
 

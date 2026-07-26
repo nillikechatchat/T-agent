@@ -58,7 +58,7 @@ const NAV_ITEMS: NavItem[] = [
   // 编排区
   { key: 'workflows', label: '工作流', icon: Workflow, desc: '多智能体协作画布', group: '编排' },
   // 生态区
-  { key: 'skills', label: '技能市场', icon: Sparkles, desc: '技能与模板管理', group: '生态' },
+  { key: 'skills', label: '技能管理', icon: Sparkles, desc: '技能与模板管理', group: '生态' },
   { key: 'knowledge', label: '知识库', icon: BookOpen, desc: '文档管理与智能体调用', group: '生态' },
   { key: 'workspace', label: '工作空间', icon: FolderOpen, desc: '智能体产物草稿与文件编辑', group: '生态' },
   { key: 'memory', label: '记忆', icon: Brain, desc: '记忆与做梦管理', group: '生态' },

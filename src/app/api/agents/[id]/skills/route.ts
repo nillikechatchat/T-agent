@@ -22,8 +22,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 }
 
-// POST /api/agents/[id]/skills — 为 agent 分配技能
-// body: { skillId }
+// POST /api/agents/[id]/skills — 为 agent 分配技能（支持单条和批量）
+// body: { skillId } 或 { skillIds: [...] }
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
@@ -31,22 +31,33 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const { id } = await params
     const body = await req.json()
-    const { skillId } = body as { skillId?: string }
 
-    if (!skillId) {
-      return NextResponse.json({ error: 'skillId 必填' }, { status: 400 })
+    // 支持单个: { skillId } 或批量: { skillIds: [...] }
+    const skillIds: string[] = body.skillIds
+      ? body.skillIds
+      : body.skillId
+        ? [body.skillId]
+        : []
+
+    if (skillIds.length === 0) {
+      return NextResponse.json({ error: 'skillId 或 skillIds 必填' }, { status: 400 })
     }
 
-    // 校验 agent 与 skill 是否存在
-    const [agent, skill] = await Promise.all([
-      db.agent.findUnique({ where: { id } }),
-      db.skill.findUnique({ where: { id: skillId } }),
-    ])
+    // 校验 agent 与 所有 skills 是否存在
+    const agent = await db.agent.findUnique({ where: { id } })
     if (!agent) return NextResponse.json({ error: '未找到 Agent' }, { status: 404 })
-    if (!skill) return NextResponse.json({ error: '未找到技能' }, { status: 404 })
 
-    await assignSkillToAgent(id, skillId)
-    return NextResponse.json({ ok: true })
+    for (const skillId of skillIds) {
+      const skill = await db.skill.findUnique({ where: { id: skillId } })
+      if (!skill) return NextResponse.json({ error: `技能 ${skillId} 不存在` }, { status: 404 })
+    }
+
+    // 逐个分配（assignSkillToAgent 内部使用 upsert，幂等安全）
+    for (const skillId of skillIds) {
+      await assignSkillToAgent(id, skillId)
+    }
+
+    return NextResponse.json({ ok: true, count: skillIds.length })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 })
   }

@@ -6,6 +6,24 @@
 
 ## 未发布
 
+## v8.0.10（2026-07-25）
+
+### 修复
+
+- 安全：Dream API 添加 agent access 鉴权（原仅有 session 校验）
+- 安全：工作空间根 API 统一鉴权模型
+
+### 新增
+
+- 记忆 PATCH API：`PATCH /api/agents/:id/memories?memoryId=xxx` 支持单条更新
+- Agent 技能批量分配：`POST /api/agents/:id/skills` 支持 `{ skillIds: [...] }` 数组
+- 工作空间清空 API：`DELETE /api/workspace?agentId=xxx`
+
+### 变更
+
+- 侧边栏标签统一：「技能市场」→「技能管理」（涵盖仪表盘/列表/市场/MCP/进化）
+- 移动端导航、Header、命令面板、新手引导同步更新标签
+
 ## v8.0.9（2026-07-25）
 
 ### 新增
