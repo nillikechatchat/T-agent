@@ -51,12 +51,14 @@ import {
   LayoutDashboard,
   Download,
   Clock,
+  FlaskConical,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 import { SkillsDashboard } from '@/components/skills/skills-dashboard'
 import { SkillsList } from '@/components/skills/skills-list'
 import { SkillEditorDialog } from '@/components/skills/skill-editor-dialog'
+import { SkillsEvolutionPanel } from '@/components/skills/skills-evolution-panel'
 import { CATEGORIES, CATEGORY_LABEL_MAP } from '@/components/skills/types'
 import type { SkillData, CatalogSkill, SkillFormData } from '@/components/skills/types'
 
@@ -484,6 +486,7 @@ export function SkillsView() {
           <TabsTrigger value="skills" className="gap-1.5"><Package className="size-3.5" />全部技能</TabsTrigger>
           <TabsTrigger value="catalog" className="gap-1.5"><Globe className="size-3.5" />技能市场</TabsTrigger>
           <TabsTrigger value="mcp" className="gap-1.5"><Plug className="size-3.5" />MCP 配置</TabsTrigger>
+          <TabsTrigger value="evolution" className="gap-1.5"><FlaskConical className="size-3.5" />进化引擎</TabsTrigger>
         </TabsList>
 
         <TabsContent value="dashboard" className="mt-4">
@@ -539,6 +542,10 @@ export function SkillsView() {
 
         <TabsContent value="mcp" className="mt-4">
           <McpPanel />
+        </TabsContent>
+
+        <TabsContent value="evolution" className="mt-4">
+          <SkillsEvolutionPanel />
         </TabsContent>
       </Tabs>
 

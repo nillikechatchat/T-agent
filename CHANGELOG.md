@@ -6,6 +6,27 @@
 
 ## 未发布
 
+## v8.0.8（2026-07-25）
+
+### 新增
+
+- 技能进化引擎：基于 SkillOS 论文实现自动技能提案生成
+- 进化面板（技能管理 → 进化引擎 Tab）：
+  - 选择智能体+分类 → 分析执行轨迹 → 生成提案
+  - 待审批/已采纳/已拒绝 三态管理
+  - 评分对比（验证分 vs 基线分）+ 回归检测
+  - 一键采纳（创建/更新技能）或拒绝
+- 进化 API：
+  - `POST /api/skills/evolution/analyze` -- 触发轨迹分析生成提案
+  - `GET /api/skills/evolution/proposals` -- 查询提案列表
+  - `POST /api/skills/evolution/proposals/:id/approve` -- 采纳
+  - `POST /api/skills/evolution/proposals/:id/reject` -- 拒绝
+- Prisma 新增 `SkillProposal` 模型
+
+### 优化
+
+- 技能管理视图新增 5 个 Tab：概览/全部技能/技能市场/MCP/进化引擎
+
 ## v8.0.7（2026-07-25）
 
 ### 新增
