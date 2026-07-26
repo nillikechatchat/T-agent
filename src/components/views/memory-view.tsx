@@ -46,6 +46,7 @@ import {
   Moon,
   Search,
   Trash2,
+  Pencil,
   Bot,
   Clock,
   TrendingUp,
@@ -329,6 +330,46 @@ export function MemoryView() {
     }
   }
 
+  // 编辑记忆
+  const [editOpen, setEditOpen] = useState(false)
+  const [editMem, setEditMem] = useState<MemoryItem | null>(null)
+  const [editContent, setEditContent] = useState('')
+  const [editType, setEditType] = useState('long_term')
+  const [editImportance, setEditImportance] = useState('0.7')
+  const [editSummary, setEditSummary] = useState('')
+  const [editTags, setEditTags] = useState('')
+
+  const handleOpenEdit = (memory: MemoryItem) => {
+    setEditMem(memory)
+    setEditContent(memory.content)
+    setEditType(memory.type)
+    setEditImportance(String(memory.importance ?? 0.5))
+    setEditSummary(memory.summary ?? '')
+    setEditTags(memory.tags ?? '')
+    setEditOpen(true)
+  }
+
+  const handleSaveEdit = async () => {
+    if (!editMem || !editContent.trim()) return
+    try {
+      await api(`/api/agents/${selectedAgentId}/memories?memoryId=${editMem.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          content: editContent.trim(),
+          type: editType,
+          importance: parseFloat(editImportance) || 0.5,
+          summary: editSummary.trim() || undefined,
+          tags: editTags.trim() || undefined,
+        }),
+      })
+      toast.success('记忆已更新')
+      setEditOpen(false)
+      await loadData()
+    } catch (e) {
+      toast.error('编辑失败', { description: (e as Error).message })
+    }
+  }
+
   // 收录记忆到知识库
   const saveMemoryToKnowledge = async (memory: MemoryItem) => {
     try {
@@ -570,7 +611,16 @@ export function MemoryView() {
                           <span className="text-[9px] text-emerald-600 dark:text-emerald-400">已整理</span>
                         )}
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
+                       <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 text-xs opacity-0 group-hover:opacity-100 transition-opacity"
+                          onClick={() => handleOpenEdit(m)}
+                        >
+                          <Pencil className="h-3 w-3 mr-1" />
+                          编辑
+                        </Button>
                         <Button
                           size="sm"
                           variant="ghost"
@@ -850,6 +900,70 @@ export function MemoryView() {
             <Button size="sm" onClick={handleAddMemory} disabled={!addContent.trim()} className="bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white">
               添加
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 编辑记忆 Dialog */}
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="h-4 w-4 text-amber-500" />
+              编辑记忆
+            </DialogTitle>
+            <DialogDescription>
+              修改记忆内容、类型或重要性。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">摘要</label>
+              <Input value={editSummary} onChange={(e) => setEditSummary(e.target.value)} placeholder="可选" className="h-9" />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">记忆内容</label>
+              <textarea
+                value={editContent}
+                onChange={(e) => setEditContent(e.target.value)}
+                placeholder="输入记忆内容…"
+                rows={3}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm resize-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs text-muted-foreground mb-1 block">类型</label>
+                <Select value={editType} onValueChange={setEditType}>
+                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="long_term">长期记忆</SelectItem>
+                    <SelectItem value="short_term">短期记忆</SelectItem>
+                    <SelectItem value="preference">偏好</SelectItem>
+                    <SelectItem value="fact">事实</SelectItem>
+                    <SelectItem value="skill">技能</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground mb-1 block">重要性 (0-1)</label>
+                <Input
+                  type="number"
+                  value={editImportance}
+                  onChange={(e) => setEditImportance(e.target.value)}
+                  min="0" max="1" step="0.1"
+                  className="h-9"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">标签（逗号分隔）</label>
+              <Input value={editTags} onChange={(e) => setEditTags(e.target.value)} placeholder="可选" className="h-9" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setEditOpen(false)}>取消</Button>
+            <Button size="sm" onClick={handleSaveEdit} disabled={!editContent.trim()}>保存</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
