@@ -45,6 +45,8 @@ export type ToolExecutor = (
 export interface BuiltinTool {
   definition: ToolDefinition
   execute: ToolExecutor
+  /** 扩展元数据：标识内置/MCP 工具来源、MCP 服务器信息等 */
+  _meta?: { source: 'builtin' } | { source: 'mcp'; serverId: string; serverName: string; transport: string; streamEnabled: boolean }
 }
 
 // ----------------------------------------------------
@@ -326,6 +328,50 @@ registerBuiltinTool(memorySearchTool)
 registerBuiltinTool(memorySaveTool)
 
 // ----------------------------------------------------
+// 统一工具调度：内置工具 + MCP 工具
+// ----------------------------------------------------
+
+/** 获取 Agent 可用的所有工具（内置 + 已连接 MCP 服务器的工具） */
+export async function getToolsForAgent(agentId: string): Promise<BuiltinTool[]> {
+  const builtin = Array.from(builtinTools.values()).map((t) => ({
+    ...t,
+    _meta: t._meta || { source: 'builtin' as const },
+  }))
+
+  try {
+    const { loadMcpToolsForAgent } = await import('@/lib/mcp-v2/tool-adapter')
+    const { tools: mcpTools } = await loadMcpToolsForAgent(agentId)
+    return [...builtin, ...mcpTools]
+  } catch {
+    return builtin
+  }
+}
+
+/** 根据名称查找工具（先查内置，再查 MCP） */
+export function getBuiltinToolByName(name: string): BuiltinTool | undefined {
+  return builtinTools.get(name)
+}
+
+/** 返回所有 MCP 工具名集合（用于 executeTool 判断来源） */
+export async function getMcpToolNames(): Promise<Set<string>> {
+  try {
+    const { loadMcpToolsForAgent } = await import('@/lib/mcp-v2/tool-adapter')
+    const { tools } = await loadMcpToolsForAgent('')
+    return new Set(tools.map((t) => t.definition.name))
+  } catch {
+    return new Set()
+  }
+}
+
+/** 获取 Agent 可用的所有工具（同步版本，仅内置工具） */
+export function getBuiltinTools(): BuiltinTool[] {
+  return Array.from(builtinTools.values()).map((t) => ({
+    ...t,
+    _meta: t._meta || { source: 'builtin' as const },
+  }))
+}
+
+// ----------------------------------------------------
 // 工具调用统一入口（含 ToolGuard 检查 + 熔断器）
 // ----------------------------------------------------
 
@@ -401,8 +447,16 @@ export async function executeTool(
     return { success: false, output: '', error: cbCheck.reason }
   }
 
-  // 2. 工具存在性检查
-  const tool = builtinTools.get(toolName)
+  // 2. 工具存在性检查（先查内置，再查 MCP）
+  let tool = builtinTools.get(toolName)
+  if (!tool) {
+    // 尝试从 MCP 工具中查找
+    try {
+      const { loadMcpToolsForAgent } = await import('@/lib/mcp-v2/tool-adapter')
+      const { tools: mcpTools } = await loadMcpToolsForAgent(agentId)
+      tool = mcpTools.find((t) => t.definition.name === toolName)
+    } catch { /* ignore */ }
+  }
   if (!tool) {
     return { success: false, output: '', error: `工具「${toolName}」不存在` }
   }

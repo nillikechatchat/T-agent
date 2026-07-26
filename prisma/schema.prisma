@@ -556,21 +556,29 @@ model SkillProposal {
 // 阶段 2: MCP 服务器配置
 // ====================================================
 model McpServer {
-  id          String   @id @default(cuid())
-  name        String   @unique
-  description String   @default("")
-  transport   String   @default("stdio") // stdio, http, sse
-  command     String   @default("") // stdio 模式的命令
-  args        String   @default("[]") // JSON: stdio 模式的参数列表
-  url         String   @default("") // http/sse 模式的 URL
-  env         String   @default("{}") // JSON: 环境变量
-  enabled     Boolean  @default(true)
-  autoConnect Boolean  @default(false) // 是否启动时自动连接
-  status      String   @default("disconnected") // disconnected, connecting, connected, error
-  lastError   String   @default("")
-  tools       String   @default("[]") // JSON: 已发现的工具列表
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id            String   @id @default(cuid())
+  name          String   @unique
+  description   String   @default("")
+  transport     String   @default("stdio") // stdio, streamable-http, sse
+  command       String   @default("") // stdio 模式的命令
+  args          String   @default("[]") // JSON: stdio 模式的参数列表
+  url           String   @default("") // streamable-http/sse 模式的 URL
+  env           String   @default("{}") // JSON: 环境变量
+  enabled       Boolean  @default(true)
+  autoConnect   Boolean  @default(false) // 是否启动时自动连接
+  status        String   @default("disconnected") // disconnected, connecting, connected, error
+  lastError     String   @default("")
+  tools         String   @default("[]") // JSON: 已发现的工具列表
+  // MCP v2 新增字段
+  registryId    String?                      // MCP Registry 中的 ID
+  registryUrl   String?                      // Registry 来源 URL
+  version       String?                      // 安装版本
+  autoUpdate    Boolean  @default(false)     // 是否自动更新
+  streamEnabled Boolean  @default(true)      // 是否启用流式传输
+  healthStatus  String   @default("unknown") // healthy/degraded/unhealthy/unknown
+  lastHealthCheck DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 }
 
 // ====================================================

@@ -327,16 +327,15 @@ export async function chatCompletion(
 // 最后 yield 一个 { type: 'done', usage } 事件携带 token 统计
 // ====================================================
 export interface StreamChunk {
-  type: 'token' | 'thinking' | 'done' | 'error' | 'tool_call'
+  type: 'token' | 'thinking' | 'done' | 'error' | 'tool_call' | 'tool_progress'
   content?: string
   usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
   error?: string
-  truncated?: boolean // 回复是否因 max_tokens 截断
-  // tool_call 事件字段
+  truncated?: boolean
   tool?: string
   args?: Record<string, unknown>
   result?: unknown
-  callId?: string // 工具调用 ID（前端用此关联 start 和 result 阶段）
+  callId?: string
 }
 
 // OpenAI 兼容接口的流式实现（适用于所有 OPENAI_COMPATIBLE_PROVIDERS + ZAI + custom）

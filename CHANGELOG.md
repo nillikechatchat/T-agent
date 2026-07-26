@@ -6,6 +6,25 @@
 
 ## 未发布
 
+## v8.0.13（2026-07-25）
+
+### 新增
+
+- **MCP v2 协议深度集成**：Phase 1a 核心交付
+  - 新增 `McpV2Client` 客户端（支持 Streamable HTTP 流式传输 + stdio）
+  - 新增 `McpToolAdapter` 工具适配器，MCP 工具融入内置工具调度体系
+  - 新增 `McpRegistryClient` Registry 发现客户端，支持搜索/安装/更新检测
+  - `McpServer` 模型新增 7 个字段（registryId/registryUrl/version/autoUpdate/streamEnabled/healthStatus/lastHealthCheck）
+- **Hermes 引擎 MCP 流式集成**：MCP 工具调用支持 `tool_progress` SSE 事件，逐块 yield 进度
+- **工具系统扩展**：`BuiltinTool` 新增 `_meta` 字段区分内置/MCP 工具来源
+- **新增 API 端点**：`GET /api/mcp/registry/search` 搜索 MCP Registry
+
+### 优化
+
+- `executeTool()` 支持动态查找 MCP 工具（先查内置，再查 MCP）
+- `getToolsForAgent()` 合并内置工具和已连接 MCP 服务器的工具
+- MCP connect API 支持 `streamable-http` 传输类型
+
 ## v8.0.12（2026-07-25）
 
 ### 新增

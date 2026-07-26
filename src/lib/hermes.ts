@@ -14,7 +14,7 @@
 import { db } from '@/lib/db'
 import { streamChatCompletion, resolveModel, type StreamChunk, type ChatMessage, type OpenAITool } from '@/lib/llm'
 import { executeWithRuntime, type RuntimeType, type RuntimeMessage, type RuntimeOptions } from '@/lib/runtime'
-import { executeTool, listBuiltinTools, type ToolDefinition } from '@/lib/tools'
+import { executeTool, listBuiltinTools, getBuiltinTools, getToolsForAgent, type ToolDefinition, type BuiltinTool } from '@/lib/tools'
 import { localRuntime } from '@/lib/local-runtime'
 import { createNamedLogger } from '@/lib/logger'
 import { createExecutionTrace } from '@/lib/harness-evolution/trace-service'
@@ -1091,35 +1091,60 @@ export async function* hermesChatStream(
         })),
       })
 
-      // 执行每个工具：并行执行（同轮 tool_call 彼此独立），按原始顺序追加 tool role 消息
-      const toolResults = await Promise.all(
-        pendingToolCalls.map(async (tc) => {
+      // 获取 Agent 可用工具（内置 + MCP）
+      const agentTools = await getToolsForAgent(agentId || '')
+
+      // 执行每个工具：MCP 工具走流式路径 yield tool_progress，内置工具走 executeTool
+      const toolResults: Array<{
+        callId: string
+        name: string
+        args: Record<string, unknown>
+        result: { success: boolean; output: string; error?: string }
+      }> = []
+
+      for (const tc of pendingToolCalls) {
+        const agentTool = agentTools.find((t) => t.definition.name === tc.name)
+        const isMcp = agentTool?._meta && agentTool._meta.source === 'mcp'
+        const mcpMeta = isMcp ? (agentTool!._meta as { source: 'mcp'; serverId: string; serverName: string; transport: string; streamEnabled: boolean }) : null
+
+        if (isMcp && mcpMeta && mcpMeta.streamEnabled) {
+          // MCP 流式执行
           try {
-            // 协作模式检查：记录需要确认的操作
+            const { executeMcpToolStream } = await import('@/lib/mcp-v2/tool-adapter')
+            let fullOutput = ''
+            for await (const chunk of executeMcpToolStream(
+              agentId || '', tc.name, tc.args,
+              mcpMeta.serverId, mcpMeta.serverName,
+              mcpMeta.transport as 'stdio' | 'streamable-http' | 'sse',
+            )) {
+              fullOutput += chunk.content
+              yield { type: 'tool_progress', tool: tc.name, callId: tc.id, content: chunk.content }
+            }
+            toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result: { success: true, output: fullOutput } })
+          } catch (e) {
+            toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result: { success: false, output: '', error: (e as Error).message } })
+          }
+        } else {
+          // 内置工具：同步执行
+          try {
+            // 协作模式检查
             try {
               const { shouldConfirm } = await import('@/lib/collab-mode')
               const needsConfirm = await shouldConfirm(agentId || '', { toolName: tc.name, args: tc.args, agentId: agentId || '' })
               if (needsConfirm) {
                 logger.info('协作模式：工具调用需要用户确认', { agentId, tool: tc.name })
-                // TODO: yield confirmation_required 事件，等待前端确认
               }
             } catch {}
             const result = await executeTool(agentId || '', tc.name, tc.args)
-            return { callId: tc.id, name: tc.name, args: tc.args, result }
+            toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result })
           } catch (e) {
-            return {
-              callId: tc.id,
-              name: tc.name,
-              args: tc.args,
-              result: { success: false, output: '', error: (e as Error).message } as {
-                success: boolean
-                output: string
-                error?: string
-              },
-            }
+            toolResults.push({
+              callId: tc.id, name: tc.name, args: tc.args,
+              result: { success: false, output: '', error: (e as Error).message },
+            })
           }
-        })
-      )
+        }
+      }
 
       // yield「工具结果」事件并按原始顺序追加 tool role 消息
       logger.info('工具执行完成', {

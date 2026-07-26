@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'stdio 模式缺少 command' }, { status: 400 })
       }
       ok = await mcpClientManager.connectStdio(server.id, server.name, server.command, args, env)
-    } else if (server.transport === 'http' || server.transport === 'sse') {
+    } else if (server.transport === 'http' || server.transport === 'sse' || server.transport === 'streamable-http') {
       if (!server.url) {
         return NextResponse.json({ error: `${server.transport} 模式缺少 url` }, { status: 400 })
       }
