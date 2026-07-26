@@ -8,7 +8,7 @@ import {
   Pencil,
   Trash2,
   MoreHorizontal,
-  GripVertical,
+  Users,
 } from 'lucide-react'
 import {
   DropdownMenu,
@@ -27,10 +27,12 @@ interface SkillCardProps {
   onEdit: (skill: SkillData) => void
   onDelete: (skill: SkillData) => void
   onToggle: (skill: SkillData, enabled: boolean) => void
+  onAssign?: (skill: SkillData) => void
   onClick?: (skill: SkillData) => void
+  agentCount?: number
 }
 
-export function SkillCard({ skill, compact, onEdit, onDelete, onToggle, onClick }: SkillCardProps) {
+export function SkillCard({ skill, compact, onEdit, onDelete, onToggle, onAssign, onClick, agentCount }: SkillCardProps) {
   const catLabel = CATEGORY_LABEL_MAP[skill.category] || skill.category
   const catColor = CATEGORY_COLOR_MAP[skill.category] || 'bg-muted text-muted-foreground'
 
@@ -57,6 +59,11 @@ export function SkillCard({ skill, compact, onEdit, onDelete, onToggle, onClick 
                   {catLabel}
                 </Badge>
                 <span className="text-[10px] text-muted-foreground">v{skill.version}</span>
+                {agentCount !== undefined && agentCount > 0 && (
+                  <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
+                    <Users className="size-2.5" />{agentCount}
+                  </span>
+                )}
               </div>
             </div>
             <Switch
@@ -87,6 +94,11 @@ export function SkillCard({ skill, compact, onEdit, onDelete, onToggle, onClick 
                 <Badge variant="outline" className="text-[10px] h-5 border-primary/30 text-primary">内置</Badge>
               )}
               <span className="text-[10px] text-muted-foreground">v{skill.version}</span>
+              {agentCount !== undefined && agentCount > 0 && (
+                <Badge variant="secondary" className="text-[10px] h-4.5 px-1 gap-0.5">
+                  <Users className="size-2.5" />{agentCount}
+                </Badge>
+              )}
             </div>
             <p className="text-xs text-muted-foreground mt-1.5 line-clamp-2">{skill.description}</p>
             {skill.tags.length > 0 && (
@@ -118,7 +130,10 @@ export function SkillCard({ skill, compact, onEdit, onDelete, onToggle, onClick 
                   <MoreHorizontal className="size-3.5" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-36">
+              <DropdownMenuContent align="end" className="w-40">
+                <DropdownMenuItem onClick={() => onAssign?.(skill)}>
+                  <Users className="size-3.5 mr-2" />分配 Agent
+                </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => onEdit(skill)}>
                   <Pencil className="size-3.5 mr-2" />编辑
                 </DropdownMenuItem>

@@ -30,6 +30,8 @@ interface SkillsListProps {
   onEdit: (skill: SkillData) => void
   onDelete: (skill: SkillData) => void
   onToggle: (skill: SkillData, enabled: boolean) => void
+  onAssign: (skill: SkillData) => void
+  agentCounts?: Record<string, number>
 }
 
 export function SkillsList({
@@ -45,6 +47,8 @@ export function SkillsList({
   onEdit,
   onDelete,
   onToggle,
+  onAssign,
+  agentCounts,
 }: SkillsListProps) {
   const filtered = useMemo(() => {
     return skills.filter((s) => {
@@ -140,6 +144,8 @@ export function SkillsList({
               onEdit={onEdit}
               onDelete={onDelete}
               onToggle={onToggle}
+              onAssign={onAssign}
+              agentCount={agentCounts?.[s.id] ?? 0}
             />
           ))}
         </div>

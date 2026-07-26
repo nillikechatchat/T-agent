@@ -59,6 +59,7 @@ import { SkillsDashboard } from '@/components/skills/skills-dashboard'
 import { SkillsList } from '@/components/skills/skills-list'
 import { SkillEditorDialog } from '@/components/skills/skill-editor-dialog'
 import { SkillsEvolutionPanel } from '@/components/skills/skills-evolution-panel'
+import { AgentSkillAssignDialog } from '@/components/skills/skills-agent-assign-dialog'
 import { CATEGORIES, CATEGORY_LABEL_MAP } from '@/components/skills/types'
 import type { SkillData, CatalogSkill, SkillFormData } from '@/components/skills/types'
 
@@ -370,6 +371,10 @@ export function SkillsView() {
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingSkill, setEditingSkill] = useState<SkillData | null>(null)
 
+  const [assignOpen, setAssignOpen] = useState(false)
+  const [assignSkill, setAssignSkill] = useState<SkillData | null>(null)
+  const [agentCounts, setAgentCounts] = useState<Record<string, number>>({})
+
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -395,6 +400,21 @@ export function SkillsView() {
 
   useEffect(() => { loadSkills() }, [loadSkills])
 
+  const loadAgentCounts = useCallback(async (skillList: SkillData[]) => {
+    const counts: Record<string, number> = {}
+    await Promise.all(skillList.map(async (s) => {
+      try {
+        const res = await api<{ assigned: { agentId: string }[] }>(`/api/skills/${s.id}/agents`)
+        counts[s.id] = res.assigned.length
+      } catch { counts[s.id] = 0 }
+    }))
+    setAgentCounts(counts)
+  }, [])
+
+  useEffect(() => {
+    if (skills.length > 0) loadAgentCounts(skills)
+  }, [skills, loadAgentCounts])
+
   const handleCreate = () => {
     setEditingSkill(null)
     setEditorOpen(true)
@@ -403,6 +423,11 @@ export function SkillsView() {
   const handleEdit = (skill: SkillData) => {
     setEditingSkill(skill)
     setEditorOpen(true)
+  }
+
+  const handleAssign = (skill: SkillData) => {
+    setAssignSkill(skill)
+    setAssignOpen(true)
   }
 
   const handleSave = async (data: SkillFormData, id?: string): Promise<boolean> => {
@@ -533,6 +558,8 @@ export function SkillsView() {
             onEdit={handleEdit}
             onDelete={(s) => setDeleteId(s.id)}
             onToggle={handleToggle}
+            onAssign={handleAssign}
+            agentCounts={agentCounts}
           />
         </TabsContent>
 
@@ -555,6 +582,14 @@ export function SkillsView() {
         onOpenChange={setEditorOpen}
         skill={editingSkill}
         onSave={handleSave}
+      />
+
+      {/* Agent 分配 */}
+      <AgentSkillAssignDialog
+        open={assignOpen}
+        onOpenChange={setAssignOpen}
+        skill={assignSkill}
+        onUpdated={() => { loadSkills().then(() => loadAgentCounts(skills)) }}
       />
 
       {/* 上传 */}
