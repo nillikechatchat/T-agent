@@ -61,6 +61,16 @@ export async function PATCH(
       return NextResponse.json({ error: '无权操作' }, { status: 403 })
     }
 
+    if (nodes !== undefined && session.role !== 'admin') {
+      const agentIds: string[] = Array.from(new Set<string>(nodes.map((node: { agentId: string }) => node.agentId)))
+      const accessibleAgents = await db.agent.count({
+        where: { id: { in: agentIds }, createdBy: session.userId },
+      })
+      if (accessibleAgents !== agentIds.length) {
+        return NextResponse.json({ error: '工作流包含不可访问的智能体' }, { status: 403 })
+      }
+    }
+
     // 如果包含 nodes 或 edges，需要在事务中替换
     if (nodes !== undefined || edges !== undefined) {
       const workflow = await db.$transaction(async (tx) => {
@@ -77,7 +87,8 @@ export async function PATCH(
             nodes: {
               createMany: {
                 data: (nodes ?? []).map(
-                  (n: { agentId: string; agentName: string; agentType: string; x?: number; y?: number; config?: string }) => ({
+                  (n: { id: string; agentId: string; agentName: string; agentType: string; x?: number; y?: number; config?: string }) => ({
+                    id: n.id,
                     agentId: n.agentId,
                     agentName: n.agentName,
                     agentType: n.agentType,

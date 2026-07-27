@@ -390,6 +390,7 @@ function computeAutoLayout(
 // 序列化前端节点为 API 格式（config 转 JSON string）
 function serializeNodes(nodes: WorkflowNode[]) {
   return nodes.map((n) => ({
+    id: n.id,
     agentId: n.agentId,
     agentName: n.agentName,
     agentType: n.agentType,
@@ -419,14 +420,11 @@ function parseConfig(s: string): { temperature: number; maxTokens: number } {
   }
 }
 
-// 反序列化 API 工作流为前端格式（重新生成前端 node id 并映射 edge 引用）
+// 节点 ID 同时作为画布与持久化边表的稳定引用。
 function deserializeWorkflow(wf: ApiWorkflow) {
-  const idMap = new Map<string, string>()
   const frontNodes: WorkflowNode[] = wf.nodes.map((n) => {
-    const newId = uid('n')
-    idMap.set(n.id, newId)
     return {
-      id: newId,
+      id: n.id,
       agentId: n.agentId,
       agentName: n.agentName,
       agentType: n.agentType as AgentType,
@@ -437,9 +435,9 @@ function deserializeWorkflow(wf: ApiWorkflow) {
   })
   const frontEdges: WorkflowEdge[] = wf.edges
     .map((e) => ({
-      id: uid('e'),
-      from: idMap.get(e.fromNodeId) ?? '',
-      to: idMap.get(e.toNodeId) ?? '',
+      id: e.id,
+      from: e.fromNodeId,
+      to: e.toNodeId,
     }))
     .filter((e) => e.from && e.to)
   return { nodes: frontNodes, edges: frontEdges }
@@ -969,6 +967,7 @@ export function WorkflowsView() {
           edges: edges.map((e) => ({ from: e.from, to: e.to })),
           input,
           workflowName,
+          workflowId: currentWorkflowId,
         }),
       })
 

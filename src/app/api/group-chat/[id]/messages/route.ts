@@ -75,7 +75,8 @@ async function callAgentAndSave(
   groupSystemPromptExtra: string,
   contextMessages: Array<{ role: 'user' | 'assistant'; content: string }>,
   groupConversationId: string,
-  allAgents: Array<{ id: string; name: string }>
+  allAgents: Array<{ id: string; name: string }>,
+  userId: string,
 ): Promise<{ reply: string; inputTokens: number; outputTokens: number; totalTokens: number; mentionedAgents: Array<{ id: string; name: string }> }> {
   // 群聊系统提示：共享记忆 + 严格 @ 规则
   const groupSystemPrompt = `${agent.systemPrompt || `你是${agent.name}。`}
@@ -99,6 +100,7 @@ ${groupSystemPromptExtra}`
     model: modelUsed,
     temperature: agent.temperature,
     agentId: agent.id,
+    userId,
   })
   const duration = Date.now() - start
 
@@ -312,7 +314,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           '', // 额外提示（可扩展）
           contextMessages,
           id,
-          allAgentInfos
+          allAgentInfos,
+          session.userId
         )
 
         // 追加到共享上下文

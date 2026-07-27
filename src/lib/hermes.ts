@@ -83,6 +83,7 @@ export interface HermesOptions {
   temperature?: number
   agentId?: string // 当前对话绑定的智能体（用于读取其配置）
   conversationId?: string // 当前会话 ID（用于排除自身，避免记忆循环）
+  userId?: string // 发起对话的用户，用于隔离工作流等用户资源
   maxToolTurns?: number // 工具调用循环上限（默认 12，参考竞品：Vercel AI SDK 5~20、LangChain 15）
   // 流式中断断点续跑
   resumeSnapshot?: StreamSnapshot // 恢复已有检查点继续生成
@@ -463,11 +464,11 @@ export async function hermesChat(
     const mentions = parseWorkflowMentions(lastUserMsg.content)
     if (mentions.length > 0) {
       for (const mention of mentions) {
-        const wf = await resolveWorkflow(mention)
+        const wf = await resolveWorkflow(mention, options.userId)
         if (wf) {
           const wfInput = lastUserMsg.content.replace(/@[^\s@,，。.!！?？]{2,20}/g, '').trim() || '请开始处理'
           try {
-            const result = await executeWorkflow(wf.id, wfInput)
+            const result = await executeWorkflow(wf.id, wfInput, options.userId)
             workflowsExecuted.push(result)
             workflowContext += '\n\n' + formatWorkflowResult(result)
           } catch (e) {
@@ -784,11 +785,11 @@ export async function* hermesChatStream(
     const mentions = parseWorkflowMentions(lastUserMsg.content)
     if (mentions.length > 0) {
       for (const mention of mentions) {
-        const wf = await resolveWorkflow(mention)
+        const wf = await resolveWorkflow(mention, options.userId)
         if (wf) {
           const wfInput = lastUserMsg.content.replace(/@[^\s@,，。.!！?？]{2,20}/g, '').trim() || '请开始处理'
           try {
-            const result = await executeWorkflow(wf.id, wfInput)
+            const result = await executeWorkflow(wf.id, wfInput, options.userId)
             workflowsExecuted.push(result)
             workflowContext += '\n\n' + formatWorkflowResult(result)
           } catch (e) {

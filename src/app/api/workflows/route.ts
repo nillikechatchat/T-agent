@@ -52,6 +52,15 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json()
     const { name, description, nodes = [], edges = [] } = body
+    const agentIds: string[] = Array.from(new Set<string>(nodes.map((node: { agentId: string }) => node.agentId)))
+    if (agentIds.length > 0 && session.role !== 'admin') {
+      const accessibleAgents = await db.agent.count({
+        where: { id: { in: agentIds }, createdBy: session.userId },
+      })
+      if (accessibleAgents !== agentIds.length) {
+        return NextResponse.json({ error: '工作流包含不可访问的智能体' }, { status: 403 })
+      }
+    }
 
     const workflow = await db.workflow.create({
       data: {
@@ -61,7 +70,8 @@ export async function POST(req: NextRequest) {
         nodes: {
           createMany: {
             data: nodes.map(
-              (n: { agentId: string; agentName: string; agentType: string; x?: number; y?: number; config?: string }) => ({
+              (n: { id: string; agentId: string; agentName: string; agentType: string; x?: number; y?: number; config?: string }) => ({
+                id: n.id,
                 agentId: n.agentId,
                 agentName: n.agentName,
                 agentType: n.agentType,

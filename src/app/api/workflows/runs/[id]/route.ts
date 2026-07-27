@@ -14,6 +14,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     where: { id },
     select: {
       id: true,
+      createdBy: true,
       workflowId: true,
       workflowName: true,
       input: true,
@@ -31,6 +32,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     },
   })
   if (!run) return NextResponse.json({ error: '执行记录不存在' }, { status: 404 })
+  if (session.role !== 'admin' && run.createdBy !== session.userId) {
+    return NextResponse.json({ error: '无权查看该执行记录' }, { status: 403 })
+  }
   return NextResponse.json({ run: { ...run, steps: JSON.parse(run.steps) } })
 }
 

@@ -73,6 +73,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     model: modelUsed,
     agentId: conversation.agentId,
     conversationId: id,
+    userId: session.userId,
   })
   const duration = Date.now() - start
   const failed = reply.startsWith('抱歉，调用模型时出错')

@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { History, Clock, CheckCircle2, XCircle, Loader2, Eye } from 'lucide-react'
+import { WorkflowsView } from '@/components/views/workflows-view'
 
 interface RunRecord {
   id: string
@@ -35,6 +36,11 @@ const STATUS_CONFIG: Record<string, { label: string; icon: React.ComponentType<{
 }
 
 export default function WorkflowHistoryPage() {
+  return <WorkflowsView />
+}
+
+// 执行历史已集成在主画布，避免旧页面继续调用已变更的 API 契约。
+function LegacyWorkflowHistoryPage() {
   const [records, setRecords] = useState<RunRecord[]>([])
   const [loading, setLoading] = useState(true)
 

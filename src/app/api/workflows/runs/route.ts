@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   const range = url.searchParams.get('range') // today / 7d / 30d / all
   const limit = Math.min(parseInt(url.searchParams.get('limit') || '20'), 50)
 
-  const where: Record<string, unknown> = {}
+  const where: Record<string, unknown> = session.role === 'admin' ? {} : { createdBy: session.userId }
   if (workflowId) where.workflowId = workflowId
   if (success === 'true') where.success = true
   if (success === 'false') where.success = false

@@ -32,9 +32,12 @@ export function parseWorkflowMentions(content: string): string[] {
 }
 
 // 查找匹配的工作流（模糊匹配名称）
-export async function resolveWorkflow(name: string) {
+export async function resolveWorkflow(name: string, userId?: string) {
   const workflows = await db.workflow.findMany({
-    where: { name: { contains: name } },
+    where: {
+      name: { contains: name },
+      ...(userId ? { OR: [{ createdBy: userId }, { createdBy: '' }] } : { createdBy: '' }),
+    },
     include: { nodes: true, edges: true },
     take: 1,
   })
@@ -44,7 +47,8 @@ export async function resolveWorkflow(name: string) {
 // 执行工作流（复用 /api/workflows/run 的逻辑）
 export async function executeWorkflow(
   workflowId: string,
-  input: string
+  input: string,
+  userId?: string,
 ): Promise<WorkflowExecutionResult> {
   const workflow = await db.workflow.findUnique({
     where: { id: workflowId },
@@ -56,6 +60,16 @@ export async function executeWorkflow(
       success: false,
       steps: [],
       finalOutput: '工作流不存在',
+      totalDuration: 0,
+      totalTokens: 0,
+    }
+  }
+  if (userId && workflow.createdBy !== userId && workflow.createdBy !== '') {
+    return {
+      workflowName: workflow.name,
+      success: false,
+      steps: [],
+      finalOutput: '无权执行该工作流',
       totalDuration: 0,
       totalTokens: 0,
     }
@@ -101,7 +115,12 @@ export async function executeWorkflow(
 
   // 查询 agent 配置
   const agentIds = Array.from(new Set(nodes.map((n) => n.agentId)))
-  const agents = await db.agent.findMany({ where: { id: { in: agentIds } } })
+  const agents = await db.agent.findMany({
+    where: {
+      id: { in: agentIds },
+      ...(userId ? { createdBy: userId } : {}),
+    },
+  })
   const agentMap = new Map(agents.map((a) => [a.id, a]))
 
   const outputs = new Map<string, string>()
@@ -180,6 +199,7 @@ export async function executeWorkflow(
     await db.workflowRun.create({
       data: {
         workflowId: workflow.id,
+        createdBy: userId || '',
         workflowName: workflow.name,
         input: input.slice(0, 2000),
         finalOutput: finalOutput.slice(0, 10000),

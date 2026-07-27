@@ -61,15 +61,23 @@ export async function POST(req: NextRequest) {
     if (!session.ok) return session.response
 
     const body = await req.json()
-    const { nodes = [], edges = [], input = '', workflowName = '未命名工作流' } = body as {
+    const { nodes = [], edges = [], input = '', workflowName = '未命名工作流', workflowId } = body as {
       nodes: RunNode[]
       edges: RunEdge[]
       input: string
       workflowName: string
+      workflowId?: string
     }
 
     if (!nodes.length) {
       return NextResponse.json({ error: '工作流没有节点' }, { status: 400 })
+    }
+
+    if (workflowId) {
+      const workflow = await db.workflow.findUnique({ where: { id: workflowId }, select: { createdBy: true } })
+      if (!workflow || (session.role !== 'admin' && workflow.createdBy !== session.userId && workflow.createdBy !== '')) {
+        return NextResponse.json({ error: '无权执行该工作流' }, { status: 403 })
+      }
     }
 
     // 查询所有节点对应的智能体配置
@@ -194,11 +202,11 @@ export async function POST(req: NextRequest) {
     const failedSteps = steps.filter((s) => s.status === 'failed').length
 
     // 记录执行历史
-    const body2 = body as { workflowId?: string }
     try {
       await db.workflowRun.create({
         data: {
-          workflowId: body2.workflowId || null,
+          workflowId: workflowId || null,
+          createdBy: session.userId,
           workflowName,
           input: input.slice(0, 2000),
           finalOutput: finalOutput.slice(0, 10000),

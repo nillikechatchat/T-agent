@@ -397,6 +397,7 @@ model Workflow {
 model WorkflowRun {
   id          String   @id @default(cuid())
   workflowId  String?
+  createdBy   String   @default("") // 发起执行的用户 ID
   workflowName String  @default("未命名工作流")
   input       String   @default("")
   finalOutput String   @default("")
@@ -411,6 +412,8 @@ model WorkflowRun {
   edgeCount   Int      @default(0)
   createdAt   DateTime @default(now())
   workflow    Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+
+  @@index([createdBy, createdAt])
 }
 
 model WorkflowNode {

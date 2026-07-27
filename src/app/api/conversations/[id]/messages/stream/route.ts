@@ -162,6 +162,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             model: modelUsed,
             agentId: conversation.agentId,
             conversationId: id,
+            userId: session.userId,
             resumeSnapshot,
             onCheckpoint: async (snapshot) => {
               await db.streamCheckpoint.upsert({

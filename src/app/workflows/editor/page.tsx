@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { GitBranch, Plus, Play, ArrowRight, Trash2, Loader2 } from 'lucide-react'
+import { WorkflowsView } from '@/components/views/workflows-view'
 
 interface WorkflowNode {
   id: string
@@ -53,6 +54,11 @@ const NODE_TYPES = [
 ]
 
 export default function WorkflowEditorPage() {
+  return <WorkflowsView />
+}
+
+// 保留旧编辑器实现供后续迁移参考；当前路由复用已对齐 API 契约的主画布。
+function LegacyWorkflowEditorPage() {
   const [workflows, setWorkflows] = useState<Workflow[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)

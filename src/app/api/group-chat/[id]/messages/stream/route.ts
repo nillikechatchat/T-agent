@@ -96,7 +96,8 @@ async function callAgentAndSaveStream(
   contextMessages: Array<{ role: 'user' | 'assistant'; content: string }>,
   groupConversationId: string,
   allAgents: Array<{ id: string; name: string }>,
-  send: SendFn
+  send: SendFn,
+  userId: string
 ): Promise<{
   reply: string
   thinking: string
@@ -137,6 +138,7 @@ ${groupSystemPromptExtra}`
     model: modelUsed,
     agentId: agent.id,
     conversationId: groupConversationId,
+    userId,
   })) {
     if (chunk.type === 'token' && chunk.content) {
       fullReply += chunk.content
@@ -471,7 +473,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
               contextMessages,
               id,
               allAgentInfos,
-              send
+              send,
+              session.userId
             )
 
             // 累积到本轮 in-flight 上下文：后续 agent 与当前 agent 不同，

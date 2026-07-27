@@ -222,6 +222,10 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
     return { success: false, reply: '', error: '任务不存在' }
   }
   const prompt = task.prompt || task.title
+  await db.task.update({
+    where: { id: taskId },
+    data: { status: 'in_progress', progress: 0, result: '' },
+  })
   try {
     const { reply } = await hermesChat(
       [{ role: 'user', content: prompt }],
@@ -267,8 +271,9 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
     await db.task.update({
       where: { id: taskId },
       data: {
-        result: `[定时执行失败] ${msg}`,
-        status: 'failed',
+          result: `[定时执行失败] ${msg}`,
+          status: 'failed',
+          progress: 0,
       },
     })
     return { success: false, reply: '', error: msg }
