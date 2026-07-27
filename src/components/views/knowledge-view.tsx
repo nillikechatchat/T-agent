@@ -197,7 +197,7 @@ export function KnowledgeView() {
       const params = new URLSearchParams()
       if (category !== 'all') params.set('category', category)
       if (search.trim()) params.set('search', search.trim())
-      if (status) params.set('status', status)
+      if (status !== 'all') params.set('status', status)
       params.set('page', String(page))
       params.set('pageSize', String(pageSize))
       const data = await api<ListResponse>(`/api/knowledge?${params.toString()}`)
@@ -316,7 +316,7 @@ export function KnowledgeView() {
           <SelectContent>
             <SelectItem value="active">活跃</SelectItem>
             <SelectItem value="archived">已归档</SelectItem>
-            <SelectItem value="">全部</SelectItem>
+            <SelectItem value="all">全部</SelectItem>
           </SelectContent>
         </Select>
         <UploadButton onUploaded={handleCreated} agentId="" />
@@ -943,12 +943,12 @@ function CreateDialog({
           {agents.length > 0 && (
             <div>
               <label className="text-xs text-muted-foreground mb-1 block">关联智能体（可选）</label>
-              <Select value={agentId} onValueChange={setAgentId}>
+              <Select value={agentId || 'global'} onValueChange={(value) => setAgentId(value === 'global' ? '' : value)}>
                 <SelectTrigger className="h-9 w-full">
                   <SelectValue placeholder="不指定（全局共享）" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="">不指定（全局共享）</SelectItem>
+                  <SelectItem value="global">不指定（全局共享）</SelectItem>
                   {agents.map((a) => (
                     <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
                   ))}

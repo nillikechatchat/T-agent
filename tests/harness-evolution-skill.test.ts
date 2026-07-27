@@ -44,13 +44,13 @@ describe('analyzeTrajectories', () => {
 
 describe('generateSkillProposal', () => {
   it('should return null when threshold not met', async () => {
-    const analysis = { category: 'general' as const, total: 1, successful: 0, failed: 0, meetsThreshold: false, successPatterns: [], failurePatterns: [], recentCorrections: [] }
+    const analysis = { category: 'general' as const, total: 1, successful: 0, failed: 0, minTrajectoryCount: 3, meetsThreshold: false, successPatterns: [], failurePatterns: [], recentCorrections: [] }
     expect(await generateSkillProposal(analysis, 'agent-1')).toBeNull()
   })
 
   it('should generate proposal when enough successful traces exist', async () => {
     const analysis = {
-      category: 'general' as const, total: 5, successful: 4, failed: 1, meetsThreshold: true,
+      category: 'general' as const, total: 5, successful: 4, failed: 1, minTrajectoryCount: 3, meetsThreshold: true,
       successPatterns: Array.from({ length: 4 }, (_, i) => ({ id: `t${i}`, inputSummary: `input ${i}`, replySummary: `reply ${i}`, toolCount: 1 })),
       failurePatterns: [{ id: 't4', inputSummary: 'fail', replySummary: 'fail reply', toolCount: 0 }],
       recentCorrections: [],
@@ -59,6 +59,21 @@ describe('generateSkillProposal', () => {
     expect(proposal).not.toBeNull()
     expect(proposal!.category).toBe('general')
     expect(proposal!.sourceTraceIds.length).toBe(4)
+  })
+
+  it('should honor a configured trajectory threshold', async () => {
+    const { db } = await import('@/lib/db')
+    vi.mocked(db.metaSkillConfig.findUnique).mockResolvedValueOnce({ minTrajectoryCount: 2 } as never)
+    vi.mocked(db.executionTrace.findMany).mockResolvedValueOnce([
+      { id: 't1', userInput: 'first', finalReply: 'ok', toolCalls: '[]', feedback: 'positive' },
+      { id: 't2', userInput: 'second', finalReply: 'ok', toolCalls: '[]', feedback: 'positive' },
+    ] as never)
+
+    const analysis = await analyzeTrajectories('agent-1', 'general')
+    const proposal = await generateSkillProposal(analysis, 'agent-1')
+
+    expect(analysis.minTrajectoryCount).toBe(2)
+    expect(proposal?.sourceTraceIds).toEqual(['t1', 't2'])
   })
 })
 

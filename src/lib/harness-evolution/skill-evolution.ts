@@ -1,7 +1,6 @@
 import { db } from '@/lib/db'
 import { redactText, type SkillProposal, type SkillValidationResult, type TraceCategory, type MetaSkillConfigData, DEFAULT_META_SKILL_CONFIG } from '@/lib/harness-evolution/types'
 
-const MIN_TRAJECTORY_COUNT = 3
 const SKILL_MAX_LENGTH = 4000
 
 export async function getAgentMetaConfig(agentId: string): Promise<MetaSkillConfigData> {
@@ -35,6 +34,7 @@ export async function analyzeTrajectories(agentId: string, category: TraceCatego
     total: traces.length,
     successful: successful.length,
     failed: failed.length,
+    minTrajectoryCount: config.minTrajectoryCount,
     meetsThreshold: traces.length >= config.minTrajectoryCount,
     successPatterns: extractPatterns(successful),
     failurePatterns: extractPatterns(failed),
@@ -53,8 +53,8 @@ function extractPatterns(traces: { id: string; userInput: string; finalReply: st
 
 export async function generateSkillProposal(analysis: Awaited<ReturnType<typeof analyzeTrajectories>>, agentId: string): Promise<SkillProposal | null> {
   if (!analysis.meetsThreshold) return null
-  if (analysis.successful < MIN_TRAJECTORY_COUNT && analysis.failed < MIN_TRAJECTORY_COUNT) return null
-  const source = analysis.successful >= MIN_TRAJECTORY_COUNT ? analysis.successPatterns : analysis.failurePatterns
+  if (analysis.successful < analysis.minTrajectoryCount && analysis.failed < analysis.minTrajectoryCount) return null
+  const source = analysis.successful >= analysis.minTrajectoryCount ? analysis.successPatterns : analysis.failurePatterns
   const sourceIds = source.slice(0, 5).map((p) => p.id)
   const name = `${analysis.category}-skill-v${Date.now().toString(36)}`
   const content = buildSkillContent(analysis)
@@ -64,14 +64,14 @@ export async function generateSkillProposal(analysis: Awaited<ReturnType<typeof 
     description: `Auto-generated skill for ${analysis.category} from ${sourceIds.length} trajectories`,
     content: redacted.value.slice(0, SKILL_MAX_LENGTH),
     category: analysis.category,
-    changeSummary: analysis.successful >= MIN_TRAJECTORY_COUNT ? `Extracted success patterns from ${analysis.successful} trajectories` : `Addressed failure patterns from ${analysis.failed} trajectories`,
+    changeSummary: analysis.successful >= analysis.minTrajectoryCount ? `Extracted success patterns from ${analysis.successful} trajectories` : `Addressed failure patterns from ${analysis.failed} trajectories`,
     sourceTraceIds: sourceIds,
   }
 }
 
 function buildSkillContent(analysis: Awaited<ReturnType<typeof analyzeTrajectories>>): string {
   const lines: string[] = [`# ${analysis.category} Skill`, '']
-  if (analysis.successful >= MIN_TRAJECTORY_COUNT) {
+  if (analysis.successful >= analysis.minTrajectoryCount) {
     lines.push('## Success Patterns')
     for (const p of analysis.successPatterns.slice(0, 5)) {
       lines.push(`- Input: ${p.inputSummary}`)
@@ -85,7 +85,7 @@ function buildSkillContent(analysis: Awaited<ReturnType<typeof analyzeTrajectori
       lines.push(`- ${c.correction}`)
     }
   }
-  if (analysis.failed >= MIN_TRAJECTORY_COUNT) {
+  if (analysis.failed >= analysis.minTrajectoryCount) {
     lines.push('', '## Failure Patterns to Avoid')
     for (const p of analysis.failurePatterns.slice(0, 3)) {
       lines.push(`- Input: ${p.inputSummary}`)

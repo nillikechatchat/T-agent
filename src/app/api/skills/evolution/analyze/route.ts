@@ -7,7 +7,8 @@ import type { TraceCategory } from '@/lib/harness-evolution/types'
 
 export async function POST(req: NextRequest) {
   try {
-    await requireSession(req)
+    const session = await requireSession(req)
+    if (!session.ok) return session.response
     const { searchParams } = new URL(req.url)
     const agentId = searchParams.get('agentId')
     const category = (searchParams.get('category') || 'general') as TraceCategory
@@ -23,11 +24,14 @@ export async function POST(req: NextRequest) {
     if (!existingAgent) {
       return Response.json({ error: '智能体不存在' }, { status: 404 })
     }
+    if (session.role !== 'admin' && existingAgent.createdBy !== session.userId) {
+      return Response.json({ error: '无权为该智能体生成提案' }, { status: 403 })
+    }
 
     const analysis = await analyzeTrajectories(agentId, category)
     if (!analysis.meetsThreshold) {
       return Response.json({
-        message: `轨迹数量不足（当前 ${analysis.total}，需要 ≥1），无法生成提案`,
+        message: `轨迹数量不足（当前 ${analysis.total}，需要 ≥${analysis.minTrajectoryCount}），无法生成提案`,
         analysis: { total: analysis.total, successful: analysis.successful, failed: analysis.failed },
       })
     }

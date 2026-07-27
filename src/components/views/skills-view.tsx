@@ -126,7 +126,7 @@ function McpPanel() {
   const loadMcp = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await api<{ servers: Array<{ id: string; name: string; url: string; command: string; enabled: boolean }> }>('/api/mcp')
+      const res = await api<{ servers: Array<{ id: string; name: string; url: string; command: string; enabled: boolean }> }>('/api/mcp/servers')
       setServers(res.servers || [])
     } catch { toast.error('加载 MCP 配置失败') }
     finally { setLoading(false) }
@@ -141,7 +141,7 @@ function McpPanel() {
     }
     setSaving(true)
     try {
-      const res = await api<{ server: { id: string } }>('/api/mcp', { method: 'POST', body: JSON.stringify(form) })
+      const res = await api<{ server: { id: string } }>('/api/mcp/servers', { method: 'POST', body: JSON.stringify(form) })
       toast.success('MCP 服务器已添加')
       setForm({ name: '', url: '', command: '' })
       await loadMcp()
@@ -151,14 +151,14 @@ function McpPanel() {
 
   const handleToggle = async (id: string, enabled: boolean) => {
     try {
-      await api(`/api/mcp/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) })
+      await api(`/api/mcp/servers/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) })
       setServers((prev) => prev.map((s) => (s.id === id ? { ...s, enabled } : s)))
     } catch { toast.error('更新失败') }
   }
 
   const handleDelete = async (id: string) => {
     try {
-      await api(`/api/mcp/${id}`, { method: 'DELETE' })
+      await api(`/api/mcp/servers/${id}`, { method: 'DELETE' })
       setServers((prev) => prev.filter((s) => s.id !== id))
       toast.success('已删除')
     } catch { toast.error('删除失败') }
