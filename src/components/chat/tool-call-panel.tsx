@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Loader2, Check, X, Wrench, ChevronDown, ChevronRight } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 
 export interface ToolCallItem {
   tool: string
@@ -52,10 +53,34 @@ function getArgsSummary(args: Record<string, unknown>): string {
   return keys.length > 0 ? `{${keys.join(', ')}}` : ''
 }
 
-function ToolCallRow({ toolCall }: { toolCall: ToolCallItem }) {
+function getHITLSnapshotId(result: unknown): string | undefined {
+  if (!result || typeof result !== 'object') return undefined
+  const snapshotId = (result as Record<string, unknown>).hitlSnapshotId
+  return typeof snapshotId === 'string' ? snapshotId : undefined
+}
+
+function ToolCallRow({
+  toolCall,
+  onHITLDecision,
+}: {
+  toolCall: ToolCallItem
+  onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
+}) {
   const [expanded, setExpanded] = useState(false)
+  const [deciding, setDeciding] = useState(false)
   const status = getToolStatus(toolCall)
   const summary = getArgsSummary(toolCall.args)
+  const hitlSnapshotId = getHITLSnapshotId(toolCall.result)
+
+  const decide = async (decision: 'approved' | 'rejected') => {
+    if (!hitlSnapshotId || !onHITLDecision) return
+    setDeciding(true)
+    try {
+      await onHITLDecision(hitlSnapshotId, decision)
+    } finally {
+      setDeciding(false)
+    }
+  }
 
   return (
     <div className="rounded border border-border/40 bg-background/30">
@@ -112,6 +137,17 @@ function ToolCallRow({ toolCall }: { toolCall: ToolCallItem }) {
                 </pre>
               </div>
             )}
+            {hitlSnapshotId && onHITLDecision && (
+              <div className="flex items-center gap-2 pt-1">
+                <span className="text-[10px] text-amber-600 dark:text-amber-400">等待审批</span>
+                <Button size="sm" className="h-6 px-2 text-[10px]" disabled={deciding} onClick={() => decide('approved')}>
+                  {deciding ? '处理中…' : '批准并继续'}
+                </Button>
+                <Button size="sm" variant="outline" className="h-6 px-2 text-[10px]" disabled={deciding} onClick={() => decide('rejected')}>
+                  拒绝
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -119,7 +155,13 @@ function ToolCallRow({ toolCall }: { toolCall: ToolCallItem }) {
   )
 }
 
-export function ToolCallPanel({ toolCalls }: { toolCalls: ToolCallItem[] }) {
+export function ToolCallPanel({
+  toolCalls,
+  onHITLDecision,
+}: {
+  toolCalls: ToolCallItem[]
+  onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
+}) {
   const [collapsed, setCollapsed] = useState(true)
 
   if (!toolCalls || toolCalls.length === 0) return null
@@ -166,7 +208,7 @@ export function ToolCallPanel({ toolCalls }: { toolCalls: ToolCallItem[] }) {
         <div className="overflow-hidden">
           <div className="px-2.5 pb-2 pt-0.5 space-y-1">
             {toolCalls.map((tc, i) => (
-              <ToolCallRow key={i} toolCall={tc} />
+              <ToolCallRow key={i} toolCall={tc} onHITLDecision={onHITLDecision} />
             ))}
           </div>
         </div>

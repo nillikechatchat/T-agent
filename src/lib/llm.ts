@@ -327,7 +327,7 @@ export async function chatCompletion(
 // 最后 yield 一个 { type: 'done', usage } 事件携带 token 统计
 // ====================================================
 export interface StreamChunk {
-  type: 'token' | 'thinking' | 'done' | 'error' | 'tool_call' | 'tool_progress'
+  type: 'token' | 'thinking' | 'done' | 'error' | 'tool_call' | 'tool_progress' | 'hitl_approval_required'
   content?: string
   usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
   error?: string

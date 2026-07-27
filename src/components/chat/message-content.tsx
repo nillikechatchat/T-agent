@@ -416,12 +416,14 @@ export function MessageContent({
   isStreaming,
   toolCalls,
   truncated,
+  onHITLDecision,
 }: {
   content: string
   thinking?: string
   isStreaming?: boolean
   toolCalls?: Array<{ tool: string; args: Record<string, unknown>; result?: unknown }>
   truncated?: boolean
+  onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
 }) {
   // 流式快速通道：流式中且 content 尚未出现 Markdown 结构标记时，
   // 跳过 segments useMemo 与 ReactMarkdown 重算，直接渲染纯文本。
@@ -458,7 +460,7 @@ export function MessageContent({
       <ThinkingBlock thinking={thinking || ''} isStreaming={isStreaming} />
 
       {/* 工具调用折叠块 */}
-      <ToolCallPanel toolCalls={toolCalls || []} />
+      <ToolCallPanel toolCalls={toolCalls || []} onHITLDecision={onHITLDecision} />
 
       {/* 内容渲染：流式快速通道 vs 完整 Markdown */}
       {useFastPath ? (

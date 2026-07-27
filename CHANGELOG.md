@@ -6,6 +6,129 @@
 
 ## 未发布
 
+### 修复
+
+- **A2A 安全与协议完整性**：任务端点仅在启用 A2A 配置且 Bearer 调用方令牌命中 `allowedCallers` 时可访问；同步保护任务状态、取消端点与 Agent Card。
+- **HITL 审批续接**：流式路由透传审批事件并保留审批检查点；审批通过或修改参数后发送“继续”可执行已批准的原始工具调用并恢复模型响应。
+- **Sandbox 密钥保护**：沙箱配置按智能体所有权校验，E2B 密钥 AES-GCM 加密存储并在 API 响应中脱敏；Shell 工具加载 Provider 注册模块。
+- **运行时可靠性**：修复 A2A 取消 HTTP 方法、Docker 文件写入事件竞态及 RAG 的 CommonJS 动态导入 lint 错误。
+- **审批与委派边界**：HITL 面板支持批准、拒绝和自动恢复；待审批记录按会话所有者过滤。A2A 请求持续保留 Agent Card 的 `agentId`，运行中取消明确返回不可中断状态。
+- **本地 Sandbox 最小权限**：Local fallback 只提供基础 shell 环境，隔离宿主机服务凭据；E2B SDK 改为可选运行时加载。
+
+## v8.1.0（2026-07-26）
+
+### 新增
+
+- **A2A 协议集成**：Phase 3b 核心交付，实现 Google Agent-to-Agent v1.0 协议
+  - 新增 `src/lib/a2a/types.ts`：AgentCard、A2ATask、A2AMessage、A2AEvent 等完整类型定义
+  - 新增 `src/lib/a2a/agent-card.ts`：`generateAgentCard()` 生成本地 Agent 能力声明 + `validateAgentCard()`/`parseAgentCard()` 校验/解析远程卡片
+  - 新增 `src/lib/a2a/client.ts`：`A2AClient` 客户端，实现 `discover()` 发现远程 Agent、`sendTask()` JSON-RPC 2.0 委派、`subscribeToTask()` SSE 流式订阅 + 轮询降级、`cancelTask()` 取消
+  - 新增 `src/lib/a2a/server.ts`：`A2AServer` 服务端，实现 `getAgentCard()` 暴露能力、`handleTaskSend()` 接收远程任务、`updateTask()` 任务状态流转
+  - 新增 `src/lib/a2a/task-manager.ts`：`TaskManager` 纯内存任务存储，Map 存储最大 1000 条，订阅者回调模式
+- **A2A 内置工具**：
+  - 新增 `delegate_task` 工具：将任务委派给外部 A2A Agent，自动发现 + 发送 + 流式订阅结果
+  - 新增 `list_a2a_peers` 工具：列出数据库中已配置的可用 A2A 对等节点及能力
+- **A2AConfig / A2APeer Prisma 模型**：本地暴露配置与远程对等体发现信息
+- **A2A API 端点**：
+  - `GET /api/a2a/agent.json` 暴露本地 Agent Card（JSON-RPC 2.0 兼容）
+  - `POST /api/a2a/tasks` 接收远程任务发送，支持 JSON-RPC 2.0 格式
+  - `GET /api/a2a/tasks/[id]` 查询任务状态（SSE 流式或 JSON 轮询）
+  - `DELETE /api/a2a/tasks/[id]` 取消任务
+  - `GET /api/a2a/peers` 列出所有 A2A 对等节点
+  - `POST /api/a2a/peers` 创建新对等节点（支持自动发现）
+
+## v8.0.17（2026-07-26）
+
+### 新增
+
+- **HITL 审批流引擎**：Phase 3a 核心交付
+  - 新增 `HITLManager` 核心类，实现四级审批（LOW/MEDIUM/HIGH/CRITICAL）
+  - 新增 11 条默认审批规则（file_read/write/delete, shell, web_fetch, db, git, memory 等）
+  - 新增 `shouldPause()` 方法：检查工具是否需要暂停等待审批
+  - 新增 `createSnapshot()` 方法：暂停执行并持久化对话快照 + 30 分钟超时
+  - 新增 `handleDecision()` 方法：处理批准/拒绝/修改参数三种决策
+  - 新增 MEDIUM 级别会话缓存：同会话首次审批后后续同类工具自动放行
+  - 新增 `autoApprovePattern` 正则自动放行（args 匹配模式）
+- **ApprovalSnapshot Prisma 模型**：持久化完整对话状态快照（chatMessages/fullReply/fullThinking/toolTurn）
+- **审批 API 端点**：
+  - `GET /api/hitl/pending?agentId=` 查询待审批快照列表（自动清理过期项）
+  - `POST /api/hitl/decide` 提交审批决定（approve/reject + modifiedArgs）
+- **Hermes 引擎集成**：hermesChatStream 工具调用循环新增 HITL 暂停检查
+  - HIGH/CRITICAL 工具调用前创建快照 + yield `hitl_approval_required` SSE 事件
+  - 审批通过后前端可通过快照续接（复用现有 resumeSnapshot 机制）
+
+### 优化
+
+- 审批快照 30 分钟自动过期，过期决策返回 expired 状态
+- LOW 级别工具直接放行不阻塞，降低摩擦
+- 审批决定写入日志便于审计
+
+## v8.0.16（2026-07-26）
+
+### 新增
+
+- **OTel/Langfuse 可观测性导出器**：Phase 2b 核心交付
+  - 新增 `TraceManager` 类，包装现有 `startTrace/addSpan/endTrace` 追踪系统
+  - 新增 `otel-exporter.ts` 模块，支持 OTEL GenAI 语义约定属性
+  - 新增 Langfuse 可选导出（HTTP API，Basic Auth 认证，ingestion 端点）
+  - 新增 `OtelHerTrace` 类型：traceId/agentId/userId/input/startTime/activeSpanIds
+  - 新增 4 种 Span 类型：hermes.chat / llm.completion / rag.retrieve / tool.execute
+  - 新增 Token 成本告警：单次对话 > 100K tokens 时触发 warn 日志
+  - 新增 `configure()` 方法：支持 Langfuse 密钥/采样率/告警阈值动态配置
+  - 新增 `calculateTokenCost()` 函数：内置 DeepSeek/GPT/Claude 默认定价 + DB 查询兜底
+- **Hermes 引擎 Span 埋点**：hermesChat + hermesChatStream 双入口均接入 TraceManager
+  - LLM 调用 Span：done 事件后记录 model/inputTokens/outputTokens/cost
+  - 工具调用 Span：每个 executeTool 后记录 toolName/args/result
+  - RAG 检索 Span：Agentic RAG 完成后记录 query/sources/resultsCount/topRelevance
+  - 异常捕获：catch 块自动结束 Trace 为 failed 状态
+
+### 优化
+
+- Span 属性遵循 OTEL GenAI 语义约定（gen_ai.request.model / gen_ai.usage.* / tool.* / rag.*）
+- Trace 采样率支持（sampleRate 0-1），减少全量追踪存储压力
+- Langfuse 导出与 DB 存储并行，互不阻塞
+
+## v8.0.15（2026-07-26）
+
+### 新增
+
+- **Agentic RAG 引擎**：Phase 2a 核心交付
+  - 新增 `AgenticRAGEngine` 主引擎（复杂度分析 + 检索策略规划 + 多源并行检索 + 置信度评估 + 多轮改写）
+  - 新增 `KnowledgeBaseRetriever` 知识库检索器（BM25-style 关键词匹配 + 相关性评分）
+  - 新增 `MemoryRetriever` 记忆检索器（关键词 + 重要性加权 + 30天时间衰减）
+  - 新增 `WebSearchRetriever` 网页搜索检索器（预留，后续接入外部 API）
+  - 新增 `CodebaseRetriever` 代码库检索器（工作空间文件 grep，按相关性排序）
+  - 新增 `RetrievalPlan` 检索计划（并行/级联策略，最多 3 轮改写）
+  - 新增 `ConfidenceScorer` 置信度评估（多源交叉验证 + 相关度加权 + 覆盖率奖励）
+- **Hermes 引擎集成**：替换被动检索为 Agentic RAG 管线（hermesChat + hermesChatStream）
+- **多源检索器注册表**：`registerRetriever()` / `getEnabledRetrievers()` 统一管理
+- **智能降级**：RAG 引擎失败时自动回退传统 `buildContext` + `buildKnowledgeContext`
+
+### 优化
+
+- 检索结果带来源标注（#kb/#mem/#web/#code）和引用链接
+- 去重逻辑：前 100 字符哈希判重
+- 级联检索策略：多跳问题按来源优先级依次执行
+
+## v8.0.14（2026-07-26）
+
+### 新增
+
+- **E2B 代码执行沙箱**：Phase 1b 核心交付
+  - 新增 `SandboxProvider` 接口（createSandbox/execute/writeFile/readFile/listFiles/destroy/healthCheck）
+  - 新增 `LocalSandboxProvider` 本地降级适配器
+  - 新增 `E2bSandboxProvider` E2B SDK 适配器（可选安装，动态加载）
+  - 新增 `DockerSandboxProvider` Docker 容器沙箱
+  - 新增 `getBestSandboxProvider()` 三级自动降级：E2B -> Docker -> Local
+- **Shell 工具沙箱集成**：shell 工具优先沙箱执行，不可用时自动降级本地
+- **沙箱配置 API**：GET/PUT /api/sandbox/config?agentId= 端点
+- **SandboxConfig Prisma 模型**：agentId/provider/e2bApiKey/e2bTemplate/maxTimeout/allowNetwork
+
+### 优化
+
+- Shell 工具输出标注执行环境标签 [e2b沙箱]/[docker沙箱]/[本地]
+- 沙箱销毁自动执行（try/finally），避免资源泄漏
+
 ## v8.0.13（2026-07-25）
 
 ### 新增

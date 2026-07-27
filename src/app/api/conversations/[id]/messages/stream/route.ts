@@ -8,6 +8,7 @@ import { resolveModel } from '@/lib/llm'
 import { recordLlmCall } from '@/lib/metrics'
 import { createNamedLogger } from '@/lib/logger'
 import type { WorkflowExecutionResult } from '@/lib/workflow-engine'
+import { getHITLManager } from '@/lib/hitl-manager'
 
 const logger = createNamedLogger('chat-stream')
 
@@ -109,6 +110,26 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             finish()
             return
           }
+          if (resumeSnapshot.hitlSnapshotId) {
+            const hitlSnapshot = await getHITLManager().getSnapshot(resumeSnapshot.hitlSnapshotId)
+            if (!hitlSnapshot || ['rejected', 'expired', 'cancelled'].includes(hitlSnapshot.status)) {
+              await db.streamCheckpoint.deleteMany({
+                where: { agentId: conversation.agentId, conversationId: id },
+              })
+              send({ type: 'error', message: '审批已拒绝、过期或取消，无法继续执行' })
+              finish()
+              return
+            }
+            if (!['approved', 'modified'].includes(hitlSnapshot.status)) {
+              send({ type: 'error', message: '工具调用仍在等待审批' })
+              finish()
+              return
+            }
+            resumeSnapshot.approvedToolCall = {
+              ...hitlSnapshot.pendingToolCall,
+              args: hitlSnapshot.modifiedArgs || hitlSnapshot.pendingToolCall.args,
+            }
+          }
           // 恢复时不使用历史消息，直接使用快照中的 chatMessages
           history = []
         }
@@ -133,6 +154,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         let truncated = false // 回复是否因 max_tokens 截断
         let workflowsExecuted: WorkflowExecutionResult[] = []
         let aborted = false
+        let hitlSnapshotId: string | undefined
 
         try {
           for await (const chunk of hermesChatStream(llmMessages, {
@@ -169,6 +191,34 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                 callId: chunk.callId,
                 result: chunk.result,
               })
+            } else if (chunk.type === 'hitl_approval_required') {
+              send({
+                type: 'hitl_approval_required',
+                tool: chunk.tool,
+                args: chunk.args,
+                callId: chunk.callId,
+                result: chunk.result,
+              })
+              const result = chunk.result as { hitlSnapshotId?: string } | undefined
+              hitlSnapshotId = result?.hitlSnapshotId
+              if (hitlSnapshotId) {
+                const snapshot = await getHITLManager().getSnapshot(hitlSnapshotId)
+                if (snapshot) {
+                  const checkpoint: StreamSnapshot = {
+                    chatMessages: getHITLManager().parseChatMessages(snapshot) as StreamSnapshot['chatMessages'],
+                    fullReply: snapshot.fullReply,
+                    fullThinking: snapshot.fullThinking,
+                    toolTurn: snapshot.toolTurn,
+                    usage: { inputTokens, outputTokens, totalTokens },
+                    hitlSnapshotId,
+                  }
+                  await db.streamCheckpoint.upsert({
+                    where: { agentId_conversationId: { agentId: conversation.agentId, conversationId: id } },
+                    create: { agentId: conversation.agentId, conversationId: id, snapshot: JSON.stringify(checkpoint) },
+                    update: { snapshot: JSON.stringify(checkpoint) },
+                  })
+                }
+              }
             } else if (chunk.type === 'done') {
               inputTokens = chunk.usage?.inputTokens ?? 0
               outputTokens = chunk.usage?.outputTokens ?? 0
@@ -208,12 +258,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           finish()
           return
         } finally {
-          if (!aborted) {
+          if (!aborted && !hitlSnapshotId) {
             // 正常完成：清理检查点
             await db.streamCheckpoint.deleteMany({
               where: { agentId: conversation.agentId, conversationId: id },
             }).catch(() => {})
           }
+        }
+
+        if (hitlSnapshotId) {
+          logger.info('流式对话暂停等待 HITL 审批', { agentId: conversation.agentId, conversationId: id, snapshotId: hitlSnapshotId })
+          finish({ reply: fullReply, thinking: fullThinking, tokens: totalTokens, paused: true, hitlSnapshotId })
+          return
         }
 
         const duration = Date.now() - start

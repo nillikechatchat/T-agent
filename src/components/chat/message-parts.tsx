@@ -28,12 +28,14 @@ export const MessageBubble = memo(function MessageBubble({
   agentType,
   onResend,
   onDelete,
+  onHITLDecision,
 }: {
   message: Message
   agentName: string
   agentType: string
   onResend?: (message: Message) => void
   onDelete?: (messageId: string) => void
+  onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
 }) {
   const isUser = message.role === 'user'
   const info = getAgentTypeInfo(agentType)
@@ -119,7 +121,7 @@ export const MessageBubble = memo(function MessageBubble({
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500/60 animate-pulse" style={{ animationDelay: '300ms' }} />
               </div>
             ) : (
-              <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} toolCalls={message.toolCalls} truncated={message.truncated} />
+              <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} toolCalls={message.toolCalls} truncated={message.truncated} onHITLDecision={onHITLDecision} />
             )
           )}
         </div>

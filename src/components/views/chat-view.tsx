@@ -336,7 +336,11 @@ export function ChatView() {
       createdAt: new Date().toISOString(),
       isStreaming: true,
     }
-    setMessages((prev) => [...prev, optimisticUser, optimisticAssistant])
+    const isResume = content === '继续'
+    setMessages((prev) => isResume
+      ? [...prev, optimisticAssistant]
+      : [...prev, optimisticUser, optimisticAssistant]
+    )
     setInput('')
     setSending(true)
 
@@ -388,6 +392,12 @@ export function ChatView() {
                   ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
                   : m
               ))
+            } else if (json.type === 'hitl_approval_required') {
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
+                  : m
+              ))
             } else if (json.type === 'done') {
               // 完成：标记为非流式，更新 tokens 和截断标记
               setMessages((prev) => prev.map((m) =>
@@ -419,6 +429,12 @@ export function ChatView() {
             } else if (json.type === 'token') {
               setMessages((prev) => prev.map((m) =>
                 m.id === assistantId ? { ...m, content: m.content + json.content } : m
+              ))
+            } else if (json.type === 'hitl_approval_required') {
+              setMessages((prev) => prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], { ...json, result: json.result }) }
+                  : m
               ))
             } else if (json.type === 'tool_call') {
               setMessages((prev) => prev.map((m) =>
@@ -471,6 +487,28 @@ export function ChatView() {
     if (message.role === 'user' && currentConv?.id) {
       handleSendRef.current(message.content, currentConv.id)
     }
+  }, [currentConv])
+
+  const handleHITLDecision = useCallback(async (
+    snapshotId: string,
+    decision: 'approved' | 'rejected',
+  ) => {
+    const result = await api<{ resumeRequired: boolean }>('/api/hitl/decide', {
+      method: 'POST',
+      body: JSON.stringify({ snapshotId, decision }),
+    })
+    setMessages((previous) => previous.map((message) => ({
+      ...message,
+      toolCalls: message.toolCalls?.map((toolCall) => (
+        (toolCall.result as { hitlSnapshotId?: string } | undefined)?.hitlSnapshotId === snapshotId
+          ? { ...toolCall, result: { ...(toolCall.result as Record<string, unknown>), hitlSnapshotId: undefined, status: decision } }
+          : toolCall
+      )),
+    })))
+    if (result.resumeRequired && currentConv?.id) {
+      await handleSendRef.current('继续', currentConv.id)
+    }
+    toast.success(decision === 'approved' ? '工具调用已批准' : '工具调用已拒绝')
   }, [currentConv])
 
   // 计算 @ 提及候选列表
@@ -1441,6 +1479,7 @@ export function ChatView() {
             onLoadGroupConversation={loadGroupConversation}
             onCreateGroup={() => setShowCreateGroup(true)}
             onResendMessage={handleResendMessage}
+            onHITLDecision={handleHITLDecision}
             getAgentTypeById={getAgentTypeById}
           />
         </div>

@@ -33,6 +33,9 @@ import { buildKnowledgeContext } from '@/lib/knowledge'
 import { initAgentConfigFiles } from '@/lib/agent-config'
 import { piEvolve, isPiAgent } from '@/lib/pi-evolution'
 import { createConstraintEngine } from '@/lib/constraint'
+import { getAgenticRAGEngine } from '@/lib/agentic-rag'
+import { getTraceManager } from '@/lib/otel-exporter'
+import { getHITLManager, ApprovalLevel } from '@/lib/hitl-manager'
 
 const logger = createNamedLogger('hermes')
 
@@ -93,6 +96,8 @@ export interface StreamSnapshot {
   fullThinking: string
   toolTurn: number
   usage: { inputTokens: number; outputTokens: number; totalTokens: number }
+  hitlSnapshotId?: string
+  approvedToolCall?: { name: string; args: Record<string, unknown>; callId: string }
 }
 
 // 重新导出工作流类型（向后兼容）
@@ -390,6 +395,10 @@ export async function hermesChat(
   const { temperature = 0.7, agentId, conversationId } = options
   const model = options.model || await resolveModel()
 
+  // 启动 OTEL Trace
+  const tracer = getTraceManager()
+  const otTrace = tracer.startAgentTrace(agentId || '', agentId || '', messages[messages.length - 1]?.content || '')
+
   // 查询 agent 的运行时配置
   let runtimeType: RuntimeType = 'built-in'
   let runtimeConfig: Record<string, unknown> = {}
@@ -401,11 +410,48 @@ export async function hermesChat(
     }
   }
 
-  // 1. 构建记忆上下文（使用新的 MemoryModule）
+  // 1. 构建记忆上下文（独立于 RAG 引擎，始终可用）
   let memoryContext = ''
   if (agentId && conversationId) {
     const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
-    memoryContext = await localRuntime.memory.buildContext(agentId, lastUserContent.slice(0, 200))
+    try {
+      memoryContext = await localRuntime.memory.buildContext(agentId, lastUserContent.slice(0, 200))
+    } catch {
+      // 记忆构建失败不阻塞对话
+    }
+  }
+
+  // 2. 构建 Agentic RAG 上下文（增强检索）
+  let ragContext = ''
+  if (agentId && conversationId) {
+    const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
+
+    // Agentic RAG 引擎（多源检索 + 置信度评估 + 多轮改写）
+    try {
+      const ragEngine = getAgenticRAGEngine()
+      ragContext = await ragEngine.buildFullContext({
+        agentId,
+        query: lastUserContent.slice(0, 500),
+        sources: ['knowledge_base', 'memory'],
+        enableWebSearch: false,
+        enableCodeSearch: true,
+        enableCrossValidation: true,
+        maxRounds: 2,
+        confidenceThreshold: 0.6,
+      })
+    } catch {
+      // RAG 引擎失败不阻塞对话，memoryContext 已在上面构建
+    }
+
+    // RAG 检索 Span
+    if (ragContext) {
+      tracer.traceRagRetrieve(otTrace, lastUserContent.slice(0, 300),
+        ['knowledge_base', 'memory', 'codebase'],
+        ragContext.includes('### ') ? ragContext.split('### ').length - 1 : 0,
+        ragContext.length > 0 ? 0.8 : 0.0,
+        ragContext.length > 0
+      ).catch(() => {})
+    }
   }
 
   // 2. 解析用户最后一条消息中的 @工作流 引用
@@ -447,7 +493,7 @@ export async function hermesChat(
       // 技能加载失败不阻塞对话
     }
   }
-  let fullSystemPrompt = baseSystemPrompt + memoryContext + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
+  let fullSystemPrompt = baseSystemPrompt + (ragContext ? `\n\n## 检索上下文（Agentic RAG）\n${ragContext}` : memoryContext) + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
 
   // 加载知识库上下文（失败时静默忽略，不阻塞对话）
   if (agentId && lastUserMsg) {
@@ -469,7 +515,7 @@ export async function hermesChat(
       // 初始化智能体配置文件（人格/规则/能力等）
       await initAgentConfigFiles(agentId)
 
-      // 读取配置文件内容并注入 prompt（修复进化不生效断点）
+      // 读取配置文件内容并注入 prompt
       let configContext = ''
       try {
         const personality = await readFile(agentId, 'personality.md')
@@ -658,6 +704,8 @@ export async function hermesChat(
     }).catch((e) => logger.warn('轨迹捕获失败', { agentId, error: (e as Error).message }))
   }
 
+  tracer.endAgentTrace(otTrace, reply, 'completed').catch(() => {})
+
   return { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens }
 }
 
@@ -679,11 +727,52 @@ export async function* hermesChatStream(
     messageCount: messages.length,
   })
 
-  // 1. 构建记忆上下文
+  // 启动 OTEL Trace
+  const tracer = getTraceManager()
+  const otTrace = tracer.startAgentTrace(agentId || '', agentId || '', messages[messages.length - 1]?.content || '')
+
+  // 1. 构建记忆上下文（独立于 RAG 引擎，始终可用）
   let memoryContext = ''
   if (agentId && conversationId) {
     const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
-    memoryContext = await localRuntime.memory.buildContext(agentId, lastUserContent.slice(0, 200))
+    try {
+      memoryContext = await localRuntime.memory.buildContext(agentId, lastUserContent.slice(0, 200))
+    } catch {
+      // 记忆构建失败不阻塞对话
+    }
+  }
+
+  // 2. 构建 Agentic RAG 上下文（增强检索）
+  let ragContext = ''
+  if (agentId && conversationId) {
+    const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
+
+    // Agentic RAG 引擎（多源检索 + 置信度评估 + 多轮改写）
+    try {
+      const ragEngine = getAgenticRAGEngine()
+      ragContext = await ragEngine.buildFullContext({
+        agentId,
+        query: lastUserContent.slice(0, 500),
+        sources: ['knowledge_base', 'memory'],
+        enableWebSearch: false,
+        enableCodeSearch: true,
+        enableCrossValidation: true,
+        maxRounds: 2,
+        confidenceThreshold: 0.6,
+      })
+    } catch {
+      // RAG 引擎失败不阻塞对话，memoryContext 已在上面构建
+    }
+
+    // RAG 检索 Span
+    if (ragContext) {
+      tracer.traceRagRetrieve(otTrace, lastUserContent.slice(0, 300),
+        ['knowledge_base', 'memory', 'codebase'],
+        ragContext.includes('### ') ? ragContext.split('### ').length - 1 : 0,
+        ragContext.length > 0 ? 0.8 : 0.0,
+        ragContext.length > 0
+      ).catch(() => {})
+    }
   }
 
   // 2. 解析 @工作流 引用
@@ -712,11 +801,10 @@ export async function* hermesChatStream(
 
   // 3. 构建最终系统提示（含记忆 + 工作流 + 技能上下文）
   const baseSystemPrompt = messages.find((m) => m.role === 'system')?.content || HERMES_SYSTEM_PROMPT
-  // 加载智能体关联的技能上下文（built-in 运行时也生效）
+  // 加载智能体关联的技能上下文
   let skillsContext = ''
   if (agentId) {
     try {
-      // P1：技能数 > 5 时按需检索 top-k，避免 prompt 膨胀
       const { loadSkillsContext } = await import('@/lib/skills')
       const query = lastUserMsg?.content || ''
       const result = await loadSkillsContext(agentId, query)
@@ -725,7 +813,7 @@ export async function* hermesChatStream(
       // 技能加载失败不阻塞对话
     }
   }
-  let fullSystemPrompt = baseSystemPrompt + memoryContext + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
+  let fullSystemPrompt = baseSystemPrompt + (ragContext ? `\n\n## 检索上下文（Agentic RAG）\n${ragContext}` : memoryContext) + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
 
   // 加载知识库上下文（失败时静默忽略，不阻塞对话）
   if (agentId && lastUserMsg) {
@@ -974,6 +1062,7 @@ export async function* hermesChatStream(
   let fullReply = options.resumeSnapshot?.fullReply ?? ''
   let fullThinking = options.resumeSnapshot?.fullThinking ?? ''
   let usage = options.resumeSnapshot?.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+  let hitlPaused = false
   if (options.resumeSnapshot?.chatMessages) {
     chatMessages = options.resumeSnapshot.chatMessages as ChatMessage[]
     toolTurn = options.resumeSnapshot.toolTurn
@@ -986,14 +1075,57 @@ export async function* hermesChatStream(
   }
 
   try {
-    let lastChunkTruncated = false // 是否因 max_tokens 截断
+    let lastChunkTruncated = false
     const allToolCalls: Array<{ name: string; arguments: Record<string, unknown>; result: string; success: boolean; durationMs: number }> = []
+
+    // 审批后的续接先补齐原始 tool role 消息，再让模型继续生成。
+    const approvedToolCall = options.resumeSnapshot?.approvedToolCall
+    if (approvedToolCall) {
+      try {
+        const result = await executeTool(agentId || '', approvedToolCall.name, approvedToolCall.args)
+        yield {
+          type: 'tool_call',
+          tool: approvedToolCall.name,
+          args: approvedToolCall.args,
+          callId: approvedToolCall.callId,
+          result,
+        }
+        allToolCalls.push({
+          name: approvedToolCall.name,
+          arguments: approvedToolCall.args,
+          result: result.output.slice(0, 500),
+          success: result.success,
+          durationMs: 0,
+        })
+        chatMessages.push({
+          role: 'tool',
+          content: JSON.stringify(result),
+          tool_call_id: approvedToolCall.callId,
+        })
+      } catch (e) {
+        const result = { success: false, output: '', error: (e as Error).message }
+        yield {
+          type: 'tool_call',
+          tool: approvedToolCall.name,
+          args: approvedToolCall.args,
+          callId: approvedToolCall.callId,
+          result,
+        }
+        chatMessages.push({
+          role: 'tool',
+          content: JSON.stringify(result),
+          tool_call_id: approvedToolCall.callId,
+        })
+      }
+    }
 
     // 工具执行循环：LLM 输出 tool_call → 执行工具 → 追加结果 → 再次调用 LLM → 直到无 tool_call
     while (toolTurn <= MAX_TOOL_TURNS) {
       toolTurn++
       let turnHasToolCall = false
       let turnReply = ''
+      let llmCallStartTime = Date.now()
+      let llmSpanRecorded = false
       const pendingToolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = []
 
       for await (const chunk of streamChatCompletion(chatMessages, { model, temperature, tools: openaiTools })) {
@@ -1062,6 +1194,15 @@ export async function* hermesChatStream(
           usage.outputTokens += chunk.usage.outputTokens
           usage.totalTokens += chunk.usage.totalTokens
           if (chunk.truncated) lastChunkTruncated = true
+
+          // LLM 调用 Span（使用本次流式 LLM 调用实际耗时，仅记录一次）
+          if (!llmSpanRecorded) {
+            llmSpanRecorded = true
+            tracer.traceLLMCall(otTrace, model,
+              chunk.usage.inputTokens, chunk.usage.outputTokens,
+              Date.now() - llmCallStartTime, 'stop'
+            ).catch(() => {})
+          }
         } else if (chunk.type === 'error') {
           yield { type: 'error', error: chunk.error }
           yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
@@ -1080,7 +1221,7 @@ export async function* hermesChatStream(
         break
       }
 
-      // 追加 assistant 消息（含 tool_calls，OpenAI 协议要求）
+      // 追加 assistant 消息（含所有 tool_calls），快照需要完整上下文
       chatMessages.push({
         role: 'assistant',
         content: turnReply || '',
@@ -1095,6 +1236,7 @@ export async function* hermesChatStream(
       const agentTools = await getToolsForAgent(agentId || '')
 
       // 执行每个工具：MCP 工具走流式路径 yield tool_progress，内置工具走 executeTool
+      const blockedCallIds = new Set<string>()
       const toolResults: Array<{
         callId: string
         name: string
@@ -1106,6 +1248,49 @@ export async function* hermesChatStream(
         const agentTool = agentTools.find((t) => t.definition.name === tc.name)
         const isMcp = agentTool?._meta && agentTool._meta.source === 'mcp'
         const mcpMeta = isMcp ? (agentTool!._meta as { source: 'mcp'; serverId: string; serverName: string; transport: string; streamEnabled: boolean }) : null
+
+        // HITL 审批检查
+        const hitlManager = getHITLManager()
+        const hitlLevel = await hitlManager.shouldPause(tc.name, tc.args, agentId || '', conversationId)
+        if (hitlLevel && (hitlLevel === ApprovalLevel.HIGH || hitlLevel === ApprovalLevel.CRITICAL)) {
+          const snapshot = await hitlManager.createSnapshot({
+            agentId: agentId || '',
+            conversationId: conversationId || '',
+            pendingToolCall: { name: tc.name, args: tc.args, callId: tc.id },
+            approvalLevel: hitlLevel,
+            chatMessages,
+            fullReply,
+            fullThinking,
+            toolTurn,
+          })
+          yield {
+            type: 'hitl_approval_required',
+            tool: tc.name,
+            args: tc.args,
+            callId: tc.id,
+            result: {
+              success: false,
+              output: '',
+              error: `工具调用需要审批（级别: ${hitlLevel}），审批 ID: ${snapshot.id}`,
+              hitlSnapshotId: snapshot.id,
+              hitlLevel,
+            },
+          }
+          blockedCallIds.add(tc.id)
+          logger.warn('HITL 审批暂停', {
+            agentId,
+            conversationId,
+            tool: tc.name,
+            level: hitlLevel,
+            snapshotId: snapshot.id,
+          })
+          continue
+        }
+
+        // MEDIUM 级别首次放行后，后续自动批准
+        if (hitlLevel === ApprovalLevel.MEDIUM && conversationId) {
+          hitlManager.markSessionApproved(conversationId, tc.name)
+        }
 
         if (isMcp && mcpMeta && mcpMeta.streamEnabled) {
           // MCP 流式执行
@@ -1121,6 +1306,7 @@ export async function* hermesChatStream(
               yield { type: 'tool_progress', tool: tc.name, callId: tc.id, content: chunk.content }
             }
             toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result: { success: true, output: fullOutput } })
+            tracer.traceToolCall(otTrace, tc.name, tc.args, fullOutput.slice(0, 500) || '', 0).catch(() => {})
           } catch (e) {
             toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result: { success: false, output: '', error: (e as Error).message } })
           }
@@ -1136,6 +1322,7 @@ export async function* hermesChatStream(
               }
             } catch {}
             const result = await executeTool(agentId || '', tc.name, tc.args)
+            tracer.traceToolCall(otTrace, tc.name, tc.args, result.output || '', 0).catch(() => {})
             toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result })
           } catch (e) {
             toolResults.push({
@@ -1146,24 +1333,31 @@ export async function* hermesChatStream(
         }
       }
 
-      // yield「工具结果」事件并按原始顺序追加 tool role 消息
+      // yield「工具结果」事件并追加 tool role 消息（仅实际执行的工具）
       logger.info('工具执行完成', {
         agentId,
         conversationId,
         toolTurn,
         tools: pendingToolCalls.map((tc) => tc.name),
+        blocked: blockedCallIds.size,
       })
       for (const tc of pendingToolCalls) {
-        const r = toolResults.find((x) => x.callId === tc.id)!
-        // yield「工具结果」事件（带 callId，前端按 callId 更新占位条目为"完成"）
+        if (blockedCallIds.has(tc.id)) continue
+        const r = toolResults.find((x) => x.callId === tc.id)
+        if (!r) continue
         yield { type: 'tool_call', tool: tc.name, args: tc.args, callId: tc.id, result: r.result }
         allToolCalls.push({ name: tc.name, arguments: tc.args, result: r.result.output.slice(0, 500), success: r.result.success, durationMs: 0 })
-        // 追加 tool role 消息（OpenAI 协议要求，让 LLM 基于结果继续回复）
         chatMessages.push({
           role: 'tool',
           content: JSON.stringify(r.result),
           tool_call_id: tc.id,
         })
+      }
+      // 有被 HITL 阻塞的工具时跳出循环，等待审批后通过快照续接
+      if (blockedCallIds.size > 0) {
+        hitlPaused = true
+        yield { type: 'token', content: '\n\n⏸️ 工具调用已暂停，等待审批…' }
+        break
       }
       // 循环继续：LLM 基于工具结果再次回复
       if (options.onCheckpoint) {
@@ -1272,7 +1466,8 @@ export async function* hermesChatStream(
       error: (e as Error).message,
     })
     yield { type: 'error', error: (e as Error).message }
-    // 补发 done 确保前端退出流式循环
     yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
+  } finally {
+    tracer.endAgentTrace(otTrace, fullReply || '', hitlPaused ? 'running' : 'completed').catch(() => {})
   }
 }

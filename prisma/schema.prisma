@@ -569,16 +569,30 @@ model McpServer {
   status        String   @default("disconnected") // disconnected, connecting, connected, error
   lastError     String   @default("")
   tools         String   @default("[]") // JSON: 已发现的工具列表
-  // MCP v2 新增字段
   registryId    String?                      // MCP Registry 中的 ID
   registryUrl   String?                      // Registry 来源 URL
   version       String?                      // 安装版本
-  autoUpdate    Boolean  @default(false)     // 是否自动更新
-  streamEnabled Boolean  @default(true)      // 是否启用流式传输
+  autoUpdate    Boolean  @default(false)
+  streamEnabled Boolean  @default(true)
   healthStatus  String   @default("unknown") // healthy/degraded/unhealthy/unknown
   lastHealthCheck DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+}
+
+// ====================================================
+// 代码执行沙箱配置
+// ====================================================
+model SandboxConfig {
+  id          String   @id @default(cuid())
+  agentId     String   @unique
+  provider    String   @default("auto")   // auto, e2b, docker, local
+  e2bApiKey   String?                     // 加密存储
+  e2bTemplate String   @default("base")   // base, python, node
+  maxTimeout  Int      @default(300000)   // 5 min (ms)
+  allowNetwork Boolean @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
 
 // ====================================================
@@ -596,6 +610,54 @@ model ToolGuardRule {
   priority    Int      @default(100) // 优先级（数字越小越先匹配）
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+// ====================================================
+// HITL 审批快照
+// ====================================================
+model ApprovalSnapshot {
+  id               String   @id
+  agentId          String
+  conversationId   String
+  pendingToolCall  String                   // JSON: { name, args, callId }
+  approvalLevel    String                   // low/medium/high/critical
+  status           String   @default("pending") // pending/approved/rejected/modified/expired/cancelled
+  chatMessages     String                   // JSON: ChatMessage[]
+  fullReply        String   @default("")
+  fullThinking     String   @default("")
+  toolTurn         Int      @default(0)
+  modifiedArgs     String?                  // JSON: 用户修改后的参数
+  decisionBy       String?
+  decidedAt        DateTime?
+  expiresAt        DateTime
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+// ====================================================
+// A2A 协议配置
+// ====================================================
+model A2AConfig {
+  id             String   @id @default(cuid())
+  agentId        String   @unique
+  enabled        Boolean  @default(false)
+  exposeAs       String   @default("agent")    // agent.json 中的 name
+  description    String?
+  allowedCallers String   @default("*")        // 逗号分隔的调用者标识
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model A2APeer {
+  id              String   @id @default(cuid())
+  name            String
+  agentCardUrl    String
+  enabled         Boolean  @default(true)
+  autoDiscover    Boolean  @default(true)
+  lastDiscovered  DateTime?
+  cachedCard      String?                      // JSON: 缓存的 Agent Card
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 }
 
 // ====================================================

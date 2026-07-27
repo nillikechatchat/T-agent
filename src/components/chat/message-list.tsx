@@ -39,6 +39,7 @@ export interface MessageListProps {
   onLoadGroupConversation: (id: string) => void
   onCreateGroup: () => void
   onResendMessage: (msg: Message) => void
+  onHITLDecision: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
   getAgentTypeById: (id: string) => string
 }
 
@@ -62,6 +63,7 @@ export function MessageList({
   onLoadGroupConversation,
   onCreateGroup,
   onResendMessage,
+  onHITLDecision,
   getAgentTypeById,
 }: MessageListProps) {
   if (!currentAgent) return null
@@ -178,6 +180,7 @@ export function MessageList({
               agentName={currentAgent.name}
               agentType={currentAgent.type}
               onResend={msg.role === 'user' ? onResendMessage : undefined}
+              onHITLDecision={onHITLDecision}
             />
           ))
         )}

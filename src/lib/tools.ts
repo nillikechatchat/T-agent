@@ -142,11 +142,12 @@ const deleteFileTool: BuiltinTool = {
   },
 }
 
-// 5. Shell 命令执行工具（受限：超时 30s，通过 ToolGuard 检查）
+// 5. Shell 命令执行工具（沙箱隔离 + 本地降级）
+// E2B/Docker 优先，不可用时降级到本地受限进程执行
 const shellTool: BuiltinTool = {
   definition: {
     name: 'shell',
-    description: '执行 Shell 命令（受限环境，30 秒超时）。危险命令会被 ToolGuard 拦截。',
+    description: '执行 Shell 命令（沙箱隔离环境，30 秒超时）。危险命令会被 ToolGuard 拦截。',
     parameters: [
       { name: 'command', type: 'string', description: '要执行的命令', required: true },
       { name: 'cwd', type: 'string', description: '工作目录（可选，默认 Agent 工作区）' },
@@ -157,50 +158,95 @@ const shellTool: BuiltinTool = {
     const command = String(args.command || '')
     if (!command) return { success: false, output: '', error: 'command 参数必填' }
 
-    // 1. 安全检查：危险命令模式拦截（来自 security.ts）
+    // 1. 安全检查：危险命令模式拦截
     const safetyCheck = checkCommandSafety(command)
     if (!safetyCheck.safe) {
       return { success: false, output: '', error: `命令被安全拦截：${safetyCheck.reason}` }
     }
 
-    // 2. ToolGuard 规则检查（修复：必须 await）
+    // 2. ToolGuard 规则检查
     const guard = await getDefaultToolGuard()
     const guardResult = await guard.check('shell', { command })
     if (guardResult.action === 'deny') {
       return { success: false, output: '', error: `命令被 ToolGuard 拦截：${guardResult.reason}` }
     }
     if (guardResult.action === 'approve') {
-      // 审批模式：当前实现为拒绝并提示需人工审批（生产环境可接入审批流）
       return { success: false, output: '', error: `命令需人工审批：${guardResult.reason || '高危操作'}` }
     }
 
+    const cwd = args.cwd ? String(args.cwd) : undefined
+
+    // 3. 尝试沙箱执行
     try {
-      const cwd = args.cwd ? String(args.cwd) : undefined
-      const { stdout, stderr } = await execFileAsync(
-        process.platform === 'win32' ? 'cmd' : 'sh',
-        process.platform === 'win32' ? ['/c', command] : ['-c', command],
-        { timeout: TIMEOUT.SHELL, maxBuffer: 1024 * 1024, cwd }
-      )
-      const output = (stdout || '').toString().trim()
-      const errOutput = (stderr || '').toString().trim()
-      return {
-        success: true,
-        output: output + (errOutput ? `\n[stderr]\n${errOutput.slice(0, 2000)}` : ''),
+      // 导入模块时注册 E2B、Docker 与本地 Provider。
+      await import('@/lib/code-sandbox')
+      const { getBestSandboxProvider } = await import('@/lib/sandbox-provider')
+      const provider = await getBestSandboxProvider(agentId)
+      const sb = await provider.createSandbox({ agentId, timeout: TIMEOUT.SHELL, workingDir: cwd })
+
+      try {
+        const result = await sb.execute(command, {
+          cwd,
+          timeout: TIMEOUT.SHELL,
+          maxOutput: 1024 * 1024,
+        })
+        const output = result.stdout.trim()
+        const errOutput = result.stderr.trim()
+        const exitMsg = result.exitCode !== 0 ? ` (退出码: ${result.exitCode})` : ''
+        const sandboxLabel = provider.type !== 'local' ? `[${provider.type}沙箱${exitMsg}] ` : ''
+        return {
+          success: result.exitCode === 0,
+          output: sandboxLabel + output + (errOutput ? `\n[stderr]\n${errOutput.slice(0, 2000)}` : ''),
+        }
+      } finally {
+        await sb.destroy().catch(() => {})
       }
-    } catch (e) {
-      const err = e as NodeJS.ErrnoException & { stderr?: string; code?: string | number; signal?: string }
-      if (err.signal === 'SIGTERM' || err.message?.includes('TIMEDOUT')) {
-        return { success: false, output: '', error: '命令执行超时（30 秒）' }
+    } catch (sandboxErr) {
+      // 4. 沙箱不可用时降级到本地 execFile（向后兼容）
+      const { NoSandboxProviderError } = await import('@/lib/sandbox-provider')
+      const isLocal = sandboxErr instanceof NoSandboxProviderError
+      if (!isLocal) {
+        const { logger } = await import('@/lib/logger')
+        logger.warn('沙箱执行失败，降级到本地', { message: (sandboxErr as Error).message })
       }
-      return {
-        success: false,
-        output: '',
-        error: `退出码 ${err.code}：${(err.stderr || err.message || '').toString().slice(0, 500)}`,
+
+      try {
+        const { stdout, stderr } = await execFileAsync(
+          process.platform === 'win32' ? 'cmd' : 'sh',
+          process.platform === 'win32' ? ['/c', command] : ['-c', command],
+          {
+            timeout: TIMEOUT.SHELL,
+            maxBuffer: 1024 * 1024,
+            cwd,
+            // Provider 初始化失败时同样隔离宿主机服务凭据。
+            env: {
+              PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+              LANG: process.env.LANG || 'C.UTF-8',
+              LC_ALL: process.env.LC_ALL || 'C.UTF-8',
+              NODE_ENV: process.env.NODE_ENV || 'production',
+            },
+          }
+        )
+        const output = (stdout || '').toString().trim()
+        const errOutput = (stderr || '').toString().trim()
+        return {
+          success: true,
+          output: '[本地] ' + output + (errOutput ? `\n[stderr]\n${errOutput.slice(0, 2000)}` : ''),
+        }
+      } catch (e) {
+        const err = e as NodeJS.ErrnoException & { stderr?: string; code?: string | number; signal?: string }
+        if (err.signal === 'SIGTERM' || err.message?.includes('TIMEDOUT')) {
+          return { success: false, output: '', error: '命令执行超时（30 秒）' }
+        }
+        return {
+          success: false,
+          output: '',
+          error: `退出码 ${err.code}：${(err.stderr || err.message || '').toString().slice(0, 500)}`,
+        }
       }
     }
   },
 }
-
 // 6. 网页抓取工具
 const webFetchTool: BuiltinTool = {
   definition: {
@@ -223,8 +269,12 @@ const webFetchTool: BuiltinTool = {
       return { success: false, output: '', error: 'URL 指向内网或受限地址，已被 SSRF 防护拦截' }
     }
 
+    const controller = new AbortController()
+    let timeoutId: ReturnType<typeof setTimeout> | undefined
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT.WEB_FETCH), headers: { 'User-Agent': 'T-Agent/1.0 (Agent Runtime)' } })
+      timeoutId = setTimeout(() => controller.abort(), TIMEOUT.WEB_FETCH)
+      const res = await fetch(url, { signal: controller.signal, headers: { 'User-Agent': 'T-Agent/1.0 (Agent Runtime)' } })
+      clearTimeout(timeoutId)
       if (!res.ok) return { success: false, output: '', error: `抓取失败：${res.status}` }
       const html = await res.text()
       // 简易 HTML 转文本：去标签 + 压缩空白
@@ -240,6 +290,7 @@ const webFetchTool: BuiltinTool = {
         .trim()
       return { success: true, output: text.slice(0, 5000) }
     } catch (e) {
+      clearTimeout(timeoutId)
       return { success: false, output: '', error: `抓取出错：${(e as Error).message}` }
     }
   },
@@ -303,6 +354,102 @@ const memorySaveTool: BuiltinTool = {
   },
 }
 
+// 8. A2A 任务委派工具
+const delegateTaskTool: BuiltinTool = {
+  definition: {
+    name: 'delegate_task',
+    description: '将任务委派给外部 A2A Agent 执行。需要提供目标 Agent 的 URL 和任务描述。',
+    parameters: [
+      { name: 'agentCardUrl', type: 'string', description: '目标 Agent 的 A2A Agent Card URL', required: true },
+      { name: 'taskDescription', type: 'string', description: '任务描述', required: true },
+      { name: 'callerToken', type: 'string', description: '目标 A2A 服务配置的 Bearer 调用方令牌' },
+    ],
+    category: 'agent',
+  },
+  async execute(_agentId, args) {
+    const agentCardUrl = String(args.agentCardUrl || '')
+    const taskDescription = String(args.taskDescription || '')
+    if (!agentCardUrl || !taskDescription) {
+      return { success: false, output: '', error: 'agentCardUrl 和 taskDescription 参数必填' }
+    }
+
+    try {
+      const { A2AClient } = await import('@/lib/a2a/client')
+      const callerToken = args.callerToken ? String(args.callerToken) : undefined
+      const client = new A2AClient(agentCardUrl, callerToken)
+      await client.discover()
+      const card = client.getAgentCard()
+      if (!card) return { success: false, output: '', error: 'Agent Card 解析失败' }
+
+      const handle = await client.sendTask({
+        message: {
+          messageId: `msg_${Date.now()}`,
+          role: 'user',
+          parts: [{ type: 'text', text: taskDescription }],
+        },
+      })
+
+      const results: string[] = []
+      for await (const event of client.subscribeToTask(handle.id)) {
+        if (event.type === 'message' && event.message) {
+          for (const part of event.message.parts) {
+            if (part.text) results.push(part.text)
+          }
+        }
+        if (event.type === 'error') {
+          results.push(`[错误] ${event.error}`)
+        }
+      }
+
+      return {
+        success: true,
+        output: `任务已委派给「${card.name}」（${card.description}）\n\n结果：\n${results.join('\n')}`,
+      }
+    } catch (e) {
+      return { success: false, output: '', error: `A2A 委派失败：${(e as Error).message}` }
+    }
+  },
+}
+
+// 9. A2A Peer 发现工具
+const listA2APeersTool: BuiltinTool = {
+  definition: {
+    name: 'list_a2a_peers',
+    description: '列出可用的外部 A2A Agent 对等节点及其能力。用于发现可以委派任务的远程 Agent。',
+    parameters: [],
+    category: 'agent',
+  },
+  async execute(_agentId, _args) {
+    try {
+      const { db } = await import('@/lib/db')
+      const peers = await db.a2APeer.findMany({
+        where: { enabled: true },
+        orderBy: { name: 'asc' },
+      })
+
+      if (peers.length === 0) {
+        return { success: true, output: '没有可用的 A2A 对等节点。' }
+      }
+
+      const lines = peers.map((p, i) => {
+        let cardInfo = ''
+        try {
+          const card = p.cachedCard ? JSON.parse(p.cachedCard) : null
+          if (card) {
+            const skills = (card.skills || []).map((s: { name: string }) => s.name).join(', ')
+            cardInfo = ` | 能力: ${skills || '未知'} | v${card.version || '?'}`
+          }
+        } catch {}
+        return `${i + 1}. ${p.name}${cardInfo}\n   URL: ${p.agentCardUrl}`
+      })
+
+      return { success: true, output: `可用的 A2A 对等节点 (${peers.length}):\n\n${lines.join('\n\n')}` }
+    } catch (e) {
+      return { success: false, output: '', error: `查询失败：${(e as Error).message}` }
+    }
+  },
+}
+
 // ----------------------------------------------------
 // 工具注册表
 // ----------------------------------------------------
@@ -326,6 +473,8 @@ registerBuiltinTool(shellTool)
 registerBuiltinTool(webFetchTool)
 registerBuiltinTool(memorySearchTool)
 registerBuiltinTool(memorySaveTool)
+registerBuiltinTool(delegateTaskTool)
+registerBuiltinTool(listA2APeersTool)
 
 // ----------------------------------------------------
 // 统一工具调度：内置工具 + MCP 工具
