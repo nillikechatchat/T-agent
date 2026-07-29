@@ -43,6 +43,17 @@ interface AnalyticsData {
   overview: Overview
   runsPerDay: RunsPerDay[]
 }
+interface TokenOptimizationData {
+  aggregate: {
+    requestCount: number
+    inputTokens: number
+    outputTokens: number
+    savedTokens: number
+    savingsRate: number
+    fallbackRate: number
+    quality: { pass: number; fail: number; pending: number; passRate: number }
+  }
+}
 
 // 数字格式化：大数转 K/M
 function fmtNum(n: number): string {
@@ -54,6 +65,8 @@ function fmtNum(n: number): string {
 // 执行链路列表组件
 function TraceListView() {
   const [traces, setTraces] = useState<Array<{ traceId: string; agentId: string; input: string; output: string; totalTokens: number; totalCost: number; duration: number; status: string; createdAt: string }>>([])
+  const [slo, setSlo] = useState<Array<{ window: string; successRate: number; p95Latency: number; queueBacklog: number }>>([])
+  const [selected, setSelected] = useState<{ traceId: string; spans: Array<{ spanId: string; parentSpanId: string; kind: string; status: string; startedAt: string }> } | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -61,6 +74,7 @@ function TraceListView() {
       .then((data) => setTraces(data.traces || []))
       .catch(() => {})
       .finally(() => setLoading(false))
+    api<{ windows: typeof slo }>('/api/analytics/slo').then((data) => setSlo(data.windows || [])).catch(() => {})
   }, [])
 
   if (loading) {
@@ -80,9 +94,20 @@ function TraceListView() {
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {slo.map((window) => (
+          <Card key={window.window}><CardContent className="p-3 text-xs space-y-1">
+            <div className="font-medium">SLO {window.window}</div>
+            <div>成功率 {(window.successRate * 100).toFixed(1)}%</div>
+            <div>P95 {Math.round(window.p95Latency)}ms · 队列 {window.queueBacklog}</div>
+          </CardContent></Card>
+        ))}
+      </div>
       {traces.map((t) => (
-        <Card key={t.traceId} className="hover:border-emerald-500/40 transition-colors">
+        <Card key={t.traceId} className="hover:border-emerald-500/40 transition-colors cursor-pointer" onClick={() => {
+          api<typeof selected>(`/api/analytics/traces?mode=detail&traceId=${encodeURIComponent(t.traceId)}`).then((data) => setSelected(data)).catch(() => {})
+        }}>
           <CardContent className="p-3 flex items-center gap-3">
             <div className={cn(
               'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
@@ -101,6 +126,15 @@ function TraceListView() {
           </CardContent>
         </Card>
       ))}
+      {selected && (
+        <Card><CardContent className="p-3 space-y-2">
+          <div className="text-sm font-medium">Span 树 · {selected.traceId}</div>
+          {selected.spans.map((span) => <div key={span.spanId} className="text-xs border-l pl-2">
+            {span.kind} · {span.status}{span.parentSpanId ? ' · 子 Span' : ' · 根 Span'}
+          </div>)}
+          <p className="text-xs text-muted-foreground">死信导出任务可由管理员通过导出修复接口重新入队。</p>
+        </CardContent></Card>
+      )}
     </div>
   )
 }
@@ -162,6 +196,7 @@ function Sparkline({ values, color }: { values: number[]; color: string }) {
 
 export function AnalyticsView() {
   const [data, setData] = useState<AnalyticsData | null>(null)
+  const [tokenOptimization, setTokenOptimization] = useState<TokenOptimizationData | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -170,8 +205,12 @@ export function AnalyticsView() {
     if (refresh) setRefreshing(true)
     else setLoading(true)
     try {
-      const res = await api<AnalyticsData>('/api/analytics').catch(() => null)
-      setData(res)
+      const [analytics, optimization] = await Promise.all([
+        api<AnalyticsData>('/api/analytics').catch(() => null),
+        api<TokenOptimizationData>('/api/analytics/token-optimization').catch(() => null),
+      ])
+      setData(analytics)
+      setTokenOptimization(optimization)
     } finally {
       setLoading(false)
       setRefreshing(false)
@@ -338,6 +377,19 @@ export function AnalyticsView() {
             )
           })}
         </div>
+      )}
+
+      {tokenOptimization && (
+        <Card className="border-border/60 py-0">
+          <CardContent className="flex flex-wrap items-center gap-x-5 gap-y-2 p-3 text-xs">
+            <div className="flex items-center gap-2 font-medium"><Zap className="h-3.5 w-3.5 text-emerald-500" />Token 优化</div>
+            <span><span className="text-muted-foreground">节省率 </span><strong className="tabular-nums text-emerald-600 dark:text-emerald-400">{tokenOptimization.aggregate.savingsRate}%</strong></span>
+            <span><span className="text-muted-foreground">节省 </span><strong className="tabular-nums">{fmtNum(tokenOptimization.aggregate.savedTokens)}</strong></span>
+            <span><span className="text-muted-foreground">回退率 </span><strong className="tabular-nums">{tokenOptimization.aggregate.fallbackRate}%</strong></span>
+            <span><span className="text-muted-foreground">质量通过 </span><strong className="tabular-nums">{tokenOptimization.aggregate.quality.passRate}%</strong></span>
+            <span className="text-muted-foreground">{fmtNum(tokenOptimization.aggregate.requestCount)} 次优化运行</span>
+          </CardContent>
+        </Card>
       )}
 
       {/* Tab 切换：用量分析 / 执行链路 */}

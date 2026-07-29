@@ -10,6 +10,9 @@
 import { startTrace, addSpan, endTrace, type TraceSpan, type TraceStatus } from '@/lib/observability'
 import { calculateCost, getModelPricing, type ModelPricingInfo } from '@/lib/models'
 import { logger } from '@/lib/logger'
+import { createTraceContext, getTraceContext } from '@/lib/trace-context'
+import { scheduleTelemetryExport } from '@/lib/telemetry-exporter'
+import { createHash } from 'crypto'
 
 // ====================================================
 // 类型定义
@@ -25,15 +28,66 @@ export interface TraceConfig {
   costAlertThreshold?: number
 }
 
-export type SpanKind = 'hermes.chat' | 'llm.completion' | 'tool.execute' | 'rag.retrieve' | 'memory.recall'
+export type TelemetrySpanKind =
+  | 'http.server'
+  | 'agent.run'
+  | 'llm.completion'
+  | 'workflow.node'
+  | 'tool.execute'
+  | 'rag.retrieve'
+  | 'mcp.call'
+  | 'a2a.call'
+
+export type SpanKind = TelemetrySpanKind | 'hermes.chat' | 'memory.recall'
+export type TelemetryStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'timed_out'
+
+export interface TelemetryError {
+  category: string
+  message: string
+}
+
+export interface SensitiveValueSummary {
+  redacted: true
+  length: number
+  sha256: string
+}
+
+export interface TelemetryEvent {
+  eventId: string
+  traceId: string
+  spanId: string
+  parentSpanId?: string
+  kind: TelemetrySpanKind
+  status: TelemetryStatus
+  startTime: number
+  endTime?: number
+  resource: Record<string, unknown>
+  attributes: Record<string, unknown>
+  error?: TelemetryError
+}
+
+export interface CreateTelemetryEventInput {
+  traceId: string
+  spanId?: string
+  parentSpanId?: string
+  kind: SpanKind
+  status?: TelemetryStatus
+  startTime?: number
+  endTime?: number
+  resource?: Record<string, unknown>
+  attributes?: Record<string, unknown>
+  error?: TelemetryError
+}
 
 export interface OtelHerTrace {
   traceId: string
+  rootSpanId: string
   agentId: string
   userId: string
   input: string
   startTime: number
   activeSpanIds: Set<string>
+  events?: TelemetryEvent[]
 }
 
 export interface SpanResult {
@@ -93,6 +147,18 @@ const DEFAULT_PRICING: Record<string, ModelPricingInfo> = {
   'claude-sonnet-4-20250514': { input: 3, output: 15, currency: 'USD', source: 'db' },
 }
 
+const SENSITIVE_ATTRIBUTE_PATTERN = /(?:api[_-]?key|authorization|cookie|password|secret|credential|email|phone|address|ssn|social[_-]?security|enduser\.id)/i
+const SENSITIVE_TOKEN_PATTERN = /(?:^|[._-])(?:token|bearer)(?:$|[._-])|(?:access|refresh|id)token$/i
+const SUMMARY_ATTRIBUTE_NAMES = new Set([
+  'input',
+  'output',
+  'prompt',
+  'completion',
+  'rag.query',
+  'tool.args_summary',
+  'tool.result_summary',
+])
+
 async function resolvePricing(model: string): Promise<ModelPricingInfo> {
   const dbPricing = await getModelPricing(model).catch(() => null)
   if (dbPricing) return dbPricing
@@ -107,14 +173,114 @@ async function resolvePricing(model: string): Promise<ModelPricingInfo> {
 // OTEL 语义约定属性构建
 // ====================================================
 
-function genAiAttributes(kind: SpanKind, props: Record<string, unknown>): Record<string, unknown> {
+function createEventId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+function serializeTelemetryValue(value: unknown): string {
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return '[unserializable]'
+  }
+}
+
+function shouldSummarizeAttribute(key: string): boolean {
+  const normalizedKey = key.toLowerCase()
+  return SENSITIVE_ATTRIBUTE_PATTERN.test(normalizedKey) ||
+    SENSITIVE_TOKEN_PATTERN.test(normalizedKey) ||
+    SUMMARY_ATTRIBUTE_NAMES.has(normalizedKey)
+}
+
+function summarizeSensitiveValue(value: unknown): SensitiveValueSummary {
+  const serialized = serializeTelemetryValue(value)
+  return {
+    redacted: true,
+    length: serialized.length,
+    sha256: createHash('sha256').update(serialized).digest('hex'),
+  }
+}
+
+function sanitizeTelemetryValue(key: string, value: unknown): unknown {
+  if (shouldSummarizeAttribute(key)) return summarizeSensitiveValue(value)
+  if (Array.isArray(value)) return value.map(item => sanitizeTelemetryValue(key, item))
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([nestedKey, nestedValue]) => [nestedKey, sanitizeTelemetryValue(nestedKey, nestedValue)])
+    )
+  }
+  return value
+}
+
+export function sanitizeTelemetryAttributes(attributes: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(attributes).map(([key, value]) => [key, sanitizeTelemetryValue(key, value)])
+  )
+}
+
+export function normalizeSpanKind(kind: SpanKind): TelemetrySpanKind {
+  if (kind === 'hermes.chat') return 'agent.run'
+  if (kind === 'memory.recall') return 'rag.retrieve'
+  return kind
+}
+
+export function createTelemetryEvent(input: CreateTelemetryEventInput): TelemetryEvent {
+  const startTime = input.startTime ?? Date.now()
+  return {
+    eventId: createEventId('telemetry'),
+    traceId: input.traceId,
+    spanId: input.spanId ?? createEventId('span'),
+    ...(input.parentSpanId && { parentSpanId: input.parentSpanId }),
+    kind: normalizeSpanKind(input.kind),
+    status: input.status ?? (input.endTime !== undefined ? 'completed' : 'running'),
+    startTime,
+    ...(input.endTime !== undefined && { endTime: input.endTime }),
+    resource: sanitizeTelemetryAttributes(input.resource ?? {}),
+    attributes: sanitizeTelemetryAttributes(input.attributes ?? {}),
+    ...(input.error && { error: input.error }),
+  }
+}
+
+export function completeTelemetryEvent(
+  event: TelemetryEvent,
+  status: Exclude<TelemetryStatus, 'running'> = 'completed',
+  error?: TelemetryError,
+  endTime = Date.now(),
+): TelemetryEvent {
+  return {
+    ...event,
+    status,
+    endTime,
+    ...(error && { error }),
+  }
+}
+
+export function mapTelemetryAttributes(kind: SpanKind, props: Record<string, unknown>): Record<string, unknown> {
+  const normalizedKind = normalizeSpanKind(kind)
   const base: Record<string, unknown> = {
-    'gen_ai.operation.name': kind,
+    't_agent.span.kind': normalizedKind,
     'gen_ai.system': 't-agent',
   }
 
-  if (kind === 'llm.completion') {
+  if (normalizedKind === 'http.server') {
     Object.assign(base, {
+      'http.request.method': props.method,
+      'url.path': props.path,
+      'http.response.status_code': props.statusCode,
+    })
+  }
+
+  if (normalizedKind === 'agent.run') {
+    Object.assign(base, {
+      't_agent.agent.id': props.agentId,
+      't_agent.operation.name': props.operationName || 'agent.run',
+    })
+  }
+
+  if (normalizedKind === 'llm.completion') {
+    Object.assign(base, {
+      'gen_ai.operation.name': 'chat',
       'gen_ai.request.model': props.model,
       'gen_ai.request.temperature': props.temperature,
       'gen_ai.usage.input_tokens': props.inputTokens,
@@ -124,7 +290,7 @@ function genAiAttributes(kind: SpanKind, props: Record<string, unknown>): Record
     })
   }
 
-  if (kind === 'tool.execute') {
+  if (normalizedKind === 'tool.execute') {
     Object.assign(base, {
       'tool.name': props.toolName,
       'tool.args_summary': props.argsSummary,
@@ -134,7 +300,7 @@ function genAiAttributes(kind: SpanKind, props: Record<string, unknown>): Record
     })
   }
 
-  if (kind === 'rag.retrieve') {
+  if (normalizedKind === 'rag.retrieve') {
     Object.assign(base, {
       'rag.query': props.query,
       'rag.sources': props.sources,
@@ -144,7 +310,15 @@ function genAiAttributes(kind: SpanKind, props: Record<string, unknown>): Record
     })
   }
 
-  return base
+  return sanitizeTelemetryAttributes(base)
+}
+
+function createTelemetryResource(trace: OtelHerTrace): Record<string, unknown> {
+  return {
+    'service.name': 't-agent',
+    't_agent.agent.id': trace.agentId,
+    'enduser.id': trace.userId,
+  }
 }
 
 // ====================================================
@@ -168,56 +342,107 @@ class TraceManager {
   }
 
   startAgentTrace(agentId: string, userId: string, input: string): OtelHerTrace {
+    const requestContext = getTraceContext()
+    const traceContext = requestContext ?? createTraceContext()
+    const rootStartTime = Date.now()
+    const rootEvent = createTelemetryEvent({
+      traceId: traceContext.traceId,
+      spanId: requestContext ? undefined : traceContext.spanId,
+      parentSpanId: requestContext?.spanId,
+      kind: 'agent.run',
+      startTime: rootStartTime,
+      resource: {
+        'service.name': 't-agent',
+        't_agent.agent.id': agentId,
+        'enduser.id': userId,
+      },
+      attributes: mapTelemetryAttributes('agent.run', {
+        agentId,
+        operationName: 'hermes.chat',
+      }),
+    })
+
     if (!this.config.enabled || Math.random() > this.config.sampleRate) {
-      const traceId = startTrace(agentId, userId, input)
-      return { traceId, agentId, userId, input, startTime: Date.now(), activeSpanIds: new Set() }
+      startTrace(agentId, userId, input, traceContext.traceId)
+      return {
+        traceId: traceContext.traceId,
+        rootSpanId: rootEvent.spanId,
+        agentId,
+        userId,
+        input,
+        startTime: rootStartTime,
+        activeSpanIds: new Set(),
+        events: [rootEvent],
+      }
     }
 
-    const traceId = startTrace(agentId, userId, input)
+    const traceId = startTrace(agentId, userId, input, traceContext.traceId)
     const otelTrace: OtelHerTrace = {
       traceId,
+      rootSpanId: rootEvent.spanId,
       agentId,
       userId,
       input: input.slice(0, 2000),
-      startTime: Date.now(),
+      startTime: rootStartTime,
       activeSpanIds: new Set(),
+      events: [rootEvent],
     }
     this.activeOtelTraces.set(traceId, otelTrace)
 
     addSpan(traceId, {
+      spanId: rootEvent.spanId,
+      parentSpanId: rootEvent.parentSpanId,
       type: 'agent',
-      name: 'hermes.chat',
-      startTime: otelTrace.startTime,
-      attributes: genAiAttributes('hermes.chat', {
-        model: 'unknown',
-        temperature: 0.7,
-      }),
+      name: rootEvent.kind,
+      startTime: rootEvent.startTime,
+      attributes: rootEvent.attributes,
     })
 
     return otelTrace
   }
 
-  addSpan(trace: OtelHerTrace, kind: SpanKind, props: Record<string, unknown>, endTimeMs?: number): string {
+  addSpan(
+    trace: OtelHerTrace,
+    kind: SpanKind,
+    props: Record<string, unknown>,
+    endTimeMs?: number,
+    status: Exclude<TelemetryStatus, 'running'> = 'completed',
+    error?: TelemetryError,
+  ): string {
     if (!this.config.enabled) {
       return `span_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
     }
 
-    const spanId = `span_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
-    const spanType = kind === 'llm.completion' ? 'llm'
-      : kind === 'tool.execute' ? 'tool'
+    const duration = typeof props.duration === 'number' && props.duration > 0 ? props.duration : 0
+    const startTime = endTimeMs === undefined ? Date.now() : endTimeMs - duration
+    const runningEvent = createTelemetryEvent({
+      traceId: trace.traceId,
+      parentSpanId: trace.rootSpanId,
+      kind,
+      startTime,
+      resource: createTelemetryResource(trace),
+      attributes: mapTelemetryAttributes(kind, props),
+    })
+    const spanEvent = endTimeMs === undefined
+      ? runningEvent
+      : completeTelemetryEvent(runningEvent, status, error, endTimeMs)
+    const spanType = spanEvent.kind === 'llm.completion' ? 'llm'
+      : spanEvent.kind === 'tool.execute' ? 'tool'
       : 'agent'
 
     addSpan(trace.traceId, {
-      spanId,
+      spanId: spanEvent.spanId,
+      parentSpanId: spanEvent.parentSpanId,
       type: spanType as TraceSpan['type'],
-      name: kind,
-      startTime: Date.now(),
-      endTime: endTimeMs,
-      attributes: genAiAttributes(kind, props),
+      name: spanEvent.kind,
+      startTime: spanEvent.startTime,
+      endTime: spanEvent.endTime,
+      attributes: spanEvent.attributes,
     })
 
-    trace.activeSpanIds.add(spanId)
-    return spanId
+    trace.activeSpanIds.add(spanEvent.spanId)
+    trace.events?.push(spanEvent)
+    return spanEvent.spanId
   }
 
   async traceLLMCall(
@@ -227,6 +452,7 @@ class TraceManager {
     outputTokens: number,
     duration: number,
     finishReason?: string,
+    optimization?: { inputEstimated: number; baselineInputEstimated: number; policyVersion: number },
   ): Promise<void> {
     if (!this.config.enabled) return
 
@@ -239,6 +465,12 @@ class TraceManager {
       outputTokens,
       finishReason,
       cost,
+      duration,
+      ...(optimization ? {
+        'gen_ai.token_optimization.input_estimated': optimization.inputEstimated,
+        'gen_ai.token_optimization.saved_tokens': Math.max(0, optimization.baselineInputEstimated - optimization.inputEstimated),
+        'gen_ai.token_optimization.policy_version': optimization.policyVersion,
+      } : {}),
     }
 
     const endTime = Date.now()
@@ -272,7 +504,10 @@ class TraceManager {
       resultSummary: result.slice(0, 500),
       duration,
       error: error?.message || null,
-    }, Date.now())
+    }, Date.now(), error ? 'failed' : 'completed', error ? {
+      category: 'tool_error',
+      message: error.message,
+    } : undefined)
   }
 
   async traceRagRetrieve(
@@ -282,6 +517,7 @@ class TraceManager {
     resultsCount: number,
     topRelevance: number,
     crossValidated: boolean,
+    duration = 0,
   ): Promise<void> {
     if (!this.config.enabled) return
 
@@ -291,6 +527,7 @@ class TraceManager {
       resultsCount,
       topRelevance,
       crossValidated,
+      duration,
     }, Date.now())
   }
 
@@ -303,6 +540,11 @@ class TraceManager {
 
     try {
       await endTrace(trace.traceId, output, status)
+      const terminalStatus: Exclude<TelemetryStatus, 'running'> = status === 'running' ? 'completed' : status
+      const events = (trace.events || []).map((event) => event.spanId === trace.rootSpanId
+        ? completeTelemetryEvent(event, terminalStatus, undefined, Date.now())
+        : event)
+      scheduleTelemetryExport(events, this.config.langfusePublicKey && this.config.langfuseSecretKey ? ['otlp', 'langfuse'] : ['otlp'])
     } catch (e) {
       logger.error('Trace 结束失败', { traceId: trace.traceId, error: (e as Error).message })
     }

@@ -11,7 +11,7 @@ import { logger } from '@/lib/logger'
 // ====================================================
 
 export type SpanType = 'llm' | 'tool' | 'agent' | 'user_input'
-export type TraceStatus = 'running' | 'completed' | 'failed'
+export type TraceStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'timed_out'
 
 export interface TraceSpan {
   spanId: string
@@ -29,6 +29,10 @@ export interface TraceFilter {
   status?: TraceStatus
   startTime?: number
   endTime?: number
+  model?: string
+  workflow?: string
+  tool?: string
+  mcpServer?: string
   page?: number
   pageSize?: number
 }
@@ -53,8 +57,7 @@ const activeTraces = new Map<string, { traceId: string; agentId: string; userId:
 // 核心 API
 // ====================================================
 
-export function startTrace(agentId: string, userId: string, input: string): string {
-  const traceId = `trace_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+export function startTrace(agentId: string, userId: string, input: string, traceId = `trace_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`): string {
   activeTraces.set(traceId, {
     traceId,
     agentId,
@@ -84,13 +87,16 @@ export async function endTrace(traceId: string, output: string, status: TraceSta
 
   const duration = Date.now() - trace.startTime
   const totalTokens = trace.spans.reduce((sum, s) => {
-    return sum + ((s.attributes['llm.tokens.input'] as number) || 0) + ((s.attributes['llm.tokens.output'] as number) || 0)
+    return sum
+      + ((s.attributes['gen_ai.usage.input_tokens'] as number) || (s.attributes['llm.tokens.input'] as number) || 0)
+      + ((s.attributes['gen_ai.usage.output_tokens'] as number) || (s.attributes['llm.tokens.output'] as number) || 0)
   }, 0)
   const totalCost = trace.spans.reduce((sum, s) => {
     return sum + ((s.attributes['cost.usd'] as number) || 0)
   }, 0)
 
   try {
+    const rootSpan = trace.spans.find((span) => !span.parentSpanId)
     await db.observabilityTrace.create({
       data: {
         traceId: trace.traceId,
@@ -102,9 +108,25 @@ export async function endTrace(traceId: string, output: string, status: TraceSta
         totalCost,
         duration,
         status,
+        rootSpanId: rootSpan?.spanId || '',
         spans: JSON.stringify(trace.spans),
       },
     })
+    if (trace.spans.length > 0) {
+      await db.telemetrySpan.createMany({
+        data: trace.spans.map((span) => ({
+          spanId: span.spanId,
+          traceId: trace.traceId,
+          parentSpanId: span.parentSpanId || '',
+          kind: span.name,
+          status: span.endTime ? status : 'running',
+          startedAt: new Date(span.startTime),
+          endedAt: span.endTime ? new Date(span.endTime) : null,
+          attributesJson: JSON.stringify(span.attributes),
+          errorCategory: status === 'failed' ? 'execution_error' : '',
+        })),
+      })
+    }
     logger.info('Trace 完成', { traceId, agentId: trace.agentId, duration, totalTokens, status })
   } catch (e) {
     logger.error('Trace 写入失败', { traceId, error: (e as Error).message })
@@ -126,17 +148,22 @@ export async function queryTraces(filter: TraceFilter) {
     if (endTime) (where.createdAt as Record<string, Date>).lte = new Date(endTime)
   }
 
-  const [traces, total] = await Promise.all([
-    db.observabilityTrace.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-    }),
-    db.observabilityTrace.count({ where }),
-  ])
+  const traces = await db.observabilityTrace.findMany({
+    where,
+    orderBy: { createdAt: 'desc' },
+    skip: (page - 1) * pageSize,
+    take: pageSize,
+  })
 
-  return { traces, total, page, pageSize, totalPages: Math.ceil(total / pageSize) }
+  const filteredTraces = traces.filter((trace: { spans: string }) => {
+    const spans = JSON.parse(trace.spans || '[]') as TraceSpan[]
+    const attributes = spans.flatMap((span) => Object.entries(span.attributes).map(([key, value]) => `${key}:${String(value)}`))
+    return (!filter.model || attributes.some((value) => value.includes(`gen_ai.request.model:${filter.model}`)))
+      && (!filter.workflow || attributes.some((value) => value.includes(`t_agent.workflow.id:${filter.workflow}`)))
+      && (!filter.tool || attributes.some((value) => value.includes(`tool.name:${filter.tool}`)))
+      && (!filter.mcpServer || attributes.some((value) => value.includes(`server:${filter.mcpServer}`)))
+  })
+  return { traces: filteredTraces, total: filteredTraces.length, page, pageSize, totalPages: Math.ceil(filteredTraces.length / pageSize) }
 }
 
 export async function getAggregatedMetrics(filter: Omit<TraceFilter, 'page' | 'pageSize'>): Promise<AggregatedMetrics> {

@@ -217,6 +217,11 @@ T-agent 提供 108 个 RESTful API 端点，按功能域组织。所有需要认
 |------|------|------|
 | GET | `/api/analytics` | 概览仪表盘（智能体/运行/模型统计） |
 | GET | `/api/analytics/cost` | 成本分析（按模型/14 天趋势/月预估） |
+| GET | `/api/analytics/traces` | 按可见范围筛选 Trace、指标与导出队列健康度；`mode=detail` 返回 Span 树并写入读取审计 |
+| GET | `/api/analytics/slo` | 返回 5 分钟、1 小时和 24 小时 SLO 指标；管理员请求会评估并持久化告警 |
+| POST | `/api/analytics/exports` | 管理员将指定死信导出任务重新加入队列 |
+| GET | `/api/analytics/token-optimization` | 返回当前用户可见智能体的 Token 优化运行、聚合指标与策略；可使用 `agentId`、`scope` 过滤 |
+| POST | `/api/analytics/token-optimization` | 管理员创建或更新分作用域 Token 预算策略 |
 
 ### 其他
 
@@ -262,7 +267,7 @@ T-agent 提供 108 个 RESTful API 端点，按功能域组织。所有需要认
 | `thinking` | 思考过程增量 | `token: string` |
 | `tool_call` | 工具调用 | `name, arguments, callId` |
 | `tool_result` | 工具调用结果 | `callId, success, output` |
-| `done` | 流式结束 | `inputTokens, outputTokens, totalTokens, reply` |
+| `done` | 流式结束 | `inputTokens, outputTokens, totalTokens, reply, traceId` |
 | `error` | 错误 | `message` |
 
 ### 群聊流式消息 (`/api/group-chat/[id]/messages/stream`)
@@ -274,7 +279,7 @@ T-agent 提供 108 个 RESTful API 端点，按功能域组织。所有需要认
 | `thinking` | 思考过程 | `token, agentId` |
 | `tool_call` | 工具调用 | `name, arguments, callId, agentId` |
 | `agent_done` | 智能体回复完成 | `agentId, inputTokens, outputTokens` |
-| `done` | 全部智能体完成 | `totalTokens` |
+| `done` | 全部智能体完成 | `totalAgents, successAgents, traceId` |
 | `error` | 错误 | `message` |
 
 ### 通知流 (`/api/notifications/stream`)

@@ -101,6 +101,7 @@ ${groupSystemPromptExtra}`
     temperature: agent.temperature,
     agentId: agent.id,
     userId,
+    tokenScope: 'group-chat',
   })
   const duration = Date.now() - start
 

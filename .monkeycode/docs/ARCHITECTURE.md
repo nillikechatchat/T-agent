@@ -104,6 +104,7 @@ T-agent 是一个全栈 AI 智能体管理平台，基于 Next.js 16 App Router 
 │   │   ├── security.ts           # 安全边界 (19 种危险命令拦截)
 │   │   ├── tool-guard.ts         # 工具安全规则引擎
 │   │   ├── agent-hooks.ts        # Hook 拦截器
+│   │   ├── trace-context.ts      # W3C Trace Context 服务端上下文
 │   │   ├── workspace.ts          # Agent 独立文件系统
 │   │   └── ...
 │   ├── hooks/                    # React Hooks
@@ -299,6 +300,12 @@ sequenceDiagram
     Hermes->>DB: 异步保存消息 / 更新统计
 ```
 
+`trace-context.ts` 在服务端使用 AsyncLocalStorage 保存 W3C `traceparent` 上下文。单聊和群聊 SSE 路由解析入站头或创建新上下文，并在 `X-Trace-Id`、响应 `traceparent` 和最终 `done` 事件中返回 trace ID；下游调用可注入当前追踪头。`otel-exporter.ts` 的 `TelemetryEvent` 统一表达 Span 的父子关系、生命周期、资源、语义属性和错误信息。Hermes 使用当前上下文创建 agent 根 Span，并为 LLM、RAG、工具调用记录子 Span、实际耗时和工具失败信息；遥测写入维持 token、thinking、tool_call 与 done 的实时顺序。敏感属性保存为长度与 SHA-256 摘要，再投影到 `ObservabilityTrace` 与关联的 `TelemetrySpan` 本地存储；Trace 记录根 Span、采样决策和策略版本。单元测试覆盖有效与无效追踪头、精确 512 字符边界、语义属性映射及敏感字段摘要。
+
+`telemetry-exporter.ts` 在 Span 终态后异步写入 `TelemetryExportJob`，每批最多 100 条，采用 5 次退避和死信状态。OTLP HTTP JSON 与 Langfuse 从同一事件模型转换；队列满载时优先保留错误、超时、拒绝、审批暂停与高成本事件。`ObservabilityPolicy` 管理环境采样和保留策略，`TelemetryAggregateBucket` 保存过期 Trace 的每日聚合。`/api/analytics/traces` 与 `/api/analytics/slo` 按会话用户过滤记录，管理员可以跨用户聚合；Span 详情读取写入 `TelemetryAccessAudit`。
+
+`token-optimization.ts` 将每次模型调用规划为系统、当前用户、历史、检索、技能和工具等上下文片段。系统提示和当前用户消息始终保留，其他片段按预算、优先级、相关性和新鲜度选择；CJK 字符采用保守估算。聊天调用会将当前请求分类为高风险、创意、确定性或常规任务，并选择保守、平衡或激进预算档位。缓存归因键只包含智能体、策略版本与稳定系统前缀的 SHA-256 摘要。`token-optimization-service.ts` 优先使用智能体策略，其次使用全局策略，最后使用内置默认值。运行记录仅保存片段 SHA-256 摘要、token 估算、估算节省、回退标记、质量状态、任务等级、压缩档位和缓存归因。Hermes、群聊、工作流、子智能体均应用相应作用域预算；主预算无法容纳必需上下文时使用策略定义的回退预算。Trace Span 写入优化前后估算和策略版本。
+
 ## 数据模型关系
 
 ```mermaid
@@ -319,6 +326,10 @@ erDiagram
     Workflow ||--o{ WorkflowRun : executes
     GroupConversation ||--o{ GroupMessage : contains
     Agent ||--o{ KnowledgeBase : contributes
+    Agent ||--o{ TokenOptimizationPolicy : configures
+    Agent ||--o{ TokenOptimizationRun : records
+    TokenOptimizationPolicy ||--o{ TokenOptimizationRun : governs
+    TokenOptimizationRun ||--o{ TokenOptimizationFragment : summarizes
 ```
 
 ## 关键设计决策

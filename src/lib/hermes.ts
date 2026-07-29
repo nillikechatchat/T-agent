@@ -36,6 +36,8 @@ import { createConstraintEngine } from '@/lib/constraint'
 import { getAgenticRAGEngine } from '@/lib/agentic-rag'
 import { getTraceManager } from '@/lib/otel-exporter'
 import { getHITLManager, ApprovalLevel } from '@/lib/hitl-manager'
+import { adaptiveTokenSettings, DEFAULT_TOKEN_POLICY, fallbackTokenPolicy, optimizeChatMessages, stablePromptCacheKey, type TokenOptimizationScope } from '@/lib/token-optimization'
+import { recordTokenOptimizationRun, resolveTokenOptimizationPolicy } from '@/lib/token-optimization-service'
 
 const logger = createNamedLogger('hermes')
 
@@ -84,6 +86,7 @@ export interface HermesOptions {
   agentId?: string // 当前对话绑定的智能体（用于读取其配置）
   conversationId?: string // 当前会话 ID（用于排除自身，避免记忆循环）
   userId?: string // 发起对话的用户，用于隔离工作流等用户资源
+  tokenScope?: TokenOptimizationScope
   maxToolTurns?: number // 工具调用循环上限（默认 12，参考竞品：Vercel AI SDK 5~20、LangChain 15）
   // 流式中断断点续跑
   resumeSnapshot?: StreamSnapshot // 恢复已有检查点继续生成
@@ -398,7 +401,7 @@ export async function hermesChat(
 
   // 启动 OTEL Trace
   const tracer = getTraceManager()
-  const otTrace = tracer.startAgentTrace(agentId || '', agentId || '', messages[messages.length - 1]?.content || '')
+  const otTrace = tracer.startAgentTrace(agentId || '', options.userId || '', messages[messages.length - 1]?.content || '')
 
   // 查询 agent 的运行时配置
   let runtimeType: RuntimeType = 'built-in'
@@ -426,6 +429,7 @@ export async function hermesChat(
   let ragContext = ''
   if (agentId && conversationId) {
     const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
+    const ragStartedAt = Date.now()
 
     // Agentic RAG 引擎（多源检索 + 置信度评估 + 多轮改写）
     try {
@@ -450,7 +454,8 @@ export async function hermesChat(
         ['knowledge_base', 'memory', 'codebase'],
         ragContext.includes('### ') ? ragContext.split('### ').length - 1 : 0,
         ragContext.length > 0 ? 0.8 : 0.0,
-        ragContext.length > 0
+        ragContext.length > 0,
+        Date.now() - ragStartedAt,
       ).catch(() => {})
     }
   }
@@ -551,10 +556,27 @@ export async function hermesChat(
   }
 
   // 4. 构建运行时消息
-  const runtimeMessages: RuntimeMessage[] = [
-    { role: 'system', content: fullSystemPrompt },
-    ...messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content })),
-  ]
+  const tokenScope = options.tokenScope || 'chat'
+  const resolvedTokenPolicy = await resolveTokenOptimizationPolicy(agentId, tokenScope).catch(() => ({
+    id: null,
+    policy: { ...DEFAULT_TOKEN_POLICY, scope: tokenScope },
+  }))
+  const currentUserMessage = [...messages].reverse().find((message) => message.role === 'user')?.content || ''
+  const adaptiveSettings = adaptiveTokenSettings(resolvedTokenPolicy.policy, currentUserMessage)
+  let tokenPlan = optimizeChatMessages(
+    fullSystemPrompt,
+    messages.filter((m) => m.role !== 'system'),
+    adaptiveSettings.policy,
+  )
+  let fallbackUsed = false
+  if (tokenPlan.status === 'budget_exceeded') {
+    tokenPlan = optimizeChatMessages(fullSystemPrompt, messages.filter((m) => m.role !== 'system'), fallbackTokenPolicy(adaptiveSettings.policy))
+    fallbackUsed = tokenPlan.status === 'ready'
+  }
+  if (tokenPlan.status === 'budget_exceeded') {
+    throw new Error(`Token 预算不足：${tokenPlan.reason}`)
+  }
+  const runtimeMessages: RuntimeMessage[] = tokenPlan.messages
 
   // 5. 通过运行时注册表执行
   let modelConfig: RuntimeOptions['modelConfig'] | undefined
@@ -597,6 +619,7 @@ export async function hermesChat(
   let outputTokens = 0
   let totalTokens = 0
   let retryCount = 0
+  let qualityStatus: 'PASS' | 'FAIL' | 'UNAVAILABLE' = 'UNAVAILABLE'
   const MAX_RETRY = 2 // 最多重试 2 次（含首次共 3 次调用）
 
   // 执行闭环：调用 → 验证 → 失败重试（降温度）→ 仍失败沉淀经验
@@ -606,7 +629,17 @@ export async function hermesChat(
       const attemptOptions = retryCount > 0
         ? { ...runtimeOptions, temperature: Math.max(0.2, (runtimeOptions.temperature ?? 0.7) - 0.3) }
         : runtimeOptions
+      const llmStartedAt = Date.now()
       const result = await executeWithRuntime(runtimeType, runtimeMessages, attemptOptions)
+      tracer.traceLLMCall(
+        otTrace,
+        model,
+        result.inputTokens ?? 0,
+        result.outputTokens ?? 0,
+        Date.now() - llmStartedAt,
+        undefined,
+        { inputEstimated: tokenPlan.inputTokensEstimated, baselineInputEstimated: tokenPlan.baselineInputTokensEstimated, policyVersion: tokenPlan.strategyVersion },
+      ).catch(() => {})
       reply = result.content
       inputTokens = result.inputTokens ?? 0
       outputTokens = result.outputTokens ?? 0
@@ -615,6 +648,7 @@ export async function hermesChat(
       // 结果验证
       const validation = validateReply(reply, lastUserMsg?.content || '')
       if (validation.valid) {
+        qualityStatus = 'PASS'
         // 验证通过，但有 warning 时记录日志（不重试）
         if (validation.issues.length > 0) {
           logger.warn('回复验证有 warning', { agentId, issues: validation.issues })
@@ -633,6 +667,7 @@ export async function hermesChat(
 
       // 已达重试上限，仍失败：沉淀经验
       logger.error('回复验证最终失败', { agentId, issues: validation.issues })
+      qualityStatus = 'FAIL'
       if (agentId && conversationId && lastUserMsg) {
         sedimentExperience(agentId, conversationId, {
           userMessage: lastUserMsg.content,
@@ -706,6 +741,21 @@ export async function hermesChat(
   }
 
   tracer.endAgentTrace(otTrace, reply, 'completed').catch(() => {})
+  recordTokenOptimizationRun({
+    policyId: resolvedTokenPolicy.id,
+    policy: adaptiveSettings.policy,
+    plan: tokenPlan,
+    agentId,
+    userId: options.userId,
+    traceId: otTrace.traceId,
+    inputActual: inputTokens,
+    outputActual: outputTokens,
+    fallbackUsed,
+    qualityStatus,
+    taskTier: adaptiveSettings.taskTier,
+    compressionProfile: adaptiveSettings.compressionProfile,
+    promptCacheKey: stablePromptCacheKey(agentId, adaptiveSettings.policy.version, fullSystemPrompt),
+  }).catch(() => {})
 
   return { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens }
 }
@@ -730,7 +780,7 @@ export async function* hermesChatStream(
 
   // 启动 OTEL Trace
   const tracer = getTraceManager()
-  const otTrace = tracer.startAgentTrace(agentId || '', agentId || '', messages[messages.length - 1]?.content || '')
+  const otTrace = tracer.startAgentTrace(agentId || '', options.userId || '', messages[messages.length - 1]?.content || '')
 
   // 1. 构建记忆上下文（独立于 RAG 引擎，始终可用）
   let memoryContext = ''
@@ -747,6 +797,7 @@ export async function* hermesChatStream(
   let ragContext = ''
   if (agentId && conversationId) {
     const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
+    const ragStartedAt = Date.now()
 
     // Agentic RAG 引擎（多源检索 + 置信度评估 + 多轮改写）
     try {
@@ -771,7 +822,8 @@ export async function* hermesChatStream(
         ['knowledge_base', 'memory', 'codebase'],
         ragContext.includes('### ') ? ragContext.split('### ').length - 1 : 0,
         ragContext.length > 0 ? 0.8 : 0.0,
-        ragContext.length > 0
+        ragContext.length > 0,
+        Date.now() - ragStartedAt,
       ).catch(() => {})
     }
   }
@@ -932,10 +984,28 @@ export async function* hermesChatStream(
   }
 
   // 4. 构建 LLM 消息
-  const runtimeMessages: RuntimeMessage[] = [
-    { role: 'system', content: fullSystemPrompt },
-    ...messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content })),
-  ]
+  const tokenScope = options.tokenScope || 'chat'
+  const resolvedTokenPolicy = await resolveTokenOptimizationPolicy(agentId, tokenScope).catch(() => ({
+    id: null,
+    policy: { ...DEFAULT_TOKEN_POLICY, scope: tokenScope },
+  }))
+  const adaptiveSettings = adaptiveTokenSettings(resolvedTokenPolicy.policy, lastUserMsg?.content || '')
+  let tokenPlan = optimizeChatMessages(
+    fullSystemPrompt,
+    messages.filter((m) => m.role !== 'system'),
+    adaptiveSettings.policy,
+  )
+  let fallbackUsed = false
+  if (tokenPlan.status === 'budget_exceeded') {
+    tokenPlan = optimizeChatMessages(fullSystemPrompt, messages.filter((m) => m.role !== 'system'), fallbackTokenPolicy(adaptiveSettings.policy))
+    fallbackUsed = tokenPlan.status === 'ready'
+  }
+  if (tokenPlan.status === 'budget_exceeded') {
+    yield { type: 'error', error: `Token 预算不足：${tokenPlan.reason}` }
+    yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
+    return
+  }
+  const runtimeMessages: RuntimeMessage[] = tokenPlan.messages
 
   // 非 built-in 运行时：走 executeWithRuntime 后分段 yield
   if (runtimeType !== 'built-in') {
@@ -963,7 +1033,17 @@ export async function* hermesChatStream(
     }
 
     try {
+      const llmStartedAt = Date.now()
       const result = await executeWithRuntime(runtimeType, runtimeMessages, runtimeOptions)
+      tracer.traceLLMCall(
+        otTrace,
+        model,
+        result.inputTokens ?? 0,
+        result.outputTokens ?? 0,
+        Date.now() - llmStartedAt,
+        undefined,
+        { inputEstimated: tokenPlan.inputTokensEstimated, baselineInputEstimated: tokenPlan.baselineInputTokensEstimated, policyVersion: tokenPlan.strategyVersion },
+      ).catch(() => {})
       let reply = result.content
       if (workflowsExecuted.length > 0) {
         const agentNames = [...new Set(workflowsExecuted.flatMap((w) => w.steps.map((s) => s.agentName)))]
@@ -1011,7 +1091,7 @@ export async function* hermesChatStream(
         yield { type: 'token', content: reply.slice(i, i + chunkSize) }
       }
       // 先发 done，让前端立即收到完成信号（不被后续异步操作阻塞）
-      yield {
+       yield {
         type: 'done',
         usage: {
           inputTokens: result.inputTokens ?? 0,
@@ -1019,8 +1099,22 @@ export async function* hermesChatStream(
           totalTokens: result.totalTokens ?? 0,
         },
         workflowsExecuted,
-        thinking: result.thinking || '',
-      }
+         thinking: result.thinking || '',
+       }
+       recordTokenOptimizationRun({
+         policyId: resolvedTokenPolicy.id,
+          policy: adaptiveSettings.policy,
+         plan: tokenPlan,
+         agentId,
+         userId: options.userId,
+         traceId: otTrace.traceId,
+         inputActual: result.inputTokens,
+         outputActual: result.outputTokens,
+          fallbackUsed,
+          taskTier: adaptiveSettings.taskTier,
+          compressionProfile: adaptiveSettings.compressionProfile,
+          promptCacheKey: stablePromptCacheKey(agentId, adaptiveSettings.policy.version, fullSystemPrompt),
+       }).catch(() => {})
       // done 之后的异步操作（不阻塞流式）
       // 自动将回复中的代码块保存到工作空间
       if (agentId && reply) {
@@ -1129,7 +1223,12 @@ export async function* hermesChatStream(
       let llmSpanRecorded = false
       const pendingToolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = []
 
-      for await (const chunk of streamChatCompletion(chatMessages, { model, temperature, tools: openaiTools })) {
+      for await (const chunk of streamChatCompletion(chatMessages, {
+        model,
+        temperature,
+        tools: openaiTools,
+        maxTokens: tokenPlan.outputBudget,
+      })) {
         if (chunk.type === 'token' && chunk.content) {
           fullReply += chunk.content
           turnReply += chunk.content
@@ -1201,7 +1300,8 @@ export async function* hermesChatStream(
             llmSpanRecorded = true
             tracer.traceLLMCall(otTrace, model,
               chunk.usage.inputTokens, chunk.usage.outputTokens,
-              Date.now() - llmCallStartTime, 'stop'
+              Date.now() - llmCallStartTime, 'stop',
+              { inputEstimated: tokenPlan.inputTokensEstimated, baselineInputEstimated: tokenPlan.baselineInputTokensEstimated, policyVersion: tokenPlan.strategyVersion }
             ).catch(() => {})
           }
         } else if (chunk.type === 'error') {
@@ -1297,6 +1397,7 @@ export async function* hermesChatStream(
           // MCP 流式执行
           try {
             const { executeMcpToolStream } = await import('@/lib/mcp-v2/tool-adapter')
+            const toolStartedAt = Date.now()
             let fullOutput = ''
             for await (const chunk of executeMcpToolStream(
               agentId || '', tc.name, tc.args,
@@ -1307,8 +1408,9 @@ export async function* hermesChatStream(
               yield { type: 'tool_progress', tool: tc.name, callId: tc.id, content: chunk.content }
             }
             toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result: { success: true, output: fullOutput } })
-            tracer.traceToolCall(otTrace, tc.name, tc.args, fullOutput.slice(0, 500) || '', 0).catch(() => {})
+            tracer.traceToolCall(otTrace, tc.name, tc.args, fullOutput.slice(0, 500) || '', Date.now() - toolStartedAt).catch(() => {})
           } catch (e) {
+            tracer.traceToolCall(otTrace, tc.name, tc.args, '', 0, e as Error).catch(() => {})
             toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result: { success: false, output: '', error: (e as Error).message } })
           }
         } else {
@@ -1322,10 +1424,12 @@ export async function* hermesChatStream(
                 logger.info('协作模式：工具调用需要用户确认', { agentId, tool: tc.name })
               }
             } catch {}
+            const toolStartedAt = Date.now()
             const result = await executeTool(agentId || '', tc.name, tc.args)
-            tracer.traceToolCall(otTrace, tc.name, tc.args, result.output || '', 0).catch(() => {})
+            tracer.traceToolCall(otTrace, tc.name, tc.args, result.output || '', Date.now() - toolStartedAt).catch(() => {})
             toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result })
           } catch (e) {
+            tracer.traceToolCall(otTrace, tc.name, tc.args, '', 0, e as Error).catch(() => {})
             toolResults.push({
               callId: tc.id, name: tc.name, args: tc.args,
               result: { success: false, output: '', error: (e as Error).message },
@@ -1407,6 +1511,21 @@ export async function* hermesChatStream(
     if (agentId && fullReply) {
       autoSaveArtifacts(agentId, fullReply, conversationId).catch(() => {})
     }
+    recordTokenOptimizationRun({
+      policyId: resolvedTokenPolicy.id,
+      policy: adaptiveSettings.policy,
+      plan: tokenPlan,
+      agentId,
+      userId: options.userId,
+      traceId: otTrace.traceId,
+      inputActual: usage.inputTokens,
+      outputActual: usage.outputTokens,
+      fallbackUsed,
+      qualityStatus: validation.valid ? 'PASS' : 'FAIL',
+      taskTier: adaptiveSettings.taskTier,
+      compressionProfile: adaptiveSettings.compressionProfile,
+      promptCacheKey: stablePromptCacheKey(agentId, adaptiveSettings.policy.version, fullSystemPrompt),
+    }).catch(() => {})
 
     // 执行 post_message Hook（借鉴 scale-engine Shield，异步不阻塞）
     if (fullReply) {

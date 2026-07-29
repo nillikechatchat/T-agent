@@ -66,7 +66,8 @@ describe('shouldConfirm 逻辑', () => {
   it('on_exception 模式下低风险操作不需确认', () => {
     const mode = 'on_exception'
     const risk = 'low'
-    const shouldConfirm = mode === 'on_exception' && (risk === 'high' || risk === 'critical')
+    const highRiskLevels = new Set<string>(['high', 'critical'])
+    const shouldConfirm = mode === 'on_exception' && highRiskLevels.has(risk)
     expect(shouldConfirm).toBe(false)
   })
 

@@ -6,6 +6,7 @@ import { resolveModel } from '@/lib/llm'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { rateLimit } from '@/lib/rate-limit'
 import { createNamedLogger } from '@/lib/logger'
+import { createTraceContext, injectTraceHeaders, withTraceContext } from '@/lib/trace-context'
 import {
   CONTEXT_WINDOW,
   MAX_MENTION_CHAIN,
@@ -139,6 +140,7 @@ ${groupSystemPromptExtra}`
     agentId: agent.id,
     conversationId: groupConversationId,
     userId,
+    tokenScope: 'group-chat',
   })) {
     if (chunk.type === 'token' && chunk.content) {
       fullReply += chunk.content
@@ -264,17 +266,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params
   const body = await req.json()
   const { content } = body ?? {}
+  const traceContext = createTraceContext(req.headers.get('traceparent'))
 
   const stream = new ReadableStream({
     async start(controller) {
-      const encoder = new TextEncoder()
-      const send: SendFn = (data) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`))
-      }
-      try {
+      return withTraceContext(traceContext, async () => {
+        const encoder = new TextEncoder()
+        let finished = false
+        const send: SendFn = (data) => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`))
+        }
+        const finish = (data: Record<string, unknown> = {}) => {
+          if (finished) return
+          finished = true
+          send({ type: 'done', ...data, traceId: traceContext.traceId })
+        }
+        try {
         if (!content || typeof content !== 'string' || !content.trim()) {
           send({ type: 'error', message: '消息内容不能为空' })
-          send({ type: 'done' }) // 补发 done 确保前端退出流式
+          finish() // 补发 done 确保前端退出流式
           return
         }
 
@@ -284,12 +294,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         })
         if (!conversation) {
           send({ type: 'error', message: '群聊不存在' })
-          send({ type: 'done' }) // 补发 done 确保前端退出流式
+          finish() // 补发 done 确保前端退出流式
           return
         }
         if (session.role !== 'admin' && conversation.createdBy !== session.userId) {
           send({ type: 'error', message: '群聊不存在' })
-          send({ type: 'done' })
+          finish()
           return
         }
 
@@ -297,7 +307,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         const agentIds = parseAgentIds(conversation.agentIds)
         if (agentIds.length < 2) {
           send({ type: 'error', message: '群聊成员不足 2 个，无法继续会话' })
-          send({ type: 'done' }) // 补发 done 确保前端退出流式
+          finish() // 补发 done 确保前端退出流式
           return
         }
         const agents = await db.agent.findMany({
@@ -305,7 +315,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         })
         if (agents.length === 0) {
           send({ type: 'error', message: '没有可用的智能体参与群聊' })
-          send({ type: 'done' }) // 补发 done 确保前端退出流式
+          finish() // 补发 done 确保前端退出流式
           return
         }
         const agentMap = new Map(agents.map((a) => [a.id, a]))
@@ -394,7 +404,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             reply: hintContent,
             tokens: 0,
           })
-          send({ type: 'done', totalAgents: 0, successAgents: 0 })
+          finish({ totalAgents: 0, successAgents: 0 })
           await db.groupConversation.update({
             where: { id },
             data: { updatedAt: new Date() },
@@ -562,23 +572,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         }
 
         // 8. 全部完成
-        send({ type: 'done', totalAgents, successAgents })
-      } catch (e) {
-        send({ type: 'error', message: (e as Error).message })
-        send({ type: 'done' }) // 补发 done 确保前端退出流式
-        logger.error('群聊流式消息发送失败', { error: (e as Error).message })
-      } finally {
-        controller.close()
-      }
+        finish({ totalAgents, successAgents })
+        } catch (e) {
+          send({ type: 'error', message: (e as Error).message })
+          finish() // 补发 done 确保前端退出流式
+          logger.error('群聊流式消息发送失败', { error: (e as Error).message })
+        } finally {
+          controller.close()
+        }
+      })
     },
   })
 
   return new Response(stream, {
-    headers: {
+    headers: injectTraceHeaders(traceContext, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no',
-    },
+      'X-Trace-Id': traceContext.traceId,
+    }),
   })
 }

@@ -13,6 +13,8 @@ import type {
 } from './types'
 import { parseAgentCard } from './agent-card'
 import { getTaskManager } from './task-manager'
+import { createProtocolSpan, scheduleTelemetryExport } from '@/lib/telemetry-exporter'
+import { createTraceContext, getTraceContext, injectTraceHeaders } from '@/lib/trace-context'
 
 export class A2AClient {
   private card: AgentCard | null = null
@@ -82,13 +84,24 @@ export class A2AClient {
       },
     }
 
+    const startedAt = Date.now()
+    const context = getTraceContext() ?? createTraceContext()
+    const event = createProtocolSpan({
+      traceId: context.traceId,
+      parentSpanId: context.spanId,
+      kind: 'a2a.call',
+      startTime: startedAt,
+      resource: { 'service.name': 't-agent' },
+      attributes: { 'rpc.system': 'a2a', 'rpc.method': 'tasks/send', 'server.address': this.card?.name || this.cardUrl },
+    })
     const response = await this.fetchWithTimeout(this.getTaskEndpoint(), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...this.authHeaders },
+      headers: injectTraceHeaders(context, { 'Content-Type': 'application/json', ...this.authHeaders }),
       body: JSON.stringify(jsonRpcBody),
     }, 30_000)
 
     if (!response.ok) {
+      scheduleTelemetryExport([{ ...event, status: 'failed', endTime: Date.now(), error: { category: 'a2a_http_error', message: `HTTP ${response.status}` } }])
       throw new Error(`任务发送失败: ${response.status}`)
     }
 
@@ -97,6 +110,7 @@ export class A2AClient {
 
     const taskManager = getTaskManager()
     taskManager.updateTaskState(taskId, 'working')
+    scheduleTelemetryExport([{ ...event, status: 'completed', endTime: Date.now(), attributes: { ...event.attributes, 't_agent.a2a.task_id': taskId, 't_agent.duration_ms': Date.now() - startedAt } }])
 
     return { id: taskId, status: 'working' }
   }

@@ -9,6 +9,7 @@ import { recordLlmCall } from '@/lib/metrics'
 import { createNamedLogger } from '@/lib/logger'
 import type { WorkflowExecutionResult } from '@/lib/workflow-engine'
 import { getHITLManager } from '@/lib/hitl-manager'
+import { createTraceContext, injectTraceHeaders, withTraceContext } from '@/lib/trace-context'
 
 const logger = createNamedLogger('chat-stream')
 
@@ -27,20 +28,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const { id } = await params
   const body = await req.json()
+  const traceContext = createTraceContext(req.headers.get('traceparent'))
 
   const stream = new ReadableStream({
     async start(controller) {
-      const encoder = new TextEncoder()
-      let finished = false
-      const send = (data: unknown) => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`))
-      }
-      const finish = (data: Record<string, unknown> = {}) => {
-        if (finished) return
-        finished = true
-        send({ type: 'done', ...data })
-      }
-      try {
+      return withTraceContext(traceContext, async () => {
+        const encoder = new TextEncoder()
+        let finished = false
+        const send = (data: unknown) => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`))
+        }
+        const finish = (data: Record<string, unknown> = {}) => {
+          if (finished) return
+          finished = true
+          send({ type: 'done', ...data, traceId: traceContext.traceId })
+        }
+        try {
         const { content } = body
         if (!content) {
           send({ type: 'error', message: 'content 必填' })
@@ -331,21 +334,23 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             })
           }
         })()
-      } catch (e) {
-        send({ type: 'error', message: (e as Error).message })
-        finish()
-      } finally {
-        controller.close()
-      }
+        } catch (e) {
+          send({ type: 'error', message: (e as Error).message })
+          finish()
+        } finally {
+          controller.close()
+        }
+      })
     },
   })
 
   return new Response(stream, {
-    headers: {
+    headers: injectTraceHeaders(traceContext, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no', // 禁用 Nginx 缓冲，确保真流式
-    },
+      'X-Trace-Id': traceContext.traceId,
+    }),
   })
 }

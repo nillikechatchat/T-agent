@@ -234,7 +234,7 @@ export async function getPlatformModelConfig(model?: string): Promise<PlatformMo
 // OpenAI 兼容接口
 async function callOpenAICompatible(
   messages: Array<ChatMessage>,
-  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string }
+  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string; maxTokens?: number }
 ): Promise<ChatCompletionResult> {
   const baseUrl = options.baseUrl.replace(/\/$/, '')
   const url = `${baseUrl}/chat/completions`
@@ -247,7 +247,7 @@ async function callOpenAICompatible(
     model: options.model,
     messages,
     temperature: options.temperature ?? 0.7,
-    max_tokens: MAX_TOKENS, // 非流式也要设置，避免模型默认值过小导致截断
+    max_tokens: options.maxTokens ?? MAX_TOKENS,
   }
 
   let res: Response
@@ -295,7 +295,7 @@ async function callOpenAICompatible(
 // ====================================================
 export async function chatCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options: { model?: string; temperature?: number } = {}
+  options: { model?: string; temperature?: number; maxTokens?: number } = {}
 ): Promise<ChatCompletionResult> {
   let model = options.model
   if (!model) {
@@ -318,6 +318,7 @@ export async function chatCompletion(
     apiKey: cfg.apiKey,
     baseUrl: cfg.baseUrl,
     provider: 'custom',
+    maxTokens: options.maxTokens,
   })
 }
 
@@ -341,7 +342,7 @@ export interface StreamChunk {
 // OpenAI 兼容接口的流式实现（适用于所有 OPENAI_COMPATIBLE_PROVIDERS + ZAI + custom）
 async function* streamOpenAICompatible(
   messages: Array<ChatMessage>,
-  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string; tools?: OpenAITool[] }
+  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string; tools?: OpenAITool[]; maxTokens?: number }
 ): AsyncGenerator<StreamChunk> {
   const baseUrl = options.baseUrl.replace(/\/$/, '')
   const url = `${baseUrl}/chat/completions`
@@ -351,7 +352,7 @@ async function* streamOpenAICompatible(
     temperature: options.temperature ?? 0.7,
     stream: true,
     stream_options: { include_usage: true }, // 请求 usage 统计
-    max_tokens: 8192, // 设置最大输出 token，避免模型默认值过小导致截断
+    max_tokens: options.maxTokens ?? 8192,
   }
   // 工具定义（OpenAI function calling）：让 LLM 原生决定何时调用工具
   if (options.tools && options.tools.length > 0) {
@@ -749,7 +750,7 @@ async function* streamAnthropic(
 // 统一流式入口：根据 model 自动路由
 export async function* streamChatCompletion(
   messages: Array<ChatMessage>,
-  options: { model?: string; temperature?: number; tools?: OpenAITool[] } = {}
+  options: { model?: string; temperature?: number; tools?: OpenAITool[]; maxTokens?: number } = {}
 ): AsyncGenerator<StreamChunk> {
   let model = options.model
   if (!model) {
@@ -775,6 +776,7 @@ export async function* streamChatCompletion(
     baseUrl: cfg.baseUrl,
     provider: 'custom',
     tools: options.tools,
+    maxTokens: options.maxTokens,
   })
 }
 

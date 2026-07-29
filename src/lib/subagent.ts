@@ -133,6 +133,7 @@ export async function executeSubagentTask(taskId: string): Promise<string> {
       {
         agentId: task.childAgentId,
         conversationId: conversation.id,
+        tokenScope: 'subagent',
       }
     )
 

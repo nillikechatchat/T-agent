@@ -296,6 +296,16 @@
 └─────────────────────────────────────────────┘
 ```
 
+`src/lib/trace-context.ts` 为服务端执行链路提供 W3C `traceparent` 上下文。它校验入站头、为当前请求生成 Span 标识，并以 AsyncLocalStorage 维持异步调用链中的 Trace 关联；单聊和群聊 SSE 路由在该作用域内执行，通过 `X-Trace-Id`、响应 `traceparent` 和最终 `done` 事件返回关联标识；下游 HTTP 调用通过 `injectTraceHeaders()` 传递当前上下文。
+
+`src/lib/otel-exporter.ts` 使用标准化 `TelemetryEvent` 作为遥测模型，统一记录 trace、span、父子关系、状态、资源、属性和错误信息。Hermes 在当前 W3C 上下文下创建 agent 根 Span，LLM、RAG 与工具调用作为子 Span 记录实际耗时和工具失败信息；遥测写入通过非阻塞调用保持 token、thinking、tool_call 与 done 的实时顺序。遥测属性会将凭据、个人信息、输入输出、工具参数与结果转换为长度和 SHA-256 摘要；工作流节点、MCP 和 A2A 调用复用当前 trace 并将下游 `traceparent` 注入 HTTP 请求。
+
+`src/lib/telemetry-exporter.ts` 将终态 Span 异步加入持久化 `TelemetryExportJob`。导出器按 100 条批次处理 OTLP HTTP JSON 与 Langfuse 数据，失败时按五档退避转入死信；内存缓冲优先保留异常遥测。`ObservabilityPolicy`、`TelemetryAggregateBucket`、`SloAlert` 与 `TelemetryAccessAudit` 支持环境采样、原始数据聚合保留、SLO 告警和详情访问审计。分析 API 以用户范围返回 Trace 和 Span 树，管理员支持跨用户聚合与死信重试。
+
+`src/lib/token-optimization.ts` 在模型调用前将系统提示、当前用户消息和可选历史上下文构造成可排序片段，以必需性、优先级、相关性与新鲜度在作用域预算内选择内容。聊天调用基于当前请求识别高风险、创意、确定性和常规任务，分别选择保守、平衡、激进的预算档位；缓存归因键仅由智能体、策略版本和稳定系统前缀摘要派生。`token-optimization-service.ts` 按智能体策略、全局策略、内置默认策略的顺序解析预算，并将上下文摘要、估算节省、回退使用、质量状态、任务等级、压缩档位和缓存归因异步持久化。Hermes、群聊、工作流和子智能体共享基础规划；主预算无法容纳必需上下文时仅扩展到策略声明的回退预算。`/api/analytics/token-optimization` 按智能体可见范围查询指标，策略写入限管理员权限。
+
+`src/lib/engineering-harness.ts` 提供风险分级工程流程：低风险改动从实现阶段开始，标准和高风险改动依次经过需求、设计、实现和验证。每个必经阶段同时要求工件路径和工具事件，阶段推进失败会返回明确原因；状态事件可用于后续接入持久化审计与门禁。
+
 ---
 
 ## 📊 可观测性架构

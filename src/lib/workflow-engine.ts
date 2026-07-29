@@ -6,6 +6,10 @@
 import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
 import { createNamedLogger } from '@/lib/logger'
+import { createProtocolSpan, scheduleTelemetryExport } from '@/lib/telemetry-exporter'
+import { getTraceContext, createTraceContext } from '@/lib/trace-context'
+import { fallbackTokenPolicy, optimizeChatMessages } from '@/lib/token-optimization'
+import { resolveTokenOptimizationPolicy } from '@/lib/token-optimization-service'
 
 const logger = createNamedLogger('workflow')
 
@@ -157,14 +161,35 @@ export async function executeWorkflow(
     }
 
     const nodeStart = Date.now()
+    const context = getTraceContext() ?? createTraceContext()
+    const nodeEvent = createProtocolSpan({
+      traceId: context.traceId,
+      parentSpanId: context.spanId,
+      kind: 'workflow.node',
+      startTime: nodeStart,
+      resource: { 'service.name': 't-agent', 't_agent.agent.id': node.agentId },
+      attributes: {
+        't_agent.workflow.id': workflow.id,
+        't_agent.workflow.node.id': node.id,
+        't_agent.agent.id': node.agentId,
+        't_agent.workflow.dependencies': upstreamEdges.map((edge) => edge.from),
+      },
+    })
     try {
       const messages = [
         { role: 'system' as const, content: agent.systemPrompt || `你是${agent.name}。` },
         { role: 'user' as const, content: nodeInput },
       ]
-      const reply = await chatCompletion(messages, {
+      const resolvedTokenPolicy = await resolveTokenOptimizationPolicy(node.agentId, 'workflow')
+      let tokenPlan = optimizeChatMessages(messages[0].content, messages.slice(1), resolvedTokenPolicy.policy)
+      if (tokenPlan.status === 'budget_exceeded') {
+        tokenPlan = optimizeChatMessages(messages[0].content, messages.slice(1), fallbackTokenPolicy(resolvedTokenPolicy.policy))
+      }
+      if (tokenPlan.status === 'budget_exceeded') throw new Error(`Token 预算不足：${tokenPlan.reason}`)
+      const reply = await chatCompletion(tokenPlan.messages, {
         model: await resolveModel(agent.model),
         temperature: node.config?.temperature ?? agent.temperature,
+        maxTokens: tokenPlan.outputBudget,
       })
       const replyContent = reply.content
       const duration = Date.now() - nodeStart
@@ -179,6 +204,7 @@ export async function executeWorkflow(
         duration,
         tokens,
       })
+      scheduleTelemetryExport([{ ...nodeEvent, status: 'completed', endTime: Date.now(), attributes: { ...nodeEvent.attributes, 't_agent.workflow.result': 'success' } }])
     } catch (e) {
       outputs.set(node.id, `[执行失败: ${(e as Error).message}]`)
       steps.push({
@@ -189,6 +215,7 @@ export async function executeWorkflow(
         duration: Date.now() - nodeStart,
         tokens: 0,
       })
+      scheduleTelemetryExport([{ ...nodeEvent, status: 'failed', endTime: Date.now(), error: { category: 'workflow_node_error', message: (e as Error).message }, attributes: { ...nodeEvent.attributes, 't_agent.workflow.result': 'failed' } }])
     }
   }
 

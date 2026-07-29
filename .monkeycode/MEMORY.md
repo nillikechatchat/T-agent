@@ -28,4 +28,11 @@
 - Instructions:
   - 任何代码改动必须同步更新 CHANGELOG.md 对应版本条目
   - 涉及架构/模块变化的改动必须同步更新 ARCHITECTURE.md
-  - 版本号变更必须同步 package.json、constants.ts、version.ts、README.md、ARCHITECTURE.md（顶部+底部）、CONTRIBUTING.md、CHANGELOG.md 共 7 处
+   - 版本号变更必须同步 package.json、constants.ts、version.ts、README.md、ARCHITECTURE.md（顶部+底部）、CONTRIBUTING.md、CHANGELOG.md 共 7 处
+
+[Token 效率优化偏好]
+- Date: 2026-07-28
+- Context: 用户要求优化项目的模型调用效率
+- Instructions:
+  - 模型调用优化以最少 token 达到经质量验证的最佳结果为目标
+  - 方案需要时可查询近期论文、研究和技术文章作为依据

@@ -9,6 +9,8 @@
 import { spawn, type ChildProcess } from 'child_process'
 import { db } from '@/lib/db'
 import { TIMEOUT } from '@/lib/constants'
+import { createProtocolSpan, scheduleTelemetryExport } from '@/lib/telemetry-exporter'
+import { getTraceContext, createTraceContext, injectTraceHeaders } from '@/lib/trace-context'
 
 // ----------------------------------------------------
 // 类型定义
@@ -313,6 +315,16 @@ class McpClientManager {
     }
 
     const params = { name: toolName, arguments: args }
+    const startedAt = Date.now()
+    const context = getTraceContext() ?? createTraceContext()
+    const event = createProtocolSpan({
+      traceId: context.traceId,
+      parentSpanId: context.spanId,
+      kind: 'mcp.call',
+      startTime: startedAt,
+      resource: { 'service.name': 't-agent' },
+      attributes: { 'rpc.system': 'mcp', 'rpc.method': toolName, 'server.address': conn.name, 'server.id': serverId, 't_agent.mcp.transport': conn.transport },
+    })
 
     try {
       let result: unknown
@@ -322,10 +334,12 @@ class McpClientManager {
         // http / sse 均走 http POST
         result = await this.sendHttpRequest(serverId, 'tools/call', params)
       }
+      scheduleTelemetryExport([{ ...event, status: 'completed', endTime: Date.now(), attributes: { ...event.attributes, 't_agent.mcp.result': 'success', 't_agent.duration_ms': Date.now() - startedAt } }])
       return result
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       this.markError(serverId, `工具调用失败 (${toolName}): ${msg}`)
+      scheduleTelemetryExport([{ ...event, status: 'failed', endTime: Date.now(), error: { category: 'mcp_error', message: msg }, attributes: { ...event.attributes, 't_agent.mcp.result': 'failed', 't_agent.duration_ms': Date.now() - startedAt } }])
       throw err
     }
   }
@@ -547,7 +561,7 @@ class McpClientManager {
     const endpoint = `${meta.url}/${method}`
     const resp = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: injectTraceHeaders(getTraceContext(), { 'Content-Type': 'application/json' }),
       body: JSON.stringify(req),
       signal: AbortSignal.timeout(TIMEOUT.MCP),
     })

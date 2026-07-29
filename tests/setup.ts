@@ -92,6 +92,54 @@ vi.mock('@/lib/db', () => ({
       update: vi.fn(),
       delete: vi.fn(),
     },
+    observabilityTrace: {
+      create: vi.fn(),
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+      count: vi.fn(),
+    },
+    telemetrySpan: {
+      create: vi.fn(),
+      createMany: vi.fn(),
+      findMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    telemetryExportJob: {
+      create: vi.fn(),
+      findMany: vi.fn(),
+      update: vi.fn(),
+      count: vi.fn(),
+      groupBy: vi.fn(),
+    },
+    observabilityPolicy: {
+      findUnique: vi.fn(),
+    },
+    telemetryAggregateBucket: {
+      upsert: vi.fn(),
+    },
+    sloAlert: {
+      create: vi.fn(),
+    },
+    telemetryAccessAudit: {
+      create: vi.fn(),
+    },
+    tokenOptimizationPolicy: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      upsert: vi.fn(),
+    },
+    tokenOptimizationRun: {
+      create: vi.fn(),
+      findMany: vi.fn(),
+      update: vi.fn(),
+      count: vi.fn(),
+    },
+    tokenOptimizationFragment: {
+      createMany: vi.fn(),
+      findMany: vi.fn(),
+    },
   },
 }))
 

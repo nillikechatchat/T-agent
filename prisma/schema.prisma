@@ -83,6 +83,8 @@ model Agent {
   metaSkillConfig      MetaSkillConfig?
   agentCard            AgentCard?
   observabilityTraces  ObservabilityTrace[]
+  tokenOptimizationPolicies TokenOptimizationPolicy[]
+  tokenOptimizationRuns TokenOptimizationRun[]
   collabModeConfig     CollabModeConfig?
 
   @@index([createdBy])
@@ -937,23 +939,192 @@ model UserPreference {
 // 平台体验优化：全链路可观测追踪
 // ====================================================
 model ObservabilityTrace {
-  id          String   @id @default(cuid())
-  traceId     String   @unique
-  agentId     String
-  userId      String   @default("")
-  input       String   // 用户输入
-  output      String   @default("") // 最终输出
-  totalTokens Int      @default(0)
-  totalCost   Float    @default(0)
-  duration    Int      @default(0) // ms
-  status      String   @default("running") // running, completed, failed
-  spans       String   @default("[]") // JSON: TraceSpan[]
-  createdAt   DateTime @default(now())
-  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  id            String          @id @default(cuid())
+  traceId       String          @unique
+  agentId       String
+  userId        String          @default("")
+  input         String          // 用户输入
+  output        String          @default("") // 最终输出
+  totalTokens   Int             @default(0)
+  totalCost     Float           @default(0)
+  duration      Int             @default(0) // ms
+  status        String          @default("running") // running, completed, failed, cancelled, timed_out
+  rootSpanId    String          @default("")
+  sampled       Boolean         @default(true)
+  policyVersion Int             @default(1)
+  spans         String          @default("[]") // 兼容历史 TraceSpan[] JSON
+  createdAt     DateTime        @default(now())
+  agent         Agent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  telemetrySpans TelemetrySpan[]
+  tokenOptimizationRuns TokenOptimizationRun[]
 
   @@index([agentId, createdAt])
   @@index([userId, createdAt])
   @@index([traceId])
+  @@index([status, createdAt])
+}
+
+model TokenOptimizationPolicy {
+  id                    String   @id @default(cuid())
+  agentId               String?
+  scope                 String   @default("default") // chat, group-chat, workflow, subagent, default
+  version               Int      @default(1)
+  inputBudget           Int
+  outputBudget          Int
+  historyBudget         Int
+  retrievalBudget       Int
+  skillBudget           Int
+  toolBudget            Int
+  fallbackInputBudget   Int
+  fallbackOutputBudget  Int
+  enabled               Boolean  @default(true)
+  createdBy             String   @default("")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  agent                 Agent?   @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  runs                  TokenOptimizationRun[]
+
+  @@index([agentId, scope, enabled])
+  @@index([scope, enabled, updatedAt])
+}
+
+model TokenOptimizationRun {
+  id                    String   @id @default(cuid())
+  traceId               String?
+  policyId              String
+  agentId               String?
+  userId                String   @default("")
+  scope                 String
+  policyVersion         Int
+  inputEstimated        Int
+  inputActual           Int?
+  outputActual          Int?
+  savedTokens           Int?
+  fallbackUsed          Boolean  @default(false)
+  qualityStatus         String   @default("PENDING") // PENDING, PASS, FAIL, UNAVAILABLE
+  taskTier              String   @default("routine") // routine, high_stakes, creative, deterministic
+  compressionProfile    String   @default("balanced") // conservative, balanced, aggressive
+  promptCacheKey        String?
+  cachedInputTokens     Int?
+  cacheWriteTokens      Int?
+  upgradedFromRunId     String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  policy                TokenOptimizationPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  agent                 Agent?   @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  trace                 ObservabilityTrace? @relation(fields: [traceId], references: [traceId], onDelete: SetNull)
+  fragments             TokenOptimizationFragment[]
+
+  @@index([agentId, createdAt])
+  @@index([traceId])
+  @@index([policyId, createdAt])
+  @@index([userId, createdAt])
+  @@index([taskTier, createdAt])
+  @@index([promptCacheKey])
+}
+
+model TokenOptimizationFragment {
+  id                    String   @id @default(cuid())
+  runId                 String
+  source                String
+  tokenEstimate         Int
+  relevance             Float?
+  priority              Int
+  selected              Boolean
+  selectionReason       String
+  contentDigest         String
+  createdAt             DateTime @default(now())
+  run                   TokenOptimizationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, selected])
+  @@index([source, createdAt])
+}
+
+model TelemetrySpan {
+  id            String              @id @default(cuid())
+  spanId        String              @unique
+  traceId       String
+  parentSpanId  String              @default("")
+  kind          String
+  status        String              @default("running") // running, completed, failed, cancelled, timed_out
+  startedAt     DateTime
+  endedAt       DateTime?
+  attributesJson String             @default("{}")
+  errorCategory String              @default("")
+  createdAt     DateTime            @default(now())
+  trace         ObservabilityTrace @relation(fields: [traceId], references: [traceId], onDelete: Cascade)
+
+  @@index([traceId, startedAt])
+  @@index([parentSpanId])
+  @@index([kind, status, createdAt])
+}
+
+model TelemetryExportJob {
+  id              String   @id @default(cuid())
+  target          String
+  payloadJson     String
+  eventIds        String   @default("[]")
+  status          String   @default("pending") // pending, processing, completed, dead_letter
+  attempts        Int      @default(0)
+  nextAttemptAt   DateTime @default(now())
+  errorSummary    String   @default("")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([status, nextAttemptAt])
+}
+
+model ObservabilityPolicy {
+  id                    String   @id @default(cuid())
+  environment           String   @unique
+  successSampleRate     Float    @default(0.1)
+  latencyThresholdMs    Int      @default(15000)
+  costThreshold         Float    @default(0)
+  traceRetentionDays    Int      @default(30)
+  aggregateRetentionDays Int     @default(90)
+  version               Int      @default(1)
+  updatedBy             String   @default("")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+model TelemetryAggregateBucket {
+  id          String   @id @default(cuid())
+  bucketDate  DateTime
+  agentId     String
+  status      String
+  traceCount  Int      @default(0)
+  totalTokens Int      @default(0)
+  totalCost   Float    @default(0)
+  durationSum Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  @@unique([bucketDate, agentId, status])
+  @@index([bucketDate])
+}
+
+model SloAlert {
+  id            String   @id @default(cuid())
+  signal        String
+  window        String
+  severity      String
+  threshold     Float
+  observedValue Float
+  status        String   @default("open")
+  createdAt     DateTime @default(now())
+
+  @@index([status, createdAt])
+}
+
+model TelemetryAccessAudit {
+  id        String   @id @default(cuid())
+  userId    String
+  traceId   String
+  action    String   @default("span.read")
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([traceId, createdAt])
 }
 
 // ====================================================

@@ -96,7 +96,7 @@ describe('工具调用状态判断', () => {
   })
 
   it('result 正常时应为 success', () => {
-    const result = { output: 'ok' }
+    const result: { output: string; error?: string } = { output: 'ok' }
     const isFailed = result.error !== undefined
     expect(isFailed).toBe(false)
   })
