@@ -97,6 +97,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
         // 若存在流式中断检查点则恢复上下文
         let resumeSnapshot: StreamSnapshot | undefined
+        let resumeFromHistory = false
         if (isResume) {
           const checkpoint = await db.streamCheckpoint.findUnique({
             where: { agentId_conversationId: { agentId: conversation.agentId, conversationId: id } },
@@ -109,11 +110,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             }
           }
           if (!resumeSnapshot) {
-            send({ type: 'error', message: '未找到可恢复的中断上下文' })
-            finish()
-            return
+            resumeFromHistory = true
           }
-          if (resumeSnapshot.hitlSnapshotId) {
+          if (resumeSnapshot?.hitlSnapshotId) {
             const hitlSnapshot = await getHITLManager().getSnapshot(resumeSnapshot.hitlSnapshotId)
             if (!hitlSnapshot || ['rejected', 'expired', 'cancelled'].includes(hitlSnapshot.status)) {
               await db.streamCheckpoint.deleteMany({
@@ -143,6 +142,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             role: m.role as 'user' | 'assistant',
             content: m.content,
           })),
+          ...(resumeFromHistory ? [{ role: 'user' as const, content: '请从上一段回复的结束位置继续。' }] : []),
         ]
 
         const start = Date.now()
@@ -255,6 +255,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           const err = e as Error
           if (err.name === 'AbortError' || err.message?.includes('abort')) {
             aborted = true
+            const checkpoint: StreamSnapshot = {
+              chatMessages: llmMessages,
+              fullReply,
+              fullThinking,
+              toolTurn: 0,
+              usage: { inputTokens, outputTokens, totalTokens },
+            }
+            await db.streamCheckpoint.upsert({
+              where: { agentId_conversationId: { agentId: conversation.agentId, conversationId: id } },
+              create: { agentId: conversation.agentId, conversationId: id, snapshot: JSON.stringify(checkpoint) },
+              update: { snapshot: JSON.stringify(checkpoint) },
+            }).catch(() => {})
             send({ type: 'error', message: '流式响应被中断，可发送“继续”恢复生成' })
           } else {
             send({ type: 'error', message: err.message })

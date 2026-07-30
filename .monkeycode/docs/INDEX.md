@@ -41,6 +41,7 @@ T-agent v7.8.2 的完整技术文档。涵盖系统架构、API 接口、开发�
 | [Constraint Engine (约束引擎)](./专有概念/Constraint-Engine.md) | 物理级行为约束系统，集成 FSM 状态机、Hook 拦截和 9 大检测器 |
 | [Memory & Dream (记忆与梦境)](./专有概念/Memory-Dream.md) | 智能体记忆治理系统，支持 5 类记忆和 4 种梦境机制 |
 | [Knowledge Base (知识库)](./专有概念/Knowledge-Base.md) | RAG 知识检索系统，支持跨智能体 Shared Selective Memory |
+| [Agent (智能体)](./专有概念/Agent.md) | 包含 AI 设计工厂生成的人格、系统提示词与推荐技能绑定 |
 
 ---
 
@@ -73,7 +74,7 @@ T-agent v7.8.2 的完整技术文档。涵盖系统架构、API 接口、开发�
 
 ```bash
 bun run dev          # 启动开发服务器 (0.0.0.0:19981)
-bun run test         # 运行测试 (169 tests)
+bun run test         # 运行测试 (293 tests)
 bun run build        # 生产构建
 bun run lint         # 代码检查
 bun run db:push      # 推送 Prisma schema

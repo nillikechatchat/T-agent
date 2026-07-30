@@ -273,7 +273,11 @@ const webFetchTool: BuiltinTool = {
     let timeoutId: ReturnType<typeof setTimeout> | undefined
     try {
       timeoutId = setTimeout(() => controller.abort(), TIMEOUT.WEB_FETCH)
-      const res = await fetch(url, { signal: controller.signal, headers: { 'User-Agent': 'T-Agent/1.0 (Agent Runtime)' } })
+      const isAihot = new URL(url).hostname === 'aihot.virxact.com'
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': isAihot ? 'Mozilla/5.0 (T-Agent; aihot-skill/0.3.1)' : 'T-Agent/1.0 (Agent Runtime)' },
+      })
       clearTimeout(timeoutId)
       if (!res.ok) return { success: false, output: '', error: `抓取失败：${res.status}` }
       const html = await res.text()

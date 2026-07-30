@@ -119,6 +119,7 @@ class HITLManager {
   private rules: ApprovalRule[] = [...DEFAULT_RULES]
   // 同会话缓存：conversationId -> Set<toolName>（MEDIUM 级别已批准的工具）
   private sessionCache = new Map<string, Set<string>>()
+  private sessionAllowAll = new Set<string>()
   private expiryMs = 30 * 60 * 1000 // 30 分钟超时
 
   setRules(rules: ApprovalRule[]): void {
@@ -152,6 +153,8 @@ class HITLManager {
 
     if (!rule) return null
 
+    if (conversationId && this.sessionAllowAll.has(conversationId)) return null
+
     // LOW：不暂停
     if (rule.level === ApprovalLevel.LOW) return null
 
@@ -180,11 +183,16 @@ class HITLManager {
     this.sessionCache.get(conversationId)!.add(toolName)
   }
 
+  allowAllForSession(conversationId: string): void {
+    this.sessionAllowAll.add(conversationId)
+  }
+
   /**
    * 清除会话缓存
    */
   clearSessionCache(conversationId: string): void {
     this.sessionCache.delete(conversationId)
+    this.sessionAllowAll.delete(conversationId)
   }
 
   /**

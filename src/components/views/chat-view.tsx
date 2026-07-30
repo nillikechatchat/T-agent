@@ -492,10 +492,11 @@ export function ChatView() {
   const handleHITLDecision = useCallback(async (
     snapshotId: string,
     decision: 'approved' | 'rejected',
+    allowAllForSession = false,
   ) => {
     const result = await api<{ resumeRequired: boolean }>('/api/hitl/decide', {
       method: 'POST',
-      body: JSON.stringify({ snapshotId, decision }),
+      body: JSON.stringify({ snapshotId, decision, allowAllForSession }),
     })
     setMessages((previous) => previous.map((message) => ({
       ...message,
@@ -508,7 +509,7 @@ export function ChatView() {
     if (result.resumeRequired && currentConv?.id) {
       await handleSendRef.current('继续', currentConv.id)
     }
-    toast.success(decision === 'approved' ? '工具调用已批准' : '工具调用已拒绝')
+    toast.success(decision === 'approved' ? (allowAllForSession ? '已允许当前会话的后续工具调用' : '工具调用已批准') : '工具调用已拒绝')
   }, [currentConv])
 
   // 计算 @ 提及候选列表

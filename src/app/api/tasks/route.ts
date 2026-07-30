@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { calculateNextRun, initScheduler, validateCronExpression } from '@/lib/scheduler'
+import { calculateNextRun, executeScheduledTask, initScheduler, validateCronExpression } from '@/lib/scheduler'
 import { parsePagination, buildPaginatedResponse } from '@/lib/pagination'
 import { requireSession } from '@/lib/session-guard'
 
@@ -74,6 +74,7 @@ export async function POST(req: NextRequest) {
   const intervalMinutes = Number(body.intervalMinutes) || 0
   const scheduleEnabled = !!body.scheduleEnabled
   const prompt = (body.prompt as string) || ''
+  const autoExecute = body.autoExecute !== false && !scheduleEnabled
 
   // 校验 cron 表达式
   if (scheduleEnabled && scheduleType === 'cron') {
@@ -102,10 +103,13 @@ export async function POST(req: NextRequest) {
       cronExpression,
       intervalMinutes,
       scheduleEnabled,
-      prompt,
+      prompt: prompt || description || title,
       nextRunAt,
       createdBy: session.userId,
     },
   })
-  return NextResponse.json({ task })
+  if (autoExecute) {
+    void executeScheduledTask(task.id).catch(() => {})
+  }
+  return NextResponse.json({ task, autoExecute })
 }

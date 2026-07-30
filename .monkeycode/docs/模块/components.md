@@ -47,7 +47,8 @@ src/components/
 │   ├── footer.tsx              # 页脚 (版本/状态/能力)
 │   ├── notifications-popover.tsx # 通知弹窗 (SSE 轮询)
 │   ├── command-palette.tsx     # 命令面板 (Ctrl+K)
-│   └── agent-detail-panel.tsx  # 智能体详情 Sheet
+│   ├── agent-detail-panel.tsx  # 智能体详情 Sheet
+│   └── agent-factory-dialog.tsx # 智能体人格生成与创建向导
 │
 ├── chat/                       # 聊天引擎 (12 个)
 │   ├── types.ts                # 共享类型定义

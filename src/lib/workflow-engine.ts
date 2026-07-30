@@ -29,6 +29,30 @@ export interface WorkflowExecutionResult {
   totalTokens: number
 }
 
+export function validateWorkflowGraph(nodes: Array<{ id: string }>, edges: Array<{ from: string; to: string }>): string | null {
+  const ids = new Set(nodes.map((node) => node.id))
+  if (nodes.length === 0) return '工作流缺少节点'
+  if (edges.some((edge) => !ids.has(edge.from) || !ids.has(edge.to))) return '工作流包含不存在的节点引用'
+  const inDegree = new Map(nodes.map((node) => [node.id, 0]))
+  const adjacency = new Map(nodes.map((node) => [node.id, [] as string[]]))
+  for (const edge of edges) {
+    adjacency.get(edge.from)!.push(edge.to)
+    inDegree.set(edge.to, (inDegree.get(edge.to) || 0) + 1)
+  }
+  const queue = nodes.filter((node) => inDegree.get(node.id) === 0)
+  let visited = 0
+  while (queue.length) {
+    const node = queue.shift()!
+    visited++
+    for (const next of adjacency.get(node.id) || []) {
+      const degree = (inDegree.get(next) || 0) - 1
+      inDegree.set(next, degree)
+      if (degree === 0) queue.push({ id: next })
+    }
+  }
+  return visited === nodes.length ? null : '工作流存在环形依赖'
+}
+
 // 解析用户消息中的 @工作流名 引用
 export function parseWorkflowMentions(content: string): string[] {
   const matches = content.match(/@([^\s@,，。.!！?？]{2,20})/g) || []
@@ -43,9 +67,11 @@ export async function resolveWorkflow(name: string, userId?: string) {
       ...(userId ? { OR: [{ createdBy: userId }, { createdBy: '' }] } : { createdBy: '' }),
     },
     include: { nodes: true, edges: true },
-    take: 1,
+    orderBy: { updatedAt: 'desc' },
+    take: 2,
   })
-  return workflows[0] || null
+  const exact = workflows.filter((workflow) => workflow.name === name)
+  return exact.length === 1 ? exact[0] : workflows.length === 1 ? workflows[0] : null
 }
 
 // 执行工作流（复用 /api/workflows/run 的逻辑）
@@ -87,6 +113,10 @@ export async function executeWorkflow(
     config: JSON.parse(n.config || '{}'),
   }))
   const edges = workflow.edges.map((e) => ({ from: e.fromNodeId, to: e.toNodeId }))
+  const graphError = validateWorkflowGraph(nodes, edges)
+  if (graphError) {
+    return { workflowName: workflow.name, success: false, steps: [], finalOutput: graphError, totalDuration: 0, totalTokens: 0 }
+  }
 
   // 拓扑排序
   const inDegree = new Map<string, number>()
@@ -112,9 +142,6 @@ export async function executeWorkflow(
         if (n) queue.push(n)
       }
     }
-  }
-  for (const n of nodes) {
-    if (!order.find((r) => r.id === n.id)) order.push(n)
   }
 
   // 查询 agent 配置
@@ -151,6 +178,10 @@ export async function executeWorkflow(
     const upstreamOutputs = upstreamEdges
       .map((e) => outputs.get(e.from))
       .filter((o): o is string => typeof o === 'string' && o.length > 0)
+    if (upstreamEdges.some((edge) => steps.find((step, index) => order[index]?.id === edge.from)?.status !== 'success')) {
+      steps.push({ agentName: node.agentName, agentType: node.agentType, output: '', status: 'skipped', duration: 0, tokens: 0 })
+      continue
+    }
     let nodeInput = ''
     if (i === 0 || upstreamOutputs.length === 0) {
       nodeInput = input

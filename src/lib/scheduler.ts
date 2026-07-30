@@ -6,6 +6,7 @@
 
 import { db } from '@/lib/db'
 import { hermesChat } from '@/lib/hermes'
+import { fetchAihotItems } from '@/lib/llm'
 import { createKnowledge } from '@/lib/knowledge'
 import { createNamedLogger } from '@/lib/logger'
 
@@ -221,12 +222,21 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
   if (!task) {
     return { success: false, reply: '', error: '任务不存在' }
   }
-  const prompt = task.prompt || task.title
+  let prompt = task.prompt || task.title
   await db.task.update({
     where: { id: taskId },
     data: { status: 'in_progress', progress: 0, result: '' },
   })
   try {
+    const agent = await db.agent.findUnique({
+      where: { id: task.agentId },
+      select: { type: true, name: true },
+    })
+    if (agent?.type === 'hunter') {
+      const items = await fetchAihotItems({ mode: 'selected', take: 30 })
+      const source = items.map((item, index) => `${index + 1}. ${item.title}\n${item.snippet}\n${item.url}`).join('\n\n')
+      prompt = `${prompt}\n\n以下为平台已抓取的最新 AI HOT 资讯。基于这些资料完成日报，并补充可验证的分析：\n${source}`
+    }
     const { reply } = await hermesChat(
       [{ role: 'user', content: prompt }],
       { agentId: task.agentId }
@@ -243,10 +253,6 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
 
     // 后置：hunter 类型任务结果自动写入知识库「AI进化论」
     // 不阻塞主流程，失败仅记日志
-    const agent = await db.agent.findUnique({
-      where: { id: task.agentId },
-      select: { type: true, name: true },
-    })
     if (agent?.type === 'hunter' && reply.trim().length > 100) {
       try {
         const dateStr = new Date().toISOString().slice(0, 10)

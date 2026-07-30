@@ -8,6 +8,7 @@
 
 ### 新增
 
+- **AI 智能体设计工厂**：新增受认证保护的 `/api/agent-factory`，基于已配置的模型将想法、领域和场景生成结构化人格、规则、交付物与工作流；智能体管理页提供生成预览和一键创建入口，并自动绑定匹配的推荐技能。
 - **可查询 Span 存储**：`ObservabilityTrace` 新增根 Span、采样和策略版本元数据；新增 `TelemetrySpan` 关联表，持久化 Span 父子关系、类型、状态、属性摘要和错误分类。
 - **W3C 追踪上下文、事件模型与属性脱敏**：新增 `trace-context.ts`，提供 `traceparent` 解析与 512 字符校验、子 Span 上下文创建、AsyncLocalStorage 作用域和下游 HTTP 请求头注入；单聊和群聊 SSE 路由在 `X-Trace-Id`、响应 `traceparent` 和最终 `done` 事件返回同一 trace ID；Hermes 将 agent、LLM、RAG 和工具调用映射为共享 trace ID 的父子 `TelemetryEvent`，记录实际耗时与工具失败状态，同时保持 SSE 实时事件顺序；`otel-exporter.ts` 新增 GenAI/HTTP/智能体语义属性映射，以及凭据、个人信息和工具内容的长度与 SHA-256 摘要脱敏。
 - **可观测性单元测试**：覆盖有效、无效及精确 512 字符边界的 `traceparent`，并验证 GenAI、HTTP、智能体、工具和 RAG 属性映射，以及敏感字段的长度与 SHA-256 摘要。
@@ -19,6 +20,7 @@
 
 ### 修复
 
+- **会话续接与 HITL 审批**：发送“继续”缺少检查点时从已持久化历史续写；流式中断自动保存上下文快照；工具审批面板支持当前会话内全部允许，授权在会话缓存清理时失效。
 - **测试类型检查**：修正协作模式风险级别和执行时间线工具结果夹具的类型推断，恢复全量 TypeScript 检查通过。
 - **技能进化、MCP 与知识库可用性**：轨迹提案统一使用智能体配置的最小轨迹数并显示准确阈值；MCP 面板切换至 `/api/mcp/servers` 端点；知识库筛选和全局共享选择使用非空 Select 值。
 - **A2A 安全与协议完整性**：任务端点仅在启用 A2A 配置且 Bearer 调用方令牌命中 `allowedCallers` 时可访问；同步保护任务状态、取消端点与 Agent Card。

@@ -21,6 +21,8 @@ src/lib/
 ├── tool-guard.ts             # 工具安全规则引擎
 ├── agent-hooks.ts            # Agent 生命周期 Hook
 ├── agent-config.ts           # 智能体配置文件管理
+├── agent-factory.ts          # 智能体人格生成与结果校验
+├── agent-factory-shared.ts   # 人格提示词组装与前端共享建议
 ├── pi-evolution.ts           # 人格进化引擎
 ├── scheduler.ts              # 定时任务调度器
 ├── workflow-engine.ts        # 工作流引擎

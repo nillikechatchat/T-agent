@@ -35,6 +35,7 @@ import { EmptyState } from '@/components/ui/feedback'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CompareView } from './compare-view'
 import { MemoryView } from './memory-view'
+import { AgentFactoryDialog } from '@/components/app/agent-factory-dialog'
 import {
   Dialog,
   DialogContent,
@@ -86,6 +87,7 @@ import {
   X,
   Layers,
   Radar,
+  Wand2,
 } from 'lucide-react'
 
 // ---------- 类型定义 ----------
@@ -181,6 +183,7 @@ export function AgentsView() {
 
   // 弹窗状态
   const [formOpen, setFormOpen] = useState(false)
+  const [factoryOpen, setFactoryOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<AgentForm>(() => createEmptyForm(FALLBACK_MODEL))
   // 平台配置的默认模型，挂载时从 /api/settings 读取，避免硬编码
@@ -609,6 +612,13 @@ export function AgentsView() {
               {selectMode ? '退出批量' : '批量操作'}
             </Button>
           )}
+          <Button
+            variant="outline"
+            onClick={() => setFactoryOpen(true)}
+          >
+            <Wand2 className="h-4 w-4 mr-1.5" />
+            AI 设计智能体
+          </Button>
           <Button
             onClick={openCreate}
             className="bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
@@ -1187,6 +1197,11 @@ export function AgentsView() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <AgentFactoryDialog
+        open={factoryOpen}
+        onOpenChange={setFactoryOpen}
+        onCreated={loadAgents}
+      />
     </div>
   )
 }

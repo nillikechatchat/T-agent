@@ -16,6 +16,8 @@ T-agent 提供 108 个 RESTful API 端点，按功能域组织。所有需要认
 |------|------|------|
 | GET | `/api/agents` | 列出所有智能体（首次自动初始化 9 个模板） |
 | POST | `/api/agents` | 创建智能体 |
+| GET | `/api/agent-factory` | 返回智能体工厂的领域与场景建议 |
+| POST | `/api/agent-factory` | 根据想法、领域和场景生成智能体人格设计与系统提示词 |
 | GET | `/api/agents/[id]` | 获取智能体详情 |
 | PATCH | `/api/agents/[id]` | 更新智能体配置（自动保存版本快照） |
 | DELETE | `/api/agents/[id]` | 删除智能体 |

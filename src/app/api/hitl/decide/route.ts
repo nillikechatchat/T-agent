@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json()
-    const { snapshotId, decision, modifiedArgs } = body
+    const { snapshotId, decision, modifiedArgs, allowAllForSession } = body
 
     if (!snapshotId || !decision) {
       return NextResponse.json(
@@ -45,6 +45,10 @@ export async function POST(req: NextRequest) {
       modifiedArgs,
       session.userId,
     )
+
+    if (allowAllForSession && decision === 'approved') {
+      hitlManager.allowAllForSession(existing.conversationId)
+    }
 
     if (!result) {
       return NextResponse.json({ error: 'snapshot not found' }, { status: 404 })

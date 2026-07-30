@@ -85,7 +85,7 @@ bun run db:reset       # 重置数据库
 |------|------|------|
 | TypeScript | `npx tsc --noEmit` | 类型检查 |
 | ESLint | `bun run lint` | 代码检查 |
-| Vitest | `bun run test` | 单元测试 (169 测试) |
+| Vitest | `bun run test` | 单元测试 (293 测试) |
 | Vitest Coverage | `bun run test:coverage` | 测试覆盖率 |
 
 ### 门禁检查
@@ -144,6 +144,10 @@ bun run db:reset       # 重置数据库
 1. 在 `constants.tsx` 中定义新类型图标和颜色
 2. 在 `agents/route.ts` 的 `initAgents()` 中添加新模板
 3. 更新 `SUGGESTIONS` 中的提示词建议
+
+### 扩展智能体设计工厂
+
+工厂服务端逻辑位于 `src/lib/agent-factory.ts`，浏览器可安全导入的类型、建议和系统提示词组装函数位于 `src/lib/agent-factory-shared.ts`。新增设计字段时同步更新这两个模块、`/api/agent-factory` 的响应契约、`agent-factory-dialog.tsx` 的预览，以及 `tests/agent-factory.test.ts`。
 
 ### 添加新约束检测器
 

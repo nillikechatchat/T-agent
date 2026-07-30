@@ -20,6 +20,7 @@ Agent 是平台中执行对话、任务和自动化的基本单元。每个 Agen
 | 模型定义 | `prisma/schema.prisma` Agent 模型 |
 | CRUD | `src/app/api/agents/route.ts`, `src/app/api/agents/[id]/route.ts` |
 | 业务逻辑 | `src/lib/agents.ts`, `src/lib/agent-config.ts` |
+| 人格设计 | `src/lib/agent-factory.ts`, `src/lib/agent-factory-shared.ts` |
 | 配置管理 | `src/lib/agent-config.ts` (5 个配置文件) |
 | 前端视图 | `src/components/views/agents-view.tsx` |
 | 测试 | `tests/agent-config.test.ts` |
@@ -65,6 +66,10 @@ model Agent {
 2. **配置版本快照**: 更新 model/temperature/maxTokens/systemPrompt 时自动保存版本，保留最近 20 个
 3. **数据隔离**: 所有关联数据 (记忆/梦境/对话/任务) 按 agentId 隔离
 4. **首次初始化**: GET /api/agents 首次调用时，如数据库为空，自动创建 9 个默认智能体模板
+
+## AI 设计工厂
+
+智能体管理视图的“AI 设计智能体”入口会调用受会话保护的 `/api/agent-factory`。工厂将用户的想法、领域和场景交给当前已配置模型，生成受类型、温度、关键规则和推荐技能白名单约束的人格设计。用户确认预览后，前端复用 `/api/agents` 创建智能体，并通过 `/api/agents/[id]/skills` 绑定推荐技能。
 
 ## 生命周期
 

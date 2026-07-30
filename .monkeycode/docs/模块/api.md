@@ -20,6 +20,7 @@ src/app/api/
 │       ├── memories/route.ts    # 记忆 CRUD
 │       ├── dreams/route.ts      # 梦境记录和触发
 │       └── runtime-stats/route.ts # 运行时统计
+├── agent-factory/               # 智能体人格生成：GET 建议 / POST 设计
 ├── auth/                        # 认证 (11 个端点)
 │   ├── login/route.ts
 │   ├── logout/route.ts

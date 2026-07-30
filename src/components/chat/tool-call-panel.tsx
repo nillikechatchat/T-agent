@@ -64,7 +64,7 @@ function ToolCallRow({
   onHITLDecision,
 }: {
   toolCall: ToolCallItem
-  onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
+  onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected', allowAllForSession?: boolean) => Promise<void>
 }) {
   const [expanded, setExpanded] = useState(false)
   const [deciding, setDeciding] = useState(false)
@@ -72,11 +72,11 @@ function ToolCallRow({
   const summary = getArgsSummary(toolCall.args)
   const hitlSnapshotId = getHITLSnapshotId(toolCall.result)
 
-  const decide = async (decision: 'approved' | 'rejected') => {
+  const decide = async (decision: 'approved' | 'rejected', allowAllForSession = false) => {
     if (!hitlSnapshotId || !onHITLDecision) return
     setDeciding(true)
     try {
-      await onHITLDecision(hitlSnapshotId, decision)
+      await onHITLDecision(hitlSnapshotId, decision, allowAllForSession)
     } finally {
       setDeciding(false)
     }
@@ -143,6 +143,9 @@ function ToolCallRow({
                 <Button size="sm" className="h-6 px-2 text-[10px]" disabled={deciding} onClick={() => decide('approved')}>
                   {deciding ? '处理中…' : '批准并继续'}
                 </Button>
+                <Button size="sm" variant="outline" className="h-6 px-2 text-[10px]" disabled={deciding} onClick={() => decide('approved', true)}>
+                  当前会话全部允许
+                </Button>
                 <Button size="sm" variant="outline" className="h-6 px-2 text-[10px]" disabled={deciding} onClick={() => decide('rejected')}>
                   拒绝
                 </Button>
@@ -160,7 +163,7 @@ export function ToolCallPanel({
   onHITLDecision,
 }: {
   toolCalls: ToolCallItem[]
-  onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
+  onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected', allowAllForSession?: boolean) => Promise<void>
 }) {
   const [collapsed, setCollapsed] = useState(true)
 
