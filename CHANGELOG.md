@@ -8,6 +8,7 @@
 
 ### 新增
 
+- **知识库 Markdown、任务启动与循环进展控制**：知识库详情默认按 GFM 渲染；所有任务卡片提供启动操作并展示运行中状态；Hermes 内建流式和 SDK 工具循环移除固定轮次数，通过连续三次相同工具、参数与结果检测无进展并停止，CLI 适配器不再注入默认最大轮次。
 - **AI 智能体设计工厂**：新增受认证保护的 `/api/agent-factory`，基于已配置的模型将想法、领域和场景生成结构化人格、规则、交付物与工作流；智能体管理页提供生成预览和一键创建入口，并自动绑定匹配的推荐技能。
 - **可查询 Span 存储**：`ObservabilityTrace` 新增根 Span、采样和策略版本元数据；新增 `TelemetrySpan` 关联表，持久化 Span 父子关系、类型、状态、属性摘要和错误分类。
 - **W3C 追踪上下文、事件模型与属性脱敏**：新增 `trace-context.ts`，提供 `traceparent` 解析与 512 字符校验、子 Span 上下文创建、AsyncLocalStorage 作用域和下游 HTTP 请求头注入；单聊和群聊 SSE 路由在 `X-Trace-Id`、响应 `traceparent` 和最终 `done` 事件返回同一 trace ID；Hermes 将 agent、LLM、RAG 和工具调用映射为共享 trace ID 的父子 `TelemetryEvent`，记录实际耗时与工具失败状态，同时保持 SSE 实时事件顺序；`otel-exporter.ts` 新增 GenAI/HTTP/智能体语义属性映射，以及凭据、个人信息和工具内容的长度与 SHA-256 摘要脱敏。

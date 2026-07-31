@@ -68,20 +68,13 @@ describe('HermesOptions 类型（编译期校验）', () => {
     expect(opts.resumeSnapshot?.fullReply).toBe('already')
   })
 
-  it('应支持 maxToolTurns 限制工具调用轮数', () => {
-    const opts: HermesOptions = { maxToolTurns: 5 }
-    expect(opts.maxToolTurns).toBe(5)
-  })
-
   it('应支持所有可选字段的边界值', () => {
     const opts: HermesOptions = {
       model: '',
       temperature: 0,
-      maxToolTurns: 1,
     }
     expect(opts.model).toBe('')
     expect(opts.temperature).toBe(0)
-    expect(opts.maxToolTurns).toBe(1)
   })
 })
 

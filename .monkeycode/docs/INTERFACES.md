@@ -115,7 +115,7 @@ T-agent 提供 108 个 RESTful API 端点，按功能域组织。所有需要认
 | POST | `/api/tasks` | 创建任务（支持 cron/interval） |
 | PATCH | `/api/tasks/[id]` | 更新任务 |
 | DELETE | `/api/tasks/[id]` | 删除任务 |
-| POST | `/api/tasks/[id]/run` | 手动触发执行 |
+| POST | `/api/tasks/[id]/run` | 手动启动任务，按任务所有者授权并返回执行结果 |
 | GET | `/api/tasks/scheduled` | 定时任务列表 |
 
 ### 任务循环

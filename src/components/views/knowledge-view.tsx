@@ -42,6 +42,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { MonacoEditor } from '@/components/monaco-editor'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
   BookOpen,
   Search,
@@ -802,8 +804,8 @@ function DetailPanel({
                 <FileText className="h-3 w-3" />
                 内容预览
               </div>
-              <div className="prose prose-sm dark:prose-invert max-w-none whitespace-pre-wrap text-sm leading-relaxed">
-                {item.content || '（暂无内容）'}
+              <div className="prose prose-sm dark:prose-invert max-w-none text-sm leading-relaxed">
+                {item.content ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{item.content}</ReactMarkdown> : '（暂无内容）'}
               </div>
             </div>
             {/* 摘要 */}

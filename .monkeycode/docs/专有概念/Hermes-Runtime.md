@@ -8,7 +8,7 @@ Hermes Runtime (`src/lib/hermes.ts`) 是智能体与 LLM 之间的核心中间�
 
 **关键特征**:
 - 真流式 SSE 输出，逐 token yield
-- OpenAI function calling 工具执行循环 (最大 12 轮)
+- OpenAI function calling 工具执行循环，以重复调用与无进展检测终止
 - 工作流自动解析和执行 (@工作流名 语法)
 - 软拷问 (Context Grill) 确保 LLM 正确理解任务
 - 执行闭环 (validateReply) 检测回复质量
@@ -33,7 +33,6 @@ interface HermesOptions {
   temperature?: number;
   agentId: string;
   conversationId?: string;
-  maxToolTurns?: number;       // 默认 12
   resumeSnapshot?: StreamSnapshot;
   onCheckpoint?: (snapshot: StreamSnapshot) => Promise<void>;
   userId?: string;
@@ -71,7 +70,7 @@ sequenceDiagram
     L-->>H: token/thinking 事件
     H-->>API: SSE 流式推送
 
-    loop 工具调用循环 (max 12 turns)
+    loop 工具调用循环 (持续产生新进展)
         H->>C: ConstraintEngine.run(toolCall)
         C->>C: pre-tool Hook + 9 检测器 + riskScore
         C-->>H: 通过/拒绝
@@ -98,6 +97,10 @@ sequenceDiagram
 - 包含错误关键词 (抱歉、无法、不能)
 - 假完成 (声称完成但未调用工具)
 - 重复内容检测
+
+### 工具循环进展检测
+
+`tool-loop-progress.ts` 将每轮的工具名称、规范化参数、成功状态、输出和错误组成观测项。连续三次相同观测项会终止循环并返回明确原因；参数、工具或结果变化会继续执行。该检测器同时服务内建流式 Hermes 和 Hermes SDK 运行时，避免固定轮次数中断仍有进展的任务。
 
 ### 经验沉淀 (sedimentExperience)
 失败经验自动写入记忆 (category: 'experience', type: 'episodic')。当累计 >= 3 条未整合经验且总重要性 >= 2.0 时，自动升华为知识库条目并标记为已整合。

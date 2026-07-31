@@ -25,6 +25,7 @@ import { tmpdir } from 'os'
 import { randomUUID } from 'crypto'
 import { chatCompletion } from '@/lib/llm'
 import { TIMEOUT } from '@/lib/constants'
+import { ToolLoopProgressTracker } from '@/lib/tool-loop-progress'
 
 const execFileAsync = promisify(execFile)
 
@@ -414,7 +415,6 @@ class HermesRuntime implements RuntimeAdapter {
   async execute(messages: RuntimeMessage[], options: RuntimeOptions): Promise<RuntimeResult> {
     const start = Date.now()
     const toolsUsed: string[] = []
-    const maxTurns = options.maxTurns || 12
     const agentId = options.agentId || ''
 
     // === 1. Rails beforeExecute 钩子 ===
@@ -499,7 +499,10 @@ class HermesRuntime implements RuntimeAdapter {
     const conversationHistory = [...finalMessages]
 
     try {
-      for (let turn = 0; turn < maxTurns; turn++) {
+      const loopProgress = new ToolLoopProgressTracker()
+      let turn = 0
+      while (true) {
+        turn++
         // Reason: 调用 LLM
         const result = await chatCompletion(
           conversationHistory.map((m) => ({ role: m.role, content: m.content })),
@@ -524,7 +527,7 @@ class HermesRuntime implements RuntimeAdapter {
           if (railManager) {
             const railResult = await railManager.runAfterExecute(messages, {
               content: finalContent,
-              turns: turn + 1,
+              turns: turn,
               inputTokens: totalInputTokens,
               outputTokens: totalOutputTokens,
               totalTokens,
@@ -535,7 +538,7 @@ class HermesRuntime implements RuntimeAdapter {
           return {
             content: finalContent,
             thinking: thinkingAccumulated,
-            turns: turn + 1,
+            turns: turn,
             stoppedReason: 'completed',
             durationMs: Date.now() - start,
             toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
@@ -554,13 +557,13 @@ class HermesRuntime implements RuntimeAdapter {
         if (railManager) {
           const shouldTerminate = await railManager.runShouldTerminate(
             conversationHistory,
-            { content: toolResult.output, turns: turn + 1, totalTokens }
+            { content: toolResult.output, turns: turn, totalTokens }
           )
           if (shouldTerminate) {
             return {
-              content: `任务循环被 Rail 终止（已完成 ${turn + 1} 轮）。\n\n${toolResult.output}`,
+              content: `任务循环被 Rail 终止（已完成 ${turn} 轮）。\n\n${toolResult.output}`,
               thinking: thinkingAccumulated,
-              turns: turn + 1,
+              turns: turn,
               stoppedReason: 'rail_terminated',
               durationMs: Date.now() - start,
               toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
@@ -576,19 +579,26 @@ class HermesRuntime implements RuntimeAdapter {
           { role: 'assistant', content: result.content },
           { role: 'user', content: `[工具执行结果] ${toolCall.toolName}:\n${toolResult.success ? toolResult.output : `错误：${toolResult.error}`}` }
         )
-      }
-
-      // 达到最大轮次
-      return {
-        content: `⚠️ 已达到最大 ReAct 循环轮次（${maxTurns}），以下是最后一轮的工具调用记录：\n\n使用工具：${toolsUsed.join(', ') || '无'}`,
-        thinking: thinkingAccumulated,
-        turns: maxTurns,
-        stoppedReason: 'max_turns_reached',
-        durationMs: Date.now() - start,
-        toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
-        inputTokens: totalInputTokens,
-        outputTokens: totalOutputTokens,
-        totalTokens,
+        const loopStopReason = loopProgress.record([{
+          tool: toolCall.toolName,
+          args: toolCall.args,
+          success: toolResult.success,
+          output: toolResult.output,
+          error: toolResult.error,
+        }])
+        if (loopStopReason) {
+          return {
+            content: `工具循环已停止：${loopStopReason}`,
+            thinking: thinkingAccumulated,
+            turns: turn,
+            stoppedReason: 'repeated_tool_loop',
+            durationMs: Date.now() - start,
+            toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+            inputTokens: totalInputTokens,
+            outputTokens: totalOutputTokens,
+            totalTokens,
+          }
+        }
       }
     } catch (e) {
       const errMsg = `Hermes SDK 调用失败：${(e as Error).message}`
@@ -656,10 +666,8 @@ class OpenClawRuntime implements RuntimeAdapter {
     }
     const prompt = buildPrompt(messages)
     const modelEnv = buildModelEnv(options.modelConfig)
-    const args: string[] = [
-      '--no-tui',
-      '--max-turns', String(options.maxTurns || 8),
-    ]
+    const args: string[] = ['--no-tui']
+    if (options.maxTurns) args.push('--max-turns', String(options.maxTurns))
     if (options.openclawAgent) args.push('--agent', options.openclawAgent)
     const modelId = options.modelConfig?.model || options.model
     if (modelId) args.push('--model', modelId)
@@ -676,7 +684,7 @@ class OpenClawRuntime implements RuntimeAdapter {
       )
       return {
         content: stdout.trim(),
-        turns: options.maxTurns || 8,
+        turns: 1,
         stoppedReason: 'completed',
         durationMs: Date.now() - start,
         stderr: stderr.trim() || undefined,
@@ -940,10 +948,8 @@ class AtomCodeRuntime implements RuntimeAdapter {
     const prompt = buildPrompt(messages)
     const modelEnv = buildModelEnv(options.modelConfig)
     // AtomCode 官方推荐 --prompt-file 传递长 prompt（与 -p 互斥）
-    const args: string[] = [
-      '--verbose', // 工具调用打到 stderr，stdout 保持纯净回复
-      '--max-turns', String(options.maxTurns || 8),
-    ]
+    const args: string[] = ['--verbose'] // 工具调用打到 stderr，stdout 保持纯净回复
+    if (options.maxTurns) args.push('--max-turns', String(options.maxTurns))
     // 优先使用平台配置的 model + provider
     const modelId = options.modelConfig?.model || options.model
     if (modelId) args.push('--model', modelId)
@@ -967,7 +973,7 @@ class AtomCodeRuntime implements RuntimeAdapter {
       )
       return {
         content: stdout.trim(),
-        turns: options.maxTurns || 8,
+        turns: 1,
         stoppedReason: 'completed',
         durationMs: Date.now() - start,
         stderr: stderr.trim() || undefined,

@@ -103,6 +103,8 @@ src/components/
 | `sidebar.tsx` | 13 个导航视图项，分组组织，折叠/展开，移动端响应式 |
 | `chat-view.tsx` | SSE 流式事件处理，工具调用展示，@ 提及 |
 | `message-content.tsx` | Markdown (GFM) + 代码语法高亮 (15+ 语言) + thinking 面板 + Mermaid |
+| `knowledge-view.tsx` | 知识库列表、Monaco Markdown 编辑与默认 GFM 详情渲染 |
+| `tasks-view.tsx` | 任务看板、定时配置与所有任务卡片的手动启动状态 |
 | `chat-input.tsx` | @ 提及选择器，文件上传，快捷指令栏，联网搜索开关 |
 | `shell-layout.tsx` | Sidebar+Header+Footer+CommandPalette+DetailPanel 组合 |
 | `agent-detail-panel.tsx` | 运行统计图表，配置详情，历史版本 |

@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest'
+import { ToolLoopProgressTracker } from '@/lib/tool-loop-progress'
+
+describe('ToolLoopProgressTracker', () => {
+  const observation = {
+    tool: 'read_file',
+    args: { path: 'notes.md' },
+    success: true,
+    output: 'same content',
+  }
+
+  it('连续三次相同工具、参数与结果时停止', () => {
+    const tracker = new ToolLoopProgressTracker()
+    expect(tracker.record([observation])).toBeNull()
+    expect(tracker.record([observation])).toBeNull()
+    expect(tracker.record([observation])).toContain('连续 3 次')
+  })
+
+  it('参数或结果变化时视为新进展', () => {
+    const tracker = new ToolLoopProgressTracker()
+    tracker.record([observation])
+    tracker.record([observation])
+    expect(tracker.record([{ ...observation, args: { path: 'other.md' } }])).toBeNull()
+    expect(tracker.record([{ ...observation, output: 'new content' }])).toBeNull()
+  })
+
+  it('对象参数的键顺序不影响重复判断', () => {
+    const tracker = new ToolLoopProgressTracker()
+    tracker.record([{ ...observation, args: { path: 'notes.md', line: 1 } }])
+    tracker.record([{ ...observation, args: { line: 1, path: 'notes.md' } }])
+    expect(tracker.record([{ ...observation, args: { path: 'notes.md', line: 1 } }])).toContain('连续 3 次')
+  })
+})

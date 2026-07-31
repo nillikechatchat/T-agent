@@ -281,7 +281,7 @@ sequenceDiagram
     LLM->>LLM: resolveModel() 模型解析
     LLM-->>Hermes: token / thinking / tool_call 事件
     Hermes-->>Client: SSE 流式推送
-    loop 工具调用循环 (max 12 turns)
+    loop 工具调用循环 (持续产生新进展)
         Hermes->>Constraint: ConstraintEngine.run(toolCall)
         Constraint->>Constraint: pre-tool Hook 检查
         Constraint->>Constraint: 9 大检测器运行
@@ -299,6 +299,8 @@ sequenceDiagram
     Hermes-->>Client: done 事件 (含 token 用量)
     Hermes->>DB: 异步保存消息 / 更新统计
 ```
+
+Hermes 在每轮工具执行后由 `tool-loop-progress.ts` 比较工具名、规范化参数、成功状态和结果。连续三次相同观测会产生停止原因；参数、结果或工具变化会继续循环。此规则覆盖内建流式路径与 Hermes SDK 适配器，并保持 token、thinking、tool_call 和 done 的 SSE 顺序。
 
 `trace-context.ts` 在服务端使用 AsyncLocalStorage 保存 W3C `traceparent` 上下文。单聊和群聊 SSE 路由解析入站头或创建新上下文，并在 `X-Trace-Id`、响应 `traceparent` 和最终 `done` 事件中返回 trace ID；下游调用可注入当前追踪头。`otel-exporter.ts` 的 `TelemetryEvent` 统一表达 Span 的父子关系、生命周期、资源、语义属性和错误信息。Hermes 使用当前上下文创建 agent 根 Span，并为 LLM、RAG、工具调用记录子 Span、实际耗时和工具失败信息；遥测写入维持 token、thinking、tool_call 与 done 的实时顺序。敏感属性保存为长度与 SHA-256 摘要，再投影到 `ObservabilityTrace` 与关联的 `TelemetrySpan` 本地存储；Trace 记录根 Span、采样决策和策略版本。单元测试覆盖有效与无效追踪头、精确 512 字符边界、语义属性映射及敏感字段摘要。
 

@@ -83,6 +83,7 @@ src/lib/
 | `tool-guard.ts` | 251 | 工具安全规则引擎 |
 | `security.ts` | 240 | Shell 安全/SSRF 防护 |
 | `workflow-engine.ts` | 232 | 工作流拓扑编排 |
+| `tool-loop-progress.ts` | 47 | 工具循环重复与无进展检测 |
 
 ## 依赖
 
@@ -98,6 +99,7 @@ hermes.ts
 ├── llm.ts (resolveModel, streamChatCompletion)
 ├── runtime.ts (executeWithRuntime)
 ├── tools.ts (executeTool, listBuiltinTools)
+├── tool-loop-progress.ts (重复调用与结果检测)
 ├── local-runtime.ts (memory.buildContext)
 ├── workflow-engine.ts (parseWorkflowMentions, executeWorkflow)
 ├── knowledge.ts (buildKnowledgeContext)

@@ -213,7 +213,7 @@ bun run db:reset       # 重置数据库
 | 文件 | kebab-case | `agent-config.ts` |
 | 类 | PascalCase | `ConstraintEngine` |
 | 函数 | camelCase | `buildKnowledgeContext` |
-| 常量 | SCREAMING_SNAKE | `MAX_TOOL_TURNS` |
+| 常量 | SCREAMING_SNAKE | `REPEATED_OBSERVATION_LIMIT` |
 | React 组件 | PascalCase | `ChatView` |
 | 接口/类型 | PascalCase | `StreamSnapshot` |
 

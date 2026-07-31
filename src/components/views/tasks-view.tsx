@@ -291,6 +291,16 @@ function TaskCard({
             )}
           />
         </div>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 w-full text-xs"
+          onClick={(e) => { e.stopPropagation(); onRun(task.id) }}
+          disabled={isRunning}
+        >
+          {isRunning ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Play className="h-3.5 w-3.5 mr-1.5" />}
+          {isRunning ? '执行中' : '启动任务'}
+        </Button>
       </CardContent>
     </Card>
   )
@@ -737,7 +747,7 @@ export function TasksView() {
     }
   }
 
-  // 立即执行（手动触发定时任务）
+  // 立即执行任务
   const handleRun = async (id: string) => {
     setRunningTaskId(id)
     const tid = toast.loading('正在执行任务，请稍候...')
@@ -746,7 +756,7 @@ export function TasksView() {
         method: 'POST',
       })
       if (res.ok) {
-        toast.success('任务执行完成 ✨', { id: tid })
+        toast.success('任务执行完成', { id: tid })
       } else {
         toast.error('执行失败：' + (res.error || '未知错误'), { id: tid })
       }

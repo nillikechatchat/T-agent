@@ -7,7 +7,7 @@
 Knowledge Base 存储结构化知识条目，包括标题、分类、标签、Markdown 内容和自动计算的摘要。在对话构建上下文时，相关条目通过关键词搜索注入系统提示词，提供检索增强生成能力。
 
 **关键特征**:
-- Markdown 格式富文本内容
+- Markdown 格式富文本内容，详情默认按 GitHub Flavored Markdown 渲染
 - 自动计算摘要和字数
 - 按 agentId 隔离查询（每个 Agent 可见自己创建的 + 同 tag 的 + 全局条目）
 - Shared Selective Memory: 同 tag 智能体知识条目自动可见
@@ -86,6 +86,7 @@ flowchart LR
 2. **自动字数**: 创建和更新时自动计算 `wordCount`
 3. **查询隔离**: 搜索和列表 API 按 agentId 隔离，确保数据安全
 4. **经验升学**: `promoteExperienceToKnowledge()` 仅当累计 >= 3 条未整合经验且总重要性 >= 2.0 时触发
+5. **Markdown 展示**: 知识库详情查看模式使用 `react-markdown` 和 `remark-gfm` 渲染正文；编辑模式保留 Monaco Markdown 编辑器
 
 ## 生命周期
 

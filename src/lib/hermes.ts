@@ -38,6 +38,7 @@ import { getTraceManager } from '@/lib/otel-exporter'
 import { getHITLManager, ApprovalLevel } from '@/lib/hitl-manager'
 import { adaptiveTokenSettings, DEFAULT_TOKEN_POLICY, fallbackTokenPolicy, optimizeChatMessages, stablePromptCacheKey, type TokenOptimizationScope } from '@/lib/token-optimization'
 import { recordTokenOptimizationRun, resolveTokenOptimizationPolicy } from '@/lib/token-optimization-service'
+import { ToolLoopProgressTracker } from '@/lib/tool-loop-progress'
 
 const logger = createNamedLogger('hermes')
 
@@ -87,7 +88,6 @@ export interface HermesOptions {
   conversationId?: string // 当前会话 ID（用于排除自身，避免记忆循环）
   userId?: string // 发起对话的用户，用于隔离工作流等用户资源
   tokenScope?: TokenOptimizationScope
-  maxToolTurns?: number // 工具调用循环上限（默认 12，参考竞品：Vercel AI SDK 5~20、LangChain 15）
   // 流式中断断点续跑
   resumeSnapshot?: StreamSnapshot // 恢复已有检查点继续生成
   onCheckpoint?: (snapshot: StreamSnapshot) => void | Promise<void> // 每轮工具循环后回调检查点
@@ -600,7 +600,6 @@ export async function hermesChat(
   const runtimeOptions: RuntimeOptions = {
     model,
     temperature,
-    maxTurns: options.maxToolTurns ?? 12,
     systemPrompt: fullSystemPrompt,
     timeout: runtimeConfig.timeout as number | undefined,
     workingDir: runtimeConfig.workingDir as string | undefined,
@@ -1021,7 +1020,7 @@ export async function* hermesChatStream(
     }
 
     const runtimeOptions: RuntimeOptions = {
-      model, temperature, maxTurns: options.maxToolTurns ?? 12, systemPrompt: fullSystemPrompt,
+      model, temperature, systemPrompt: fullSystemPrompt,
       timeout: runtimeConfig.timeout as number | undefined,
       workingDir: runtimeConfig.workingDir as string | undefined,
       provider: runtimeConfig.provider as string | undefined,
@@ -1058,10 +1057,6 @@ export async function* hermesChatStream(
         for (const toolName of result.toolsUsed) {
           yield { type: 'tool_call', tool: toolName, args: undefined, result: undefined }
         }
-      }
-      // maxTurns 截断兜底提示：避免用户看到"工具调用不完整就结束"而困惑
-      if (result.stoppedReason === 'max_turns_reached') {
-        reply += '\n\n---\n⚠️ 已达到最大 ReAct 循环轮次，任务可能未完成。可继续发送消息让智能体接着做。'
       }
       // 接入物理约束引擎：检测运行时回复是否偷懒/幻觉/过早终止
       const runtimeConstraintEngine = createConstraintEngine({ agentId: agentId || '' })
@@ -1133,13 +1128,9 @@ export async function* hermesChatStream(
   // 5. built-in 运行时：真流式 + 工具执行循环
   // 接入物理约束引擎：9 大反惰性检测器在工具调用与 LLM 回复节点生效
   // 工具调用全链路流式：LLM 声明 tool_call → 立即 yield「工具开始」→ executeTool() → yield「工具结果」→ 追加 tool role 消息 → 再次调用 LLM → 直到无 tool_call
-  // 工具循环上限（参考竞品：Vercel AI SDK 5~20、LangChain 15、OpenAI/Claude 无硬限默认 10~20）
-  const MAX_TOOL_TURNS = options.maxToolTurns ?? 12
-
   const constraintEngine = createConstraintEngine({
     agentId: agentId || '',
-    // 不设 FSM 转换次数硬上限 —— 外层 while (toolTurn <= MAX_TOOL_TURNS) 循环
-    // 已提供工具轮次约束，FSM 在此仅负责状态追踪 + 9 大检测器，不应作为次级阻断条件
+    // 不设 FSM 转换次数硬上限，由工具循环进展检测决定何时停止。
     maxTransitions: Number.MAX_SAFE_INTEGER,
   })
 
@@ -1214,8 +1205,9 @@ export async function* hermesChatStream(
       }
     }
 
-    // 工具执行循环：LLM 输出 tool_call → 执行工具 → 追加结果 → 再次调用 LLM → 直到无 tool_call
-    while (toolTurn <= MAX_TOOL_TURNS) {
+    // 工具执行循环：LLM 输出 tool_call → 执行工具 → 追加结果 → 再次调用 LLM → 直到无 tool_call 或无进展
+    const loopProgress = new ToolLoopProgressTracker()
+    while (true) {
       toolTurn++
       let turnHasToolCall = false
       let turnReply = ''
@@ -1313,14 +1305,6 @@ export async function* hermesChatStream(
 
       // 本轮无工具调用：LLM 已给出最终回复，退出循环
       if (!turnHasToolCall) break
-
-      // 达到工具循环上限：追加兜底提示，避免突然中断
-      if (toolTurn > MAX_TOOL_TURNS) {
-        const notice = '\n\n⚠️ 已达到工具调用次数上限，停止继续调用工具。'
-        yield { type: 'token', content: notice }
-        fullReply += notice
-        break
-      }
 
       // 追加 assistant 消息（含所有 tool_calls），快照需要完整上下文
       chatMessages.push({
@@ -1462,6 +1446,20 @@ export async function* hermesChatStream(
       if (blockedCallIds.size > 0) {
         hitlPaused = true
         yield { type: 'token', content: '\n\n⏸️ 工具调用已暂停，等待审批…' }
+        break
+      }
+      const loopStopReason = loopProgress.record(toolResults.map((item) => ({
+        tool: item.name,
+        args: item.args,
+        success: item.result.success,
+        output: item.result.output,
+        error: item.result.error,
+      })))
+      if (loopStopReason) {
+        const notice = `\n\n工具循环已停止：${loopStopReason}`
+        yield { type: 'token', content: notice }
+        fullReply += notice
+        logger.warn('工具循环停止', { agentId, conversationId, toolTurn, reason: loopStopReason })
         break
       }
       // 循环继续：LLM 基于工具结果再次回复
