@@ -8,6 +8,9 @@
 
 ### 新增
 
+- **Firecracker 沙箱替代 E2B**：代码执行沙箱由 E2B 云服务迁移至自托管 Firecracker microVM；新增 `FirecrackerSandboxProvider` 通过 Unix socket HTTP API 管理 VM 生命周期；VM 内部通过 SSH 执行命令、SCP 传输文件；沙箱降级链调整为 Firecracker -> Docker -> Local；Prisma `SandboxConfig` 的 `e2bApiKey`/`e2bTemplate` 替换为 `firecrackerKernelPath`/`firecrackerRootfsPath`/`firecrackerVmUser`/`firecrackerVmPassword`。
+- **动态记忆增长与稀疏选择性检索 (Google Memory Caching)**：新增 `src/lib/memory-growth.ts` 实现自适应记忆容量管理；`Conversation` 模型新增 `complexityTier` 字段；`MemoryGrowthLog` 模型追踪记忆容量变化；工具循环中定期创建记忆检查点用于稀疏检索；API 路由根据对话复杂度自适应调整历史消息窗口（20/30/50/80 条）；`forget` 方法改用动态上限替代固定 `MEMORY_LIMIT=500`。
+- **基于复杂度的 Token 预算缩放**：`scaleTokenBudgetByComplexity` 支持四档复杂度（simple/moderate/complex/very_complex）的 Token 预算自适应缩放。
 - **知识库 Markdown、任务启动与循环进展控制**：知识库详情默认按 GFM 渲染；所有任务卡片提供启动操作并展示运行中状态；Hermes 内建流式和 SDK 工具循环移除固定轮次数，通过连续三次相同工具、参数与结果检测无进展并停止，CLI 适配器不再注入默认最大轮次。
 - **AI 智能体设计工厂**：新增受认证保护的 `/api/agent-factory`，基于已配置的模型将想法、领域和场景生成结构化人格、规则、交付物与工作流；智能体管理页提供生成预览和一键创建入口，并自动绑定匹配的推荐技能。
 - **可查询 Span 存储**：`ObservabilityTrace` 新增根 Span、采样和策略版本元数据；新增 `TelemetrySpan` 关联表，持久化 Span 父子关系、类型、状态、属性摘要和错误分类。

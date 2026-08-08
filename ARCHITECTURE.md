@@ -8,7 +8,7 @@
 
 - A2A 服务按智能体配置显式启用；任务、状态与取消请求通过 Bearer 调用方令牌匹配 `allowedCallers`。
 - HITL 暂停事件由对话 SSE 透传，审批快照作为续接检查点；通过审批后的“继续”请求会先执行获批工具，再恢复模型循环。
-- E2B 密钥只以加密形式保存，Sandbox API 按智能体归属授权并仅返回密钥存在状态。
+- Firecracker 沙箱通过 Unix socket HTTP API 管理 microVM 生命周期，SSH 执行命令，文件通过 SCP 传输。
 
 ---
 

@@ -6,6 +6,29 @@ export type TokenTaskTier = 'routine' | 'high_stakes' | 'creative' | 'determinis
 
 export type TokenCompressionProfile = 'conservative' | 'balanced' | 'aggressive'
 
+// 模型 API 定价（美元/百万 token），用于成本追踪
+// 参考各模型官方定价，优先匹配最新版本
+const MODEL_PRICING: Record<string, { input: number; output: number }> = {
+  'deepseek-chat': { input: 0.27, output: 1.10 },
+  'deepseek-reasoner': { input: 0.55, output: 2.19 },
+  'gpt-5.1': { input: 1.50, output: 8.00 },
+  'gpt-5': { input: 2.50, output: 10.00 },
+  'claude-opus-4-5': { input: 15.00, output: 75.00 },
+  'claude-sonnet-4-5': { input: 3.00, output: 15.00 },
+  'gemini-2.5-pro': { input: 1.25, output: 10.00 },
+  'gemini-2.5-flash': { input: 0.15, output: 0.60 },
+}
+
+export function estimateApiCost(model: string | undefined, inputTokens: number, outputTokens: number): number {
+  if (!model || inputTokens < 0 || outputTokens < 0) return 0
+  const pricing = MODEL_PRICING[model]
+  if (!pricing) {
+    // 对未知模型使用中等区间（$1/$4 per MTok）
+    return (inputTokens / 1_000_000) * 1.0 + (outputTokens / 1_000_000) * 4.0
+  }
+  return (inputTokens / 1_000_000) * pricing.input + (outputTokens / 1_000_000) * pricing.output
+}
+
 export type ContextSource =
   | 'system'
   | 'user'
@@ -189,6 +212,40 @@ export function adaptiveTokenSettings(policy: TokenPolicy, content: string): Ada
       skillBudget: scale(policy.skillBudget),
       toolBudget: scale(policy.toolBudget),
     },
+  }
+}
+
+// 基于复杂度的自适应预算缩放（MC 论文核心：容量随复杂度增长）
+export type ComplexityTier = 'simple' | 'moderate' | 'complex' | 'very_complex'
+
+const COMPLEXITY_MULTIPLIERS: Record<ComplexityTier, number> = {
+  simple: 0.8,
+  moderate: 1.0,
+  complex: 1.4,
+  very_complex: 2.0,
+}
+
+export function scaleTokenBudgetByComplexity(
+  policy: TokenPolicy,
+  complexityTier: ComplexityTier,
+  toolDepth: number
+): TokenPolicy {
+  const baseMultiplier = COMPLEXITY_MULTIPLIERS[complexityTier]
+  const depthBonus = Math.min(toolDepth * 0.05, 0.3)
+  const finalMultiplier = baseMultiplier + depthBonus
+
+  const scale = (budget: number) => Math.max(1, Math.round(budget * finalMultiplier))
+
+  return {
+    ...policy,
+    inputBudget: scale(policy.inputBudget),
+    outputBudget: scale(policy.outputBudget),
+    historyBudget: scale(policy.historyBudget),
+    retrievalBudget: scale(policy.retrievalBudget),
+    skillBudget: scale(policy.skillBudget),
+    toolBudget: scale(policy.toolBudget),
+    fallbackInputBudget: scale(policy.fallbackInputBudget),
+    fallbackOutputBudget: scale(policy.fallbackOutputBudget),
   }
 }
 

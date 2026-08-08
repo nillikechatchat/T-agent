@@ -2,6 +2,7 @@ import { createHash } from 'crypto'
 import { db } from '@/lib/db'
 import {
   DEFAULT_TOKEN_POLICY,
+  estimateApiCost,
   type ContextFragment,
   type TokenOptimizationScope,
   type TokenPlan,
@@ -81,8 +82,13 @@ export async function recordTokenOptimizationRun(input: {
   cachedInputTokens?: number
   cacheWriteTokens?: number
   upgradedFromRunId?: string
+  model?: string
 }): Promise<void> {
   if (!input.policyId) return
+
+  const inputTokens = input.inputActual ?? input.plan.inputTokensEstimated
+  const outputTokens = input.outputActual ?? 0
+  const costCents = Math.round(estimateApiCost(input.model, inputTokens, outputTokens) * 100 * 100) / 100
 
   const run = await db.tokenOptimizationRun.create({
     data: {
@@ -104,6 +110,8 @@ export async function recordTokenOptimizationRun(input: {
       cachedInputTokens: input.cachedInputTokens ?? null,
       cacheWriteTokens: input.cacheWriteTokens ?? null,
       upgradedFromRunId: input.upgradedFromRunId ?? null,
+      model: input.model ?? null,
+      costCents: costCents > 0 ? costCents : null,
     },
   })
   const fragments = [...input.plan.selected, ...input.plan.excluded]

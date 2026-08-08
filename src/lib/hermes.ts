@@ -14,7 +14,7 @@
 import { db } from '@/lib/db'
 import { streamChatCompletion, resolveModel, type StreamChunk, type ChatMessage, type OpenAITool } from '@/lib/llm'
 import { executeWithRuntime, type RuntimeType, type RuntimeMessage, type RuntimeOptions } from '@/lib/runtime'
-import { executeTool, listBuiltinTools, getBuiltinTools, getToolsForAgent, type ToolDefinition, type BuiltinTool } from '@/lib/tools'
+import { executeTool, listBuiltinTools, getToolsForAgent, type ToolDefinition } from '@/lib/tools'
 import { localRuntime } from '@/lib/local-runtime'
 import { createNamedLogger } from '@/lib/logger'
 import { createExecutionTrace } from '@/lib/harness-evolution/trace-service'
@@ -29,6 +29,11 @@ import {
   extractTasksFromReply,
   scheduleMemoryExtraction
 } from '@/lib/memory-context'
+import {
+  assessConversationComplexity,
+  adaptMemoryCapacity,
+  createMemoryCheckpoint,
+} from '@/lib/memory-growth'
 import { buildKnowledgeContext } from '@/lib/knowledge'
 import { initAgentConfigFiles } from '@/lib/agent-config'
 import { piEvolve, isPiAgent } from '@/lib/pi-evolution'
@@ -36,9 +41,9 @@ import { createConstraintEngine } from '@/lib/constraint'
 import { getAgenticRAGEngine } from '@/lib/agentic-rag'
 import { getTraceManager } from '@/lib/otel-exporter'
 import { getHITLManager, ApprovalLevel } from '@/lib/hitl-manager'
-import { adaptiveTokenSettings, DEFAULT_TOKEN_POLICY, fallbackTokenPolicy, optimizeChatMessages, stablePromptCacheKey, type TokenOptimizationScope } from '@/lib/token-optimization'
+import { adaptiveTokenSettings, DEFAULT_TOKEN_POLICY, fallbackTokenPolicy, optimizeChatMessages, scaleTokenBudgetByComplexity, stablePromptCacheKey, type TokenOptimizationScope, type ComplexityTier } from '@/lib/token-optimization'
 import { recordTokenOptimizationRun, resolveTokenOptimizationPolicy } from '@/lib/token-optimization-service'
-import { ToolLoopProgressTracker } from '@/lib/tool-loop-progress'
+import { ToolLoopProgressTracker, TOOL_LOOP_ROUND_LIMITS, DEFAULT_TOOL_LOOP_ROUNDS } from '@/lib/tool-loop-progress'
 
 const logger = createNamedLogger('hermes')
 
@@ -223,9 +228,10 @@ interface ValidationResult {
 
 /**
  * 验证 LLM 回复的完整性
- * 检测：回复过短、声称完成但无实质内容、包含错误关键词
+ * 借鉴 E-Bench 论文的确定性评分思路：不用 LLM 当裁判，纯规则引擎验证
+ * 检测：回复过短、声称完成但无实质内容、包含错误关键词、工具结果一致性
  */
-function validateReply(reply: string, userMessage: string): ValidationResult {
+function validateReply(reply: string, userMessage: string, toolResults?: Array<{ name: string; success: boolean; output: string }>): ValidationResult {
   const issues: string[] = []
   let severity: 'ok' | 'warn' | 'error' = 'ok'
 
@@ -265,6 +271,38 @@ function validateReply(reply: string, userMessage: string): ValidationResult {
       severity = 'warn'
       break
     }
+  }
+
+  // 5. 工具结果一致性：失败的工具调用不应声称成功（E-Bench 启发）
+  if (toolResults && toolResults.length > 0) {
+    const failedTools = toolResults.filter((t) => !t.success)
+    if (failedTools.length > 0 && hasCompletionMarker) {
+      const failedNames = [...new Set(failedTools.map((t) => t.name))].join('、')
+      issues.push(`工具 ${failedNames} 执行失败但回复声称完成`)
+      severity = 'warn'
+    }
+
+    // 6. 回复中是否引用了未使用的工具输出（幻觉检测）
+    const allOutputs = toolResults.map((t) => t.output).filter(Boolean).join(' ')
+    const uniqueTerms = new Set(
+      reply
+        .replace(/[，。！？；：、""''（）【】\n]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 5 && !allOutputs.includes(w))
+        .length
+    )
+    if (toolResults.length >= 3 && uniqueTerms > reply.length / 10) {
+      issues.push('回复包含大量未在工具输出中出现的长词（疑似幻觉）')
+      severity = 'warn'
+    }
+  }
+
+  // 7. 任务闭环验证：用户请求了具体操作，回复却只给了泛泛说明
+  const actionKeywords = /请|帮我|创建|修改|删除|添加|执行|运行|查找|搜索|分析|生成|计算|create|modify|delete|add|run|find|search|analyze|generate|calculate/i
+  const genericAnswerPattern = /你可以|你可以尝试|建议|consider|you can|try to|perhaps|maybe|或许|可能需要|请参考|参考以上|以上是/i
+  if (actionKeywords.test(userMessage) && genericAnswerPattern.test(reply) && !hasCompletionMarker) {
+    issues.push('用户请求具体操作但回复仅提供了泛泛建议（未闭环）')
+    severity = 'warn'
   }
 
   return { valid: severity !== 'error', issues, severity }
@@ -563,14 +601,34 @@ export async function hermesChat(
   }))
   const currentUserMessage = [...messages].reverse().find((message) => message.role === 'user')?.content || ''
   const adaptiveSettings = adaptiveTokenSettings(resolvedTokenPolicy.policy, currentUserMessage)
+
+  // 基于对话复杂度动态缩放 token 预算
+  let complexityAdjustedPolicy = adaptiveSettings.policy
+  if (agentId && conversationId) {
+    try {
+      const conv = await db.conversation.findUnique({
+        where: { id: conversationId },
+        select: { complexityTier: true, messageCount: true },
+      })
+      const toolDepthEstimate = Math.max(1, Math.ceil((conv?.messageCount || 0) / 4))
+      complexityAdjustedPolicy = scaleTokenBudgetByComplexity(
+        complexityAdjustedPolicy,
+        (conv?.complexityTier as ComplexityTier) || (adaptiveSettings.taskTier === 'high_stakes' ? 'complex' : 'simple'),
+        toolDepthEstimate
+      )
+    } catch {
+      // 复杂度读取失败使用默认预算
+    }
+  }
+
   let tokenPlan = optimizeChatMessages(
     fullSystemPrompt,
     messages.filter((m) => m.role !== 'system'),
-    adaptiveSettings.policy,
+    complexityAdjustedPolicy,
   )
   let fallbackUsed = false
   if (tokenPlan.status === 'budget_exceeded') {
-    tokenPlan = optimizeChatMessages(fullSystemPrompt, messages.filter((m) => m.role !== 'system'), fallbackTokenPolicy(adaptiveSettings.policy))
+    tokenPlan = optimizeChatMessages(fullSystemPrompt, messages.filter((m) => m.role !== 'system'), fallbackTokenPolicy(complexityAdjustedPolicy))
     fallbackUsed = tokenPlan.status === 'ready'
   }
   if (tokenPlan.status === 'budget_exceeded') {
@@ -739,6 +797,28 @@ export async function hermesChat(
     }).catch((e) => logger.warn('轨迹捕获失败', { agentId, error: (e as Error).message }))
   }
 
+  // 对话复杂度评估 + 自适应记忆容量（MC 论文核心）
+  if (agentId && conversationId && lastUserMsg) {
+    try {
+      const startTime = options.startedAt || Date.now() - 60000
+      const elapsedMs = Math.max(0, Date.now() - startTime)
+      const estimatedTopicCount = new Set(
+        messages.map((m) => m.content.slice(0, 50))
+      ).size
+      const memoryHitCount = (memoryContext?.match(/### /g) || []).length
+      const complexity = assessConversationComplexity({
+        turnCount: 1,
+        toolCallDepth: 0,
+        topicDiversity: Math.min(estimatedTopicCount, 10),
+        memoryReferenceCount: memoryHitCount,
+        elapsedTimeMinutes: Math.round(elapsedMs / 60000 * 10) / 10,
+      })
+      adaptMemoryCapacity(agentId, complexity, conversationId)
+    } catch {
+      // 复杂度评估失败不阻塞主流程
+    }
+  }
+
   tracer.endAgentTrace(otTrace, reply, 'completed').catch(() => {})
   recordTokenOptimizationRun({
     policyId: resolvedTokenPolicy.id,
@@ -754,6 +834,7 @@ export async function hermesChat(
     taskTier: adaptiveSettings.taskTier,
     compressionProfile: adaptiveSettings.compressionProfile,
     promptCacheKey: stablePromptCacheKey(agentId, adaptiveSettings.policy.version, fullSystemPrompt),
+    model,
   }).catch(() => {})
 
   return { reply, workflowsExecuted, inputTokens, outputTokens, totalTokens }
@@ -989,14 +1070,36 @@ export async function* hermesChatStream(
     policy: { ...DEFAULT_TOKEN_POLICY, scope: tokenScope },
   }))
   const adaptiveSettings = adaptiveTokenSettings(resolvedTokenPolicy.policy, lastUserMsg?.content || '')
+
+  // 基于对话复杂度动态缩放 token 预算（MC 论文核心：容量随复杂度增长）
+  let complexityAdjustedPolicy = adaptiveSettings.policy
+  let conversationComplexityTier: string | null = null
+  if (agentId && conversationId) {
+    try {
+      const conv = await db.conversation.findUnique({
+        where: { id: conversationId },
+        select: { complexityTier: true, messageCount: true },
+      })
+      conversationComplexityTier = conv?.complexityTier || null
+      const toolDepthEstimate = Math.max(1, Math.ceil((conv?.messageCount || 0) / 4))
+      complexityAdjustedPolicy = scaleTokenBudgetByComplexity(
+        complexityAdjustedPolicy,
+        (conversationComplexityTier as ComplexityTier) || (adaptiveSettings.taskTier === 'high_stakes' ? 'complex' : 'simple'),
+        toolDepthEstimate
+      )
+    } catch {
+      // 复杂度读取失败使用默认预算
+    }
+  }
+
   let tokenPlan = optimizeChatMessages(
     fullSystemPrompt,
     messages.filter((m) => m.role !== 'system'),
-    adaptiveSettings.policy,
+    complexityAdjustedPolicy,
   )
   let fallbackUsed = false
   if (tokenPlan.status === 'budget_exceeded') {
-    tokenPlan = optimizeChatMessages(fullSystemPrompt, messages.filter((m) => m.role !== 'system'), fallbackTokenPolicy(adaptiveSettings.policy))
+    tokenPlan = optimizeChatMessages(fullSystemPrompt, messages.filter((m) => m.role !== 'system'), fallbackTokenPolicy(complexityAdjustedPolicy))
     fallbackUsed = tokenPlan.status === 'ready'
   }
   if (tokenPlan.status === 'budget_exceeded') {
@@ -1109,6 +1212,7 @@ export async function* hermesChatStream(
           taskTier: adaptiveSettings.taskTier,
           compressionProfile: adaptiveSettings.compressionProfile,
           promptCacheKey: stablePromptCacheKey(agentId, adaptiveSettings.policy.version, fullSystemPrompt),
+         model,
        }).catch(() => {})
       // done 之后的异步操作（不阻塞流式）
       // 自动将回复中的代码块保存到工作空间
@@ -1206,7 +1310,9 @@ export async function* hermesChatStream(
     }
 
     // 工具执行循环：LLM 输出 tool_call → 执行工具 → 追加结果 → 再次调用 LLM → 直到无 tool_call 或无进展
-    const loopProgress = new ToolLoopProgressTracker()
+    // 自适应轮次上限：基于对话复杂度动态调整（E-Bench 论文启发：复杂任务需要更多步）
+    const complexityRoundLimit = TOOL_LOOP_ROUND_LIMITS[conversationComplexityTier || 'simple'] || DEFAULT_TOOL_LOOP_ROUNDS
+    const loopProgress = new ToolLoopProgressTracker(complexityRoundLimit)
     while (true) {
       toolTurn++
       let turnHasToolCall = false
@@ -1472,6 +1578,16 @@ export async function* hermesChatStream(
           usage,
         })
       }
+      // 创建记忆检查点（MC 论文核心：定期保存记忆状态快照用于稀疏检索）
+      if (agentId && conversationId) {
+        createMemoryCheckpoint({
+          agentId,
+          conversationId,
+          turnIndex: toolTurn,
+          topicDigest: (lastUserMsg?.content || '').slice(0, 100),
+          memoryIds: [],
+        }).catch((e) => logger.warn('记忆检查点创建失败', { agentId, error: (e as Error).message }))
+      }
     }
 
     if (workflowsExecuted.length > 0) {
@@ -1482,7 +1598,12 @@ export async function* hermesChatStream(
     }
 
     // 执行闭环：流式结束后验证回复（不阻塞流式，验证为同步纯函数）
-    const validation = validateReply(fullReply, lastUserMsg?.content || '')
+    const toolResultsForValidation = allToolCalls.map((tc) => ({
+      name: tc.name,
+      success: tc.success,
+      output: tc.result,
+    }))
+    const validation = validateReply(fullReply, lastUserMsg?.content || '', toolResultsForValidation)
     if (validation.severity === 'error') {
       // 严重问题：追加提示让用户知道（不撤回已输出内容）
       const notice = '\n\n---\n⚠️ 系统检测到此回复可能存在质量问题，已记录以便后续改进。'
@@ -1523,6 +1644,7 @@ export async function* hermesChatStream(
       taskTier: adaptiveSettings.taskTier,
       compressionProfile: adaptiveSettings.compressionProfile,
       promptCacheKey: stablePromptCacheKey(agentId, adaptiveSettings.policy.version, fullSystemPrompt),
+      model,
     }).catch(() => {})
 
     // 执行 post_message Hook（借鉴 scale-engine Shield，异步不阻塞）
@@ -1544,6 +1666,28 @@ export async function* hermesChatStream(
     // 异步记忆提取
     if (agentId && conversationId && lastUserMsg) {
       scheduleMemoryExtraction(agentId, conversationId, lastUserMsg.content, fullReply)
+
+      // 对话复杂度评估（MC 论文核心：动态调整记忆容量）
+      try {
+        const startTime = options.startedAt || Date.now() - 60000
+        const elapsedMs = Math.max(0, Date.now() - startTime)
+        const estimatedTopicCount = new Set(
+          [...messages, { role: 'user' as const, content: fullReply }]
+            .filter((m) => m.role === 'user')
+            .map((m) => m.content.slice(0, 50))
+        ).size
+        const memoryHitCount = (memoryContext.match(/### /g) || []).length + (ragContext.match(/### /g) || []).length
+        const complexity = assessConversationComplexity({
+          turnCount: toolTurn,
+          toolCallDepth: allToolCalls.length,
+          topicDiversity: Math.min(estimatedTopicCount, 10),
+          memoryReferenceCount: memoryHitCount,
+          elapsedTimeMinutes: Math.round(elapsedMs / 60000 * 10) / 10,
+        })
+        adaptMemoryCapacity(agentId, complexity, conversationId)
+      } catch {
+        // 复杂度评估失败不阻塞主流程
+      }
     }
     // 异步任务提取
     if (agentId && conversationId && fullReply) {

@@ -1,6 +1,6 @@
 // ====================================================
 // 沙箱提供者接口
-// 定义代码执行沙箱的统一抽象，支持 E2B / Docker / Local 三种提供者
+// 定义代码执行沙箱的统一抽象，支持 Firecracker / Docker / Local 三种提供者
 // ====================================================
 
 // ----------------------------------------------------
@@ -48,7 +48,7 @@ export interface Sandbox {
   destroy(): Promise<void>
 }
 
-export type SandboxProviderType = 'e2b' | 'docker' | 'local'
+export type SandboxProviderType = 'firecracker' | 'docker' | 'local'
 
 export interface SandboxProvider {
   readonly type: SandboxProviderType
@@ -76,10 +76,10 @@ export function getAvailableProviders(): SandboxProvider[] {
 }
 
 // ----------------------------------------------------
-// 自动选择提供者（优先 E2B → Docker → Local）
+// 自动选择提供者（优先 Firecracker → Docker → Local）
 // ----------------------------------------------------
 
-const PROVIDER_FALLBACK_ORDER: SandboxProviderType[] = ['e2b', 'docker', 'local']
+const PROVIDER_FALLBACK_ORDER: SandboxProviderType[] = ['firecracker', 'docker', 'local']
 
 /**
  * 自定义错误类，用于表示没有可用沙箱提供者，供调用方 instanceof 检测降级
@@ -97,14 +97,14 @@ export async function getBestSandboxProvider(
 ): Promise<SandboxProvider> {
   // 查询 agent 专属沙箱配置优先
   let configPreferredType = preferredType
-  let hasAgentE2bKey = false
+  let hasAgentFirecracker = false
   try {
     const { db } = await import('@/lib/db')
     const config = await db.sandboxConfig.findUnique({ where: { agentId } })
     if (config?.provider) {
       configPreferredType = config.provider as SandboxProviderType
     }
-    hasAgentE2bKey = Boolean(config?.e2bApiKey)
+    hasAgentFirecracker = Boolean(config?.firecrackerKernelPath || config?.firecrackerRootfsPath)
   } catch {}
 
   const ordered = configPreferredType
@@ -115,8 +115,7 @@ export async function getBestSandboxProvider(
     const provider = providerRegistry.get(type)
     if (!provider) continue
     try {
-      // E2B 密钥可按智能体配置；实际 SDK/密钥校验由 createSandbox 完成。
-      if (type === 'e2b' && hasAgentE2bKey) return provider
+      if (type === 'firecracker' && hasAgentFirecracker) return provider
       if (await provider.healthCheck()) {
         return provider
       }

@@ -10,6 +10,7 @@ import { createNamedLogger } from '@/lib/logger'
 import type { WorkflowExecutionResult } from '@/lib/workflow-engine'
 import { getHITLManager } from '@/lib/hitl-manager'
 import { createTraceContext, injectTraceHeaders, withTraceContext } from '@/lib/trace-context'
+import { assessConversationComplexity } from '@/lib/memory-growth'
 
 const logger = createNamedLogger('chat-stream')
 
@@ -88,11 +89,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           isResume,
         })
 
-        // 3. 获取历史消息
+        // 3. 获取历史消息（自适应窗口：根据对话复杂度动态调整，不超过 80 条）
+        const messageCount = await db.message.count({ where: { conversationId: id } })
+        // 基于对话轮次粗略评估复杂度，复杂对话保留更多历史
+        const roughComplexity = assessConversationComplexity({
+          turnCount: messageCount,
+          toolCallDepth: 0,
+          topicDiversity: messageCount > 20 ? 2 : 1,
+        })
+        const historyLimit = roughComplexity.tier === 'very_complex' ? 80
+          : roughComplexity.tier === 'complex' ? 50
+          : roughComplexity.tier === 'moderate' ? 30
+          : 20
         let history = await db.message.findMany({
           where: { conversationId: id },
           orderBy: { createdAt: 'asc' },
-          take: 20,
+          take: historyLimit,
         })
 
         // 若存在流式中断检查点则恢复上下文

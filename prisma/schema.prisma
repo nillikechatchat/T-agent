@@ -86,6 +86,7 @@ model Agent {
   tokenOptimizationPolicies TokenOptimizationPolicy[]
   tokenOptimizationRuns TokenOptimizationRun[]
   collabModeConfig     CollabModeConfig?
+  memoryGrowthLogs     MemoryGrowthLog[]
 
   @@index([createdBy])
 }
@@ -271,15 +272,16 @@ model EvolutionRelease {
 }
 
 model Conversation {
-  id        String    @id @default(cuid())
-  agentId   String
-  title     String    @default("New Conversation")
-  pinned    Boolean   @default(false)
-  createdBy String    @default("") // 创建者用户 ID
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  messages  Message[]
+  id             String    @id @default(cuid())
+  agentId        String
+  title          String    @default("New Conversation")
+  pinned         Boolean   @default(false)
+  createdBy      String    @default("") // 创建者用户 ID
+  complexityTier String    @default("simple") // 对话复杂度等级（MC 论文核心：simple/moderate/complex/very_complex）
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  agent          Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  messages       Message[]
 
   @@index([agentId])
   @@index([createdBy])
@@ -589,15 +591,17 @@ model McpServer {
 // 代码执行沙箱配置
 // ====================================================
 model SandboxConfig {
-  id          String   @id @default(cuid())
-  agentId     String   @unique
-  provider    String   @default("auto")   // auto, e2b, docker, local
-  e2bApiKey   String?                     // 加密存储
-  e2bTemplate String   @default("base")   // base, python, node
-  maxTimeout  Int      @default(300000)   // 5 min (ms)
-  allowNetwork Boolean @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id                    String   @id @default(cuid())
+  agentId               String   @unique
+  provider              String   @default("auto")   // auto, firecracker, docker, local
+  firecrackerKernelPath String?                     // Firecracker kernel 镜像路径
+  firecrackerRootfsPath String?                     // Firecracker rootfs 镜像路径
+  firecrackerVmUser     String   @default("root")   // Firecracker VM SSH 用户
+  firecrackerVmPassword String?                     // 加密存储 Firecracker VM SSH 密码
+  maxTimeout            Int      @default(300000)   // 5 min (ms)
+  allowNetwork          Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 }
 
 // ====================================================
@@ -1008,6 +1012,8 @@ model TokenOptimizationRun {
   cachedInputTokens     Int?
   cacheWriteTokens      Int?
   upgradedFromRunId     String?
+  model                 String?  // 使用的模型 ID，用于成本追溯
+  costCents             Float?   // 预估 API 成本（美分）
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
   policy                TokenOptimizationPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
@@ -1164,4 +1170,20 @@ model CollabModeConfig {
   agent     Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// 记忆增长日志（MC 论文核心：跟踪记忆容量随对话复杂度的动态变化）
+model MemoryGrowthLog {
+  id              String   @id @default(cuid())
+  agentId         String
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  conversationId  String   @default("")
+  previousLimit   Int      // 调整前的记忆容量上限
+  newLimit        Int      // 调整后的记忆容量上限
+  complexityTier  String   @default("simple") // 当前对话复杂度等级
+  complexityScore Float    @default(0.0) // 复杂度评分
+  trigger         String   @default("auto") // 触发方式：auto/checkpoint/dream
+  createdAt       DateTime @default(now())
+
+  @@index([agentId, createdAt])
 }

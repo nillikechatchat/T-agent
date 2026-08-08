@@ -15,14 +15,17 @@ import { FALLBACK_MODEL } from '@/lib/constants'
 
 /**
  * 记忆总量上限：超过此数量触发自动遗忘
- * 防止 token 膨胀导致上下文污染和行为漂移
+ * 动态上限由 memory-growth.ts 的 getPolicy().currentMemoryLimit 提供；
+ * 此处为静态回退（当 memory-growth 模块不可用时使用）
+ * 与 memory-growth.ts 的 DEFAULT_BASELINE_MEMORY_LIMIT 保持一致
  */
-const MEMORY_LIMIT = 500
+const MEMORY_LIMIT = 300
 
 /**
- * 遗忘阈值：超过 MEMORY_LIMIT 时，按 importance 升序清理至阈值内
+ * 遗忘批量数：超过上限时，批量清理超出部分
+ * 取上限的 10% + 额外缓冲，避免频繁触发遗忘
  */
-const FORGET_BATCH = 50
+const FORGET_BATCH = Math.ceil(MEMORY_LIMIT * 0.1) + 10
 
 /**
  * 去重相似度阈值：Jaccard 相似度 >= 此值视为重复
@@ -46,11 +49,12 @@ const MAX_CONTENT_LENGTH = 2000
 
 /**
  * 防污染黑名单关键词（出现则拒绝写入）
+ * 仅匹配明确的注入/攻击模式，避免误伤正常内容
  */
 const POLLUTION_MARKERS = [
   '<script', 'javascript:', 'onerror=', 'onload=',
-  'sql injection', 'drop table', '--',
-  'http://', 'https://', // 避免把 URL 当作事实存储
+  'drop table', 'sql injection',
+  'exec(', 'eval(',
 ]
 
 // ----------------------------------------------------
@@ -413,8 +417,9 @@ class MemoryModule {
   }
 
   /**
-   * 去重：基于 Jaccard 相似度合并重复记忆
+   * 去重：合并相似记忆中评分较低的那条
    * 保留 importance 更高的那条，另一条合并到保留项的 metadata.duplicates 中后删除
+   * 使用分桶策略将 O(n^2) 降至 O(n*k^2)，其中 k 为每个桶内的平均条目数
    * 返回被合并删除的记忆数量
    */
   async deduplicate(agentId: string): Promise<number> {
@@ -426,19 +431,65 @@ class MemoryModule {
         select: { id: true, content: true, summary: true, importance: true, metadata: true },
       })
 
+      if (memories.length < 2) return 0
+
+      // 分桶：按内容长度区间分组，仅同桶内比较
+      const BUCKET_SIZE = 100
+      const buckets = new Map<number, typeof memories>()
+      for (const mem of memories) {
+        const bucket = Math.floor(mem.content.length / BUCKET_SIZE)
+        if (!buckets.has(bucket)) buckets.set(bucket, [])
+        buckets.get(bucket)!.push(mem)
+      }
+
       const toDelete: Array<{ id: string; mergeInto: string }> = []
       const kept = new Set<string>()
 
-      for (let i = 0; i < memories.length; i++) {
-        if (kept.has(memories[i].id)) continue
-        for (let j = i + 1; j < memories.length; j++) {
-          if (kept.has(memories[j].id)) continue
-          const sim = jaccardSimilarity(memories[i].content, memories[j].content)
-          if (sim >= DEDUP_SIMILARITY_THRESHOLD) {
-            // 保留 importance 更高的（i 已按 importance desc 排序，所以保留 i）
-            toDelete.push({ id: memories[j].id, mergeInto: memories[i].id })
-            kept.add(memories[j].id)
+      for (const bucketMemories of buckets.values()) {
+        if (bucketMemories.length < 2) continue
+        for (let i = 0; i < bucketMemories.length; i++) {
+          if (kept.has(bucketMemories[i].id)) continue
+          for (let j = i + 1; j < bucketMemories.length; j++) {
+            if (kept.has(bucketMemories[j].id)) continue
+            const sim = jaccardSimilarity(bucketMemories[i].content, bucketMemories[j].content)
+            if (sim >= DEDUP_SIMILARITY_THRESHOLD) {
+              // 保留 importance 更高的（已按 importance desc 排序，所以保留 i）
+              toDelete.push({ id: bucketMemories[j].id, mergeInto: bucketMemories[i].id })
+              kept.add(bucketMemories[j].id)
+            }
           }
+        }
+      }
+
+      if (toDelete.length === 0) return 0
+
+      // 将被删除记忆的 ID 记录到保留项的 metadata.duplicates（版本回滚依据）
+      for (const item of toDelete) {
+        try {
+          const target = memories.find((m) => m.id === item.mergeInto)
+          if (!target) continue
+          let metadata: Record<string, unknown> = {}
+          try { metadata = JSON.parse(target.metadata || '{}') } catch {}
+          const dups = Array.isArray(metadata.duplicates) ? metadata.duplicates as string[] : []
+          if (!dups.includes(item.id)) dups.push(item.id)
+          metadata.duplicates = dups
+          metadata.lastDedupAt = new Date().toISOString()
+          await db.memory.update({
+            where: { id: item.mergeInto },
+            data: { metadata: JSON.stringify(metadata) },
+          })
+          await db.memory.delete({ where: { id: item.id } })
+        } catch {
+          // 单条删除失败跳过
+        }
+      }
+
+      return toDelete.length
+    } catch (e) {
+      console.error('[localRuntime.memory.deduplicate] error:', (e as Error).message)
+      return 0
+    }
+  }
         }
       }
 
@@ -483,11 +534,23 @@ class MemoryModule {
       const count = await db.memory.count({ where: { agentId } })
       let toDeleteIds: string[] = []
 
-      // 1. 超过上限：按 importance 升序清理
-      if (count > MEMORY_LIMIT) {
-        const overflow = count - MEMORY_LIMIT + FORGET_BATCH
+      // 动态获取自适应记忆上限（MC 论文核心：容量随复杂度增长）
+      let memoryLimit = MEMORY_LIMIT
+      try {
+        const { getPolicy } = await import('@/lib/memory-growth')
+        memoryLimit = getPolicy(agentId).currentMemoryLimit
+      } catch {
+        // memory-growth 不可用时回退到固定上限
+      }
+
+      // 1. 超过上限：按 importance 升序清理（排除检查点和经验）
+      if (count > memoryLimit) {
+        const overflow = count - memoryLimit + FORGET_BATCH
         const lowValue = await db.memory.findMany({
-          where: { agentId },
+          where: {
+            agentId,
+            category: { notIn: ['memory_checkpoint', 'experience'] },
+          },
           orderBy: [{ importance: 'asc' }, { lastAccessed: 'asc' }],
           take: overflow,
           select: { id: true },
@@ -504,8 +567,7 @@ class MemoryModule {
             agentId,
             importance: { lt: 0.5 },
             lastAccessed: { lt: staleThreshold },
-            // 保留经验沉淀类记忆（category='experience'）避免丢失教训
-            category: { not: 'experience' },
+            category: { notIn: ['memory_checkpoint', 'experience'] },
           },
           select: { id: true },
         })

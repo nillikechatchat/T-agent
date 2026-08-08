@@ -143,7 +143,7 @@ const deleteFileTool: BuiltinTool = {
 }
 
 // 5. Shell 命令执行工具（沙箱隔离 + 本地降级）
-// E2B/Docker 优先，不可用时降级到本地受限进程执行
+// Firecracker/Docker 优先，不可用时降级到本地受限进程执行
 const shellTool: BuiltinTool = {
   definition: {
     name: 'shell',
@@ -178,7 +178,7 @@ const shellTool: BuiltinTool = {
 
     // 3. 尝试沙箱执行
     try {
-      // 导入模块时注册 E2B、Docker 与本地 Provider。
+      // 导入模块时注册 Firecracker、Docker 与本地 Provider。
       await import('@/lib/code-sandbox')
       const { getBestSandboxProvider } = await import('@/lib/sandbox-provider')
       const provider = await getBestSandboxProvider(agentId)

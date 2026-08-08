@@ -229,7 +229,7 @@ bun run db:generate      # 生成 Prisma 客户端
 | v7.3 | Pi-Agent 自我进化 + 记忆/梦境激活 |
 | v7.4 | 整体 Review · 版本统一 · 死代码清理 |
 | **v7.8** | **约束引擎修复 · 记忆知识对齐 · Shared Memory · TrustX 风险评分** |
-| **v8.1** | **E2B 沙箱 + Agentic RAG + OTel/Langfuse + HITL + A2A** |
+| **v8.1** | **Firecracker 沙箱 + Agentic RAG + OTel/Langfuse + HITL + A2A** |
 
 ---
 

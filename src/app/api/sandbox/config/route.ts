@@ -17,16 +17,20 @@ async function authorizeAgent(agentId: string, userId: string, role: string) {
 function serializeConfig(config: {
   agentId: string
   provider: string
-  e2bApiKey?: string | null
-  e2bTemplate: string
+  firecrackerKernelPath?: string | null
+  firecrackerRootfsPath?: string | null
+  firecrackerVmUser: string
+  hasFirecrackerConfig: boolean
   maxTimeout: number
   allowNetwork: boolean
 }) {
   return {
     agentId: config.agentId,
     provider: config.provider,
-    hasE2bApiKey: Boolean(config.e2bApiKey),
-    e2bTemplate: config.e2bTemplate,
+    hasFirecrackerConfig: config.hasFirecrackerConfig,
+    firecrackerKernelPath: config.firecrackerKernelPath,
+    firecrackerRootfsPath: config.firecrackerRootfsPath,
+    firecrackerVmUser: config.firecrackerVmUser,
     maxTimeout: config.maxTimeout,
     allowNetwork: config.allowNetwork,
   }
@@ -45,8 +49,26 @@ export async function GET(req: NextRequest) {
 
   const config = await db.sandboxConfig.findUnique({ where: { agentId } })
   return NextResponse.json(config
-    ? serializeConfig(config)
-    : { agentId, provider: 'auto', hasE2bApiKey: false, e2bTemplate: 'base', maxTimeout: 300000, allowNetwork: false })
+    ? serializeConfig({
+      agentId: config.agentId,
+      provider: config.provider,
+      firecrackerKernelPath: config.firecrackerKernelPath,
+      firecrackerRootfsPath: config.firecrackerRootfsPath,
+      firecrackerVmUser: config.firecrackerVmUser,
+      hasFirecrackerConfig: Boolean(config.firecrackerKernelPath || config.firecrackerRootfsPath),
+      maxTimeout: config.maxTimeout,
+      allowNetwork: config.allowNetwork,
+    })
+    : {
+      agentId,
+      provider: 'auto',
+      hasFirecrackerConfig: false,
+      firecrackerKernelPath: null,
+      firecrackerRootfsPath: null,
+      firecrackerVmUser: 'root',
+      maxTimeout: 300000,
+      allowNetwork: false,
+    })
 }
 
 export async function PUT(req: NextRequest) {
@@ -61,26 +83,39 @@ export async function PUT(req: NextRequest) {
   if (authorizationError) return authorizationError
 
   const body = await req.json()
-  const { provider, e2bApiKey, e2bTemplate, maxTimeout, allowNetwork } = body
+  const { provider, firecrackerKernelPath, firecrackerRootfsPath, firecrackerVmUser, firecrackerVmPassword, maxTimeout, allowNetwork } = body
 
   const config = await db.sandboxConfig.upsert({
     where: { agentId },
     create: {
       agentId,
       provider: provider || 'auto',
-      e2bApiKey: e2bApiKey ? encryptApiKey(e2bApiKey) : null,
-      e2bTemplate: e2bTemplate || 'base',
+      firecrackerKernelPath: firecrackerKernelPath || null,
+      firecrackerRootfsPath: firecrackerRootfsPath || null,
+      firecrackerVmUser: firecrackerVmUser || 'root',
+      firecrackerVmPassword: firecrackerVmPassword ? encryptApiKey(firecrackerVmPassword) : null,
       maxTimeout: maxTimeout || 300000,
       allowNetwork: allowNetwork || false,
     },
     update: {
-      provider: provider || 'auto',
-      ...(e2bApiKey !== undefined ? { e2bApiKey: e2bApiKey ? encryptApiKey(e2bApiKey) : null } : {}),
-      ...(e2bTemplate !== undefined ? { e2bTemplate } : {}),
+      ...(provider !== undefined ? { provider } : {}),
+      ...(firecrackerKernelPath !== undefined ? { firecrackerKernelPath: firecrackerKernelPath || null } : {}),
+      ...(firecrackerRootfsPath !== undefined ? { firecrackerRootfsPath: firecrackerRootfsPath || null } : {}),
+      ...(firecrackerVmUser !== undefined ? { firecrackerVmUser } : {}),
+      ...(firecrackerVmPassword !== undefined ? { firecrackerVmPassword: firecrackerVmPassword ? encryptApiKey(firecrackerVmPassword) : null } : {}),
       ...(maxTimeout !== undefined ? { maxTimeout } : {}),
       ...(allowNetwork !== undefined ? { allowNetwork } : {}),
     },
   })
 
-  return NextResponse.json(serializeConfig(config))
+  return NextResponse.json(serializeConfig({
+    agentId: config.agentId,
+    provider: config.provider,
+    firecrackerKernelPath: config.firecrackerKernelPath,
+    firecrackerRootfsPath: config.firecrackerRootfsPath,
+    firecrackerVmUser: config.firecrackerVmUser,
+    hasFirecrackerConfig: Boolean(config.firecrackerKernelPath || config.firecrackerRootfsPath),
+    maxTimeout: config.maxTimeout,
+    allowNetwork: config.allowNetwork,
+  }))
 }
