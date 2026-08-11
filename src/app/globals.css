@@ -288,12 +288,6 @@
   animation: stagger-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* 聚焦环优化 */
-*:focus-visible {
-  outline: 2px solid oklch(0.62 0.15 162 / 0.6);
-  outline-offset: 2px;
-}
-
 /* 选中文字配色 */
 ::selection {
   background: oklch(0.62 0.15 162 / 0.25);
