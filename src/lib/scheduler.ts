@@ -9,6 +9,7 @@ import { hermesChat } from '@/lib/hermes'
 import { fetchAihotItems } from '@/lib/llm'
 import { createKnowledge } from '@/lib/knowledge'
 import { createNamedLogger } from '@/lib/logger'
+import { findDueIntentions, fireIntention, expireStaleIntentions } from '@/lib/prospective-memory'
 
 const logger = createNamedLogger('scheduler')
 
@@ -330,6 +331,23 @@ async function tick() {
     }
   } catch (e) {
     logger.error('tick 出错', { error: (e as Error).message })
+  }
+  // 前瞻记忆：扫描到期意图并触发，定期清理过期意图
+  try {
+    const due = await findDueIntentions(now)
+    for (const item of due) {
+      try {
+        await fireIntention(item.id)
+      } catch (e) {
+        logger.error('前瞻意图触发失败', { id: item.id, error: (e as Error).message })
+      }
+    }
+    // 每小时整点附近做一次过期清理（利用分钟抖动，幂等安全）
+    if (now.getMinutes() === 0) {
+      await expireStaleIntentions()
+    }
+  } catch (e) {
+    logger.error('前瞻记忆 tick 出错', { error: (e as Error).message })
   } finally {
     running = false
   }

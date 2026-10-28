@@ -87,7 +87,34 @@ model Agent {
   tokenOptimizationRuns TokenOptimizationRun[]
   collabModeConfig     CollabModeConfig?
   memoryGrowthLogs     MemoryGrowthLog[]
+  prospectiveMemories  ProspectiveMemory[]
 
+  @@index([createdBy])
+}
+
+// 前瞻记忆（Prospective Memory）：延迟意图登记 + 时机触发
+// 让智能体"记住要在正确时机行动"，实现长周期主动式助理
+model ProspectiveMemory {
+  id             String    @id @default(cuid())
+  agentId        String
+  agent          Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  conversationId String    @default("") // 来源会话
+  intention      String    // 延迟意图描述（如"用户说周五发布后提醒复盘"）
+  triggerType    String    @default("time") // time（时间触发）, context（上下文触发）, manual（手动）
+  triggerAt      DateTime? // time 类型：计划触发时间
+  contextTags    String    @default("") // context 类型：逗号分隔触发关键词（命中即触发）
+  status         String    @default("pending") // pending, triggered, cancelled, expired
+  firedAt        DateTime? // 实际触发时间
+  firedTaskId    String    @default("") // 触发后生成的执行任务 ID
+  fireResult     String    @default("") // 触发执行结果摘要
+  importance     Float     @default(0.6) // 重要性 0-1（触发提示注入优先级）
+  source         String    @default("conversation") // conversation, manual, dream
+  createdBy      String    @default("") // 创建者用户 ID
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([agentId, status, triggerAt])
+  @@index([conversationId])
   @@index([createdBy])
 }
 
