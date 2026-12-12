@@ -272,7 +272,7 @@ export async function createMemoryCheckpoint(params: {
           category: { notIn: ['memory_checkpoint'] },
         },
         select: { id: true },
-        orderBy: { updatedAt: 'desc' },
+        orderBy: { lastAccessed: 'desc' },
         take: 50,
       })
       resolvedMemoryIds = recentMemories.map((m) => m.id)

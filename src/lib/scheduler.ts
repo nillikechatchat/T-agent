@@ -297,8 +297,8 @@ let running = false
 async function tick() {
   if (running) return // 防止重入
   running = true
+  const now = new Date()
   try {
-    const now = new Date()
     const dueTasks = await db.task.findMany({
       where: {
         scheduleEnabled: true,

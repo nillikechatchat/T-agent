@@ -9,6 +9,7 @@
 // ====================================================
 
 import { db } from '@/lib/db'
+import { buildSubagentContractPrompt } from '@/lib/engineering-harness'
 import { ensureWorkspace } from '@/lib/workspace'
 
 // 子智能体任务信息
@@ -121,13 +122,21 @@ export async function executeSubagentTask(taskId: string): Promise<string> {
 
     // 4. 动态导入 hermesChat 避免循环依赖
     const { hermesChat } = await import('@/lib/hermes')
+    const childAgent = await db.agent.findUnique({
+      where: { id: task.childAgentId },
+      select: { type: true },
+    })
+    const contractPrompt = buildSubagentContractPrompt({
+      subagentType: childAgent?.type || 'assistant',
+      task: task.task,
+    })
 
     // 5. 调用 hermesChat 执行任务
     const result = await hermesChat(
       [
         {
           role: 'user',
-          content: task.task,
+          content: contractPrompt,
         },
       ],
       {

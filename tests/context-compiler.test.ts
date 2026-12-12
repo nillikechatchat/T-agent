@@ -1,0 +1,163 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({
+  buildContext: vi.fn(),
+  buildFullContext: vi.fn(),
+  loadSkillsContext: vi.fn(),
+  buildKnowledgeContext: vi.fn(),
+  ensureWorkspace: vi.fn(),
+  readFile: vi.fn(),
+  initAgentConfigFiles: vi.fn(),
+  parseWorkflowMentions: vi.fn(),
+  resolveWorkflow: vi.fn(),
+  executeWorkflow: vi.fn(),
+  formatWorkflowResult: vi.fn(),
+  traceRagRetrieve: vi.fn(),
+}))
+
+vi.mock('@/lib/db', () => ({
+  db: { agent: { findUnique: vi.fn() } },
+}))
+vi.mock('@/lib/local-runtime', () => ({
+  localRuntime: { memory: { buildContext: mocks.buildContext } },
+}))
+vi.mock('@/lib/agentic-rag', () => ({
+  getAgenticRAGEngine: () => ({ buildFullContext: mocks.buildFullContext }),
+}))
+vi.mock('@/lib/knowledge', () => ({
+  buildKnowledgeContext: mocks.buildKnowledgeContext,
+}))
+vi.mock('@/lib/agent-config', () => ({
+  initAgentConfigFiles: mocks.initAgentConfigFiles,
+}))
+vi.mock('@/lib/otel-exporter', () => ({
+  getTraceManager: () => ({ traceRagRetrieve: mocks.traceRagRetrieve }),
+}))
+vi.mock('@/lib/workflow-engine', () => ({
+  parseWorkflowMentions: mocks.parseWorkflowMentions,
+  resolveWorkflow: mocks.resolveWorkflow,
+  executeWorkflow: mocks.executeWorkflow,
+  formatWorkflowResult: mocks.formatWorkflowResult,
+}))
+vi.mock('@/lib/skills', () => ({
+  loadSkillsContext: mocks.loadSkillsContext,
+}))
+vi.mock('@/lib/workspace', () => ({
+  ensureWorkspace: mocks.ensureWorkspace,
+  readFile: mocks.readFile,
+}))
+
+import { compileExecutionContext, loadAgentRuntimeConfig } from '@/lib/execution/context-compiler'
+
+const baseOptions = {
+  agentId: 'agent-1',
+  conversationId: 'conversation-1',
+  userId: 'user-1',
+  messages: [{ role: 'user' as const, content: '帮我分析当前架构' }],
+  defaultSystemPrompt: '默认系统提示',
+}
+
+describe('Context Compiler', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.buildContext.mockResolvedValue('### 记忆\n用户偏好简洁回答')
+    mocks.buildFullContext.mockResolvedValue('### 检索结果\n架构资料')
+    mocks.loadSkillsContext.mockResolvedValue({ context: '## 技能\n架构分析' })
+    mocks.buildKnowledgeContext.mockResolvedValue('知识库内容')
+    mocks.ensureWorkspace.mockResolvedValue('C:/workspace/agent-1')
+    mocks.readFile.mockImplementation(async (_agentId: string, file: string) =>
+      file === 'personality.md' ? '严谨、直接' : '先验证再发布'
+    )
+    mocks.initAgentConfigFiles.mockResolvedValue(undefined)
+    mocks.parseWorkflowMentions.mockReturnValue([])
+  })
+
+  it('统一编译所有上下文来源并输出可观测报告', async () => {
+    const result = await compileExecutionContext(baseOptions)
+
+    expect(result.systemPrompt).toContain('默认系统提示')
+    expect(result.systemPrompt).toContain('架构资料')
+    expect(result.systemPrompt).toContain('架构分析')
+    expect(result.systemPrompt).toContain('知识库内容')
+    expect(result.systemPrompt).toContain('严谨、直接')
+    expect(result.systemPrompt).toContain('先验证再发布')
+    expect(result.sources.map((source) => source.name)).toEqual([
+      'memory',
+      'rag',
+      'workflow',
+      'skills',
+      'knowledge',
+      'workspace',
+      'rules',
+    ])
+    expect(result.sources.every((source) => source.durationMs >= 0)).toBe(true)
+    expect(result.totalContextBytes).toBe(result.systemPrompt.length)
+  })
+
+  it('单个上下文来源失败时降级且不阻塞执行', async () => {
+    mocks.buildFullContext.mockRejectedValue(new Error('RAG unavailable'))
+    mocks.buildKnowledgeContext.mockRejectedValue(new Error('knowledge unavailable'))
+
+    const result = await compileExecutionContext(baseOptions)
+
+    expect(result.systemPrompt).toContain('默认系统提示')
+    expect(result.systemPrompt).toContain('用户偏好简洁回答')
+    const rag = result.sources.find((source) => source.name === 'rag')
+    expect(rag).toMatchObject({ included: false, error: 'RAG unavailable' })
+  })
+
+  it('使用 RAG 时不重复注入记忆上下文', async () => {
+    const result = await compileExecutionContext(baseOptions)
+
+    expect(result.systemPrompt).toContain('架构资料')
+    expect(result.systemPrompt).not.toContain('用户偏好简洁回答')
+  })
+
+  it('无智能体时不读取任何智能体专属上下文', async () => {
+    const result = await compileExecutionContext({
+      ...baseOptions,
+      agentId: undefined,
+      conversationId: undefined,
+    })
+
+    expect(result.systemPrompt).toBe('默认系统提示')
+    expect(result.sources).toEqual([
+      expect.objectContaining({ name: 'workflow', included: false }),
+    ])
+    expect(mocks.buildContext).not.toHaveBeenCalled()
+    expect(mocks.ensureWorkspace).not.toHaveBeenCalled()
+  })
+
+  it('解析并执行工作流引用', async () => {
+    mocks.parseWorkflowMentions.mockReturnValue(['review'])
+    mocks.resolveWorkflow.mockResolvedValue({ id: 'workflow-1', name: '架构评审' })
+    mocks.executeWorkflow.mockResolvedValue({ steps: [{ agentName: '评审智能体' }] })
+    mocks.formatWorkflowResult.mockReturnValue('工作流评审结果')
+
+    const result = await compileExecutionContext({
+      ...baseOptions,
+      messages: [{ role: 'user', content: '@review 评审当前架构' }],
+    })
+
+    expect(result.workflowsExecuted).toHaveLength(1)
+    expect(result.systemPrompt).toContain('工作流评审结果')
+    expect(mocks.executeWorkflow).toHaveBeenCalledWith('workflow-1', '评审当前架构', 'user-1')
+  })
+
+  it('非法运行时配置回退为空对象', async () => {
+    const { db } = await import('@/lib/db')
+    vi.mocked(db.agent.findUnique).mockResolvedValue({
+      runtime: 'hermes',
+      runtimeConfig: '{invalid',
+      name: '测试智能体',
+      type: 'assistant',
+    } as never)
+
+    await expect(loadAgentRuntimeConfig('agent-1')).resolves.toEqual({
+      runtimeType: 'hermes',
+      runtimeConfig: {},
+      agentName: '测试智能体',
+      agentType: 'assistant',
+    })
+  })
+})

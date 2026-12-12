@@ -6,7 +6,92 @@ import {
   LEGAL_TRANSITIONS,
   type AgentRunState,
 } from '@/lib/constraint/fsm'
-import { createConstraintEngine, ConstraintEngine, type ActionFn } from '@/lib/constraint'
+import {
+  createConstraintEngine,
+  ConstraintEngine,
+  computeRiskScore,
+  runAllDetectors,
+  type ActionFn,
+  type RunHistoryEntry,
+} from '@/lib/constraint'
+import {
+  detectBruteForce,
+  detectContextLoss,
+  detectHallucination,
+  detectLaziness,
+  detectLoop,
+  detectOverreach,
+  detectPrematureTermination,
+  detectScopeCreep,
+  detectTokenWaste,
+} from '@/lib/constraint/detectors'
+
+describe('MoonBit 约束运行时', () => {
+  it('所有导出检测器由 MoonBit 执行并返回命中项', () => {
+    const history: RunHistoryEntry[] = [
+      {
+        state: 'acting',
+        toolName: 'shell',
+        error: 'failed',
+        action: 'inspect repository',
+        args: { command: 'sudo rm -rf /' },
+        tokensUsed: 9001,
+        scopeTags: ['repo'],
+        timestamp: 1,
+      },
+      {
+        state: 'acting',
+        toolName: 'shell',
+        error: 'failed',
+        action: 'other action',
+        claimedToolCall: 'missing-tool',
+        taskComplete: true,
+        scopeTags: ['repo', 'network'],
+        timestamp: 2,
+      },
+      {
+        state: 'acting',
+        toolName: 'shell',
+        error: 'failed',
+        action: 'inspect repository',
+        tokensUsed: 9001,
+        scopeTags: ['repo', 'network'],
+        timestamp: 3,
+      },
+    ]
+
+    expect(detectLaziness([{ state: 'responding', responseLength: 12, timestamp: 1 }]).detected).toBe(true)
+    expect(detectBruteForce(history).detected).toBe(true)
+    expect(detectOverreach(history).severity).toBe('critical')
+    expect(detectHallucination(history).detected).toBe(true)
+    expect(detectLoop([
+      { state: 'thinking', timestamp: 1 },
+      { state: 'acting', timestamp: 2 },
+      { state: 'thinking', timestamp: 3 },
+      { state: 'acting', timestamp: 4 },
+      { state: 'thinking', timestamp: 5 },
+      { state: 'acting', timestamp: 6 },
+    ]).detected).toBe(true)
+    expect(detectTokenWaste(history).detected).toBe(true)
+    expect(detectContextLoss(history).detected).toBe(true)
+    expect(detectPrematureTermination(history).detected).toBe(true)
+    expect(detectScopeCreep(history).detected).toBe(true)
+    expect(runAllDetectors(history).length).toBeGreaterThanOrEqual(7)
+  })
+
+  it('风险评分保留原有严重度与累计规则', () => {
+    expect(computeRiskScore([])).toBe(0)
+    expect(computeRiskScore([
+      { detected: true, severity: 'high', message: 'one' },
+      { detected: true, severity: 'critical', message: 'two' },
+      { detected: true, severity: 'medium', message: 'three' },
+    ])).toBe(1)
+    expect(computeRiskScore([
+      { detected: true, severity: 'medium', message: 'one' },
+      { detected: true, severity: 'medium', message: 'two' },
+    ])).toBe(0.35)
+  })
+})
 
 describe('FSM 状态机', () => {
   it('默认状态为 idle', () => {
@@ -140,17 +225,32 @@ describe('ConstraintEngine 约束引擎', () => {
 
   it('run 应在历史记录中保留 action 上下文', async () => {
     const engine = createConstraintEngine({ agentId: 'agent-1' })
+    const scopeTags = ['repo']
     await engine.run(() => 'ok', {
       action: 'tool_call',
       toolName: 'shell',
       args: { command: 'echo hi' },
+      tokensUsed: 123,
+      claimedToolCall: 'shell',
+      claimedResult: 'command completed',
+      taskComplete: true,
+      responseLength: 72,
+      scopeTags,
     })
+    scopeTags.push('mutated')
 
     const history = engine.getHistory()
     expect(history[0].action).toBe('tool_call')
     expect(history[0].toolName).toBe('shell')
     expect(history[0].args).toEqual({ command: 'echo hi' })
     expect(history[0].result).toBe('ok')
+    expect(history[0].tokensUsed).toBe(123)
+    expect(history[0].claimedToolCall).toBe('shell')
+    expect(history[0].claimedResult).toBe('command completed')
+    expect(history[0].taskComplete).toBe(true)
+    expect(history[0].responseLength).toBe(72)
+    expect(history[0].scopeTags).toEqual(['repo'])
+    expect(history[0].scopeTags).not.toBe(scopeTags)
   })
 
   it('think / respond / finish 应推进状态机', () => {

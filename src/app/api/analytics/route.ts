@@ -1,15 +1,17 @@
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { FALLBACK_MODEL } from '@/lib/constants'
+import { getRoutingLoadAnalytics } from '@/lib/protocol-stack/route-engine'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
-  const [agents, tasks, runs, conversations] = await Promise.all([
+  const [agents, tasks, runs, conversations, routingLoad] = await Promise.all([
     db.agent.findMany(),
     db.task.findMany(),
     db.agentRun.findMany({ orderBy: { createdAt: 'desc' }, take: 500 }),
     db.conversation.findMany(),
+    getRoutingLoadAnalytics(14).catch(() => null),
   ])
 
   const totalAgents = agents.length
@@ -119,5 +121,6 @@ export async function GET() {
     usageByModel,
     tokensByDayModel,
     modelNames,
+    routingLoad,
   })
 }

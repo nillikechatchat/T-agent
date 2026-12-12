@@ -74,7 +74,54 @@
 
 ## 🔒 物理约束层架构
 
+### 执行内核分层
+
+对标 2026 主流 Agent Harness 架构趋势（Context Engineering、Deterministic Verification、Governed Tool Execution、Durable Post-Turn Evolution），T-agent 将原本集中在 `src/lib/hermes.ts` 的大单体重构为四阶段执行内核（`src/lib/execution/`）+ MoonBit 确定性验证与约束引擎（`moonbit/`）：
+
+```
+请求进入
+    │
+    ▼
+[Stage 1] Context Compiler (src/lib/execution/context-compiler.ts)
+    ├─ memory      跨会话记忆
+    ├─ rag         Agentic RAG 检索
+    ├─ workflow    @工作流解析与执行
+    ├─ skills      按需技能检索
+    ├─ knowledge   知识库参考
+    ├─ workspace   工作空间边界
+    └─ rules       人格与行为规则
+    │  └─ 产出：单一编译系统提示 + 来源级可观测预算报告
+    │
+    ▼
+[Stage 2] Budget & Complexity Planner (src/lib/execution/budget-planner.ts)
+    ├─ 会话复杂度等级评估（agentId 行级隔离）
+    ├─ 自适应 Token 预算扩缩容 + 超限自动降级回退
+    ├─ 稳定 Prompt Cache Key 生成
+    └─ 自适应工具循环轮次上限（Simple/Moderate/Complex/VeryComplex）
+    │
+    ▼
+[Stage 3] Governed Tool Execution Gateway (src/lib/execution/tool-executor.ts)
+    ├─ MoonBit 物理约束前置拦截（越权/暴力重试/死循环/幻觉）
+    ├─ HITL 风险分级审批（HIGH/CRITICAL 快照暂停续跑，MEDIUM 会话级放行）
+    ├─ 内置工具 + MCP v2 流式工具统一调度与 OTEL Span 埋点
+    └─ MoonBit 工具循环进展与僵化评估（连续重复 / 连续 5 轮产出递减收敛）
+    │
+    ▼
+[Stage 4] Post-Turn Lifecycle Pipeline (src/lib/execution/post-turn-pipeline.ts)
+    ├─ MoonBit 确定性回复验证器（verifyReply：假完成/工具不一致/未闭环/长词幻觉评分）
+    ├─ 代码块产物自动语义化归档（output/{date}/{session}/）
+    └─ done 事件后异步进化闭环（经验沉淀→知识库晋升、记忆抽取、任务提取、自适应记忆容量、Pi/Harness 轨迹捕获）
+```
+
+- 同步与流式入口共用同一上下文编译逻辑，避免行为漂移。
+- 任一来源失败只降级该来源，不阻塞主执行链路。
+- RAG 命中时不再重复注入原始记忆上下文，控制提示膨胀。
+- 编译结果记录来源级可观测指标，便于定位延迟与上下文成本。
+- MoonBit 同时承担 FSM 状态转换、9 大行为检测器、风险评分、确定性输出验证器（Output Verifier）与工具循环进展评估器（Loop Progress Evaluator）。
+
 借鉴 SCALE OS 的"物理约束替代提示词自律"哲学，T-agent 实现了完整的物理约束层：
+
+FSM 转换规则、9 大行为检测器及风险评分由 `moonbit/` 中的 MoonBit 实现并编译至 JavaScript；TypeScript 层保留异步 Hook、Action 执行和引擎 API。`npm run dev`、`npm test` 和 `npm run build` 会先构建 MoonBit JS 运行时，独立检查与测试可使用 `npm run moonbit:check` 和 `npm run moonbit:test`。
 
 ### FSM 状态机
 
@@ -100,9 +147,10 @@
 - `idle` → `thinking`
 - `thinking` → `acting` | `responding` | `error`
 - `acting` → `observing` | `error`
-- `observing` → `thinking` | `responding`
-- `responding` → `done` | `thinking`
-- `error` → `done`
+- `observing` → `thinking` | `responding` | `error`
+- `responding` → `done` | `error`
+- `error` → `idle` | `done`
+- `done` → `idle`
 
 ### Hook 拦截器执行流程
 

@@ -1,4 +1,6 @@
 // ====================================================
+
+import { isLegalTransition as moonBitIsLegalTransition } from './moonbit-runtime'
 // FSM 状态机模块
 // 借鉴 SCALE OS 的"物理约束替代提示词自律"哲学，
 // 通过有限状态机约束 Agent 运行时的合法状态转换，
@@ -8,7 +10,7 @@
 // 1. 显式定义合法状态转换映射，非法转换直接抛错
 // 2. 限制最大转换次数，防止无限循环
 // 3. 记录完整状态历史，供检测器分析
-// 4. 纯 TypeScript 实现，浏览器端兼容（不依赖 async_hooks）
+// 4. 合法转换由 MoonBit JS runtime 提供，状态历史由 TypeScript 管理
 // ====================================================
 
 // Agent 运行时状态
@@ -21,16 +23,28 @@ export type AgentRunState =
   | 'error' // 错误状态
   | 'done' // 完成
 
-// 合法状态转换映射
-// key: 当前状态，value: 可转换到的目标状态列表
-export const LEGAL_TRANSITIONS: Record<AgentRunState, AgentRunState[]> = {
-  idle: ['thinking'],
-  thinking: ['acting', 'responding', 'error'],
-  acting: ['observing', 'error'],
-  observing: ['thinking', 'responding', 'error'],
-  responding: ['done', 'error'],
-  error: ['idle', 'done'],
-  done: ['idle'],
+const AGENT_RUN_STATES: AgentRunState[] = [
+  'idle',
+  'thinking',
+  'acting',
+  'observing',
+  'responding',
+  'error',
+  'done',
+]
+
+export const LEGAL_TRANSITIONS = Object.fromEntries(
+  AGENT_RUN_STATES.map((from) => [
+    from,
+    AGENT_RUN_STATES.filter((to) => moonBitIsLegalTransition(from, to)),
+  ])
+) as Record<AgentRunState, AgentRunState[]>
+
+export function isLegalTransition(
+  from: AgentRunState,
+  to: AgentRunState
+): boolean {
+  return moonBitIsLegalTransition(from, to)
 }
 
 // 状态历史记录条目
@@ -88,8 +102,7 @@ export class StateMachine {
 
   // 判断是否可转换到目标状态
   canTransitionTo(to: AgentRunState): boolean {
-    const allowed = LEGAL_TRANSITIONS[this.currentState] ?? []
-    return allowed.includes(to)
+    return isLegalTransition(this.currentState, to)
   }
 
   // 执行状态转换

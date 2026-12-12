@@ -31,13 +31,16 @@ import {
   Zap,
   CheckCircle2,
   AlertCircle,
+  Download,
 } from 'lucide-react'
 
 interface CustomProvider {
   id: string
   name: string
   baseUrl: string
-  apiKey: string
+  apiKey?: string
+  apiKeyMasked?: string
+  apiKeyConfigured?: boolean
   models: Array<{ id: string; name: string }>
   enabled: boolean
 }
@@ -50,11 +53,12 @@ export default function ProvidersSettingsPage() {
   const [form, setForm] = useState({ name: '', baseUrl: '', apiKey: '', enabled: true })
   const [showKey, setShowKey] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [syncingId, setSyncingId] = useState<string | null>(null)
 
   useEffect(() => {
-    api<CustomProvider[]>('/api/providers/custom')
+    api<{ providers: CustomProvider[] } | CustomProvider[]>('/api/providers/custom')
       .then((data) => {
-        setProviders(data)
+        setProviders(Array.isArray(data) ? data : data.providers || [])
         setLoading(false)
       })
       .catch((e) => {
@@ -62,6 +66,35 @@ export default function ProvidersSettingsPage() {
         setLoading(false)
       })
   }, [])
+
+  const handleSyncModels = async (p: CustomProvider) => {
+    setSyncingId(p.id)
+    try {
+      const res = await api<{
+        ok: boolean
+        latencyMs: number
+        discoveredCount: number
+        addedCount: number
+        models: Array<{ id: string; name: string }>
+        error?: string
+      }>(`/api/providers/custom/${p.id}/sync-models`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+      if (!res.ok) {
+        toast.error('模型拉取失败', { description: res.error })
+        return
+      }
+      setProviders((prev) =>
+        prev.map((item) => (item.id === p.id ? { ...item, models: res.models } : item))
+      )
+      toast.success(`已拉取 ${res.discoveredCount} 个模型，新增 ${res.addedCount} 个 (${res.latencyMs}ms)`)
+    } catch (e) {
+      toast.error('拉取模型失败', { description: (e as Error).message })
+    } finally {
+      setSyncingId(null)
+    }
+  }
 
   const openCreate = () => {
     setEditing(null)
@@ -72,7 +105,7 @@ export default function ProvidersSettingsPage() {
 
   const openEdit = (p: CustomProvider) => {
     setEditing(p)
-    setForm({ name: p.name, baseUrl: p.baseUrl, apiKey: p.apiKey, enabled: p.enabled })
+    setForm({ name: p.name, baseUrl: p.baseUrl, apiKey: p.apiKey || '', enabled: p.enabled })
     setShowKey(false)
     setDialogOpen(true)
   }
@@ -170,6 +203,20 @@ export default function ProvidersSettingsPage() {
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs gap-1"
+                      disabled={syncingId === p.id}
+                      onClick={() => handleSyncModels(p)}
+                    >
+                      {syncingId === p.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Download className="h-3 w-3" />
+                      )}
+                      拉取模型
+                    </Button>
                     <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(p)}>
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>

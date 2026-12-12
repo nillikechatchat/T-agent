@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
-import { addRoute, listRoutes, updateRoute, deleteRoute } from '@/lib/protocol-stack/route-engine'
+import {
+  addRoute,
+  listRoutes,
+  updateRoute,
+  deleteRoute,
+  getRoutingLoadAnalytics,
+  type LoadBalanceStrategy,
+} from '@/lib/protocol-stack/route-engine'
 import { parseModelRouteData } from '@/lib/protocol-stack/types'
 
 export const dynamic = 'force-dynamic'
@@ -9,8 +17,17 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
-  const routes = await listRoutes()
-  return NextResponse.json({ routes })
+  const { searchParams } = new URL(req.url)
+  const days = Math.min(90, Math.max(1, Number(searchParams.get('days')) || 14))
+  const [routes, analytics] = await Promise.all([
+    listRoutes(),
+    getRoutingLoadAnalytics(days),
+  ])
+  return NextResponse.json({
+    routes,
+    strategy: analytics.strategy,
+    analytics,
+  })
 }
 
 // POST - add route
@@ -35,6 +52,33 @@ export async function PATCH(req: NextRequest) {
   if (!id) return NextResponse.json({ error: '缺少 id' }, { status: 400 })
   const route = await updateRoute(id, data)
   return NextResponse.json({ route })
+}
+
+// PUT - update global routing load-balance strategy
+export async function PUT(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  const body = await req.json().catch(() => ({}))
+  const strategy = body.strategy as LoadBalanceStrategy | undefined
+  if (
+    !strategy ||
+    !['weighted_score', 'latency_first', 'cost_first', 'round_robin'].includes(
+      strategy
+    )
+  ) {
+    return NextResponse.json({ error: '无效的路由负载策略' }, { status: 400 })
+  }
+  await db.setting.upsert({
+    where: { key: 'routing.strategy' },
+    update: { value: strategy, category: 'model' },
+    create: {
+      key: 'routing.strategy',
+      value: strategy,
+      category: 'model',
+      secret: false,
+    },
+  })
+  return NextResponse.json({ ok: true, strategy })
 }
 
 // DELETE - delete route

@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](https://atomgit.com/u012823422/T-agent)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=next.js)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?style=flat-square&logo=typescript)](https://www.typescriptlang.org)
-[![Tests](https://img.shields.io/badge/tests-169%2F169-brightgreen?style=flat-square&logo=vitest)](https://atomgit.com/u012823422/T-agent)
+[![Tests](https://img.shields.io/badge/tests-297%2F297-brightgreen?style=flat-square&logo=vitest)](https://atomgit.com/u012823422/T-agent)
 [![Prisma](https://img.shields.io/badge/Prisma-6-teal?style=flat-square&logo=prisma)](https://www.prisma.io)
 [![Tailwind](https://img.shields.io/badge/Tailwind-4-cyan?style=flat-square&logo=tailwindcss)](https://tailwindcss.com)
 
@@ -63,6 +63,14 @@ flowchart TB
 ### 物理约束引擎
 
 9 大行为检测器实时监控每次工具调用，Hook 拦截器按优先级执行，任一拒绝即中止。
+
+FSM 合法状态转换、9 大行为检测器和风险评分由 `moonbit/` 中的 MoonBit 实现，并通过 JS 目标运行；TypeScript 保留异步 Hook 与 action 编排以维持现有 API。运行应用、测试或构建前需要安装 MoonBit 工具链，`dev`、`test`、`build` 脚本会自动生成运行时产物。
+
+```bash
+npm run moonbit:check
+npm run moonbit:test
+npm run moonbit:build
+```
 
 | 检测器 | 风险 | 触发条件 |
 |--------|------|---------|
@@ -173,7 +181,7 @@ docker compose up -d
 | 状态管理 | Zustand 5 + TanStack React Query 5 |
 | 图表 | Recharts 2 |
 | 编辑器 | Monaco Editor + MDX Editor |
-| 测试 | Vitest 4 (169 tests) |
+| 测试 | Vitest 4 (297 tests) |
 | 构建 | --webpack (Turbopack 兼容性) |
 
 ---
@@ -188,7 +196,7 @@ T-agent/
 ├── src/lib/
 │   ├── hermes.ts           # Hermes 运行时
 │   ├── llm.ts              # LLM 统一调用层
-│   ├── constraint/         # 物理约束引擎
+│   ├── constraint/         # TypeScript 约束引擎与 MoonBit 适配器
 │   ├── tools.ts            # 8 内置工具
 │   ├── local-runtime.ts    # 记忆与梦境
 │   ├── knowledge.ts        # 知识库 RAG
@@ -196,8 +204,9 @@ T-agent/
 │   ├── scheduler.ts        # 定时任务调度器
 │   ├── workflow-engine.ts  # 工作流引擎
 │   └── ...
+├── moonbit/                 # MoonBit FSM 规则、检测器和风险评分
 ├── prisma/schema.prisma    # 27 数据模型
-├── tests/                  # 169 单元测试
+├── tests/                  # 297 单元测试
 └── .monkeycode/docs/       # 项目文档
 ```
 
@@ -206,13 +215,13 @@ T-agent/
 ## 命令
 
 ```bash
-bun run dev              # 开发服务器 (0.0.0.0:19981)
-bun run build            # 生产构建
-bun run start            # 生产启动
-bun run test             # 运行测试 (169)
-bun run lint             # 代码检查
-bun run db:push          # Schema 同步
-bun run db:generate      # 生成 Prisma 客户端
+npm run dev              # 开发服务器 (0.0.0.0:19981)，先构建 MoonBit
+npm run build            # 生产构建，先构建 MoonBit
+npm run start            # 生产启动
+npm test                 # 运行测试 (297)，先构建 MoonBit
+npm run lint             # 代码检查
+npm run db:push           # Schema 同步
+npm run db:generate       # 生成 Prisma 客户端
 ```
 
 ---

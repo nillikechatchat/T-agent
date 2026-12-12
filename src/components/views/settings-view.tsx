@@ -95,7 +95,15 @@ import {
   AlertTriangle,
   User,
   DollarSign,
+  RefreshCw,
+  Route,
+  Download,
+  Activity,
 } from 'lucide-react'
+import {
+  PROVIDER_PRESETS,
+  type CustomProviderModelItem,
+} from '@/lib/provider-discovery'
 
 // ============ 类型 ============
 type SettingEntry = {
@@ -195,6 +203,13 @@ function CustomProvidersSection() {
   const [formApiKey, setFormApiKey] = useState('')
   const [formModels, setFormModels] = useState('') // 逗号或换行分隔的模型 id
   const [saving, setSaving] = useState(false)
+  // 远程模型拉取状态
+  const [fetchingRemote, setFetchingRemote] = useState(false)
+  const [remoteModels, setRemoteModels] = useState<CustomProviderModelItem[]>([])
+  const [remoteSearch, setRemoteSearch] = useState('')
+  const [remoteLatency, setRemoteLatency] = useState<number | null>(null)
+  const [syncingId, setSyncingId] = useState<string | null>(null)
+  const [providerPing, setProviderPing] = useState<Record<string, { ok: boolean; latencyMs: number; count?: number }>>({})
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -218,6 +233,9 @@ function CustomProvidersSection() {
     setFormBaseUrl('https://')
     setFormApiKey('')
     setFormModels('')
+    setRemoteModels([])
+    setRemoteSearch('')
+    setRemoteLatency(null)
     setDialogOpen(true)
   }
 
@@ -234,7 +252,128 @@ function CustomProvidersSection() {
       }
       return line
     }).join('\n'))
+    setRemoteModels([])
+    setRemoteSearch('')
+    setRemoteLatency(null)
     setDialogOpen(true)
+  }
+
+  const formatModelLine = (m: CustomProviderModelItem) => {
+    let line = `${m.id}=${m.name || m.id}`
+    if (m.inputPrice !== undefined || m.outputPrice !== undefined) {
+      line += `=${m.inputPrice ?? ''}=${m.outputPrice ?? ''}`
+    }
+    return line
+  }
+
+  const applyPreset = (presetKey: string) => {
+    const preset = PROVIDER_PRESETS.find((item) => item.key === presetKey)
+    if (!preset) return
+    setFormName(preset.name)
+    setFormBaseUrl(preset.baseUrl)
+    setFormModels(preset.defaultModels.map(formatModelLine).join('\n'))
+    toast.success(`已填入「${preset.name}」预设配置，填写 API Key 后可拉取完整模型列表`)
+  }
+
+  const handleFetchModelsInDialog = async () => {
+    if (!formBaseUrl.trim() || formBaseUrl.trim() === 'https://') {
+      toast.error('请先填写有效的服务商 Base URL')
+      return
+    }
+    setFetchingRemote(true)
+    try {
+      const res = await api<{
+        ok: boolean
+        latencyMs: number
+        models: CustomProviderModelItem[]
+        error?: string
+      }>('/api/providers/custom/fetch-models', {
+        method: 'POST',
+        body: JSON.stringify({
+          baseUrl: formBaseUrl.trim(),
+          apiKey: formApiKey.trim(),
+          providerId: editing?.id,
+        }),
+      })
+      setRemoteLatency(res.latencyMs)
+      if (!res.ok) {
+        toast.error('远程模型拉取失败', { description: res.error || '请检查 Base URL 与 API Key' })
+        return
+      }
+      setRemoteModels(res.models || [])
+      if (res.models.length === 0) {
+        toast.info('服务端连接成功，但未返回模型列表')
+      } else {
+        toast.success(`成功拉取到 ${res.models.length} 个模型（响应 ${res.latencyMs}ms）`)
+      }
+    } catch (e) {
+      toast.error('拉取模型失败', { description: (e as Error).message })
+    } finally {
+      setFetchingRemote(false)
+    }
+  }
+
+  const appendDiscoveredModel = (model: CustomProviderModelItem) => {
+    const current = parseModels(formModels)
+    if (current.some((m) => m.id === model.id)) {
+      toast.info(`模型 ${model.id} 已在列表中`)
+      return
+    }
+    const nextLine = formatModelLine(model)
+    setFormModels((prev) => (prev.trim() ? `${prev.trim()}\n${nextLine}` : nextLine))
+  }
+
+  const appendAllFilteredModels = (modelsToImport: CustomProviderModelItem[]) => {
+    const current = parseModels(formModels)
+    const existingIds = new Set(current.map((m) => m.id))
+    const newLines = modelsToImport
+      .filter((m) => !existingIds.has(m.id))
+      .map(formatModelLine)
+    if (newLines.length === 0) {
+      toast.info('当前筛选的模型已全部在列表中')
+      return
+    }
+    setFormModels((prev) =>
+      prev.trim() ? `${prev.trim()}\n${newLines.join('\n')}` : newLines.join('\n')
+    )
+    toast.success(`已导入 ${newLines.length} 个模型`)
+  }
+
+  const handleSyncProviderModels = async (p: CustomProvider) => {
+    setSyncingId(p.id)
+    try {
+      const res = await api<{
+        ok: boolean
+        latencyMs: number
+        discoveredCount: number
+        addedCount: number
+        totalModels: number
+        error?: string
+      }>(`/api/providers/custom/${p.id}/sync-models`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+      if (!res.ok) {
+        setProviderPing((prev) => ({
+          ...prev,
+          [p.id]: { ok: false, latencyMs: res.latencyMs },
+        }))
+        toast.error(`「${p.name}」模型拉取失败`, { description: res.error })
+        return
+      }
+      setProviderPing((prev) => ({
+        ...prev,
+        [p.id]: { ok: true, latencyMs: res.latencyMs, count: res.discoveredCount },
+      }))
+      toast.success(
+        `「${p.name}」同步完成：发现 ${res.discoveredCount} 个模型，新增 ${res.addedCount} 个（${res.latencyMs}ms）`
+      )
+      load()
+    } catch (e) {
+      toast.error('同步模型失败', { description: (e as Error).message })
+    } finally {
+      setSyncingId(null)
+    }
   }
 
   const parseModels = (text: string): Array<{ id: string; name: string; inputPrice?: number; outputPrice?: number }> => {
@@ -408,6 +547,23 @@ function CustomProvidersSection() {
                           未配置 Key
                         </Badge>
                       )}
+                      <Badge variant="outline" className="h-4 text-[9px] px-1.5 font-mono">
+                        {p.models.length} 模型
+                      </Badge>
+                      {providerPing[p.id] && (
+                        <Badge
+                          className={cn(
+                            'h-4 text-[9px] px-1.5 border-0 font-mono',
+                            providerPing[p.id].ok
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                          )}
+                        >
+                          {providerPing[p.id].ok
+                            ? `${providerPing[p.id].latencyMs}ms`
+                            : '连接异常'}
+                        </Badge>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 mt-1 text-[11px] text-muted-foreground">
                       <span className="font-mono truncate">{p.baseUrl}</span>
@@ -429,6 +585,21 @@ function CustomProvidersSection() {
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2 text-[11px] gap-1"
+                      disabled={syncingId === p.id}
+                      onClick={() => handleSyncProviderModels(p)}
+                      title="从服务商 /models 接口一键拉取并同步最新模型"
+                    >
+                      {syncingId === p.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Download className="h-3 w-3 text-violet-500" />
+                      )}
+                      拉取模型
+                    </Button>
                     <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => handleToggle(p)} title={p.enabled ? '禁用' : '启用'}>
                       <Power className={cn('h-3.5 w-3.5', p.enabled ? 'text-emerald-500' : 'text-muted-foreground')} />
                     </Button>
@@ -457,14 +628,34 @@ function CustomProvidersSection() {
 
       {/* 新建/编辑 Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-xl max-h-[88vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing ? '编辑自定义服务商' : '添加自定义服务商'}</DialogTitle>
             <DialogDescription className="text-xs">
-              接入任意 OpenAI 兼容 API 端点
+              接入任意 OpenAI 兼容 API 端点，支持一键预设与从服务端实时拉取模型列表
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-2">
+            {!editing && (
+              <div className="space-y-1.5">
+                <Label className="text-xs text-muted-foreground">主流服务商快捷预设</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {PROVIDER_PRESETS.map((preset) => (
+                    <Button
+                      key={preset.key}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => applyPreset(preset.key)}
+                      className="h-6 px-2 text-[11px] hover:border-violet-500/50 hover:text-violet-600 dark:hover:text-violet-400"
+                    >
+                      <Zap className="h-2.5 w-2.5 mr-1 text-violet-500" />
+                      {preset.name}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label className="text-xs">服务商名称</Label>
               <Input
@@ -499,7 +690,80 @@ function CustomProvidersSection() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs">模型列表</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs">模型列表</Label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={fetchingRemote}
+                  onClick={handleFetchModelsInDialog}
+                  className="h-7 px-2.5 text-xs gap-1.5 border-violet-500/30 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10"
+                >
+                  {fetchingRemote ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Download className="h-3 w-3" />
+                  )}
+                  从服务端拉取模型
+                  {remoteLatency !== null && (
+                    <span className="font-mono text-[10px] opacity-80">({remoteLatency}ms)</span>
+                  )}
+                </Button>
+              </div>
+              {remoteModels.length > 0 && (() => {
+                const filtered = remoteModels.filter(
+                  (m) =>
+                    !remoteSearch.trim() ||
+                    m.id.toLowerCase().includes(remoteSearch.toLowerCase()) ||
+                    m.name.toLowerCase().includes(remoteSearch.toLowerCase())
+                )
+                return (
+                  <div className="rounded-lg border border-violet-500/30 bg-violet-500/5 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-violet-700 dark:text-violet-300">
+                        远端发现 {remoteModels.length} 个模型（点击单个添加或批量导入）
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          value={remoteSearch}
+                          onChange={(e) => setRemoteSearch(e.target.value)}
+                          placeholder="搜索模型..."
+                          className="h-6 w-32 text-[11px] px-2"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => appendAllFilteredModels(filtered)}
+                          className="h-6 px-2 text-[10px]"
+                        >
+                          全部导入 ({filtered.length})
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="max-h-32 overflow-y-auto flex flex-wrap gap-1 pt-0.5">
+                      {filtered.slice(0, 80).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => appendDiscoveredModel(m)}
+                          className="inline-flex items-center gap-1 rounded border border-violet-500/20 bg-background/80 px-1.5 py-0.5 text-[10px] font-mono hover:border-violet-500 hover:bg-violet-500/10 transition-colors"
+                          title={m.id}
+                        >
+                          <Plus className="h-2.5 w-2.5 text-violet-500" />
+                          <span>{m.id}</span>
+                          {(m.inputPrice !== undefined || m.outputPrice !== undefined) && (
+                            <span className="text-[9px] text-muted-foreground">
+                              ¥{m.inputPrice ?? 0}/{m.outputPrice ?? 0}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })()}
               <Textarea
                 value={formModels}
                 onChange={(e) => setFormModels(e.target.value)}
@@ -518,6 +782,450 @@ function CustomProvidersSection() {
             <Button onClick={handleSave} disabled={saving} className="h-9 gap-1.5 bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white">
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {editing ? '保存修改' : '创建服务商'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
+  )
+}
+
+// ============ MoonBit 智能路由与负载均衡 Section ============
+interface ModelRouteItem {
+  id: string
+  name: string
+  taskType: 'general' | 'code' | 'research' | 'creative' | 'analysis'
+  providerId: string
+  modelName: string
+  priority: number
+  maxTokens: number
+  temperature: number
+  enabled: boolean
+}
+
+interface RoutingAnalyticsSummary {
+  strategy: 'weighted_score' | 'latency_first' | 'cost_first' | 'round_robin'
+  totalCalls: number
+  activeRouteRules: number
+  nodes: Array<{
+    providerId: string
+    providerName: string
+    modelName: string
+    calls: number
+    successRate: number
+    loadShare: number
+    avgLatencyMs: number
+    p95LatencyMs: number
+    totalTokens: number
+    cost: number
+    healthy: boolean
+  }>
+}
+
+const TASK_TYPE_LABELS: Record<string, string> = {
+  general: '通用对话 (general)',
+  code: '代码研发 (code)',
+  research: '深度调研 (research)',
+  analysis: '推理分析 (analysis)',
+  creative: '创意写作 (creative)',
+}
+
+const STRATEGY_OPTIONS: Array<{
+  value: 'weighted_score' | 'latency_first' | 'cost_first' | 'round_robin'
+  label: string
+  desc: string
+}> = [
+  {
+    value: 'weighted_score',
+    label: 'MoonBit 综合智能评分',
+    desc: '综合成功率(35%) + 优先级(25%) + 响应延迟(20%) + 负载均衡(15%) + 成本(10%) + 连续失败熔断',
+  },
+  {
+    value: 'latency_first',
+    label: '最低延迟优先 (Latency First)',
+    desc: '优先路由至近期平均响应最快且健康的服务商节点',
+  },
+  {
+    value: 'cost_first',
+    label: '最低成本优先 (Cost First)',
+    desc: '在健康可用节点中优先选择 Token 单价最低的模型',
+  },
+  {
+    value: 'round_robin',
+    label: '加权负载均衡 (Load Balance)',
+    desc: '动态平衡各服务商调用占比，避免单一通道限流 (429)',
+  },
+]
+
+function SmartModelRoutingSection() {
+  const [routes, setRoutes] = useState<ModelRouteItem[]>([])
+  const [strategy, setStrategy] = useState<
+    'weighted_score' | 'latency_first' | 'cost_first' | 'round_robin'
+  >('weighted_score')
+  const [analytics, setAnalytics] = useState<RoutingAnalyticsSummary | null>(null)
+  const [providers, setProviders] = useState<CustomProvider[]>([])
+  const [loading, setLoading] = useState(true)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [formName, setFormName] = useState('')
+  const [formTaskType, setFormTaskType] = useState<
+    'general' | 'code' | 'research' | 'creative' | 'analysis'
+  >('general')
+  const [formProviderId, setFormProviderId] = useState('')
+  const [formModelName, setFormModelName] = useState('')
+  const [formPriority, setFormPriority] = useState('80')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const [routeData, providerData] = await Promise.all([
+        api<{
+          routes: ModelRouteItem[]
+          strategy: RoutingAnalyticsSummary['strategy']
+          analytics: RoutingAnalyticsSummary
+        }>('/api/model-routes'),
+        api<{ providers: CustomProvider[] }>('/api/providers/custom'),
+      ])
+      setRoutes(routeData.routes || [])
+      if (routeData.strategy) setStrategy(routeData.strategy)
+      setAnalytics(routeData.analytics || null)
+      setProviders(providerData.providers || [])
+    } catch {
+      // ignore initial error
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const handleStrategyChange = async (
+    nextStrategy: 'weighted_score' | 'latency_first' | 'cost_first' | 'round_robin'
+  ) => {
+    setStrategy(nextStrategy)
+    try {
+      await api('/api/model-routes', {
+        method: 'PUT',
+        body: JSON.stringify({ strategy: nextStrategy }),
+      })
+      toast.success('已切换智能路由负载策略')
+      load()
+    } catch (e) {
+      toast.error('切换策略失败', { description: (e as Error).message })
+    }
+  }
+
+  const openCreateRoute = () => {
+    const firstProvider = providers.find((p) => p.enabled && p.models.length > 0) || providers[0]
+    setFormName('')
+    setFormTaskType('general')
+    setFormProviderId(firstProvider?.id || '')
+    setFormModelName(firstProvider?.models[0]?.id || '')
+    setFormPriority('80')
+    setDialogOpen(true)
+  }
+
+  const handleCreateRoute = async () => {
+    if (!formName.trim() || !formProviderId || !formModelName.trim()) {
+      toast.error('请填写路由名称、服务商与模型')
+      return
+    }
+    setSaving(true)
+    try {
+      await api('/api/model-routes', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: formName.trim(),
+          taskType: formTaskType,
+          providerId: formProviderId,
+          modelName: formModelName.trim(),
+          priority: Math.min(100, Math.max(1, Number(formPriority) || 80)),
+          maxTokens: 4096,
+          temperature: 0.7,
+        }),
+      })
+      toast.success(`路由规则「${formName}」已添加`)
+      setDialogOpen(false)
+      load()
+    } catch (e) {
+      toast.error('创建路由失败', { description: (e as Error).message })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDeleteRoute = async (id: string, name: string) => {
+    try {
+      await api(`/api/model-routes?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      })
+      toast.success(`已删除路由规则「${name}」`)
+      load()
+    } catch (e) {
+      toast.error('删除失败', { description: (e as Error).message })
+    }
+  }
+
+  const selectedProvider = providers.find((p) => p.id === formProviderId)
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <CardTitle className="text-sm font-semibold flex items-center gap-2">
+              <div className="flex h-6 w-6 items-center justify-center rounded bg-cyan-500/15 text-cyan-600 dark:text-cyan-400">
+                <Route className="h-3.5 w-3.5" />
+              </div>
+              MoonBit 智能路由与负载均衡
+              <Badge variant="outline" className="h-5 text-[10px] font-normal">
+                自动容灾 & 权重分发
+              </Badge>
+            </CardTitle>
+            <CardDescription className="text-xs mt-1">
+              基于实时延迟、成功率、成本与连续失败熔断的确定性多服务商负载均衡引擎
+            </CardDescription>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" onClick={load} className="h-8 text-xs">
+              <RefreshCw className="h-3 w-3 mr-1" />
+              刷新状态
+            </Button>
+            <Button size="sm" onClick={openCreateRoute} className="h-8 text-xs gap-1.5">
+              <Plus className="h-3.5 w-3.5" />
+              新增路由规则
+            </Button>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {/* 策略选择 */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {STRATEGY_OPTIONS.map((opt) => {
+            const active = strategy === opt.value
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => handleStrategyChange(opt.value)}
+                className={cn(
+                  'flex flex-col items-start rounded-lg border p-2.5 text-left transition-all',
+                  active
+                    ? 'border-cyan-500/60 bg-cyan-500/5 shadow-xs'
+                    : 'border-border hover:border-cyan-500/30'
+                )}
+              >
+                <div className="flex items-center justify-between w-full">
+                  <span className="text-xs font-medium">{opt.label}</span>
+                  {active && (
+                    <Badge className="h-4 text-[9px] px-1.5 bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border-0">
+                      当前生效
+                    </Badge>
+                  )}
+                </div>
+                <span className="text-[10px] text-muted-foreground mt-1 leading-relaxed">
+                  {opt.desc}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+
+        {/* 路由规则列表 */}
+        {routes.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-xs font-medium text-muted-foreground">
+              场景路由权重规则（{routes.length} 条）
+            </div>
+            <div className="space-y-1.5">
+              {routes.map((r) => {
+                const pName =
+                  providers.find((p) => p.id === r.providerId)?.name || r.providerId
+                return (
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border/70 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 flex-wrap min-w-0">
+                      <span className="font-medium">{r.name}</span>
+                      <Badge variant="secondary" className="h-4 text-[10px] px-1.5">
+                        {TASK_TYPE_LABELS[r.taskType] || r.taskType}
+                      </Badge>
+                      <span className="text-muted-foreground font-mono">
+                        {pName} / {r.modelName}
+                      </span>
+                      <Badge variant="outline" className="h-4 text-[10px] font-mono">
+                        权重 {r.priority}
+                      </Badge>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 w-6 p-0 text-destructive"
+                      onClick={() => handleDeleteRoute(r.id, r.name)}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 实时节点负载与健康监控 */}
+        {!loading && analytics && analytics.nodes.length > 0 && (
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-muted-foreground flex items-center gap-1.5">
+                <Activity className="h-3.5 w-3.5 text-emerald-500" />
+                实时节点负载与健康度（近 14 天共 {analytics.totalCalls} 次调度）
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {analytics.nodes.slice(0, 8).map((n) => (
+                <div
+                  key={`${n.providerId}-${n.modelName}`}
+                  className="rounded-md border border-border/60 bg-muted/20 p-2.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={cn(
+                          'h-2 w-2 rounded-full shrink-0',
+                          n.healthy ? 'bg-emerald-500' : 'bg-rose-500'
+                        )}
+                      />
+                      <span className="font-medium truncate">{n.providerName}</span>
+                      <span className="font-mono text-muted-foreground truncate">
+                        {n.modelName}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px] text-muted-foreground shrink-0 font-mono">
+                      <span>负载 {n.loadShare}%</span>
+                      <span>{n.calls} 次</span>
+                      <span>成功率 {n.successRate}%</span>
+                      <span>{n.avgLatencyMs > 0 ? `${n.avgLatencyMs}ms` : '—'}</span>
+                    </div>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-emerald-500 transition-all"
+                      style={{ width: `${Math.max(n.calls > 0 ? 4 : 0, n.loadShare)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </CardContent>
+
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>新增智能路由权重规则</DialogTitle>
+            <DialogDescription className="text-xs">
+              为特定任务场景绑定服务商与模型权重，支持多服务商自动负载均衡与故障转移
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1.5">
+              <Label className="text-xs">规则名称</Label>
+              <Input
+                value={formName}
+                onChange={(e) => setFormName(e.target.value)}
+                placeholder="如：代码研发主路由"
+                className="h-8 text-xs"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs">任务场景</Label>
+                <Select
+                  value={formTaskType}
+                  onValueChange={(v) => setFormTaskType(v as ModelRouteItem['taskType'])}
+                >
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(TASK_TYPE_LABELS).map(([k, label]) => (
+                      <SelectItem key={k} value={k}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">优先级权重 (1-100)</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={formPriority}
+                  onChange={(e) => setFormPriority(e.target.value)}
+                  className="h-8 text-xs font-mono"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">目标服务商</Label>
+              <Select
+                value={formProviderId}
+                onValueChange={(v) => {
+                  setFormProviderId(v)
+                  const target = providers.find((p) => p.id === v)
+                  if (target?.models[0]) setFormModelName(target.models[0].id)
+                }}
+              >
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue placeholder="选择服务商" />
+                </SelectTrigger>
+                <SelectContent>
+                  {providers.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">目标模型 ID</Label>
+              {selectedProvider && selectedProvider.models.length > 0 ? (
+                <Select value={formModelName} onValueChange={setFormModelName}>
+                  <SelectTrigger className="h-8 text-xs font-mono">
+                    <SelectValue placeholder="选择模型" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {selectedProvider.models.map((m) => (
+                      <SelectItem key={m.id} value={m.id}>
+                        {m.name} ({m.id})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  value={formModelName}
+                  onChange={(e) => setFormModelName(e.target.value)}
+                  placeholder="如 deepseek-chat"
+                  className="h-8 text-xs font-mono"
+                />
+              )}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDialogOpen(false)} className="h-8 text-xs">
+              取消
+            </Button>
+            <Button onClick={handleCreateRoute} disabled={saving} className="h-8 text-xs">
+              {saving && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
+              保存路由规则
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2082,6 +2790,9 @@ export function SettingsView() {
 
       {/* 自定义 OpenAI 兼容服务商 */}
       <CustomProvidersSection />
+
+      {/* MoonBit 智能路由与负载均衡 */}
+      <SmartModelRoutingSection />
 
       {/* 2.5.1 模型价格配置（DB 自定义价格，优先于内置） */}
       <ModelPricingSection />

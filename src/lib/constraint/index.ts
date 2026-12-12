@@ -15,7 +15,7 @@
 // - detectors.ts : 9 大行为检测器，识别异常行为模式
 // - index.ts     : 统一导出 + ConstraintEngine 约束引擎
 //
-// 纯 TypeScript 实现，浏览器端兼容。
+// MoonBit 实现纯约束逻辑，TypeScript 保留异步 Hook/action 编排。
 // ====================================================
 
 // FSM 状态机
@@ -59,11 +59,13 @@ export {
 
 import { StateMachine, type AgentRunState } from './fsm'
 import { HookRegistry, type HookContext } from './hooks'
+import { moonBitRiskScore } from './moonbit-runtime'
 import {
   type Detector,
   type DetectionResult,
   type RunHistoryEntry,
   ALL_DETECTORS,
+  runAllDetectors,
 } from './detectors'
 
 // Action 执行函数：接收完整上下文，返回执行结果
@@ -94,25 +96,12 @@ export interface ConstraintRunResult {
   history: RunHistoryEntry[]
 }
 
-// 严重度 → 风险分数映射
-const SEVERITY_SCORE: Record<string, number> = {
-  low: 0.1,
-  medium: 0.3,
-  high: 0.6,
-  critical: 0.9,
-}
-
 /**
  * 计算综合风险评分 0-1
  * 公式: max(各检测器分数) + 0.05 × (非低风险检测数 - 1)，上限 1.0
  */
 export function computeRiskScore(detections: DetectionResult[]): number {
-  if (detections.length === 0) return 0
-  const scores = detections.map((d) => SEVERITY_SCORE[d.severity] ?? 0)
-  const base = Math.max(...scores)
-  const extraDetections = detections.filter((d) => d.severity !== 'low').length - 1
-  const cumulative = base + Math.max(0, extraDetections) * 0.05
-  return Math.min(1, Math.round(cumulative * 100) / 100)
+  return moonBitRiskScore(detections)
 }
 
 // 约束引擎配置
@@ -140,11 +129,13 @@ export class ConstraintEngine {
   private readonly agentId: string
   private readonly runId: string
   private readonly blockOnCritical: boolean
+  private readonly usesBuiltInDetectors: boolean
 
   constructor(options: ConstraintEngineOptions = {}) {
     this.agentId = options.agentId ?? 'default-agent'
     this.runId = options.runId ?? `run-${Date.now().toString(36)}`
     this.blockOnCritical = options.blockOnCriticalDetection ?? true
+    this.usesBuiltInDetectors = options.detectors === undefined
     this.detectors = options.detectors ?? [...ALL_DETECTORS]
     this.fsm = new StateMachine({
       initialState: options.initialState ?? 'idle',
@@ -340,12 +331,25 @@ export class ConstraintEngine {
       result,
       error,
       timestamp: ctx.timestamp,
+      tokensUsed: ctx.tokensUsed,
+      claimedToolCall: ctx.claimedToolCall,
+      claimedResult: ctx.claimedResult,
+      taskComplete: ctx.taskComplete,
+      responseLength: ctx.responseLength,
+      scopeTags: ctx.scopeTags ? [...ctx.scopeTags] : undefined,
     }
     this.history.push(entry)
   }
 
   // 运行全部检测器，返回命中结果
   private runDetectors(): DetectionResult[] {
+    if (this.usesBuiltInDetectors) {
+      try {
+        return runAllDetectors(this.history)
+      } catch {
+        return []
+      }
+    }
     const hits: DetectionResult[] = []
     for (const detector of this.detectors) {
       try {

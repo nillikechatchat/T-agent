@@ -1,0 +1,29 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hongjianjian/T-agent-moonbit/cmd/main"
+
+// Values
+pub fn computeRiskScoreJson(String) -> Double
+
+pub fn evaluateHarnessTrajectoryJson(String, String, String, Double, Bool) -> String
+
+pub fn evaluateLoopProgressJson(String, Int32, Int32) -> String
+
+pub fn isLegalTransitionJson(String, String) -> Bool
+
+pub fn planWorkflowLayersJson(String, String) -> String
+
+pub fn runDetectorJson(String, String) -> String
+
+pub fn runDetectorsJson(String) -> String
+
+pub fn selectOptimalRouteJson(String, String, String) -> String
+
+pub fn verifyReplyJson(String, String, String) -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

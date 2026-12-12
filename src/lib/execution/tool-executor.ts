@@ -1,0 +1,280 @@
+// ====================================================
+// Governed Tool Executor：治理型工具执行网关
+// 统一内置工具与 MCP v2 流式工具的：
+// 1. MoonBit 物理约束前置拦截（越权/暴力重试/死循环）
+// 2. HITL 风险分级审批与断点快照生成
+// 3. 协作模式确认与 OTEL 全链路 Span 追踪
+// ====================================================
+
+import { executeTool, getToolsForAgent } from '@/lib/tools'
+import { getHITLManager, ApprovalLevel } from '@/lib/hitl-manager'
+import { createNamedLogger } from '@/lib/logger'
+import { getTraceManager, type OtelHerTrace } from '@/lib/otel-exporter'
+import type { ConstraintEngine } from '@/lib/constraint'
+import type { ChatMessage, StreamChunk } from '@/lib/llm'
+
+const logger = createNamedLogger('tool-executor')
+
+export interface PendingToolCallItem {
+  id: string
+  name: string
+  args: Record<string, unknown>
+}
+
+export interface ExecutedToolResultItem {
+  callId: string
+  name: string
+  args: Record<string, unknown>
+  result: { success: boolean; output: string; error?: string }
+  durationMs: number
+}
+
+export interface ToolConstraintCheckOutcome {
+  blocked: boolean
+  reason?: string
+}
+
+export async function checkToolCallConstraint(
+  constraintEngine: ConstraintEngine,
+  agentId: string | undefined,
+  toolName: string | undefined,
+  args: unknown,
+  result?: unknown
+): Promise<ToolConstraintCheckOutcome> {
+  try {
+    const toolArgs =
+      args && typeof args === 'object' ? (args as Record<string, unknown>) : undefined
+    const constraintResult = await constraintEngine.run(
+      () => ({ tool: toolName, args, result }),
+      {
+        action: 'tool_call',
+        toolName: toolName || '',
+        args: toolArgs,
+      }
+    )
+    if (constraintResult.blocked) {
+      const criticalMessage = constraintResult.detections.find(
+        (d) => d.severity === 'critical'
+      )?.message
+      return {
+        blocked: true,
+        reason:
+          criticalMessage ??
+          constraintResult.blockReason ??
+          '命中 critical 级别行为检测',
+      }
+    }
+    if (constraintResult.detections.length > 0) {
+      logger.warn('工具调用触发约束检测（非拦截）', {
+        agentId,
+        tool: toolName,
+        riskScore: constraintResult.riskScore,
+        detections: constraintResult.detections.map((d) => `${d.severity}:${d.message}`),
+      })
+    }
+  } catch (error) {
+    logger.warn('约束引擎调用失败（tool_call）', {
+      agentId,
+      error: (error as Error).message,
+    })
+  }
+  return { blocked: false }
+}
+
+export interface ExecuteToolBatchOptions {
+  agentId?: string
+  conversationId?: string
+  toolTurn: number
+  pendingToolCalls: PendingToolCallItem[]
+  chatMessages: ChatMessage[]
+  fullReply: string
+  fullThinking: string
+  trace?: OtelHerTrace
+}
+
+export interface ToolBatchSummary {
+  toolResults: ExecutedToolResultItem[]
+  blockedCallIds: Set<string>
+}
+
+export async function* executeGovernedToolBatch(
+  options: ExecuteToolBatchOptions
+): AsyncGenerator<StreamChunk, ToolBatchSummary, void> {
+  const {
+    agentId,
+    conversationId,
+    toolTurn,
+    pendingToolCalls,
+    chatMessages,
+    fullReply,
+    fullThinking,
+    trace,
+  } = options
+  const tracer = getTraceManager()
+  const agentTools = await getToolsForAgent(agentId || '')
+  const blockedCallIds = new Set<string>()
+  const toolResults: ExecutedToolResultItem[] = []
+
+  for (const tc of pendingToolCalls) {
+    const agentTool = agentTools.find((t) => t.definition.name === tc.name)
+    const isMcp = agentTool?._meta && agentTool._meta.source === 'mcp'
+    const mcpMeta = isMcp
+      ? (agentTool!._meta as {
+          source: 'mcp'
+          serverId: string
+          serverName: string
+          transport: string
+          streamEnabled: boolean
+        })
+      : null
+
+    // 1. HITL 风险分级审批检查
+    const hitlManager = getHITLManager()
+    const hitlLevel = await hitlManager.shouldPause(
+      tc.name,
+      tc.args,
+      agentId || '',
+      conversationId
+    )
+    if (
+      hitlLevel &&
+      (hitlLevel === ApprovalLevel.HIGH || hitlLevel === ApprovalLevel.CRITICAL)
+    ) {
+      const snapshot = await hitlManager.createSnapshot({
+        agentId: agentId || '',
+        conversationId: conversationId || '',
+        pendingToolCall: { name: tc.name, args: tc.args, callId: tc.id },
+        approvalLevel: hitlLevel,
+        chatMessages,
+        fullReply,
+        fullThinking,
+        toolTurn,
+      })
+      yield {
+        type: 'hitl_approval_required',
+        tool: tc.name,
+        args: tc.args,
+        callId: tc.id,
+        result: {
+          success: false,
+          output: '',
+          error: `工具调用需要审批（级别: ${hitlLevel}），审批 ID: ${snapshot.id}`,
+          hitlSnapshotId: snapshot.id,
+          hitlLevel,
+        },
+      }
+      blockedCallIds.add(tc.id)
+      logger.warn('HITL 审批暂停', {
+        agentId,
+        conversationId,
+        tool: tc.name,
+        level: hitlLevel,
+        snapshotId: snapshot.id,
+      })
+      continue
+    }
+
+    if (hitlLevel === ApprovalLevel.MEDIUM && conversationId) {
+      hitlManager.markSessionApproved(conversationId, tc.name)
+    }
+
+    // 2. 执行工具（MCP 流式 vs 内置工具）
+    if (isMcp && mcpMeta && mcpMeta.streamEnabled) {
+      const toolStartedAt = Date.now()
+      try {
+        const { executeMcpToolStream } = await import('@/lib/mcp-v2/tool-adapter')
+        let fullOutput = ''
+        for await (const chunk of executeMcpToolStream(
+          agentId || '',
+          tc.name,
+          tc.args,
+          mcpMeta.serverId,
+          mcpMeta.serverName,
+          mcpMeta.transport as 'stdio' | 'streamable-http' | 'sse'
+        )) {
+          fullOutput += chunk.content
+          yield {
+            type: 'tool_progress',
+            tool: tc.name,
+            callId: tc.id,
+            content: chunk.content,
+          }
+        }
+        const durationMs = Date.now() - toolStartedAt
+        toolResults.push({
+          callId: tc.id,
+          name: tc.name,
+          args: tc.args,
+          result: { success: true, output: fullOutput },
+          durationMs,
+        })
+        if (trace) {
+          tracer
+            .traceToolCall(trace, tc.name, tc.args, fullOutput.slice(0, 500) || '', durationMs)
+            .catch(() => {})
+        }
+      } catch (error) {
+        const durationMs = Date.now() - toolStartedAt
+        if (trace) {
+          tracer
+            .traceToolCall(trace, tc.name, tc.args, '', durationMs, error as Error)
+            .catch(() => {})
+        }
+        toolResults.push({
+          callId: tc.id,
+          name: tc.name,
+          args: tc.args,
+          result: { success: false, output: '', error: (error as Error).message },
+          durationMs,
+        })
+      }
+    } else {
+      const toolStartedAt = Date.now()
+      try {
+        try {
+          const { shouldConfirm } = await import('@/lib/collab-mode')
+          const needsConfirm = await shouldConfirm(agentId || '', {
+            toolName: tc.name,
+            args: tc.args,
+            agentId: agentId || '',
+          })
+          if (needsConfirm) {
+            logger.info('协作模式：工具调用需要用户确认', { agentId, tool: tc.name })
+          }
+        } catch {
+          // 协作模式检查失败不阻塞工具调用
+        }
+        const result = await executeTool(agentId || '', tc.name, tc.args)
+        const durationMs = Date.now() - toolStartedAt
+        if (trace) {
+          tracer
+            .traceToolCall(trace, tc.name, tc.args, result.output || '', durationMs)
+            .catch(() => {})
+        }
+        toolResults.push({
+          callId: tc.id,
+          name: tc.name,
+          args: tc.args,
+          result,
+          durationMs,
+        })
+      } catch (error) {
+        const durationMs = Date.now() - toolStartedAt
+        if (trace) {
+          tracer
+            .traceToolCall(trace, tc.name, tc.args, '', durationMs, error as Error)
+            .catch(() => {})
+        }
+        toolResults.push({
+          callId: tc.id,
+          name: tc.name,
+          args: tc.args,
+          result: { success: false, output: '', error: (error as Error).message },
+          durationMs,
+        })
+      }
+    }
+  }
+
+  return { toolResults, blockedCallIds }
+}

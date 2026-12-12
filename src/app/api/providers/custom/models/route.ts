@@ -21,5 +21,32 @@ export async function GET(req: NextRequest) {
       baseUrl: p.baseUrl,
     }))
   )
-  return NextResponse.json({ providers, models })
+  // 若已配置可用模型，附带智能路由负载均衡虚拟模型选项
+  const smartRoutes =
+    models.length > 0
+      ? [
+          {
+            id: 'route:auto',
+            name: '⚡ 智能路由（自动负载均衡 & 故障转移）',
+            providerId: 'smart-router',
+            providerName: 'MoonBit 智能路由池',
+            baseUrl: 'internal://smart-router',
+          },
+          {
+            id: 'route:code',
+            name: '⚡ 智能路由 · 代码研发池',
+            providerId: 'smart-router',
+            providerName: 'MoonBit 智能路由池',
+            baseUrl: 'internal://smart-router/code',
+          },
+          {
+            id: 'route:research',
+            name: '⚡ 智能路由 · 深度调研池',
+            providerId: 'smart-router',
+            providerName: 'MoonBit 智能路由池',
+            baseUrl: 'internal://smart-router/research',
+          },
+        ]
+      : []
+  return NextResponse.json({ providers, models: [...smartRoutes, ...models] })
 }

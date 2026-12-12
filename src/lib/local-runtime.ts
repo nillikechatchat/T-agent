@@ -490,38 +490,6 @@ class MemoryModule {
       return 0
     }
   }
-        }
-      }
-
-      if (toDelete.length === 0) return 0
-
-      // 将被删除记忆的 ID 记录到保留项的 metadata.duplicates（版本回滚依据）
-      for (const item of toDelete) {
-        try {
-          const target = memories.find((m) => m.id === item.mergeInto)
-          if (!target) continue
-          let metadata: Record<string, unknown> = {}
-          try { metadata = JSON.parse(target.metadata || '{}') } catch {}
-          const dups = Array.isArray(metadata.duplicates) ? metadata.duplicates as string[] : []
-          if (!dups.includes(item.id)) dups.push(item.id)
-          metadata.duplicates = dups
-          metadata.lastDedupAt = new Date().toISOString()
-          await db.memory.update({
-            where: { id: item.mergeInto },
-            data: { metadata: JSON.stringify(metadata) },
-          })
-          await db.memory.delete({ where: { id: item.id } })
-        } catch {
-          // 单条删除失败跳过
-        }
-      }
-
-      return toDelete.length
-    } catch (e) {
-      console.error('[localRuntime.memory.deduplicate] error:', (e as Error).message)
-      return 0
-    }
-  }
 
   /**
    * 遗忘：基于重要性 + 时间衰减清理低价值记忆

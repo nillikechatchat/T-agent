@@ -1,6 +1,13 @@
 import { db } from '@/lib/db'
 import { MAX_TOKENS, TIMEOUT } from '@/lib/constants'
 import { decryptApiKey } from '@/lib/crypto'
+import { calculateCost } from '@/lib/models'
+import {
+  inferTaskTypeFromMessages,
+  resolveSmartRouteCandidates,
+  type ResolvedProviderEndpoint,
+} from '@/lib/protocol-stack/route-engine'
+import type { TaskType } from '@/lib/protocol-stack/types'
 
 // ====================================================
 // 统一模型路由：只使用自定义 OpenAI 兼容服务商。
@@ -78,6 +85,23 @@ async function resolveCustomProviderModel(model: string): Promise<{
   apiKey: string
   modelId: string
 } | null> {
+  if (model.startsWith('route:')) {
+    const taskPart = model.slice(6) as TaskType | 'auto'
+    const resolved = await resolveSmartRouteCandidates({
+      requestedModel: model,
+      taskType: taskPart && taskPart !== 'auto' ? taskPart : 'general',
+    })
+    const top = resolved.candidates[0]
+    if (!top) return null
+    return {
+      providerId: top.providerId,
+      providerName: top.providerName,
+      baseUrl: top.baseUrl,
+      apiKey: top.apiKey,
+      modelId: top.modelId,
+    }
+  }
+
   const parsed = parseCustomModel(model)
   if (parsed) {
     const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
@@ -92,6 +116,40 @@ async function resolveCustomProviderModel(model: string): Promise<{
   }
 
   return findCustomProviderForModel(model)
+}
+
+function recordModelCallAsync(params: {
+  agentId?: string
+  endpoint: ResolvedProviderEndpoint
+  taskType: TaskType
+  inputTokens: number
+  outputTokens: number
+  latencyMs: number
+  success: boolean
+  errorMessage?: string
+}) {
+  const cost = calculateCost(
+    params.inputTokens,
+    params.outputTokens,
+    params.endpoint.inputPricePerMillion,
+    params.endpoint.outputPricePerMillion
+  )
+  db.modelCallLog
+    ?.create({
+      data: {
+        agentId: params.agentId || '',
+        providerId: params.endpoint.providerId,
+        modelName: params.endpoint.modelId,
+        taskType: params.taskType,
+        inputTokens: params.inputTokens,
+        outputTokens: params.outputTokens,
+        costUsd: cost,
+        latencyMs: Math.max(1, Math.round(params.latencyMs)),
+        success: params.success,
+        errorMessage: (params.errorMessage || '').slice(0, 300),
+      },
+    })
+    .catch(() => {})
 }
 
 function getCustomModelConfigError(model: string): string {
@@ -295,7 +353,13 @@ async function callOpenAICompatible(
 // ====================================================
 export async function chatCompletion(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options: { model?: string; temperature?: number; maxTokens?: number } = {}
+  options: {
+    model?: string
+    temperature?: number
+    maxTokens?: number
+    agentId?: string
+    taskType?: TaskType
+  } = {}
 ): Promise<ChatCompletionResult> {
   let model = options.model
   if (!model) {
@@ -307,19 +371,75 @@ export async function chatCompletion(
     }
   }
   const temperature = options.temperature ?? 0.7
-  const cfg = await resolveCustomProviderModel(model)
-  if (!cfg) {
-    throw new Error(getCustomModelConfigError(model))
+  const taskType = options.taskType || inferTaskTypeFromMessages(messages)
+  const smartRoute = await resolveSmartRouteCandidates({
+    requestedModel: model,
+    taskType,
+  })
+
+  let candidates = smartRoute.candidates
+  if (candidates.length === 0) {
+    const cfg = await resolveCustomProviderModel(model)
+    if (!cfg) {
+      throw new Error(getCustomModelConfigError(model))
+    }
+    candidates = [
+      {
+        routeId: 'direct',
+        providerId: cfg.providerId,
+        providerName: cfg.providerName,
+        baseUrl: cfg.baseUrl,
+        apiKey: cfg.apiKey,
+        modelId: cfg.modelId,
+        taskType,
+        score: 100,
+        healthy: true,
+        reason: 'direct',
+        inputPricePerMillion: 0,
+        outputPricePerMillion: 0,
+      },
+    ]
   }
 
-  return callOpenAICompatible(messages, {
-    model: cfg.modelId,
-    temperature,
-    apiKey: cfg.apiKey,
-    baseUrl: cfg.baseUrl,
-    provider: 'custom',
-    maxTokens: options.maxTokens,
-  })
+  let lastError: Error | null = null
+  const maxAttempts = Math.min(candidates.length, 2)
+  for (let i = 0; i < maxAttempts; i++) {
+    const endpoint = candidates[i]
+    const startTime = Date.now()
+    try {
+      const result = await callOpenAICompatible(messages, {
+        model: endpoint.modelId,
+        temperature,
+        apiKey: endpoint.apiKey,
+        baseUrl: endpoint.baseUrl,
+        provider: endpoint.providerName || 'custom',
+        maxTokens: options.maxTokens,
+      })
+      recordModelCallAsync({
+        agentId: options.agentId,
+        endpoint,
+        taskType,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        latencyMs: Date.now() - startTime,
+        success: true,
+      })
+      return result
+    } catch (err) {
+      lastError = err as Error
+      recordModelCallAsync({
+        agentId: options.agentId,
+        endpoint,
+        taskType,
+        inputTokens: 0,
+        outputTokens: 0,
+        latencyMs: Date.now() - startTime,
+        success: false,
+        errorMessage: lastError.message,
+      })
+    }
+  }
+  throw lastError || new Error(getCustomModelConfigError(model))
 }
 
 // ====================================================
@@ -750,7 +870,14 @@ async function* streamAnthropic(
 // 统一流式入口：根据 model 自动路由
 export async function* streamChatCompletion(
   messages: Array<ChatMessage>,
-  options: { model?: string; temperature?: number; tools?: OpenAITool[]; maxTokens?: number } = {}
+  options: {
+    model?: string
+    temperature?: number
+    tools?: OpenAITool[];
+    maxTokens?: number
+    agentId?: string
+    taskType?: TaskType
+  } = {}
 ): AsyncGenerator<StreamChunk> {
   let model = options.model
   if (!model) {
@@ -763,21 +890,87 @@ export async function* streamChatCompletion(
     }
   }
   const temperature = options.temperature ?? 0.7
-  const cfg = await resolveCustomProviderModel(model)
-  if (!cfg) {
-    yield { type: 'error', error: getCustomModelConfigError(model) }
-    return
+  const taskType = options.taskType || inferTaskTypeFromMessages(messages)
+  const smartRoute = await resolveSmartRouteCandidates({
+    requestedModel: model,
+    taskType,
+  })
+
+  let candidates = smartRoute.candidates
+  if (candidates.length === 0) {
+    const cfg = await resolveCustomProviderModel(model)
+    if (!cfg) {
+      yield { type: 'error', error: getCustomModelConfigError(model) }
+      return
+    }
+    candidates = [
+      {
+        routeId: 'direct',
+        providerId: cfg.providerId,
+        providerName: cfg.providerName,
+        baseUrl: cfg.baseUrl,
+        apiKey: cfg.apiKey,
+        modelId: cfg.modelId,
+        taskType,
+        score: 100,
+        healthy: true,
+        reason: 'direct',
+        inputPricePerMillion: 0,
+        outputPricePerMillion: 0,
+      },
+    ]
   }
 
-  yield* streamOpenAICompatible(messages, {
-    model: cfg.modelId,
-    temperature,
-    apiKey: cfg.apiKey,
-    baseUrl: cfg.baseUrl,
-    provider: 'custom',
-    tools: options.tools,
-    maxTokens: options.maxTokens,
-  })
+  const endpoint = candidates[0]
+  const startTime = Date.now()
+  let inputTokens = 0
+  let outputTokens = 0
+  let hasError = false
+  let errorMsg = ''
+
+  try {
+    for await (const chunk of streamOpenAICompatible(messages, {
+      model: endpoint.modelId,
+      temperature,
+      apiKey: endpoint.apiKey,
+      baseUrl: endpoint.baseUrl,
+      provider: endpoint.providerName || 'custom',
+      tools: options.tools,
+      maxTokens: options.maxTokens,
+    })) {
+      if (chunk.type === 'done' && chunk.usage) {
+        inputTokens = chunk.usage.inputTokens
+        outputTokens = chunk.usage.outputTokens
+      } else if (chunk.type === 'error') {
+        hasError = true
+        errorMsg = chunk.error || 'stream error'
+      }
+      yield chunk
+    }
+    recordModelCallAsync({
+      agentId: options.agentId,
+      endpoint,
+      taskType,
+      inputTokens,
+      outputTokens,
+      latencyMs: Date.now() - startTime,
+      success: !hasError,
+      errorMessage: errorMsg,
+    })
+  } catch (err) {
+    const message = (err as Error).message
+    recordModelCallAsync({
+      agentId: options.agentId,
+      endpoint,
+      taskType,
+      inputTokens: 0,
+      outputTokens: 0,
+      latencyMs: Date.now() - startTime,
+      success: false,
+      errorMessage: message,
+    })
+    throw err
+  }
 }
 
 // aihot API 客户端（AI 资讯/论文数据源）

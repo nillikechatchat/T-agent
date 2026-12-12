@@ -35,6 +35,12 @@ export interface HookContext {
   result?: unknown
   error?: string
   timestamp: number
+  tokensUsed?: number
+  claimedToolCall?: string
+  claimedResult?: string
+  taskComplete?: boolean
+  responseLength?: number
+  scopeTags?: string[]
 }
 
 // Hook 处理结果

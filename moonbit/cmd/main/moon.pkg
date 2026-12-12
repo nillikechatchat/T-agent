@@ -1,0 +1,6 @@
+import {
+  "hongjianjian/T-agent-moonbit/constraint",
+  "moonbitlang/core/json",
+}
+
+pkgtype(kind: "executable")

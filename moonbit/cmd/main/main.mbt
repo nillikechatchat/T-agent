@@ -1,0 +1,479 @@
+///|
+pub fn isLegalTransitionJson(from : String, to : String) -> Bool {
+  let fromState = @constraint.parseAgentRunState(from)
+  let toState = @constraint.parseAgentRunState(to)
+  match (fromState, toState) {
+    (Some(from), Some(to)) => @constraint.isLegalTransition(from, to)
+    _ => false
+  }
+}
+
+///|
+pub fn runDetectorsJson(historyJson : String) -> String {
+  let history = decodeHistory(historyJson)
+  let detections = @constraint.runAllDetectors(history)
+  detectionsToJson(detections)
+}
+
+///|
+pub fn runDetectorJson(historyJson : String, detectorName : String) -> String {
+  let history = decodeHistory(historyJson)
+  let result = match detectorName {
+    "laziness" => @constraint.detectLaziness(history)
+    "brute-force" => @constraint.detectBruteForce(history)
+    "overreach" => @constraint.detectOverreach(history)
+    "hallucination" => @constraint.detectHallucination(history)
+    "loop" => @constraint.detectLoop(history)
+    "token-waste" => @constraint.detectTokenWaste(history)
+    "context-loss" => @constraint.detectContextLoss(history)
+    "premature-termination" => @constraint.detectPrematureTermination(history)
+    "scope-creep" => @constraint.detectScopeCreep(history)
+    _ => {
+      let empty : Array[@constraint.RunHistoryEntry] = []
+      @constraint.detectLaziness(empty)
+    }
+  }
+  detectionToJson(result).stringify()
+}
+
+///|
+pub fn computeRiskScoreJson(detectionsJson : String) -> Double {
+  let parsed = Some(@json.parse(detectionsJson)) catch { _ => None }
+  match parsed {
+    Some(Json::Array(detections)) => {
+      let mut base = 0.0
+      let mut nonLowCount = 0
+      for detection in detections {
+        let severity = jsonString(jsonField(detection, "severity"))
+        let score = match severity {
+          Some("low") => 0.1
+          Some("medium") => 0.3
+          Some("high") => 0.6
+          Some("critical") => 0.9
+          _ => 0.0
+        }
+        if score > base {
+          base = score
+        }
+        if severity != Some("low") {
+          nonLowCount += 1
+        }
+      }
+      if detections.is_empty() {
+        0.0
+      } else {
+        let extra = if nonLowCount > 1 { nonLowCount - 1 } else { 0 }
+        let score = base + extra.to_double() * 0.05
+        if score > 1.0 {
+          1.0
+        } else {
+          (score * 100.0 + 0.5).to_int().to_double() / 100.0
+        }
+      }
+    }
+    _ => 0.0
+  }
+}
+
+///|
+pub fn verifyReplyJson(
+  reply : String,
+  userMessage : String,
+  toolResultsJson : String,
+) -> String {
+  let parsed = Some(@json.parse(toolResultsJson)) catch { _ => None }
+  let toolResults : Array[@constraint.ToolExecutionSummary] = []
+  match parsed {
+    Some(Json::Array(items)) =>
+      for item in items {
+        let name = jsonString(jsonField(item, "name")).unwrap_or("")
+        let success = jsonBool(jsonField(item, "success")).unwrap_or(false)
+        let output = jsonString(jsonField(item, "output")).unwrap_or("")
+        toolResults.push({ name, success, output, })
+      }
+    _ => ()
+  }
+  let result = @constraint.verifyReply(reply, userMessage, toolResults)
+  let issuesJson : Array[Json] = []
+  for issue in result.issues {
+    issuesJson.push(Json::string(issue))
+  }
+  let fields : Map[String, Json] = Map([])
+  fields.set("valid", Json::boolean(result.valid))
+  fields.set("severity", Json::string(result.severity))
+  fields.set("issues", Json::array(issuesJson))
+  fields.set("score", Json::number(result.score))
+  Json::object(fields).stringify()
+}
+
+///|
+pub fn evaluateLoopProgressJson(
+  roundsJson : String,
+  maxRounds : Int32,
+  roundCount : Int32,
+) -> String {
+  let parsed = Some(@json.parse(roundsJson)) catch { _ => None }
+  let rounds : Array[@constraint.LoopRoundSummary] = []
+  match parsed {
+    Some(Json::Array(items)) =>
+      for item in items {
+        let signature = jsonString(jsonField(item, "signature")).unwrap_or("")
+        let tools = jsonStringArray(jsonField(item, "tools")).unwrap_or([])
+        let outputLengths = jsonIntArray(jsonField(item, "outputLengths")).unwrap_or([],
+        )
+        rounds.push({ signature, tools, outputLengths, })
+      }
+    _ => ()
+  }
+  match @constraint.evaluateLoopProgress(rounds, maxRounds, roundCount) {
+    Some(reason) => reason
+    None => ""
+  }
+}
+
+///|
+pub fn planWorkflowLayersJson(
+  nodeIdsJson : String,
+  edgesJson : String,
+) -> String {
+  let parsedNodes = Some(@json.parse(nodeIdsJson)) catch { _ => None }
+  let nodeIds : Array[String] = []
+  match parsedNodes {
+    Some(Json::Array(items)) =>
+      for item in items {
+        match item {
+          Json::String(id) => nodeIds.push(id)
+          _ => ()
+        }
+      }
+    _ => ()
+  }
+  let parsedEdges = Some(@json.parse(edgesJson)) catch { _ => None }
+  let edges : Array[@constraint.WorkflowEdge] = []
+  match parsedEdges {
+    Some(Json::Array(items)) =>
+      for item in items {
+        let from = jsonString(jsonField(item, "from")).unwrap_or("")
+        let to = jsonString(jsonField(item, "to")).unwrap_or("")
+        edges.push({ from, to, })
+      }
+    _ => ()
+  }
+  let plan = @constraint.planWorkflowLayers(nodeIds, edges)
+  let layersJson : Array[Json] = []
+  for layer in plan.layers {
+    let layerItems : Array[Json] = []
+    for id in layer {
+      layerItems.push(Json::string(id))
+    }
+    layersJson.push(Json::array(layerItems))
+  }
+  let flatJson : Array[Json] = []
+  for id in plan.flatOrder {
+    flatJson.push(Json::string(id))
+  }
+  let fields : Map[String, Json] = Map([])
+  fields.set("valid", Json::boolean(plan.valid))
+  match plan.error {
+    Some(err) => fields.set("error", Json::string(err))
+    None => ()
+  }
+  fields.set("layers", Json::array(layersJson))
+  fields.set("flatOrder", Json::array(flatJson))
+  Json::object(fields).stringify()
+}
+
+///|
+pub fn evaluateHarnessTrajectoryJson(
+  userInput : String,
+  reply : String,
+  toolResultsJson : String,
+  verificationScore : Double,
+  verificationValid : Bool,
+) -> String {
+  let parsed = Some(@json.parse(toolResultsJson)) catch { _ => None }
+  let toolResults : Array[@constraint.ToolExecutionSummary] = []
+  match parsed {
+    Some(Json::Array(items)) =>
+      for item in items {
+        let name = jsonString(jsonField(item, "name")).unwrap_or("")
+        let success = jsonBool(jsonField(item, "success")).unwrap_or(false)
+        let output = jsonString(jsonField(item, "output")).unwrap_or("")
+        toolResults.push({ name, success, output, })
+      }
+    _ => ()
+  }
+  let result = @constraint.evaluateHarnessTrajectory(
+    userInput, reply, toolResults, verificationScore, verificationValid,
+  )
+  let fields : Map[String, Json] = Map([])
+  fields.set("category", Json::string(result.category))
+  fields.set("feedback", Json::string(result.feedback))
+  fields.set("risk", Json::string(result.risk))
+  fields.set("stage", Json::string(result.stage))
+  fields.set("evidenceArtifact", Json::string(result.evidenceArtifact))
+  fields.set("evidenceEvent", Json::string(result.evidenceEvent))
+  Json::object(fields).stringify()
+}
+
+///|
+pub fn selectOptimalRouteJson(
+  candidatesJson : String,
+  strategy : String,
+  targetTaskType : String,
+) -> String {
+  let parsed = Some(@json.parse(candidatesJson)) catch { _ => None }
+  let candidates : Array[@constraint.RouteCandidateMetrics] = []
+  match parsed {
+    Some(Json::Array(items)) =>
+      for item in items {
+        let id = jsonString(jsonField(item, "id")).unwrap_or("")
+        let providerId = jsonString(jsonField(item, "providerId")).unwrap_or("")
+        let modelName = jsonString(jsonField(item, "modelName")).unwrap_or("")
+        let taskType = jsonString(jsonField(item, "taskType")).unwrap_or(
+          "general",
+        )
+        let priority = jsonDouble(jsonField(item, "priority"))
+          .map(v => v.to_int())
+          .unwrap_or(0)
+        let recentCalls = jsonDouble(jsonField(item, "recentCalls"))
+          .map(v => v.to_int())
+          .unwrap_or(0)
+        let successRate = jsonDouble(jsonField(item, "successRate")).unwrap_or(
+          1.0,
+        )
+        let avgLatencyMs = jsonDouble(jsonField(item, "avgLatencyMs")).unwrap_or(
+          0.0,
+        )
+        let consecutiveFailures = jsonDouble(
+            jsonField(item, "consecutiveFailures"),
+          )
+          .map(v => v.to_int())
+          .unwrap_or(0)
+        let costPer1kTokens = jsonDouble(jsonField(item, "costPer1kTokens")).unwrap_or(
+          0.0,
+        )
+        let enabled = jsonBool(jsonField(item, "enabled")).unwrap_or(true)
+        candidates.push({
+          id,
+          providerId,
+          modelName,
+          taskType,
+          priority,
+          recentCalls,
+          successRate,
+          avgLatencyMs,
+          consecutiveFailures,
+          costPer1kTokens,
+          enabled,
+        })
+      }
+    _ => ()
+  }
+  let result = @constraint.selectOptimalRoute(
+    candidates, strategy, targetTaskType,
+  )
+  let rankedJson : Array[Json] = []
+  for item in result.ranked {
+    let rFields : Map[String, Json] = Map([])
+    rFields.set("id", Json::string(item.id))
+    rFields.set("providerId", Json::string(item.providerId))
+    rFields.set("modelName", Json::string(item.modelName))
+    rFields.set("score", Json::number(item.score))
+    rFields.set("healthy", Json::boolean(item.healthy))
+    rFields.set("reason", Json::string(item.reason))
+    rankedJson.push(Json::object(rFields))
+  }
+  let fields : Map[String, Json] = Map([])
+  fields.set("selectedId", Json::string(result.selectedId))
+  fields.set("selectedProviderId", Json::string(result.selectedProviderId))
+  fields.set("selectedModelName", Json::string(result.selectedModelName))
+  fields.set("strategy", Json::string(result.strategy))
+  fields.set("ranked", Json::array(rankedJson))
+  Json::object(fields).stringify()
+}
+
+///|
+fn decodeHistory(historyJson : String) -> Array[@constraint.RunHistoryEntry] {
+  let parsed = Some(@json.parse(historyJson)) catch { _ => None }
+  let history : Array[@constraint.RunHistoryEntry] = []
+  match parsed {
+    Some(Json::Array(rawHistory)) =>
+      for rawEntry in rawHistory {
+        match parseRunHistoryEntry(rawEntry) {
+          Some(entry) => history.push(entry)
+          None => ()
+        }
+      }
+    _ => ()
+  }
+  history
+}
+
+///|
+fn detectionsToJson(detections : Array[@constraint.DetectionResult]) -> String {
+  let resultJson : Array[Json] = []
+  for detection in detections {
+    resultJson.push(detectionToJson(detection))
+  }
+  Json::array(resultJson).stringify()
+}
+
+///|
+fn parseRunHistoryEntry(value : Json) -> @constraint.RunHistoryEntry? {
+  let stateValue = jsonField(value, "state")
+  let stateText = jsonString(stateValue)
+  match stateText {
+    Some(text) =>
+      match @constraint.parseAgentRunState(text) {
+        Some(state) =>
+          Some({
+            state,
+            action: jsonString(jsonField(value, "action")),
+            toolName: jsonString(jsonField(value, "toolName")),
+            args: jsonField(value, "args"),
+            result: jsonField(value, "result"),
+            error: jsonString(jsonField(value, "error")),
+            tokensUsed: jsonDouble(jsonField(value, "tokensUsed")),
+            timestamp: match jsonDouble(jsonField(value, "timestamp")) {
+              Some(timestamp) => timestamp
+              None => 0.0
+            },
+            claimedToolCall: jsonString(jsonField(value, "claimedToolCall")),
+            claimedResult: jsonString(jsonField(value, "claimedResult")),
+            taskComplete: jsonBool(jsonField(value, "taskComplete")),
+            responseLength: jsonDouble(jsonField(value, "responseLength")).map(value => {
+              value.to_int()
+            }),
+            scopeTags: jsonStringArray(jsonField(value, "scopeTags")),
+          })
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
+fn jsonField(value : Json, key : String) -> Json? {
+  match value {
+    Json::Object(fields) => fields.get(key)
+    _ => None
+  }
+}
+
+///|
+fn jsonString(value : Json?) -> String? {
+  match value {
+    Some(Json::String(text)) => Some(text)
+    _ => None
+  }
+}
+
+///|
+fn jsonDouble(value : Json?) -> Double? {
+  match value {
+    Some(Json::Number(number, ..)) => Some(number)
+    _ => None
+  }
+}
+
+///|
+fn jsonBool(value : Json?) -> Bool? {
+  match value {
+    Some(Json::True) => Some(true)
+    Some(Json::False) => Some(false)
+    _ => None
+  }
+}
+
+///|
+fn jsonStringArray(value : Json?) -> Array[String]? {
+  match value {
+    Some(Json::Array(values)) => {
+      let strings : Array[String] = []
+      for item in values {
+        match item {
+          Json::String(text) => strings.push(text)
+          _ => ()
+        }
+      }
+      Some(strings)
+    }
+    _ => None
+  }
+}
+
+///|
+fn jsonIntArray(value : Json?) -> Array[Int32]? {
+  match value {
+    Some(Json::Array(values)) => {
+      let numbers : Array[Int32] = []
+      for item in values {
+        match item {
+          Json::Number(number, ..) => numbers.push(number.to_int())
+          _ => ()
+        }
+      }
+      Some(numbers)
+    }
+    _ => None
+  }
+}
+
+///|
+fn severityName(severity : @constraint.Severity) -> String {
+  match severity {
+    @constraint.Low => "low"
+    @constraint.Medium => "medium"
+    @constraint.High => "high"
+    @constraint.Critical => "critical"
+  }
+}
+
+///|
+fn detectionToJson(detection : @constraint.DetectionResult) -> Json {
+  let fields : Map[String, Json] = Map([])
+  fields.set("detected", Json::boolean(detection.detected))
+  fields.set("severity", Json::string(severityName(detection.severity)))
+  fields.set("message", Json::string(detection.message))
+  match detection.suggestion {
+    Some(suggestion) => fields.set("suggestion", Json::string(suggestion))
+    None => ()
+  }
+  Json::object(fields)
+}
+
+///|
+extern "js" fn publishBridge(
+  transition : (String, String) -> Bool,
+  detectors : (String) -> String,
+  detector : (String, String) -> String,
+  riskScore : (String) -> Double,
+  verifyReply : (String, String, String) -> String,
+  evaluateLoopProgress : (String, Int32, Int32) -> String,
+  planWorkflowLayers : (String, String) -> String,
+  evaluateHarnessTrajectory : (String, String, String, Double, Bool) -> String,
+  selectOptimalRoute : (String, String, String) -> String,
+) -> Unit =
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute) {
+  #|   globalThis.__tagentMoonbitConstraints = {
+  #|     transition,
+  #|     detectors,
+  #|     detector,
+  #|     riskScore,
+  #|     verifyReply,
+  #|     evaluateLoopProgress,
+  #|     planWorkflowLayers,
+  #|     evaluateHarnessTrajectory,
+  #|     selectOptimalRoute,
+  #|   };
+  #| }
+
+///|
+fn main {
+  publishBridge(
+    isLegalTransitionJson, runDetectorsJson, runDetectorJson, computeRiskScoreJson,
+    verifyReplyJson, evaluateLoopProgressJson, planWorkflowLayersJson, evaluateHarnessTrajectoryJson,
+    selectOptimalRouteJson,
+  )
+}

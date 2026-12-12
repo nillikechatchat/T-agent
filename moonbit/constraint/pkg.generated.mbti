@@ -1,0 +1,194 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "hongjianjian/T-agent-moonbit/constraint"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn classifyTrajectoryCategory(String, String, Array[String]) -> String
+
+pub fn detectBruteForce(Array[RunHistoryEntry]) -> DetectionResult
+
+pub fn detectContextLoss(Array[RunHistoryEntry]) -> DetectionResult
+
+pub fn detectHallucination(Array[RunHistoryEntry]) -> DetectionResult
+
+pub fn detectLaziness(Array[RunHistoryEntry]) -> DetectionResult
+
+pub fn detectLoop(Array[RunHistoryEntry]) -> DetectionResult
+
+pub fn detectOverreach(Array[RunHistoryEntry]) -> DetectionResult
+
+pub fn detectPrematureTermination(Array[RunHistoryEntry]) -> DetectionResult
+
+pub fn detectScopeCreep(Array[RunHistoryEntry]) -> DetectionResult
+
+pub fn detectTokenWaste(Array[RunHistoryEntry]) -> DetectionResult
+
+pub fn evaluateHarnessTrajectory(String, String, Array[ToolExecutionSummary], Double, Bool) -> HarnessEvaluationResult
+
+pub fn evaluateLoopProgress(Array[LoopRoundSummary], Int32, Int32) -> String?
+
+pub fn isLegalTransition(AgentRunState, AgentRunState) -> Bool
+
+pub fn newStateMachine(initialState? : AgentRunState, maxTransitions? : Int32) -> StateMachine
+
+pub fn parseAgentRunState(String) -> AgentRunState?
+
+pub fn planWorkflowLayers(Array[String], Array[WorkflowEdge]) -> WorkflowPlanResult
+
+pub fn runAllDetectors(Array[RunHistoryEntry]) -> Array[DetectionResult]
+
+pub fn scoreRouteCandidate(RouteCandidateMetrics, String, String, Int32) -> RouteCandidateScore
+
+pub fn selectOptimalRoute(Array[RouteCandidateMetrics], String, String) -> RouteSelectionResult
+
+pub fn verifyReply(String, String, Array[ToolExecutionSummary]) -> ReplyVerificationResult
+
+// Errors
+pub(all) suberror ConstraintError {
+  IllegalTransition(AgentRunState, AgentRunState)
+  MaxTransitionsExceeded(Int32)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AgentRunState {
+  Idle
+  Thinking
+  Acting
+  Observing
+  Responding
+  Error
+  Done
+}
+
+#derive(@json.ToJson)
+pub(all) struct DetectionResult {
+  detected : Bool
+  severity : Severity
+  message : String
+  suggestion : String?
+}
+
+pub(all) struct HarnessEvaluationResult {
+  category : String
+  feedback : String
+  risk : String
+  stage : String
+  evidenceArtifact : String
+  evidenceEvent : String
+}
+
+pub(all) struct LoopRoundSummary {
+  signature : String
+  tools : Array[String]
+  outputLengths : Array[Int32]
+}
+
+pub(all) struct ReplyVerificationResult {
+  valid : Bool
+  severity : String
+  issues : Array[String]
+  score : Double
+}
+
+pub(all) struct RouteCandidateMetrics {
+  id : String
+  providerId : String
+  modelName : String
+  taskType : String
+  priority : Int32
+  recentCalls : Int32
+  successRate : Double
+  avgLatencyMs : Double
+  consecutiveFailures : Int32
+  costPer1kTokens : Double
+  enabled : Bool
+}
+
+pub(all) struct RouteCandidateScore {
+  id : String
+  providerId : String
+  modelName : String
+  score : Double
+  healthy : Bool
+  reason : String
+}
+
+pub(all) struct RouteSelectionResult {
+  selectedId : String
+  selectedProviderId : String
+  selectedModelName : String
+  strategy : String
+  ranked : Array[RouteCandidateScore]
+}
+
+pub(all) struct RunHistoryEntry {
+  state : AgentRunState
+  action : String?
+  toolName : String?
+  args : @json.Json?
+  result : @json.Json?
+  error : String?
+  tokensUsed : Double?
+  timestamp : Double
+  claimedToolCall : String?
+  claimedResult : String?
+  taskComplete : Bool?
+  responseLength : Int32?
+  scopeTags : Array[String]?
+}
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub(all) enum Severity {
+  Low
+  Medium
+  High
+  Critical
+}
+
+pub(all) struct StateHistoryEntry {
+  from : AgentRunState
+  to : AgentRunState
+  timestamp : Int32
+  reason : String?
+}
+
+pub(all) struct StateMachine {
+  mut currentState : AgentRunState
+  history : Array[StateHistoryEntry]
+  maxTransitions : Int32
+}
+pub fn StateMachine::canTransitionTo(Self, AgentRunState) -> Bool
+pub fn StateMachine::getCurrentState(Self) -> AgentRunState
+pub fn StateMachine::getHistory(Self) -> Array[StateHistoryEntry]
+pub fn StateMachine::getMaxTransitions(Self) -> Int32
+pub fn StateMachine::getTransitionCount(Self) -> Int32
+pub fn StateMachine::isExhausted(Self) -> Bool
+pub fn StateMachine::reset(Self, state? : AgentRunState) -> Unit
+pub fn StateMachine::transition(Self, AgentRunState, reason? : String, timestamp? : Int32) -> Unit raise ConstraintError
+
+pub(all) struct ToolExecutionSummary {
+  name : String
+  success : Bool
+  output : String
+}
+
+pub(all) struct WorkflowEdge {
+  from : String
+  to : String
+}
+
+pub(all) struct WorkflowPlanResult {
+  valid : Bool
+  error : String?
+  layers : Array[Array[String]]
+  flatOrder : Array[String]
+}
+
+// Type aliases
+
+// Traits

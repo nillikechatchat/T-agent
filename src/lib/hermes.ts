@@ -7,17 +7,30 @@
 // 4. 统一 Markdown + a2ui 输出
 //
 // 拆分后的模块：
+// - execution/context-compiler.ts：多源上下文编译与预算报告
+// - execution/budget-planner.ts：自适应 Token 与复杂度预算规划
+// - execution/tool-executor.ts：治理型工具执行网关（MoonBit 约束 + HITL + MCP v2）
+// - execution/post-turn-pipeline.ts：MoonBit 确定性验证与回合后置异步进化管道
 // - workflow-engine.ts：工作流解析/执行/结果格式化
 // - memory-context.ts：记忆上下文构建/任务提取
 // ====================================================
 
-import { db } from '@/lib/db'
+import {
+  autoSaveArtifacts,
+  checkToolCallConstraint,
+  compileExecutionContext,
+  executeGovernedToolBatch,
+  loadAgentRuntimeConfig,
+  planExecutionBudget,
+  schedulePostTurnLifecycle,
+  sedimentExperience,
+  verifyReplyQuality,
+  type PendingToolCallItem,
+} from '@/lib/execution'
 import { streamChatCompletion, resolveModel, type StreamChunk, type ChatMessage, type OpenAITool } from '@/lib/llm'
-import { executeWithRuntime, type RuntimeType, type RuntimeMessage, type RuntimeOptions } from '@/lib/runtime'
-import { executeTool, listBuiltinTools, getToolsForAgent, type ToolDefinition } from '@/lib/tools'
-import { localRuntime } from '@/lib/local-runtime'
+import { executeWithRuntime, type RuntimeType, type RuntimeOptions } from '@/lib/runtime'
+import { executeTool, listBuiltinTools, type ToolDefinition } from '@/lib/tools'
 import { createNamedLogger } from '@/lib/logger'
-import { createExecutionTrace } from '@/lib/harness-evolution/trace-service'
 import {
   parseWorkflowMentions,
   resolveWorkflow,
@@ -25,40 +38,14 @@ import {
   formatWorkflowResult,
   type WorkflowExecutionResult
 } from '@/lib/workflow-engine'
-import {
-  extractTasksFromReply,
-  scheduleMemoryExtraction
-} from '@/lib/memory-context'
-import {
-  assessConversationComplexity,
-  adaptMemoryCapacity,
-  createMemoryCheckpoint,
-} from '@/lib/memory-growth'
-import { buildKnowledgeContext } from '@/lib/knowledge'
-import { initAgentConfigFiles } from '@/lib/agent-config'
-import { piEvolve, isPiAgent } from '@/lib/pi-evolution'
+import { createMemoryCheckpoint } from '@/lib/memory-growth'
 import { createConstraintEngine } from '@/lib/constraint'
-import { getAgenticRAGEngine } from '@/lib/agentic-rag'
 import { getTraceManager } from '@/lib/otel-exporter'
-import { getHITLManager, ApprovalLevel } from '@/lib/hitl-manager'
-import { adaptiveTokenSettings, DEFAULT_TOKEN_POLICY, fallbackTokenPolicy, optimizeChatMessages, scaleTokenBudgetByComplexity, stablePromptCacheKey, type TokenOptimizationScope, type ComplexityTier } from '@/lib/token-optimization'
-import { recordTokenOptimizationRun, resolveTokenOptimizationPolicy } from '@/lib/token-optimization-service'
-import { ToolLoopProgressTracker, TOOL_LOOP_ROUND_LIMITS, DEFAULT_TOOL_LOOP_ROUNDS } from '@/lib/tool-loop-progress'
+import type { TokenOptimizationScope } from '@/lib/token-optimization'
+import { recordTokenOptimizationRun } from '@/lib/token-optimization-service'
+import { ToolLoopProgressTracker } from '@/lib/tool-loop-progress'
 
 const logger = createNamedLogger('hermes')
-
-/**
- * 如果是 pi-agent，触发自我进化
- */
-async function piEvolveIfPi(
-  agentId: string,
-  userMessage: string,
-  assistantReply: string
-): Promise<void> {
-  const isPi = await isPiAgent(agentId)
-  if (!isPi) return
-  await piEvolve(agentId, userMessage, assistantReply)
-}
 
 export const HERMES_SYSTEM_PROMPT = `你是 Hermes 主管智能体，本平台的底座运行时。你具备以下核心能力：
 
@@ -95,7 +82,7 @@ export interface HermesOptions {
   tokenScope?: TokenOptimizationScope
   // 流式中断断点续跑
   resumeSnapshot?: StreamSnapshot // 恢复已有检查点继续生成
-  onCheckpoint?: (snapshot: StreamSnapshot) => void | Promise<void> // 每轮工具循环后回调检查点
+  onCheckpoint?: (_snapshot: StreamSnapshot) => void | Promise<void> // 每轮工具循环后回调检查点
 }
 
 // 流式中断检查点快照
@@ -132,262 +119,6 @@ function convertToolsToOpenAI(tools: ToolDefinition[]): OpenAITool[] {
       },
     },
   }))
-}
-
-// 语言到文件扩展名映射
-function getLanguageExtension(lang: string): string | null {
-  const map: Record<string, string> = {
-    python: 'py', py: 'py',
-    typescript: 'ts', ts: 'ts',
-    javascript: 'js', js: 'js',
-    jsx: 'jsx', tsx: 'tsx',
-    json: 'json',
-    bash: 'sh', sh: 'sh',
-    yaml: 'yml', yml: 'yml',
-    sql: 'sql',
-    go: 'go',
-    rust: 'rs',
-    java: 'java',
-    c: 'c', cpp: 'cpp',
-    html: 'html',
-    css: 'css',
-  }
-  return map[lang.toLowerCase()] || null
-}
-
-// 自动从回复中提取代码块并保存到工作空间（按日期 + 会话分组，语义化命名）
-async function autoSaveArtifacts(agentId: string, reply: string, conversationId?: string): Promise<void> {
-  try {
-    const { writeFile, ensureWorkspace } = await import('@/lib/workspace')
-    await ensureWorkspace(agentId)
-    // 匹配 ```language\ncode``` 格式的代码块
-    const codeBlockRegex = /```(\w+)\n([\s\S]*?)```/g
-    let match: RegExpExecArray | null
-    let savedCount = 0
-    const timestamp = Date.now()
-    const dateStr = new Date(timestamp).toISOString().slice(0, 10) // YYYY-MM-DD
-    // 按日期 + 会话分组：output/2026-06-27/conv_a1b2c3d4/
-    const sessionId = conversationId ? conversationId.slice(-8) : 'standalone'
-    const dir = `output/${dateStr}/${sessionId}`
-
-    while ((match = codeBlockRegex.exec(reply)) !== null) {
-      const lang = match[1]
-      const code = match[2]
-      // 跳过 a2ui 和 chart 等特殊代码块
-      if (lang === 'a2ui' || lang === 'chart') continue
-      // 跳过过短的代码块（< 50 字符，可能是行内代码或示例）
-      if (code.trim().length < 50) continue
-      const ext = getLanguageExtension(lang)
-      if (!ext) continue
-      // 从代码内容提取语义化文件名：优先取首行注释，其次取函数/类定义名
-      const firstComment = code.match(/^(#|\/\/|\/\*|<!--)\s*(.+)/)
-      const firstDef = code.match(/(?:function|class|def|const|export\s+function)\s+(\w+)/)
-      const semanticName = (firstComment?.[2] || firstDef?.[1] || `snippet`)
-        .slice(0, 40)
-        .replace(/[^\w\u4e00-\u9fa5-]/g, '_')
-      const filename = `${dir}/${semanticName}_${savedCount}.${ext}`
-      await writeFile(agentId, filename, code)
-      savedCount++
-    }
-    if (savedCount > 0) {
-      logger.info('工作空间自动保存代码产物', { agentId, savedCount, dir })
-    }
-  } catch (e) {
-    // 保存失败不阻塞对话
-    logger.warn('工作空间自动保存失败', { agentId, error: (e as Error).message })
-  }
-}
-
-// ====================================================
-// 执行闭环：结果验证 + 失败重试 + 经验沉淀
-// 借鉴 scale-engine Execution-Closed-Loop 哲学
-// 1. validateReply：检查回复完整性、声称完成但未执行、错误关键词
-// 2. retryWithFallback：失败时降低温度重试一次
-// 3. sedimentExperience：将失败经验沉淀为长期记忆
-// ====================================================
-
-// 错误关键词（出现这些意味着回复本身有问题）
-const ERROR_MARKERS = [
-  '我无法', '我不能', 'I cannot', 'I can\'t',
-  '调用失败', '请求失败', 'API error', 'network error',
-  '未找到模型', 'model not found', 'invalid api key',
-  '超出上下文', 'context length exceeded',
-]
-
-// 声称完成的标记（但实际可能未做）
-const COMPLETION_MARKERS = [
-  '已完成', '已经完成', '任务完成', '已处理',
-  'done', 'completed', 'finished',
-]
-
-interface ValidationResult {
-  valid: boolean
-  issues: string[]
-  severity: 'ok' | 'warn' | 'error'
-}
-
-/**
- * 验证 LLM 回复的完整性
- * 借鉴 E-Bench 论文的确定性评分思路：不用 LLM 当裁判，纯规则引擎验证
- * 检测：回复过短、声称完成但无实质内容、包含错误关键词、工具结果一致性
- */
-function validateReply(reply: string, userMessage: string, toolResults?: Array<{ name: string; success: boolean; output: string }>): ValidationResult {
-  const issues: string[] = []
-  let severity: 'ok' | 'warn' | 'error' = 'ok'
-
-  // 1. 回复过短（< 20 字符且非简单问候）
-  if (reply.trim().length < 20) {
-    issues.push('回复过短')
-    severity = 'warn'
-  }
-
-  // 2. 包含错误关键词
-  const lowerReply = reply.toLowerCase()
-  for (const marker of ERROR_MARKERS) {
-    if (lowerReply.includes(marker.toLowerCase())) {
-      issues.push(`包含错误标记：${marker}`)
-      severity = 'error'
-      break
-    }
-  }
-
-  // 3. 声称完成但内容过短（可能"假完成"）
-  const hasCompletionMarker = COMPLETION_MARKERS.some((m) => reply.includes(m))
-  if (hasCompletionMarker && reply.length < 100) {
-    issues.push('声称完成但内容过短（疑似假完成）')
-    severity = severity === 'error' ? 'error' : 'warn'
-  }
-
-  // 4. 重复内容检测（同一行重复 3+ 次，可能是循环输出）
-  const lines = reply.split('\n').filter((l) => l.trim().length > 10)
-  const lineCounts = new Map<string, number>()
-  for (const line of lines) {
-    const key = line.trim().slice(0, 50)
-    lineCounts.set(key, (lineCounts.get(key) || 0) + 1)
-  }
-  for (const [, count] of lineCounts) {
-    if (count >= 3) {
-      issues.push('检测到重复内容（疑似循环输出）')
-      severity = 'warn'
-      break
-    }
-  }
-
-  // 5. 工具结果一致性：失败的工具调用不应声称成功（E-Bench 启发）
-  if (toolResults && toolResults.length > 0) {
-    const failedTools = toolResults.filter((t) => !t.success)
-    if (failedTools.length > 0 && hasCompletionMarker) {
-      const failedNames = [...new Set(failedTools.map((t) => t.name))].join('、')
-      issues.push(`工具 ${failedNames} 执行失败但回复声称完成`)
-      severity = 'warn'
-    }
-
-    // 6. 回复中是否引用了未使用的工具输出（幻觉检测）
-    const allOutputs = toolResults.map((t) => t.output).filter(Boolean).join(' ')
-    const uniqueTerms = new Set(
-      reply
-        .replace(/[，。！？；：、""''（）【】\n]/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length > 5 && !allOutputs.includes(w))
-        .length
-    )
-    if (toolResults.length >= 3 && uniqueTerms > reply.length / 10) {
-      issues.push('回复包含大量未在工具输出中出现的长词（疑似幻觉）')
-      severity = 'warn'
-    }
-  }
-
-  // 7. 任务闭环验证：用户请求了具体操作，回复却只给了泛泛说明
-  const actionKeywords = /请|帮我|创建|修改|删除|添加|执行|运行|查找|搜索|分析|生成|计算|create|modify|delete|add|run|find|search|analyze|generate|calculate/i
-  const genericAnswerPattern = /你可以|你可以尝试|建议|consider|you can|try to|perhaps|maybe|或许|可能需要|请参考|参考以上|以上是/i
-  if (actionKeywords.test(userMessage) && genericAnswerPattern.test(reply) && !hasCompletionMarker) {
-    issues.push('用户请求具体操作但回复仅提供了泛泛建议（未闭环）')
-    severity = 'warn'
-  }
-
-  return { valid: severity !== 'error', issues, severity }
-}
-
-/**
- * 沉淀经验：将失败/异常经验写入记忆，供未来对话引用
- * 通过 category:'experience' 标识，importance 默认 0.7
- */
-async function sedimentExperience(
-  agentId: string,
-  conversationId: string | undefined,
-  context: {
-    userMessage: string
-    reply: string
-    error?: string
-    issues?: string[]
-  }
-): Promise<void> {
-  try {
-    const { localRuntime } = await import('@/lib/local-runtime')
-    const experience = context.error
-      ? `失败经验：${context.error}（用户请求：${context.userMessage.slice(0, 80)}）`
-      : `质量问题：${(context.issues || []).join('；')}（用户请求：${context.userMessage.slice(0, 80)}）`
-
-    await localRuntime.memory.create({
-      agentId,
-      type: 'long_term',
-      category: 'experience',
-      content: experience,
-      summary: experience.slice(0, 80),
-      importance: 0.7,
-      source: 'sediment',
-      sourceId: conversationId || '',
-      tags: '经验沉淀,执行闭环',
-    })
-    logger.info('经验已沉淀', { agentId, category: context.error ? 'error' : 'quality' })
-
-    // 自动升级：当同类经验累计 >= 3 条时，自动合成知识库条目
-    promoteExperienceToKnowledge(agentId).catch(() => {})
-  } catch (e) {
-    logger.warn('经验沉淀失败', { agentId, error: (e as Error).message })
-  }
-}
-
-async function promoteExperienceToKnowledge(agentId: string): Promise<void> {
-  try {
-    const { db } = await import('@/lib/db')
-    const { createKnowledge } = await import('@/lib/knowledge')
-
-    const experiences = await db.memory.findMany({
-      where: { agentId, category: 'experience', consolidated: false },
-      select: { id: true, content: true, importance: true },
-      orderBy: { createdAt: 'desc' },
-    })
-
-    if (experiences.length < 3) return
-
-    const totalImportance = experiences.reduce((s, e) => s + e.importance, 0)
-    if (totalImportance < 2.0) return
-
-    const title = `经验总结 · ${new Date().toISOString().slice(0, 10)}`
-    const content = experiences
-      .map((e) => `- ${e.content}`)
-      .join('\n')
-
-    await createKnowledge({
-      title,
-      category: 'ai-evolution',
-      content: `## 自动沉淀的经验记录\n\n${content}`,
-      tags: '经验总结,自动沉淀,执行闭环',
-      source: 'api',
-      agentId,
-    })
-
-    // 标记为已整合，避免重复升级
-    await db.memory.updateMany({
-      where: { id: { in: experiences.map((e) => e.id) } },
-      data: { consolidated: true },
-    })
-
-    logger.info('经验已自动升级至知识库', { agentId, experienceCount: experiences.length })
-  } catch (e) {
-    logger.warn('经验自动升级失败', { agentId, error: (e as Error).message })
-  }
 }
 
 // ====================================================
@@ -441,200 +172,42 @@ export async function hermesChat(
   const tracer = getTraceManager()
   const otTrace = tracer.startAgentTrace(agentId || '', options.userId || '', messages[messages.length - 1]?.content || '')
 
-  // 查询 agent 的运行时配置
-  let runtimeType: RuntimeType = 'built-in'
-  let runtimeConfig: Record<string, unknown> = {}
-  if (agentId) {
-    const agent = await db.agent.findUnique({ where: { id: agentId }, select: { runtime: true, runtimeConfig: true } })
-    if (agent?.runtime) {
-      runtimeType = agent.runtime as RuntimeType
-      try { runtimeConfig = JSON.parse(agent.runtimeConfig || '{}') } catch {}
-    }
-  }
-
-  // 1. 构建记忆上下文（独立于 RAG 引擎，始终可用）
-  let memoryContext = ''
-  if (agentId && conversationId) {
-    const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
-    try {
-      memoryContext = await localRuntime.memory.buildContext(agentId, lastUserContent.slice(0, 200))
-    } catch {
-      // 记忆构建失败不阻塞对话
-    }
-  }
-
-  // 2. 构建 Agentic RAG 上下文（增强检索）
-  let ragContext = ''
-  if (agentId && conversationId) {
-    const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
-    const ragStartedAt = Date.now()
-
-    // Agentic RAG 引擎（多源检索 + 置信度评估 + 多轮改写）
-    try {
-      const ragEngine = getAgenticRAGEngine()
-      ragContext = await ragEngine.buildFullContext({
-        agentId,
-        query: lastUserContent.slice(0, 500),
-        sources: ['knowledge_base', 'memory'],
-        enableWebSearch: false,
-        enableCodeSearch: true,
-        enableCrossValidation: true,
-        maxRounds: 2,
-        confidenceThreshold: 0.6,
-      })
-    } catch {
-      // RAG 引擎失败不阻塞对话，memoryContext 已在上面构建
-    }
-
-    // RAG 检索 Span
-    if (ragContext) {
-      tracer.traceRagRetrieve(otTrace, lastUserContent.slice(0, 300),
-        ['knowledge_base', 'memory', 'codebase'],
-        ragContext.includes('### ') ? ragContext.split('### ').length - 1 : 0,
-        ragContext.length > 0 ? 0.8 : 0.0,
-        ragContext.length > 0,
-        Date.now() - ragStartedAt,
-      ).catch(() => {})
-    }
-  }
-
-  // 2. 解析用户最后一条消息中的 @工作流 引用
+  const { runtimeType: resolvedRuntimeType, runtimeConfig } = await loadAgentRuntimeConfig(agentId)
+  const runtimeType = resolvedRuntimeType as RuntimeType
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')
-  const workflowsExecuted: WorkflowExecutionResult[] = []
-  let workflowContext = ''
+  const { systemPrompt: fullSystemPrompt, workflowsExecuted, sources: contextSources } =
+    await compileExecutionContext({
+      agentId,
+      conversationId,
+      userId: options.userId,
+      messages,
+      defaultSystemPrompt: HERMES_SYSTEM_PROMPT,
+      trace: otTrace,
+    })
 
-  if (lastUserMsg) {
-    const mentions = parseWorkflowMentions(lastUserMsg.content)
-    if (mentions.length > 0) {
-      for (const mention of mentions) {
-        const wf = await resolveWorkflow(mention, options.userId)
-        if (wf) {
-          const wfInput = lastUserMsg.content.replace(/@[^\s@,，。.!！?？]{2,20}/g, '').trim() || '请开始处理'
-          try {
-            const result = await executeWorkflow(wf.id, wfInput, options.userId)
-            workflowsExecuted.push(result)
-            workflowContext += '\n\n' + formatWorkflowResult(result)
-          } catch (e) {
-            workflowContext += `\n\n🔧 工作流「${wf.name}」执行失败：${(e as Error).message}`
-          }
-        }
-      }
-    }
-  }
-
-  // 3. 构建最终系统提示（含记忆 + 工作流 + 技能上下文）
-  const baseSystemPrompt = messages.find((m) => m.role === 'system')?.content || HERMES_SYSTEM_PROMPT
-  // 加载智能体关联的技能上下文（built-in 运行时也生效，不再仅依赖 HermesRuntime）
-  let skillsContext = ''
-  if (agentId) {
-    try {
-      // P1：技能数 > 5 时按需检索 top-k，避免 prompt 膨胀
-      const { loadSkillsContext } = await import('@/lib/skills')
-      const query = lastUserMsg?.content || ''
-      const result = await loadSkillsContext(agentId, query)
-      skillsContext = result.context
-    } catch {
-      // 技能加载失败不阻塞对话
-    }
-  }
-  let fullSystemPrompt = baseSystemPrompt + (ragContext ? `\n\n## 检索上下文（Agentic RAG）\n${ragContext}` : memoryContext) + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
-
-  // 加载知识库上下文（失败时静默忽略，不阻塞对话）
-  if (agentId && lastUserMsg) {
-    try {
-      const knowledgeContext = await buildKnowledgeContext(agentId, lastUserMsg.content)
-      if (knowledgeContext) {
-        fullSystemPrompt = `${fullSystemPrompt}\n\n## 知识库参考\n${knowledgeContext}`
-      }
-    } catch {
-      // 知识库加载失败不阻塞对话
-    }
-  }
-
-  // 注入工作空间信息
-  if (agentId) {
-    try {
-      const { ensureWorkspace, readFile } = await import('@/lib/workspace')
-      const wsPath = await ensureWorkspace(agentId)
-      // 初始化智能体配置文件（人格/规则/能力等）
-      await initAgentConfigFiles(agentId)
-
-      // 读取配置文件内容并注入 prompt
-      let configContext = ''
-      try {
-        const personality = await readFile(agentId, 'personality.md')
-        // 只读取最近的优化记录（避免 prompt 过长），截取最后 2000 字符
-        const personalityTail = personality.length > 2000
-          ? personality.slice(-2000)
-          : personality
-        configContext += `\n### 人格配置\n${personalityTail}\n`
-      } catch {
-        // personality.md 读取失败忽略
-      }
-
-      try {
-        const rules = await readFile(agentId, 'rules.md')
-        // 只读取最近的规则重构（避免 prompt 过长），截取最后 1500 字符
-        const rulesTail = rules.length > 1500
-          ? rules.slice(-1500)
-          : rules
-        configContext += `\n### 行为规则\n${rulesTail}\n`
-      } catch {
-        // rules.md 读取失败忽略
-      }
-
-      if (configContext) {
-        fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n\n## 智能体配置（已生效）\n以下是你的实时配置文件内容，请在对话中严格遵循：${configContext}`
-      } else {
-        fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）`
-      }
-    } catch {
-      // 工作空间初始化失败不阻塞对话
-    }
-  }
-
-  // 4. 构建运行时消息
-  const tokenScope = options.tokenScope || 'chat'
-  const resolvedTokenPolicy = await resolveTokenOptimizationPolicy(agentId, tokenScope).catch(() => ({
-    id: null,
-    policy: { ...DEFAULT_TOKEN_POLICY, scope: tokenScope },
-  }))
-  const currentUserMessage = [...messages].reverse().find((message) => message.role === 'user')?.content || ''
-  const adaptiveSettings = adaptiveTokenSettings(resolvedTokenPolicy.policy, currentUserMessage)
-
-  // 基于对话复杂度动态缩放 token 预算
-  let complexityAdjustedPolicy = adaptiveSettings.policy
-  if (agentId && conversationId) {
-    try {
-      const conv = await db.conversation.findUnique({
-        where: { id: conversationId },
-        select: { complexityTier: true, messageCount: true },
-      })
-      const toolDepthEstimate = Math.max(1, Math.ceil((conv?.messageCount || 0) / 4))
-      complexityAdjustedPolicy = scaleTokenBudgetByComplexity(
-        complexityAdjustedPolicy,
-        (conv?.complexityTier as ComplexityTier) || (adaptiveSettings.taskTier === 'high_stakes' ? 'complex' : 'simple'),
-        toolDepthEstimate
-      )
-    } catch {
-      // 复杂度读取失败使用默认预算
-    }
-  }
-
-  let tokenPlan = optimizeChatMessages(
-    fullSystemPrompt,
-    messages.filter((m) => m.role !== 'system'),
-    complexityAdjustedPolicy,
-  )
-  let fallbackUsed = false
-  if (tokenPlan.status === 'budget_exceeded') {
-    tokenPlan = optimizeChatMessages(fullSystemPrompt, messages.filter((m) => m.role !== 'system'), fallbackTokenPolicy(complexityAdjustedPolicy))
-    fallbackUsed = tokenPlan.status === 'ready'
-  }
+  const budgetPlan = await planExecutionBudget({
+    agentId,
+    conversationId,
+    tokenScope: options.tokenScope,
+    systemPrompt: fullSystemPrompt,
+    messages,
+  })
+  const { tokenPlan, runtimeMessages, fallbackUsed } = budgetPlan
   if (tokenPlan.status === 'budget_exceeded') {
     throw new Error(`Token 预算不足：${tokenPlan.reason}`)
   }
-  const runtimeMessages: RuntimeMessage[] = tokenPlan.messages
+
+  logger.info('上下文编译完成', {
+    agentId,
+    conversationId,
+    sources: contextSources.map((source) => ({
+      name: source.name,
+      included: source.included,
+      bytes: source.bytes,
+      durationMs: source.durationMs,
+    })),
+    totalContextBytes: fullSystemPrompt.length,
+  })
 
   // 5. 通过运行时注册表执行
   let modelConfig: RuntimeOptions['modelConfig'] | undefined
@@ -702,8 +275,8 @@ export async function hermesChat(
       outputTokens = result.outputTokens ?? 0
       totalTokens = result.totalTokens ?? 0
 
-      // 结果验证
-      const validation = validateReply(reply, lastUserMsg?.content || '')
+      // 结果验证（MoonBit 确定性验证器）
+      const validation = verifyReplyQuality(reply, lastUserMsg?.content || '')
       if (validation.valid) {
         qualityStatus = 'PASS'
         // 验证通过，但有 warning 时记录日志（不重试）
@@ -761,68 +334,19 @@ export async function hermesChat(
     reply += `\n\n📎 调度：${agentNames.join('、')}`
   }
 
-  // 7. 异步提取记忆（不阻塞回复）
-  if (agentId && conversationId && lastUserMsg) {
-    scheduleMemoryExtraction(agentId, conversationId, lastUserMsg.content, reply)
-  }
-
-  // 8. 异步从助手回复中提取任务（不阻塞回复）
-  if (agentId && conversationId && reply) {
-    extractTasksFromReply(agentId, conversationId, reply).catch((e) =>
-      logger.error('异步任务提取失败', { agentId, conversationId, error: (e as Error).message })
-    )
-  }
-
-  // 9. 自动将回复中的代码块保存到工作空间（不阻塞回复）
-  if (agentId && reply) {
-    autoSaveArtifacts(agentId, reply, conversationId).catch((e) =>
-      logger.warn('工作空间自动保存失败', { agentId, error: (e as Error).message })
-    )
-  }
-
-  // 10. pi-agent 自我进化（不阻塞回复）
-  if (agentId && conversationId && lastUserMsg && reply) {
-    piEvolveIfPi(agentId, lastUserMsg.content, reply).catch((e) =>
-      logger.warn('Pi 进化失败', { agentId, error: (e as Error).message })
-    )
-    // Harness 自进化：捕获执行轨迹（异步，不阻塞）
-    createExecutionTrace({
-      agentId,
-      conversationId,
-      userInput: lastUserMsg.content,
-      reasoningSteps: [],
-      toolCalls: [],
-      finalReply: reply,
-      category: 'general',
-    }).catch((e) => logger.warn('轨迹捕获失败', { agentId, error: (e as Error).message }))
-  }
-
-  // 对话复杂度评估 + 自适应记忆容量（MC 论文核心）
-  if (agentId && conversationId && lastUserMsg) {
-    try {
-      const startTime = options.startedAt || Date.now() - 60000
-      const elapsedMs = Math.max(0, Date.now() - startTime)
-      const estimatedTopicCount = new Set(
-        messages.map((m) => m.content.slice(0, 50))
-      ).size
-      const memoryHitCount = (memoryContext?.match(/### /g) || []).length
-      const complexity = assessConversationComplexity({
-        turnCount: 1,
-        toolCallDepth: 0,
-        topicDiversity: Math.min(estimatedTopicCount, 10),
-        memoryReferenceCount: memoryHitCount,
-        elapsedTimeMinutes: Math.round(elapsedMs / 60000 * 10) / 10,
-      })
-      adaptMemoryCapacity(agentId, complexity, conversationId)
-    } catch {
-      // 复杂度评估失败不阻塞主流程
-    }
-  }
+  schedulePostTurnLifecycle({
+    agentId,
+    conversationId,
+    userMessage: lastUserMsg?.content,
+    reply,
+    messages,
+    contextSources,
+  })
 
   tracer.endAgentTrace(otTrace, reply, 'completed').catch(() => {})
   recordTokenOptimizationRun({
-    policyId: resolvedTokenPolicy.id,
-    policy: adaptiveSettings.policy,
+    policyId: budgetPlan.policyId,
+    policy: budgetPlan.policy,
     plan: tokenPlan,
     agentId,
     userId: options.userId,
@@ -831,9 +355,9 @@ export async function hermesChat(
     outputActual: outputTokens,
     fallbackUsed,
     qualityStatus,
-    taskTier: adaptiveSettings.taskTier,
-    compressionProfile: adaptiveSettings.compressionProfile,
-    promptCacheKey: stablePromptCacheKey(agentId, adaptiveSettings.policy.version, fullSystemPrompt),
+    taskTier: budgetPlan.taskTier,
+    compressionProfile: budgetPlan.compressionProfile,
+    promptCacheKey: budgetPlan.promptCacheKey,
     model,
   }).catch(() => {})
 
@@ -862,161 +386,39 @@ export async function* hermesChatStream(
   const tracer = getTraceManager()
   const otTrace = tracer.startAgentTrace(agentId || '', options.userId || '', messages[messages.length - 1]?.content || '')
 
-  // 1. 构建记忆上下文（独立于 RAG 引擎，始终可用）
-  let memoryContext = ''
-  if (agentId && conversationId) {
-    const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
-    try {
-      memoryContext = await localRuntime.memory.buildContext(agentId, lastUserContent.slice(0, 200))
-    } catch {
-      // 记忆构建失败不阻塞对话
-    }
-  }
-
-  // 2. 构建 Agentic RAG 上下文（增强检索）
-  let ragContext = ''
-  if (agentId && conversationId) {
-    const lastUserContent = messages.filter((m) => m.role === 'user').slice(-1)[0]?.content || ''
-    const ragStartedAt = Date.now()
-
-    // Agentic RAG 引擎（多源检索 + 置信度评估 + 多轮改写）
-    try {
-      const ragEngine = getAgenticRAGEngine()
-      ragContext = await ragEngine.buildFullContext({
-        agentId,
-        query: lastUserContent.slice(0, 500),
-        sources: ['knowledge_base', 'memory'],
-        enableWebSearch: false,
-        enableCodeSearch: true,
-        enableCrossValidation: true,
-        maxRounds: 2,
-        confidenceThreshold: 0.6,
-      })
-    } catch {
-      // RAG 引擎失败不阻塞对话，memoryContext 已在上面构建
-    }
-
-    // RAG 检索 Span
-    if (ragContext) {
-      tracer.traceRagRetrieve(otTrace, lastUserContent.slice(0, 300),
-        ['knowledge_base', 'memory', 'codebase'],
-        ragContext.includes('### ') ? ragContext.split('### ').length - 1 : 0,
-        ragContext.length > 0 ? 0.8 : 0.0,
-        ragContext.length > 0,
-        Date.now() - ragStartedAt,
-      ).catch(() => {})
-    }
-  }
-
-  // 2. 解析 @工作流 引用
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')
-  const workflowsExecuted: WorkflowExecutionResult[] = []
-  let workflowContext = ''
+  const {
+    systemPrompt: initialSystemPrompt,
+    workflowsExecuted,
+    sources: contextSources,
+  } = await compileExecutionContext({
+    agentId,
+    conversationId,
+    userId: options.userId,
+    messages,
+    defaultSystemPrompt: HERMES_SYSTEM_PROMPT,
+    trace: otTrace,
+  })
+  let fullSystemPrompt = initialSystemPrompt
+  const {
+    runtimeType: resolvedRuntimeType,
+    runtimeConfig,
+    agentName,
+    agentType,
+  } = await loadAgentRuntimeConfig(agentId)
+  const runtimeType = resolvedRuntimeType as RuntimeType
 
-  if (lastUserMsg) {
-    const mentions = parseWorkflowMentions(lastUserMsg.content)
-    if (mentions.length > 0) {
-      for (const mention of mentions) {
-        const wf = await resolveWorkflow(mention, options.userId)
-        if (wf) {
-          const wfInput = lastUserMsg.content.replace(/@[^\s@,，。.!！?？]{2,20}/g, '').trim() || '请开始处理'
-          try {
-            const result = await executeWorkflow(wf.id, wfInput, options.userId)
-            workflowsExecuted.push(result)
-            workflowContext += '\n\n' + formatWorkflowResult(result)
-          } catch (e) {
-            workflowContext += `\n\n🔧 工作流「${wf.name}」执行失败：${(e as Error).message}`
-          }
-        }
-      }
-    }
-  }
-
-  // 3. 构建最终系统提示（含记忆 + 工作流 + 技能上下文）
-  const baseSystemPrompt = messages.find((m) => m.role === 'system')?.content || HERMES_SYSTEM_PROMPT
-  // 加载智能体关联的技能上下文
-  let skillsContext = ''
-  if (agentId) {
-    try {
-      const { loadSkillsContext } = await import('@/lib/skills')
-      const query = lastUserMsg?.content || ''
-      const result = await loadSkillsContext(agentId, query)
-      skillsContext = result.context
-    } catch {
-      // 技能加载失败不阻塞对话
-    }
-  }
-  let fullSystemPrompt = baseSystemPrompt + (ragContext ? `\n\n## 检索上下文（Agentic RAG）\n${ragContext}` : memoryContext) + skillsContext + (workflowContext ? `\n\n## 工作流执行结果（基于此结果回答用户）${workflowContext}` : '')
-
-  // 加载知识库上下文（失败时静默忽略，不阻塞对话）
-  if (agentId && lastUserMsg) {
-    try {
-      const knowledgeContext = await buildKnowledgeContext(agentId, lastUserMsg.content)
-      if (knowledgeContext) {
-        fullSystemPrompt = `${fullSystemPrompt}\n\n## 知识库参考\n${knowledgeContext}`
-      }
-    } catch {
-      // 知识库加载失败不阻塞对话
-    }
-  }
-
-  // 注入工作空间信息
-  if (agentId) {
-    try {
-      const { ensureWorkspace, readFile } = await import('@/lib/workspace')
-      const wsPath = await ensureWorkspace(agentId)
-      // 初始化智能体配置文件（人格/规则/能力等）
-      await initAgentConfigFiles(agentId)
-
-      // 读取配置文件内容并注入 prompt（修复进化不生效断点）
-      let configContext = ''
-      try {
-        const personality = await readFile(agentId, 'personality.md')
-        // 只读取最近的优化记录（避免 prompt 过长），截取最后 2000 字符
-        const personalityTail = personality.length > 2000
-          ? personality.slice(-2000)
-          : personality
-        configContext += `\n### 人格配置\n${personalityTail}\n`
-      } catch {
-        // personality.md 读取失败忽略
-      }
-
-      try {
-        const rules = await readFile(agentId, 'rules.md')
-        // 只读取最近的规则重构（避免 prompt 过长），截取最后 1500 字符
-        const rulesTail = rules.length > 1500
-          ? rules.slice(-1500)
-          : rules
-        configContext += `\n### 行为规则\n${rulesTail}\n`
-      } catch {
-        // rules.md 读取失败忽略
-      }
-
-      if (configContext) {
-        fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n\n## 智能体配置（已生效）\n以下是你的实时配置文件内容，请在对话中严格遵循：${configContext}`
-      } else {
-        fullSystemPrompt = `${fullSystemPrompt}\n\n## 当前工作空间\n路径：${wsPath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。\n配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）`
-      }
-    } catch {
-      // 工作空间初始化失败不阻塞对话
-    }
-  }
-
-  // 查询 agent 元信息（运行时 + 名称/类型，供 grill 与 hooks 复用）
-  let runtimeType: RuntimeType = 'built-in'
-  let runtimeConfig: Record<string, unknown> = {}
-  let agentName = '智能体'
-  let agentType = 'assistant'
-  if (agentId) {
-    const agent = await db.agent.findUnique({
-      where: { id: agentId },
-      select: { runtime: true, runtimeConfig: true, name: true, type: true },
-    })
-    if (agent?.runtime) runtimeType = agent.runtime as RuntimeType
-    if (agent?.name) agentName = agent.name
-    if (agent?.type) agentType = agent.type
-    try { runtimeConfig = JSON.parse(agent?.runtimeConfig || '{}') } catch {}
-  }
+  logger.info('上下文编译完成', {
+    agentId,
+    conversationId,
+    sources: contextSources.map((source) => ({
+      name: source.name,
+      included: source.included,
+      bytes: source.bytes,
+      durationMs: source.durationMs,
+    })),
+    totalContextBytes: fullSystemPrompt.length,
+  })
 
   logger.info('智能体元信息', {
     agentId,
@@ -1063,51 +465,20 @@ export async function* hermesChatStream(
     }
   }
 
-  // 4. 构建 LLM 消息
-  const tokenScope = options.tokenScope || 'chat'
-  const resolvedTokenPolicy = await resolveTokenOptimizationPolicy(agentId, tokenScope).catch(() => ({
-    id: null,
-    policy: { ...DEFAULT_TOKEN_POLICY, scope: tokenScope },
-  }))
-  const adaptiveSettings = adaptiveTokenSettings(resolvedTokenPolicy.policy, lastUserMsg?.content || '')
-
-  // 基于对话复杂度动态缩放 token 预算（MC 论文核心：容量随复杂度增长）
-  let complexityAdjustedPolicy = adaptiveSettings.policy
-  let conversationComplexityTier: string | null = null
-  if (agentId && conversationId) {
-    try {
-      const conv = await db.conversation.findUnique({
-        where: { id: conversationId },
-        select: { complexityTier: true, messageCount: true },
-      })
-      conversationComplexityTier = conv?.complexityTier || null
-      const toolDepthEstimate = Math.max(1, Math.ceil((conv?.messageCount || 0) / 4))
-      complexityAdjustedPolicy = scaleTokenBudgetByComplexity(
-        complexityAdjustedPolicy,
-        (conversationComplexityTier as ComplexityTier) || (adaptiveSettings.taskTier === 'high_stakes' ? 'complex' : 'simple'),
-        toolDepthEstimate
-      )
-    } catch {
-      // 复杂度读取失败使用默认预算
-    }
-  }
-
-  let tokenPlan = optimizeChatMessages(
-    fullSystemPrompt,
-    messages.filter((m) => m.role !== 'system'),
-    complexityAdjustedPolicy,
-  )
-  let fallbackUsed = false
-  if (tokenPlan.status === 'budget_exceeded') {
-    tokenPlan = optimizeChatMessages(fullSystemPrompt, messages.filter((m) => m.role !== 'system'), fallbackTokenPolicy(complexityAdjustedPolicy))
-    fallbackUsed = tokenPlan.status === 'ready'
-  }
+  // 4. 预算与复杂度规划
+  const budgetPlan = await planExecutionBudget({
+    agentId,
+    conversationId,
+    tokenScope: options.tokenScope,
+    systemPrompt: fullSystemPrompt,
+    messages,
+  })
+  const { tokenPlan, runtimeMessages, fallbackUsed } = budgetPlan
   if (tokenPlan.status === 'budget_exceeded') {
     yield { type: 'error', error: `Token 预算不足：${tokenPlan.reason}` }
     yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
     return
   }
-  const runtimeMessages: RuntimeMessage[] = tokenPlan.messages
 
   // 非 built-in 运行时：走 executeWithRuntime 后分段 yield
   if (runtimeType !== 'built-in') {
@@ -1200,8 +571,8 @@ export async function* hermesChatStream(
          thinking: result.thinking || '',
        }
        recordTokenOptimizationRun({
-         policyId: resolvedTokenPolicy.id,
-          policy: adaptiveSettings.policy,
+         policyId: budgetPlan.policyId,
+          policy: budgetPlan.policy,
          plan: tokenPlan,
          agentId,
          userId: options.userId,
@@ -1209,9 +580,9 @@ export async function* hermesChatStream(
          inputActual: result.inputTokens,
          outputActual: result.outputTokens,
           fallbackUsed,
-          taskTier: adaptiveSettings.taskTier,
-          compressionProfile: adaptiveSettings.compressionProfile,
-          promptCacheKey: stablePromptCacheKey(agentId, adaptiveSettings.policy.version, fullSystemPrompt),
+          taskTier: budgetPlan.taskTier,
+          compressionProfile: budgetPlan.compressionProfile,
+          promptCacheKey: budgetPlan.promptCacheKey,
          model,
        }).catch(() => {})
       // done 之后的异步操作（不阻塞流式）
@@ -1251,7 +622,7 @@ export async function* hermesChatStream(
   let toolTurn = 0
   let fullReply = options.resumeSnapshot?.fullReply ?? ''
   let fullThinking = options.resumeSnapshot?.fullThinking ?? ''
-  let usage = options.resumeSnapshot?.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+  const usage = options.resumeSnapshot?.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
   let hitlPaused = false
   if (options.resumeSnapshot?.chatMessages) {
     chatMessages = options.resumeSnapshot.chatMessages as ChatMessage[]
@@ -1309,17 +680,15 @@ export async function* hermesChatStream(
       }
     }
 
-    // 工具执行循环：LLM 输出 tool_call → 执行工具 → 追加结果 → 再次调用 LLM → 直到无 tool_call 或无进展
-    // 自适应轮次上限：基于对话复杂度动态调整（E-Bench 论文启发：复杂任务需要更多步）
-    const complexityRoundLimit = TOOL_LOOP_ROUND_LIMITS[conversationComplexityTier || 'simple'] || DEFAULT_TOOL_LOOP_ROUNDS
-    const loopProgress = new ToolLoopProgressTracker(complexityRoundLimit)
+    // 工具执行循环：由预算规划层提供自适应轮次上限与 MoonBit 进展评估
+    const loopProgress = new ToolLoopProgressTracker(budgetPlan.maxToolRounds)
     while (true) {
       toolTurn++
       let turnHasToolCall = false
       let turnReply = ''
-      let llmCallStartTime = Date.now()
+      const llmCallStartTime = Date.now()
       let llmSpanRecorded = false
-      const pendingToolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = []
+      const pendingToolCalls: PendingToolCallItem[] = []
 
       for await (const chunk of streamChatCompletion(chatMessages, {
         model,
@@ -1336,41 +705,20 @@ export async function* hermesChatStream(
           fullThinking += chunk.content
           yield { type: 'thinking', content: chunk.content }
         } else if (chunk.type === 'tool_call') {
-          // LLM 声明工具调用（result 为 undefined，尚未执行）
-          // 1. 接入物理约束引擎：检测工具调用是否越权/暴力重试/死循环
-          let toolBlocked = false
-          let toolBlockReason = ''
-          try {
-            const toolArgs =
-              chunk.args && typeof chunk.args === 'object'
-                ? (chunk.args as Record<string, unknown>)
-                : undefined
-            const constraintResult = await constraintEngine.run(
-              () => ({ tool: chunk.tool, args: chunk.args, result: chunk.result }),
-              {
-                action: 'tool_call',
-                toolName: chunk.tool || '',
-                args: toolArgs,
-              }
-            )
-            if (constraintResult.blocked) {
-              toolBlocked = true
-              toolBlockReason = constraintResult.blockReason ?? '命中 critical 级别行为检测'
-            } else if (constraintResult.detections.length > 0) {
-              logger.warn('工具调用触发约束检测（非拦截）', {
-                agentId,
-                tool: chunk.tool,
-                riskScore: constraintResult.riskScore,
-                detections: constraintResult.detections.map((d) => `${d.severity}:${d.message}`),
-              })
-            }
-          } catch (e) {
-            logger.warn('约束引擎调用失败（tool_call）', { agentId, error: (e as Error).message })
-          }
-
-          if (toolBlocked) {
-            yield { type: 'error', error: `工具调用被物理约束拦截：${toolBlockReason}` }
-            logger.warn('工具调用被约束拦截', { agentId, tool: chunk.tool, reason: toolBlockReason })
+          const constraintOutcome = await checkToolCallConstraint(
+            constraintEngine,
+            agentId,
+            chunk.tool,
+            chunk.args,
+            chunk.result
+          )
+          if (constraintOutcome.blocked) {
+            yield { type: 'error', error: `工具调用被物理约束拦截：${constraintOutcome.reason}` }
+            logger.warn('工具调用被约束拦截', {
+              agentId,
+              tool: chunk.tool,
+              reason: constraintOutcome.reason,
+            })
             continue
           }
 
@@ -1423,110 +771,22 @@ export async function* hermesChatStream(
         })),
       })
 
-      // 获取 Agent 可用工具（内置 + MCP）
-      const agentTools = await getToolsForAgent(agentId || '')
-
-      // 执行每个工具：MCP 工具走流式路径 yield tool_progress，内置工具走 executeTool
-      const blockedCallIds = new Set<string>()
-      const toolResults: Array<{
-        callId: string
-        name: string
-        args: Record<string, unknown>
-        result: { success: boolean; output: string; error?: string }
-      }> = []
-
-      for (const tc of pendingToolCalls) {
-        const agentTool = agentTools.find((t) => t.definition.name === tc.name)
-        const isMcp = agentTool?._meta && agentTool._meta.source === 'mcp'
-        const mcpMeta = isMcp ? (agentTool!._meta as { source: 'mcp'; serverId: string; serverName: string; transport: string; streamEnabled: boolean }) : null
-
-        // HITL 审批检查
-        const hitlManager = getHITLManager()
-        const hitlLevel = await hitlManager.shouldPause(tc.name, tc.args, agentId || '', conversationId)
-        if (hitlLevel && (hitlLevel === ApprovalLevel.HIGH || hitlLevel === ApprovalLevel.CRITICAL)) {
-          const snapshot = await hitlManager.createSnapshot({
-            agentId: agentId || '',
-            conversationId: conversationId || '',
-            pendingToolCall: { name: tc.name, args: tc.args, callId: tc.id },
-            approvalLevel: hitlLevel,
-            chatMessages,
-            fullReply,
-            fullThinking,
-            toolTurn,
-          })
-          yield {
-            type: 'hitl_approval_required',
-            tool: tc.name,
-            args: tc.args,
-            callId: tc.id,
-            result: {
-              success: false,
-              output: '',
-              error: `工具调用需要审批（级别: ${hitlLevel}），审批 ID: ${snapshot.id}`,
-              hitlSnapshotId: snapshot.id,
-              hitlLevel,
-            },
-          }
-          blockedCallIds.add(tc.id)
-          logger.warn('HITL 审批暂停', {
-            agentId,
-            conversationId,
-            tool: tc.name,
-            level: hitlLevel,
-            snapshotId: snapshot.id,
-          })
-          continue
-        }
-
-        // MEDIUM 级别首次放行后，后续自动批准
-        if (hitlLevel === ApprovalLevel.MEDIUM && conversationId) {
-          hitlManager.markSessionApproved(conversationId, tc.name)
-        }
-
-        if (isMcp && mcpMeta && mcpMeta.streamEnabled) {
-          // MCP 流式执行
-          try {
-            const { executeMcpToolStream } = await import('@/lib/mcp-v2/tool-adapter')
-            const toolStartedAt = Date.now()
-            let fullOutput = ''
-            for await (const chunk of executeMcpToolStream(
-              agentId || '', tc.name, tc.args,
-              mcpMeta.serverId, mcpMeta.serverName,
-              mcpMeta.transport as 'stdio' | 'streamable-http' | 'sse',
-            )) {
-              fullOutput += chunk.content
-              yield { type: 'tool_progress', tool: tc.name, callId: tc.id, content: chunk.content }
-            }
-            toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result: { success: true, output: fullOutput } })
-            tracer.traceToolCall(otTrace, tc.name, tc.args, fullOutput.slice(0, 500) || '', Date.now() - toolStartedAt).catch(() => {})
-          } catch (e) {
-            tracer.traceToolCall(otTrace, tc.name, tc.args, '', 0, e as Error).catch(() => {})
-            toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result: { success: false, output: '', error: (e as Error).message } })
-          }
-        } else {
-          // 内置工具：同步执行
-          try {
-            // 协作模式检查
-            try {
-              const { shouldConfirm } = await import('@/lib/collab-mode')
-              const needsConfirm = await shouldConfirm(agentId || '', { toolName: tc.name, args: tc.args, agentId: agentId || '' })
-              if (needsConfirm) {
-                logger.info('协作模式：工具调用需要用户确认', { agentId, tool: tc.name })
-              }
-            } catch {}
-            const toolStartedAt = Date.now()
-            const result = await executeTool(agentId || '', tc.name, tc.args)
-            tracer.traceToolCall(otTrace, tc.name, tc.args, result.output || '', Date.now() - toolStartedAt).catch(() => {})
-            toolResults.push({ callId: tc.id, name: tc.name, args: tc.args, result })
-          } catch (e) {
-            tracer.traceToolCall(otTrace, tc.name, tc.args, '', 0, e as Error).catch(() => {})
-            toolResults.push({
-              callId: tc.id, name: tc.name, args: tc.args,
-              result: { success: false, output: '', error: (e as Error).message },
-            })
-          }
-        }
+      const batchExecution = executeGovernedToolBatch({
+        agentId,
+        conversationId,
+        toolTurn,
+        pendingToolCalls,
+        chatMessages,
+        fullReply,
+        fullThinking,
+        trace: otTrace,
+      })
+      let batchStep = await batchExecution.next()
+      while (!batchStep.done) {
+        yield batchStep.value
+        batchStep = await batchExecution.next()
       }
+      const { toolResults, blockedCallIds } = batchStep.value
 
       // yield「工具结果」事件并追加 tool role 消息（仅实际执行的工具）
       logger.info('工具执行完成', {
@@ -1541,7 +801,13 @@ export async function* hermesChatStream(
         const r = toolResults.find((x) => x.callId === tc.id)
         if (!r) continue
         yield { type: 'tool_call', tool: tc.name, args: tc.args, callId: tc.id, result: r.result }
-        allToolCalls.push({ name: tc.name, arguments: tc.args, result: r.result.output.slice(0, 500), success: r.result.success, durationMs: 0 })
+        allToolCalls.push({
+          name: tc.name,
+          arguments: tc.args,
+          result: r.result.output.slice(0, 500),
+          success: r.result.success,
+          durationMs: r.durationMs,
+        })
         chatMessages.push({
           role: 'tool',
           content: JSON.stringify(r.result),
@@ -1603,7 +869,11 @@ export async function* hermesChatStream(
       success: tc.success,
       output: tc.result,
     }))
-    const validation = validateReply(fullReply, lastUserMsg?.content || '', toolResultsForValidation)
+    const validation = verifyReplyQuality(
+      fullReply,
+      lastUserMsg?.content || '',
+      toolResultsForValidation
+    )
     if (validation.severity === 'error') {
       // 严重问题：追加提示让用户知道（不撤回已输出内容）
       const notice = '\n\n---\n⚠️ 系统检测到此回复可能存在质量问题，已记录以便后续改进。'
@@ -1625,14 +895,9 @@ export async function* hermesChatStream(
       validation: validation.valid ? undefined : { severity: validation.severity, issues: validation.issues },
     }
 
-    // done 之后的异步操作（不阻塞流式）
-    // 自动将回复中的代码块保存到工作空间
-    if (agentId && fullReply) {
-      autoSaveArtifacts(agentId, fullReply, conversationId).catch(() => {})
-    }
     recordTokenOptimizationRun({
-      policyId: resolvedTokenPolicy.id,
-      policy: adaptiveSettings.policy,
+      policyId: budgetPlan.policyId,
+      policy: budgetPlan.policy,
       plan: tokenPlan,
       agentId,
       userId: options.userId,
@@ -1641,86 +906,27 @@ export async function* hermesChatStream(
       outputActual: usage.outputTokens,
       fallbackUsed,
       qualityStatus: validation.valid ? 'PASS' : 'FAIL',
-      taskTier: adaptiveSettings.taskTier,
-      compressionProfile: adaptiveSettings.compressionProfile,
-      promptCacheKey: stablePromptCacheKey(agentId, adaptiveSettings.policy.version, fullSystemPrompt),
+      taskTier: budgetPlan.taskTier,
+      compressionProfile: budgetPlan.compressionProfile,
+      promptCacheKey: budgetPlan.promptCacheKey,
       model,
     }).catch(() => {})
 
-    // 执行 post_message Hook（借鉴 scale-engine Shield，异步不阻塞）
-    if (fullReply) {
-      import('@/lib/agent-hooks')
-        .then(({ runHooks }) =>
-          runHooks('post_message', {
-            agentId: agentId || '',
-            agentName,
-            agentType,
-            assistantReply: fullReply,
-          })
-        )
-        .catch(() => {
-          // Hook 执行失败不阻塞主流程
-        })
-    }
-
-    // 异步记忆提取
-    if (agentId && conversationId && lastUserMsg) {
-      scheduleMemoryExtraction(agentId, conversationId, lastUserMsg.content, fullReply)
-
-      // 对话复杂度评估（MC 论文核心：动态调整记忆容量）
-      try {
-        const startTime = options.startedAt || Date.now() - 60000
-        const elapsedMs = Math.max(0, Date.now() - startTime)
-        const estimatedTopicCount = new Set(
-          [...messages, { role: 'user' as const, content: fullReply }]
-            .filter((m) => m.role === 'user')
-            .map((m) => m.content.slice(0, 50))
-        ).size
-        const memoryHitCount = (memoryContext.match(/### /g) || []).length + (ragContext.match(/### /g) || []).length
-        const complexity = assessConversationComplexity({
-          turnCount: toolTurn,
-          toolCallDepth: allToolCalls.length,
-          topicDiversity: Math.min(estimatedTopicCount, 10),
-          memoryReferenceCount: memoryHitCount,
-          elapsedTimeMinutes: Math.round(elapsedMs / 60000 * 10) / 10,
-        })
-        adaptMemoryCapacity(agentId, complexity, conversationId)
-      } catch {
-        // 复杂度评估失败不阻塞主流程
-      }
-    }
-    // 异步任务提取
-    if (agentId && conversationId && fullReply) {
-      extractTasksFromReply(agentId, conversationId, fullReply).catch((e) =>
-        logger.error('异步任务提取失败', { agentId, conversationId, error: (e as Error).message })
-      )
-    }
-
-    // 执行闭环：验证失败时异步沉淀经验（不阻塞流式）
-    if (agentId && conversationId && lastUserMsg && !validation.valid) {
-      sedimentExperience(agentId, conversationId, {
-        userMessage: lastUserMsg.content,
-        reply: fullReply,
-        issues: validation.issues,
-      }).catch((e) => logger.warn('经验沉淀失败', { agentId, error: (e as Error).message }))
-    }
-
-    // pi-agent 自我进化（异步，不阻塞）
-    if (agentId && lastUserMsg && fullReply) {
-      piEvolveIfPi(agentId, lastUserMsg.content, fullReply).catch((e) =>
-        logger.warn('Pi 进化失败', { agentId, error: (e as Error).message })
-      )
-      // Harness 自进化：捕获执行轨迹（异步，不阻塞）
-      createExecutionTrace({
-        agentId,
-        conversationId: conversationId || '',
-        userInput: lastUserMsg.content,
-        reasoningSteps: fullThinking ? [fullThinking] : [],
-        toolCalls: allToolCalls,
-        finalReply: fullReply,
-        category: 'general',
-      }).catch((e) => logger.warn('轨迹捕获失败', { agentId, error: (e as Error).message }))
-    }
+    schedulePostTurnLifecycle({
+      agentId,
+      agentName,
+      agentType,
+      conversationId,
+      userMessage: lastUserMsg?.content,
+      reply: fullReply,
+      thinking: fullThinking,
+      toolTurn,
+      toolCalls: allToolCalls,
+      messages,
+      contextSources,
+      validation,
+      runPostMessageHook: true,
+    })
   } catch (e) {
     logger.error('流式对话异常', {
       agentId,

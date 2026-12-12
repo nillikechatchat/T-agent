@@ -6,6 +6,7 @@
 import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
 import { createNamedLogger } from '@/lib/logger'
+import { planWorkflowLayersWithMoonBit } from '@/lib/constraint/moonbit-runtime'
 import { createProtocolSpan, scheduleTelemetryExport } from '@/lib/telemetry-exporter'
 import { getTraceContext, createTraceContext } from '@/lib/trace-context'
 import { fallbackTokenPolicy, optimizeChatMessages } from '@/lib/token-optimization'
@@ -30,27 +31,32 @@ export interface WorkflowExecutionResult {
 }
 
 export function validateWorkflowGraph(nodes: Array<{ id: string }>, edges: Array<{ from: string; to: string }>): string | null {
-  const ids = new Set(nodes.map((node) => node.id))
-  if (nodes.length === 0) return '工作流缺少节点'
-  if (edges.some((edge) => !ids.has(edge.from) || !ids.has(edge.to))) return '工作流包含不存在的节点引用'
-  const inDegree = new Map(nodes.map((node) => [node.id, 0]))
-  const adjacency = new Map(nodes.map((node) => [node.id, [] as string[]]))
-  for (const edge of edges) {
-    adjacency.get(edge.from)!.push(edge.to)
-    inDegree.set(edge.to, (inDegree.get(edge.to) || 0) + 1)
+  const plan = planWorkflowLayersWithMoonBit(
+    nodes.map((node) => node.id),
+    edges
+  )
+  return plan.valid ? null : plan.error || '工作流存在环形依赖'
+}
+
+export function planWorkflowExecutionLayers<T extends { id: string }>(
+  nodes: T[],
+  edges: Array<{ from: string; to: string }>
+): { valid: boolean; error?: string; layers: T[][]; flatOrder: T[] } {
+  const plan = planWorkflowLayersWithMoonBit(
+    nodes.map((node) => node.id),
+    edges
+  )
+  if (!plan.valid) {
+    return { valid: false, error: plan.error, layers: [], flatOrder: [] }
   }
-  const queue = nodes.filter((node) => inDegree.get(node.id) === 0)
-  let visited = 0
-  while (queue.length) {
-    const node = queue.shift()!
-    visited++
-    for (const next of adjacency.get(node.id) || []) {
-      const degree = (inDegree.get(next) || 0) - 1
-      inDegree.set(next, degree)
-      if (degree === 0) queue.push({ id: next })
-    }
-  }
-  return visited === nodes.length ? null : '工作流存在环形依赖'
+  const nodeMap = new Map(nodes.map((node) => [node.id, node]))
+  const layers = plan.layers.map((layerIds) =>
+    layerIds.map((id) => nodeMap.get(id)!).filter(Boolean)
+  )
+  const flatOrder = plan.flatOrder
+    .map((id) => nodeMap.get(id)!)
+    .filter(Boolean)
+  return { valid: true, layers, flatOrder }
 }
 
 // 解析用户消息中的 @工作流名 引用
@@ -113,36 +119,18 @@ export async function executeWorkflow(
     config: JSON.parse(n.config || '{}'),
   }))
   const edges = workflow.edges.map((e) => ({ from: e.fromNodeId, to: e.toNodeId }))
-  const graphError = validateWorkflowGraph(nodes, edges)
-  if (graphError) {
-    return { workflowName: workflow.name, success: false, steps: [], finalOutput: graphError, totalDuration: 0, totalTokens: 0 }
-  }
-
-  // 拓扑排序
-  const inDegree = new Map<string, number>()
-  const adj = new Map<string, string[]>()
-  for (const n of nodes) {
-    inDegree.set(n.id, 0)
-    adj.set(n.id, [])
-  }
-  for (const e of edges) {
-    adj.get(e.from)?.push(e.to)
-    inDegree.set(e.to, (inDegree.get(e.to) || 0) + 1)
-  }
-  const queue = nodes.filter((n) => (inDegree.get(n.id) || 0) === 0)
-  const order: typeof nodes = []
-  while (queue.length > 0) {
-    const node = queue.shift()!
-    order.push(node)
-    for (const next of adj.get(node.id) || []) {
-      const deg = (inDegree.get(next) || 0) - 1
-      inDegree.set(next, deg)
-      if (deg === 0) {
-        const n = nodes.find((x) => x.id === next)
-        if (n) queue.push(n)
-      }
+  const plan = planWorkflowExecutionLayers(nodes, edges)
+  if (!plan.valid) {
+    return {
+      workflowName: workflow.name,
+      success: false,
+      steps: [],
+      finalOutput: plan.error || '工作流存在环形依赖',
+      totalDuration: 0,
+      totalTokens: 0,
     }
   }
+  const order = plan.flatOrder
 
   // 查询 agent 配置
   const agentIds = Array.from(new Set(nodes.map((n) => n.agentId)))
@@ -155,98 +143,172 @@ export async function executeWorkflow(
   const agentMap = new Map(agents.map((a) => [a.id, a]))
 
   const outputs = new Map<string, string>()
+  const stepByNodeId = new Map<string, WorkflowExecutionResult['steps'][number]>()
   const steps: WorkflowExecutionResult['steps'] = []
   let totalTokens = 0
   const startTime = Date.now()
 
-  for (let i = 0; i < order.length; i++) {
-    const node = order[i]
-    const agent = agentMap.get(node.agentId) as any
-    if (!agent) {
-      steps.push({
-        agentName: node.agentName,
-        agentType: node.agentType,
-        output: '',
-        status: 'skipped',
-        duration: 0,
-        tokens: 0,
-      })
-      continue
-    }
+  // 按 MoonBit 波前层（Wavefront Layers）并行扇出执行，跨层汇聚上游输出
+  for (let layerIndex = 0; layerIndex < plan.layers.length; layerIndex++) {
+    const layerNodes = plan.layers[layerIndex]
+    await Promise.all(
+      layerNodes.map(async (node) => {
+        const agent = agentMap.get(node.agentId) as any
+        if (!agent) {
+          stepByNodeId.set(node.id, {
+            agentName: node.agentName,
+            agentType: node.agentType,
+            output: '',
+            status: 'skipped',
+            duration: 0,
+            tokens: 0,
+          })
+          return
+        }
 
-    const upstreamEdges = edges.filter((e) => e.to === node.id)
-    const upstreamOutputs = upstreamEdges
-      .map((e) => outputs.get(e.from))
-      .filter((o): o is string => typeof o === 'string' && o.length > 0)
-    if (upstreamEdges.some((edge) => steps.find((step, index) => order[index]?.id === edge.from)?.status !== 'success')) {
-      steps.push({ agentName: node.agentName, agentType: node.agentType, output: '', status: 'skipped', duration: 0, tokens: 0 })
-      continue
-    }
-    let nodeInput = ''
-    if (i === 0 || upstreamOutputs.length === 0) {
-      nodeInput = input
-    } else {
-      nodeInput = upstreamOutputs.length === 1
-        ? upstreamOutputs[0]
-        : upstreamOutputs.map((o, idx) => `【输入 ${idx + 1}】\n${o}`).join('\n\n')
-    }
+        const upstreamEdges = edges.filter((e) => e.to === node.id)
+        if (
+          upstreamEdges.some(
+            (edge) => stepByNodeId.get(edge.from)?.status !== 'success'
+          )
+        ) {
+          stepByNodeId.set(node.id, {
+            agentName: node.agentName,
+            agentType: node.agentType,
+            output: '',
+            status: 'skipped',
+            duration: 0,
+            tokens: 0,
+          })
+          return
+        }
 
-    const nodeStart = Date.now()
-    const context = getTraceContext() ?? createTraceContext()
-    const nodeEvent = createProtocolSpan({
-      traceId: context.traceId,
-      parentSpanId: context.spanId,
-      kind: 'workflow.node',
-      startTime: nodeStart,
-      resource: { 'service.name': 't-agent', 't_agent.agent.id': node.agentId },
-      attributes: {
-        't_agent.workflow.id': workflow.id,
-        't_agent.workflow.node.id': node.id,
-        't_agent.agent.id': node.agentId,
-        't_agent.workflow.dependencies': upstreamEdges.map((edge) => edge.from),
-      },
-    })
-    try {
-      const messages = [
-        { role: 'system' as const, content: agent.systemPrompt || `你是${agent.name}。` },
-        { role: 'user' as const, content: nodeInput },
-      ]
-      const resolvedTokenPolicy = await resolveTokenOptimizationPolicy(node.agentId, 'workflow')
-      let tokenPlan = optimizeChatMessages(messages[0].content, messages.slice(1), resolvedTokenPolicy.policy)
-      if (tokenPlan.status === 'budget_exceeded') {
-        tokenPlan = optimizeChatMessages(messages[0].content, messages.slice(1), fallbackTokenPolicy(resolvedTokenPolicy.policy))
-      }
-      if (tokenPlan.status === 'budget_exceeded') throw new Error(`Token 预算不足：${tokenPlan.reason}`)
-      const reply = await chatCompletion(tokenPlan.messages, {
-        model: await resolveModel(agent.model),
-        temperature: node.config?.temperature ?? agent.temperature,
-        maxTokens: tokenPlan.outputBudget,
+        const upstreamOutputs = upstreamEdges
+          .map((e) => outputs.get(e.from))
+          .filter((o): o is string => typeof o === 'string' && o.length > 0)
+
+        const nodeInput =
+          layerIndex === 0 || upstreamOutputs.length === 0
+            ? input
+            : upstreamOutputs.length === 1
+              ? upstreamOutputs[0]
+              : upstreamOutputs
+                  .map((o, idx) => `【输入 ${idx + 1}】\n${o}`)
+                  .join('\n\n')
+
+        const nodeStart = Date.now()
+        const context = getTraceContext() ?? createTraceContext()
+        const nodeEvent = createProtocolSpan({
+          traceId: context.traceId,
+          parentSpanId: context.spanId,
+          kind: 'workflow.node',
+          startTime: nodeStart,
+          resource: {
+            'service.name': 't-agent',
+            't_agent.agent.id': node.agentId,
+          },
+          attributes: {
+            't_agent.workflow.id': workflow.id,
+            't_agent.workflow.node.id': node.id,
+            't_agent.workflow.wavefront_layer': layerIndex,
+            't_agent.agent.id': node.agentId,
+            't_agent.workflow.dependencies': upstreamEdges.map(
+              (edge) => edge.from
+            ),
+          },
+        })
+        try {
+          const messages = [
+            {
+              role: 'system' as const,
+              content: agent.systemPrompt || `你是${agent.name}。`,
+            },
+            { role: 'user' as const, content: nodeInput },
+          ]
+          const resolvedTokenPolicy = await resolveTokenOptimizationPolicy(
+            node.agentId,
+            'workflow'
+          )
+          let tokenPlan = optimizeChatMessages(
+            messages[0].content,
+            messages.slice(1),
+            resolvedTokenPolicy.policy
+          )
+          if (tokenPlan.status === 'budget_exceeded') {
+            tokenPlan = optimizeChatMessages(
+              messages[0].content,
+              messages.slice(1),
+              fallbackTokenPolicy(resolvedTokenPolicy.policy)
+            )
+          }
+          if (tokenPlan.status === 'budget_exceeded') {
+            throw new Error(`Token 预算不足：${tokenPlan.reason}`)
+          }
+          const reply = await chatCompletion(tokenPlan.messages, {
+            model: await resolveModel(agent.model),
+            temperature: node.config?.temperature ?? agent.temperature,
+            maxTokens: tokenPlan.outputBudget,
+          })
+          const replyContent = reply.content
+          const duration = Date.now() - nodeStart
+          const tokens =
+            reply.totalTokens ||
+            Math.ceil((nodeInput.length + replyContent.length) / 3)
+          totalTokens += tokens
+          outputs.set(node.id, replyContent)
+          stepByNodeId.set(node.id, {
+            agentName: node.agentName,
+            agentType: node.agentType,
+            output: replyContent,
+            status: 'success',
+            duration,
+            tokens,
+          })
+          scheduleTelemetryExport([
+            {
+              ...nodeEvent,
+              status: 'completed',
+              endTime: Date.now(),
+              attributes: {
+                ...nodeEvent.attributes,
+                't_agent.workflow.result': 'success',
+              },
+            },
+          ])
+        } catch (e) {
+          outputs.set(node.id, `[执行失败: ${(e as Error).message}]`)
+          stepByNodeId.set(node.id, {
+            agentName: node.agentName,
+            agentType: node.agentType,
+            output: '',
+            status: 'failed',
+            duration: Date.now() - nodeStart,
+            tokens: 0,
+          })
+          scheduleTelemetryExport([
+            {
+              ...nodeEvent,
+              status: 'failed',
+              endTime: Date.now(),
+              error: {
+                category: 'workflow_node_error',
+                message: (e as Error).message,
+              },
+              attributes: {
+                ...nodeEvent.attributes,
+                't_agent.workflow.result': 'failed',
+              },
+            },
+          ])
+        }
       })
-      const replyContent = reply.content
-      const duration = Date.now() - nodeStart
-      const tokens = reply.totalTokens || Math.ceil((nodeInput.length + replyContent.length) / 3)
-      totalTokens += tokens
-      outputs.set(node.id, replyContent)
-      steps.push({
-        agentName: node.agentName,
-        agentType: node.agentType,
-        output: replyContent,
-        status: 'success',
-        duration,
-        tokens,
-      })
-      scheduleTelemetryExport([{ ...nodeEvent, status: 'completed', endTime: Date.now(), attributes: { ...nodeEvent.attributes, 't_agent.workflow.result': 'success' } }])
-    } catch (e) {
-      outputs.set(node.id, `[执行失败: ${(e as Error).message}]`)
-      steps.push({
-        agentName: node.agentName,
-        agentType: node.agentType,
-        output: '',
-        status: 'failed',
-        duration: Date.now() - nodeStart,
-        tokens: 0,
-      })
-      scheduleTelemetryExport([{ ...nodeEvent, status: 'failed', endTime: Date.now(), error: { category: 'workflow_node_error', message: (e as Error).message }, attributes: { ...nodeEvent.attributes, 't_agent.workflow.result': 'failed' } }])
+    )
+  }
+
+  for (const node of order) {
+    const step = stepByNodeId.get(node.id)
+    if (step) {
+      steps.push(step)
     }
   }
 
