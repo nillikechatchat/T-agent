@@ -53,19 +53,27 @@ export function isEncrypted(value: string): boolean {
 export function isSSRFSafe(url: string): boolean {
   const BLOCKED_HOSTS = [
     'localhost', '127.0.0.1', '0.0.0.0', '::1',
+    '::', '0:0:0:0:0:0:0:1',
     '169.254.169.254', 'metadata.google.internal', '100.100.100.200',
   ]
   const BLOCKED_IP_PREFIXES = [
+    '0.', '127.', '169.254.',
     '10.', '172.16.', '172.17.', '172.18.', '172.19.', '172.20.',
     '172.21.', '172.22.', '172.23.', '172.24.', '172.25.', '172.26.',
     '172.27.', '172.28.', '172.29.', '172.30.', '172.31.',
-    '192.168.', 'fc', 'fd',
+    '192.168.', 'fc', 'fd', 'fe80:', '::ffff:',
   ]
   try {
     const parsed = new URL(url)
-    const hostname = parsed.hostname.toLowerCase()
+    const rawHostname = parsed.hostname.toLowerCase()
+    const hostname = rawHostname.replace(/^\[|\]$/g, '')
     if (BLOCKED_HOSTS.includes(hostname)) return false
     if (BLOCKED_IP_PREFIXES.some(prefix => hostname.startsWith(prefix))) return false
+    const ipv4Match = hostname.match(/^100\.(\d+)\./)
+    if (ipv4Match) {
+      const secondOctet = Number(ipv4Match[1])
+      if (secondOctet >= 64 && secondOctet <= 127) return false
+    }
     if (!['http:', 'https:'].includes(parsed.protocol)) return false
     return true
   } catch {

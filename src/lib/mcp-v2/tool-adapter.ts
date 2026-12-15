@@ -13,8 +13,16 @@ import type {
 } from './types'
 import type { ToolParameter, ToolDefinition, BuiltinTool, ToolCallResult } from '@/lib/tools'
 
-// 客户端缓存：serverId -> McpV2Client
-const clientCache = new Map<string, McpV2Client>()
+// 客户端缓存：挂在 globalThis 上避免 Next.js HMR 重载泄露 stdio 子进程
+const globalForMcpV2 = globalThis as unknown as {
+  __tagentMcpV2ClientCache?: Map<string, { client: McpV2Client; fingerprint: string }>
+}
+const clientCache =
+  globalForMcpV2.__tagentMcpV2ClientCache ??
+  new Map<string, { client: McpV2Client; fingerprint: string }>()
+if (process.env.NODE_ENV !== 'production') {
+  globalForMcpV2.__tagentMcpV2ClientCache = clientCache
+}
 
 function getOrCreateClient(
   serverId: string,
@@ -26,17 +34,27 @@ function getOrCreateClient(
   env: Record<string, string>,
 ): McpV2Client {
   const key = `${serverId}:${transport}`
-  let client = clientCache.get(key)
-  if (!client) {
-    client = new McpV2Client({
-      transport,
-      command: command || undefined,
-      args: args.length > 0 ? args : undefined,
-      url: url || undefined,
-      env: Object.keys(env).length > 0 ? env : undefined,
-    })
-    clientCache.set(key, client)
+  const hasConfig = Boolean(command || args.length > 0 || url || Object.keys(env).length > 0)
+  const existing = clientCache.get(key)
+  if (!hasConfig && existing) {
+    return existing.client
   }
+  const fingerprint = JSON.stringify({ transport, command, args, url, env })
+  if (existing && existing.fingerprint === fingerprint) {
+    return existing.client
+  }
+  if (existing) {
+    existing.client.disconnect().catch(() => {})
+    clientCache.delete(key)
+  }
+  const client = new McpV2Client({
+    transport,
+    command: command || undefined,
+    args: args.length > 0 ? args : undefined,
+    url: url || undefined,
+    env: Object.keys(env).length > 0 ? env : undefined,
+  })
+  clientCache.set(key, { client, fingerprint })
   return client
 }
 
@@ -244,20 +262,20 @@ export async function* executeMcpToolStream(
 
 export function disconnectMcpV2Client(serverId: string, transport: McpV2Transport): void {
   const key = `${serverId}:${transport}`
-  const client = clientCache.get(key)
-  if (client) {
-    client.disconnect().catch(() => {})
+  const entry = clientCache.get(key)
+  if (entry) {
+    entry.client.disconnect().catch(() => {})
     clientCache.delete(key)
   }
 }
 
 export function disconnectAllMcpV2Clients(): void {
-  for (const [key, client] of clientCache) {
-    client.disconnect().catch(() => {})
+  for (const [key, entry] of clientCache) {
+    entry.client.disconnect().catch(() => {})
     clientCache.delete(key)
   }
 }
 
 export function getMcpV2ClientCache(): ReadonlyMap<string, McpV2Client> {
-  return clientCache
+  return new Map(Array.from(clientCache.entries()).map(([key, entry]) => [key, entry.client]))
 }

@@ -42,13 +42,14 @@ export interface PlanExecutionBudgetOptions {
   conversationId?: string
   tokenScope?: TokenOptimizationScope
   systemPrompt: string
+  stablePrefix?: string
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
 }
 
 export async function planExecutionBudget(
   options: PlanExecutionBudgetOptions
 ): Promise<ExecutionBudgetPlan> {
-  const { agentId, conversationId, tokenScope = 'chat', systemPrompt, messages } = options
+  const { agentId, conversationId, tokenScope = 'chat', systemPrompt, stablePrefix, messages } = options
   const resolvedTokenPolicy = await resolveTokenOptimizationPolicy(agentId, tokenScope).catch(
     () => ({
       id: null,
@@ -117,7 +118,7 @@ export async function planExecutionBudget(
     promptCacheKey: stablePromptCacheKey(
       agentId,
       adaptiveSettings.policy.version,
-      systemPrompt
+      stablePrefix || systemPrompt
     ),
   }
 }

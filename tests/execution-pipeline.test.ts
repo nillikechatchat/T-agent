@@ -202,6 +202,40 @@ describe('Execution Pipeline Architecture', () => {
     expect(step.value.toolResults[0].callId).toBe('call-2')
   })
 
+  it('executeGovernedToolBatch 对连续只读工具并行执行并保留输出顺序', async () => {
+    let activeCalls = 0
+    let maxConcurrent = 0
+    mocks.executeTool.mockImplementation(async (_agentId: string, name: string, args: Record<string, unknown>) => {
+      activeCalls++
+      maxConcurrent = Math.max(maxConcurrent, activeCalls)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      activeCalls--
+      return { success: true, output: `${name}:${String(args.path ?? '')}` }
+    })
+
+    const generator = executeGovernedToolBatch({
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      toolTurn: 1,
+      pendingToolCalls: [
+        { id: 'call-1', name: 'read_file', args: { path: 'a.ts' } },
+        { id: 'call-2', name: 'read_file', args: { path: 'b.ts' } },
+        { id: 'call-3', name: 'list_files', args: {} },
+      ],
+      chatMessages: [],
+      fullReply: '',
+      fullThinking: '',
+    })
+
+    let step = await generator.next()
+    while (!step.done) {
+      step = await generator.next()
+    }
+
+    expect(maxConcurrent).toBeGreaterThan(1)
+    expect(step.value.toolResults.map((r) => r.callId)).toEqual(['call-1', 'call-2', 'call-3'])
+  })
+
   it('schedulePostTurnLifecycle 异步触发记忆提取、任务提取与复杂度自适应', () => {
     schedulePostTurnLifecycle({
       agentId: 'agent-1',

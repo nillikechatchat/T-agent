@@ -10,6 +10,8 @@ import { buildKnowledgeContext } from '@/lib/knowledge'
 import { initAgentConfigFiles } from '@/lib/agent-config'
 import { getAgenticRAGEngine } from '@/lib/agentic-rag'
 import { getTraceManager, type OtelHerTrace } from '@/lib/otel-exporter'
+import { loadSkillsContext } from '@/lib/skills'
+import { ensureWorkspace, readFile } from '@/lib/workspace'
 import {
   parseWorkflowMentions,
   resolveWorkflow,
@@ -28,6 +30,7 @@ export interface CompiledContextSource {
 
 export interface CompiledContext {
   systemPrompt: string
+  stablePrefix?: string
   workflowsExecuted: WorkflowExecutionResult[]
   sources: CompiledContextSource[]
   totalContextBytes: number
@@ -48,145 +51,175 @@ export async function compileExecutionContext(
   const { agentId, conversationId, userId, messages, defaultSystemPrompt, trace } = options
   const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user')
   const lastUserContent = lastUserMessage?.content || ''
-  const sources: CompiledContextSource[] = []
   const workflowsExecuted: WorkflowExecutionResult[] = []
 
   const timed = async (
     name: CompiledContextSource['name'],
     loader: () => Promise<string>
-  ): Promise<string> => {
+  ): Promise<{ content: string; source: CompiledContextSource }> => {
     const startedAt = Date.now()
     try {
       const content = await loader()
-      sources.push({
-        name,
-        included: content.length > 0,
-        bytes: content.length,
-        durationMs: Date.now() - startedAt,
-      })
-      return content
+      return {
+        content,
+        source: {
+          name,
+          included: content.length > 0,
+          bytes: content.length,
+          durationMs: Date.now() - startedAt,
+        },
+      }
     } catch (error) {
-      sources.push({
-        name,
-        included: false,
-        bytes: 0,
-        durationMs: Date.now() - startedAt,
-        error: (error as Error).message,
-      })
-      return ''
+      return {
+        content: '',
+        source: {
+          name,
+          included: false,
+          bytes: 0,
+          durationMs: Date.now() - startedAt,
+          error: (error as Error).message,
+        },
+      }
     }
   }
 
-  const memoryContext = agentId && conversationId
-    ? await timed('memory', () =>
-        localRuntime.memory.buildContext(agentId, lastUserContent.slice(0, 200))
-      )
-    : ''
-
-  const ragContext = agentId && conversationId
-    ? await timed('rag', async () => {
-        const startedAt = Date.now()
-        const context = await getAgenticRAGEngine().buildFullContext({
-          agentId,
-          query: lastUserContent.slice(0, 500),
-          sources: ['knowledge_base', 'memory'],
-          enableWebSearch: false,
-          enableCodeSearch: true,
-          enableCrossValidation: true,
-          maxRounds: 2,
-          confidenceThreshold: 0.6,
-        })
-        if (context && trace) {
-          getTraceManager()
-            .traceRagRetrieve(
-              trace,
-              lastUserContent.slice(0, 300),
-              ['knowledge_base', 'memory', 'codebase'],
-              context.split('### ').length - 1,
-              0.8,
-              true,
-              Date.now() - startedAt
-            )
-            .catch(() => {})
-        }
-        return context
-      })
-    : ''
-
-  const workflowContext = lastUserMessage
-    ? await timed('workflow', async () => {
-        const mentions = parseWorkflowMentions(lastUserMessage.content)
-        const contexts: string[] = []
-        for (const mention of mentions) {
-          const workflow = await resolveWorkflow(mention, userId)
-          if (!workflow) continue
-          const workflowInput = lastUserMessage.content
-            .replace(/@[^\s@,，。.!！?？]{2,20}/g, '')
-            .trim() || '请开始处理'
-          try {
-            const result = await executeWorkflow(workflow.id, workflowInput, userId)
-            workflowsExecuted.push(result)
-            contexts.push(formatWorkflowResult(result))
-          } catch (error) {
-            contexts.push(`🔧 工作流「${workflow.name}」执行失败：${(error as Error).message}`)
+  const [
+    memoryRes,
+    ragRes,
+    workflowRes,
+    skillsRes,
+    knowledgeRes,
+    workspaceRes,
+    rulesRes,
+  ] = await Promise.all([
+    agentId && conversationId
+      ? timed('memory', () =>
+          localRuntime.memory.buildContext(agentId, lastUserContent.slice(0, 200))
+        )
+      : Promise.resolve(null),
+    agentId && conversationId
+      ? timed('rag', async () => {
+          const startedAt = Date.now()
+          const context = await getAgenticRAGEngine().buildFullContext({
+            agentId,
+            query: lastUserContent.slice(0, 500),
+            sources: ['knowledge_base', 'memory'],
+            enableWebSearch: false,
+            enableCodeSearch: true,
+            enableCrossValidation: true,
+            maxRounds: 2,
+            confidenceThreshold: 0.6,
+          })
+          if (context && trace) {
+            getTraceManager()
+              .traceRagRetrieve(
+                trace,
+                lastUserContent.slice(0, 300),
+                ['knowledge_base', 'memory', 'codebase'],
+                context.split('### ').length - 1,
+                0.8,
+                true,
+                Date.now() - startedAt
+              )
+              .catch(() => {})
           }
-        }
-        return contexts.join('\n\n')
-      })
-    : ''
+          return context
+        })
+      : Promise.resolve(null),
+    lastUserMessage
+      ? timed('workflow', async () => {
+          const mentions = parseWorkflowMentions(lastUserMessage.content)
+          const contexts: string[] = []
+          for (const mention of mentions) {
+            const workflow = await resolveWorkflow(mention, userId)
+            if (!workflow) continue
+            const workflowInput = lastUserMessage.content
+              .replace(/@[^\s@,，。.!！?？]{2,20}/g, '')
+              .trim() || '请开始处理'
+            try {
+              const result = await executeWorkflow(workflow.id, workflowInput, userId)
+              workflowsExecuted.push(result)
+              contexts.push(formatWorkflowResult(result))
+            } catch (error) {
+              contexts.push(`🔧 工作流「${workflow.name}」执行失败：${(error as Error).message}`)
+            }
+          }
+          return contexts.join('\n\n')
+        })
+      : Promise.resolve(null),
+    agentId
+      ? timed('skills', async () => {
+          return (await loadSkillsContext(agentId, lastUserContent)).context
+        })
+      : Promise.resolve(null),
+    agentId && lastUserMessage
+      ? timed('knowledge', () => buildKnowledgeContext(agentId, lastUserMessage.content))
+      : Promise.resolve(null),
+    agentId
+      ? timed('workspace', async () => {
+          const workspacePath = await ensureWorkspace(agentId)
+          return `## 当前工作空间\n路径：${workspacePath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。`
+        })
+      : Promise.resolve(null),
+    agentId
+      ? timed('rules', async () => {
+          await initAgentConfigFiles(agentId)
+          const personalityRaw = await readFile(agentId, 'personality.md').catch(() => '')
+          const rulesRaw = await readFile(agentId, 'rules.md').catch(() => '')
+          const personality = personalityRaw.slice(-2000)
+          const rules = rulesRaw.slice(-1500)
+          if (!personality && !rules) return ''
+          const sections: string[] = []
+          if (personality) sections.push(`### 人格配置\n${personality}`)
+          if (rules) sections.push(`### 行为规则\n${rules}`)
+          return `## 智能体配置（已生效）\n以下是你的实时配置文件内容，请在对话中严格遵循：\n${sections.join('\n\n')}`
+        })
+      : Promise.resolve(null),
+  ])
 
-  const skillsContext = agentId
-    ? await timed('skills', async () => {
-        const { loadSkillsContext } = await import('@/lib/skills')
-        return (await loadSkillsContext(agentId, lastUserContent)).context
-      })
-    : ''
+  const sources: CompiledContextSource[] = [
+    memoryRes,
+    ragRes,
+    workflowRes,
+    skillsRes,
+    knowledgeRes,
+    workspaceRes,
+    rulesRes,
+  ]
+    .filter((item): item is { content: string; source: CompiledContextSource } => item !== null)
+    .map((item) => item.source)
 
-  const knowledgeContext = agentId && lastUserMessage
-    ? await timed('knowledge', () => buildKnowledgeContext(agentId, lastUserMessage.content))
-    : ''
-
-  const workspaceContext = agentId
-    ? await timed('workspace', async () => {
-        const { ensureWorkspace } = await import('@/lib/workspace')
-        const workspacePath = await ensureWorkspace(agentId)
-        return `## 当前工作空间\n路径：${workspacePath}\n你可以在回复中输出代码块，系统会自动将代码保存到 output/ 目录。`
-      })
-    : ''
-
-  const rulesContext = agentId
-    ? await timed('rules', async () => {
-        const { readFile } = await import('@/lib/workspace')
-        await initAgentConfigFiles(agentId)
-        const personality = (await readFile(agentId, 'personality.md').catch(() => '')).slice(-2000)
-        const rules = (await readFile(agentId, 'rules.md').catch(() => '')).slice(-1500)
-        if (!personality && !rules) return ''
-        const sections: string[] = []
-        if (personality) sections.push(`### 人格配置\n${personality}`)
-        if (rules) sections.push(`### 行为规则\n${rules}`)
-        return `## 智能体配置（已生效）\n以下是你的实时配置文件内容，请在对话中严格遵循：\n${sections.join('\n\n')}`
-      })
-    : ''
+  const memoryContext = memoryRes?.content || ''
+  const ragContext = ragRes?.content || ''
+  const workflowContext = workflowRes?.content || ''
+  const skillsContext = skillsRes?.content || ''
+  const knowledgeContext = knowledgeRes?.content || ''
+  const workspaceContext = workspaceRes?.content || ''
+  const rulesContext = rulesRes?.content || ''
 
   const baseSystemPrompt = messages.find((message) => message.role === 'system')?.content || defaultSystemPrompt
-  const sections: string[] = [baseSystemPrompt]
+  const staticSections: string[] = [baseSystemPrompt]
+  if (workspaceContext || rulesContext) {
+    if (workspaceContext) staticSections.push(workspaceContext)
+    staticSections.push(rulesContext || '配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）')
+  }
+  const stablePrefix = staticSections.filter(Boolean).join('\n\n')
+
+  const dynamicSections: string[] = []
+  if (skillsContext) dynamicSections.push(skillsContext)
   const retrievedContext = ragContext
     ? `## 检索上下文（Agentic RAG）\n${ragContext}`
     : memoryContext
-  if (retrievedContext) sections.push(retrievedContext)
-  if (skillsContext) sections.push(skillsContext)
+  if (retrievedContext) dynamicSections.push(retrievedContext)
+  if (knowledgeContext) dynamicSections.push(`## 知识库参考\n${knowledgeContext}`)
   if (workflowContext) {
-    sections.push(`## 工作流执行结果（基于此结果回答用户）\n${workflowContext}`)
-  }
-  if (knowledgeContext) sections.push(`## 知识库参考\n${knowledgeContext}`)
-  if (workspaceContext) {
-    sections.push(workspaceContext)
-    sections.push(rulesContext || '配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）')
+    dynamicSections.push(`## 工作流执行结果（基于此结果回答用户）\n${workflowContext}`)
   }
 
-  const systemPrompt = sections.filter(Boolean).join('\n\n')
+  const systemPrompt = [...staticSections, ...dynamicSections].filter(Boolean).join('\n\n')
   return {
     systemPrompt,
+    stablePrefix,
     workflowsExecuted,
     sources,
     totalContextBytes: systemPrompt.length,

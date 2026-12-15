@@ -15,6 +15,14 @@ import type { ChatMessage, StreamChunk } from '@/lib/llm'
 
 const logger = createNamedLogger('tool-executor')
 
+const PARALLEL_READ_ONLY_TOOLS = new Set([
+  'read_file',
+  'list_files',
+  'memory_search',
+  'web_fetch',
+  'list_a2a_peers',
+])
+
 export interface PendingToolCallItem {
   id: string
   name: string
@@ -115,21 +123,10 @@ export async function* executeGovernedToolBatch(
   const blockedCallIds = new Set<string>()
   const toolResults: ExecutedToolResultItem[] = []
 
+  // 1. 先串行执行 HITL 风险分级审批检查，确定可执行工具集合
+  const hitlManager = getHITLManager()
+  const approvedCalls: PendingToolCallItem[] = []
   for (const tc of pendingToolCalls) {
-    const agentTool = agentTools.find((t) => t.definition.name === tc.name)
-    const isMcp = agentTool?._meta && agentTool._meta.source === 'mcp'
-    const mcpMeta = isMcp
-      ? (agentTool!._meta as {
-          source: 'mcp'
-          serverId: string
-          serverName: string
-          transport: string
-          streamEnabled: boolean
-        })
-      : null
-
-    // 1. HITL 风险分级审批检查
-    const hitlManager = getHITLManager()
     const hitlLevel = await hitlManager.shouldPause(
       tc.name,
       tc.args,
@@ -176,6 +173,93 @@ export async function* executeGovernedToolBatch(
 
     if (hitlLevel === ApprovalLevel.MEDIUM && conversationId) {
       hitlManager.markSessionApproved(conversationId, tc.name)
+    }
+    approvedCalls.push(tc)
+  }
+
+  const executeBuiltinCall = async (
+    tc: PendingToolCallItem
+  ): Promise<ExecutedToolResultItem> => {
+    const toolStartedAt = Date.now()
+    try {
+      try {
+        const { shouldConfirm } = await import('@/lib/collab-mode')
+        const needsConfirm = await shouldConfirm(agentId || '', {
+          toolName: tc.name,
+          args: tc.args,
+          agentId: agentId || '',
+        })
+        if (needsConfirm) {
+          logger.info('协作模式：工具调用需要用户确认', { agentId, tool: tc.name })
+        }
+      } catch {
+        // 协作模式检查失败不阻塞工具调用
+      }
+      const result = await executeTool(agentId || '', tc.name, tc.args)
+      const durationMs = Date.now() - toolStartedAt
+      if (trace) {
+        tracer
+          .traceToolCall(trace, tc.name, tc.args, result.output || '', durationMs)
+          .catch(() => {})
+      }
+      return {
+        callId: tc.id,
+        name: tc.name,
+        args: tc.args,
+        result,
+        durationMs,
+      }
+    } catch (error) {
+      const durationMs = Date.now() - toolStartedAt
+      if (trace) {
+        tracer
+          .traceToolCall(trace, tc.name, tc.args, '', durationMs, error as Error)
+          .catch(() => {})
+      }
+      return {
+        callId: tc.id,
+        name: tc.name,
+        args: tc.args,
+        result: { success: false, output: '', error: (error as Error).message },
+        durationMs,
+      }
+    }
+  }
+
+  // 2. 分段执行：连续只读内置工具并行扇出，写操作/MCP 流式工具作为顺序屏障
+  let index = 0
+  while (index < approvedCalls.length) {
+    const tc = approvedCalls[index]
+    const agentTool = agentTools.find((t) => t.definition.name === tc.name)
+    const isMcp = agentTool?._meta && agentTool._meta.source === 'mcp'
+    const mcpMeta = isMcp
+      ? (agentTool!._meta as {
+          source: 'mcp'
+          serverId: string
+          serverName: string
+          transport: string
+          streamEnabled: boolean
+        })
+      : null
+
+    if (!isMcp && PARALLEL_READ_ONLY_TOOLS.has(tc.name)) {
+      const readBatch: PendingToolCallItem[] = [tc]
+      let cursor = index + 1
+      while (cursor < approvedCalls.length) {
+        const nextTc = approvedCalls[cursor]
+        const nextAgentTool = agentTools.find((t) => t.definition.name === nextTc.name)
+        const nextIsMcp = nextAgentTool?._meta && nextAgentTool._meta.source === 'mcp'
+        if (!nextIsMcp && PARALLEL_READ_ONLY_TOOLS.has(nextTc.name)) {
+          readBatch.push(nextTc)
+          cursor++
+        } else {
+          break
+        }
+      }
+      const batchResults = await Promise.all(readBatch.map(executeBuiltinCall))
+      toolResults.push(...batchResults)
+      index = cursor
+      continue
     }
 
     // 2. 执行工具（MCP 流式 vs 内置工具）
@@ -229,51 +313,9 @@ export async function* executeGovernedToolBatch(
         })
       }
     } else {
-      const toolStartedAt = Date.now()
-      try {
-        try {
-          const { shouldConfirm } = await import('@/lib/collab-mode')
-          const needsConfirm = await shouldConfirm(agentId || '', {
-            toolName: tc.name,
-            args: tc.args,
-            agentId: agentId || '',
-          })
-          if (needsConfirm) {
-            logger.info('协作模式：工具调用需要用户确认', { agentId, tool: tc.name })
-          }
-        } catch {
-          // 协作模式检查失败不阻塞工具调用
-        }
-        const result = await executeTool(agentId || '', tc.name, tc.args)
-        const durationMs = Date.now() - toolStartedAt
-        if (trace) {
-          tracer
-            .traceToolCall(trace, tc.name, tc.args, result.output || '', durationMs)
-            .catch(() => {})
-        }
-        toolResults.push({
-          callId: tc.id,
-          name: tc.name,
-          args: tc.args,
-          result,
-          durationMs,
-        })
-      } catch (error) {
-        const durationMs = Date.now() - toolStartedAt
-        if (trace) {
-          tracer
-            .traceToolCall(trace, tc.name, tc.args, '', durationMs, error as Error)
-            .catch(() => {})
-        }
-        toolResults.push({
-          callId: tc.id,
-          name: tc.name,
-          args: tc.args,
-          result: { success: false, output: '', error: (error as Error).message },
-          durationMs,
-        })
-      }
+      toolResults.push(await executeBuiltinCall(tc))
     }
+    index++
   }
 
   return { toolResults, blockedCallIds }

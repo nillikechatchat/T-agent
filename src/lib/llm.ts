@@ -921,56 +921,87 @@ export async function* streamChatCompletion(
     ]
   }
 
-  const endpoint = candidates[0]
-  const startTime = Date.now()
-  let inputTokens = 0
-  let outputTokens = 0
-  let hasError = false
-  let errorMsg = ''
+  const maxAttempts = Math.min(candidates.length, 2)
+  let lastError: Error | null = null
+  let lastErrorMsg = ''
 
-  try {
-    for await (const chunk of streamOpenAICompatible(messages, {
-      model: endpoint.modelId,
-      temperature,
-      apiKey: endpoint.apiKey,
-      baseUrl: endpoint.baseUrl,
-      provider: endpoint.providerName || 'custom',
-      tools: options.tools,
-      maxTokens: options.maxTokens,
-    })) {
-      if (chunk.type === 'done' && chunk.usage) {
-        inputTokens = chunk.usage.inputTokens
-        outputTokens = chunk.usage.outputTokens
-      } else if (chunk.type === 'error') {
-        hasError = true
-        errorMsg = chunk.error || 'stream error'
+  for (let i = 0; i < maxAttempts; i++) {
+    const endpoint = candidates[i]
+    const startTime = Date.now()
+    let inputTokens = 0
+    let outputTokens = 0
+    let emittedContent = false
+    let hasError = false
+    let errorMsg = ''
+
+    try {
+      for await (const chunk of streamOpenAICompatible(messages, {
+        model: endpoint.modelId,
+        temperature,
+        apiKey: endpoint.apiKey,
+        baseUrl: endpoint.baseUrl,
+        provider: endpoint.providerName || 'custom',
+        tools: options.tools,
+        maxTokens: options.maxTokens,
+      })) {
+        if (chunk.type === 'token' || chunk.type === 'thinking' || chunk.type === 'tool_call') {
+          emittedContent = true
+          yield chunk
+        } else if (chunk.type === 'done') {
+          if (chunk.usage) {
+            inputTokens = chunk.usage.inputTokens
+            outputTokens = chunk.usage.outputTokens
+          }
+          yield chunk
+        } else if (chunk.type === 'error') {
+          hasError = true
+          errorMsg = chunk.error || 'stream error'
+          lastErrorMsg = errorMsg
+          if (!emittedContent && i < maxAttempts - 1) {
+            break
+          }
+          yield chunk
+        } else {
+          yield chunk
+        }
       }
-      yield chunk
+
+      recordModelCallAsync({
+        agentId: options.agentId,
+        endpoint,
+        taskType,
+        inputTokens,
+        outputTokens,
+        latencyMs: Date.now() - startTime,
+        success: !hasError,
+        errorMessage: errorMsg,
+      })
+
+      if (!hasError || emittedContent || i === maxAttempts - 1) {
+        return
+      }
+    } catch (err) {
+      const message = (err as Error).message
+      lastError = err as Error
+      lastErrorMsg = message
+      recordModelCallAsync({
+        agentId: options.agentId,
+        endpoint,
+        taskType,
+        inputTokens: 0,
+        outputTokens: 0,
+        latencyMs: Date.now() - startTime,
+        success: false,
+        errorMessage: message,
+      })
+      if (emittedContent || i === maxAttempts - 1) {
+        throw err
+      }
     }
-    recordModelCallAsync({
-      agentId: options.agentId,
-      endpoint,
-      taskType,
-      inputTokens,
-      outputTokens,
-      latencyMs: Date.now() - startTime,
-      success: !hasError,
-      errorMessage: errorMsg,
-    })
-  } catch (err) {
-    const message = (err as Error).message
-    recordModelCallAsync({
-      agentId: options.agentId,
-      endpoint,
-      taskType,
-      inputTokens: 0,
-      outputTokens: 0,
-      latencyMs: Date.now() - startTime,
-      success: false,
-      errorMessage: message,
-    })
-    throw err
   }
+
+  if (lastError) throw lastError
+  if (lastErrorMsg) yield { type: 'error', error: lastErrorMsg }
 }
 
 // aihot API 客户端（AI 资讯/论文数据源）

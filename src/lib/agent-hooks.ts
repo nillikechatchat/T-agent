@@ -43,7 +43,15 @@ export interface HookResult {
 type HookHandler = (ctx: HookContext) => Promise<HookResult | null>
 
 // Hook 注册表
-const hookHandlers: Map<HookName, HookHandler[]> = new Map()
+const globalForHooks = globalThis as unknown as {
+  __tagentHookHandlers?: Map<HookName, HookHandler[]>
+  __tagentDefaultHooksRegistered?: boolean
+}
+const hookHandlers: Map<HookName, HookHandler[]> =
+  globalForHooks.__tagentHookHandlers ?? new Map()
+if (process.env.NODE_ENV !== 'production') {
+  globalForHooks.__tagentHookHandlers = hookHandlers
+}
 
 /**
  * 注册 Hook
@@ -139,4 +147,7 @@ export function registerDefaultHooks(): void {
 }
 
 // 模块加载时自动注册默认 Hook（保证全局生效）
-registerDefaultHooks()
+if (!globalForHooks.__tagentDefaultHooksRegistered) {
+  globalForHooks.__tagentDefaultHooksRegistered = true
+  registerDefaultHooks()
+}

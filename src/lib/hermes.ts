@@ -29,7 +29,7 @@ import {
 } from '@/lib/execution'
 import { streamChatCompletion, resolveModel, type StreamChunk, type ChatMessage, type OpenAITool } from '@/lib/llm'
 import { executeWithRuntime, type RuntimeType, type RuntimeOptions } from '@/lib/runtime'
-import { executeTool, listBuiltinTools, type ToolDefinition } from '@/lib/tools'
+import { executeTool, getToolsForAgent, listBuiltinTools, type ToolDefinition } from '@/lib/tools'
 import { createNamedLogger } from '@/lib/logger'
 import {
   parseWorkflowMentions,
@@ -135,29 +135,6 @@ function isComplexTask(userMessage: string): boolean {
   return complexPatterns.some((p) => p.test(userMessage))
 }
 
-// 生成任务理解确认（失败返回 null，不阻塞主流程）
-async function generateTaskConfirmation(
-  userMessage: string,
-  agentName: string
-): Promise<string | null> {
-  try {
-    const { chatCompletion, resolveModel } = await import('@/lib/llm')
-    const result = await chatCompletion(
-      [
-        {
-          role: 'system',
-          content: `你是任务理解助手（服务于智能体「${agentName}」）。用一句话复述用户的核心需求，并列出将要做的事（不超过3条）。简洁。`,
-        },
-        { role: 'user', content: userMessage.slice(0, 500) },
-      ],
-      { model: await resolveModel(), temperature: 0.3 }
-    )
-    return result.content
-  } catch {
-    return null
-  }
-}
-
 // ====================================================
 // Hermes 统一入口：对话消息处理
 // ====================================================
@@ -175,7 +152,12 @@ export async function hermesChat(
   const { runtimeType: resolvedRuntimeType, runtimeConfig } = await loadAgentRuntimeConfig(agentId)
   const runtimeType = resolvedRuntimeType as RuntimeType
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')
-  const { systemPrompt: fullSystemPrompt, workflowsExecuted, sources: contextSources } =
+  const {
+    systemPrompt: fullSystemPrompt,
+    stablePrefix,
+    workflowsExecuted,
+    sources: contextSources,
+  } =
     await compileExecutionContext({
       agentId,
       conversationId,
@@ -190,6 +172,7 @@ export async function hermesChat(
     conversationId,
     tokenScope: options.tokenScope,
     systemPrompt: fullSystemPrompt,
+    stablePrefix,
     messages,
   })
   const { tokenPlan, runtimeMessages, fallbackUsed } = budgetPlan
@@ -389,6 +372,7 @@ export async function* hermesChatStream(
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')
   const {
     systemPrompt: initialSystemPrompt,
+    stablePrefix,
     workflowsExecuted,
     sources: contextSources,
   } = await compileExecutionContext({
@@ -428,16 +412,9 @@ export async function* hermesChatStream(
     agentType,
   })
 
-  // 前置软拷问：复杂任务先复述确认（借鉴 scale-engine Context Grill，不阻塞用户）
+  // 前置软拷问（零延迟结构化指令）：不阻塞首字流式输出，要求模型先复述确认再执行
   if (lastUserMsg && isComplexTask(lastUserMsg.content)) {
-    try {
-      const confirmation = await generateTaskConfirmation(lastUserMsg.content, agentName)
-      if (confirmation) {
-        fullSystemPrompt += `\n\n## 任务理解确认（软拷问）\n在执行前，你已确认理解以下任务：\n${confirmation}\n请严格按此理解执行。`
-      }
-    } catch {
-      // 软拷问失败不阻塞对话
-    }
+    fullSystemPrompt += `\n\n## 任务理解确认（软拷问）\n这是一个复杂工程任务。请先用一句话复述用户的核心需求并列出关键执行步骤（不超过 3 条），再直接推进执行与验证。`
   }
 
   // 执行 pre_message Hook（借鉴 scale-engine Shield）
@@ -471,6 +448,7 @@ export async function* hermesChatStream(
     conversationId,
     tokenScope: options.tokenScope,
     systemPrompt: fullSystemPrompt,
+    stablePrefix,
     messages,
   })
   const { tokenPlan, runtimeMessages, fallbackUsed } = budgetPlan
@@ -609,8 +587,24 @@ export async function* hermesChatStream(
     maxTransitions: Number.MAX_SAFE_INTEGER,
   })
 
-  // 构建 OpenAI function calling 工具定义（让 LLM 原生决定何时调用工具）
-  const openaiTools = convertToolsToOpenAI(listBuiltinTools())
+  // 构建 OpenAI function calling 工具定义（内置 + 已连接 MCP 工具，去重合并）
+  let availableToolDefs: ToolDefinition[] = []
+  try {
+    const agentTools = await getToolsForAgent(agentId || '')
+    const seenNames = new Set<string>()
+    for (const tool of agentTools) {
+      if (!seenNames.has(tool.definition.name)) {
+        seenNames.add(tool.definition.name)
+        availableToolDefs.push(tool.definition)
+      }
+    }
+  } catch {
+    availableToolDefs = listBuiltinTools()
+  }
+  if (availableToolDefs.length === 0) {
+    availableToolDefs = listBuiltinTools()
+  }
+  const openaiTools = convertToolsToOpenAI(availableToolDefs)
 
   // 可变消息列表（支持 tool role 消息追加，驱动多轮工具循环）
   let chatMessages: ChatMessage[] = runtimeMessages.map((m) => ({
@@ -695,6 +689,7 @@ export async function* hermesChatStream(
         temperature,
         tools: openaiTools,
         maxTokens: tokenPlan.outputBudget,
+        agentId,
       })) {
         if (chunk.type === 'token' && chunk.content) {
           fullReply += chunk.content

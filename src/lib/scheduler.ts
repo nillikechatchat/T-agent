@@ -290,7 +290,11 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
 // ----------------------------------------------------
 // 单例调度器
 // ----------------------------------------------------
-let schedulerTimer: ReturnType<typeof setInterval> | null = null
+const globalForScheduler = globalThis as unknown as {
+  __tagentSchedulerTimer?: ReturnType<typeof setInterval> | null
+}
+let schedulerTimer: ReturnType<typeof setInterval> | null =
+  globalForScheduler.__tagentSchedulerTimer ?? null
 let running = false
 
 // 检查并执行到期任务
@@ -355,12 +359,16 @@ async function tick() {
 
 // 初始化调度器（幂等，多次调用安全）
 export function initScheduler() {
-  if (schedulerTimer) return
+  if (schedulerTimer || globalForScheduler.__tagentSchedulerTimer) {
+    schedulerTimer = globalForScheduler.__tagentSchedulerTimer ?? schedulerTimer
+    return
+  }
   // 首次立即检查一次
   tick().catch((e) => logger.error('调度器首次 tick 失败', { error: (e as Error).message }))
   schedulerTimer = setInterval(() => {
     tick().catch((e) => logger.error('调度器 tick 失败', { error: (e as Error).message }))
   }, 60 * 1000)
+  globalForScheduler.__tagentSchedulerTimer = schedulerTimer
   if (schedulerTimer && typeof (schedulerTimer as unknown as NodeJS.Timeout).unref === 'function') {
     (schedulerTimer as unknown as NodeJS.Timeout).unref() // 不阻止进程退出
   }
@@ -369,9 +377,11 @@ export function initScheduler() {
 
 // 停止调度器
 export function stopScheduler() {
-  if (schedulerTimer) {
-    clearInterval(schedulerTimer)
+  const activeTimer = schedulerTimer ?? globalForScheduler.__tagentSchedulerTimer
+  if (activeTimer) {
+    clearInterval(activeTimer)
     schedulerTimer = null
+    globalForScheduler.__tagentSchedulerTimer = null
     logger.info('定时任务调度器已停止')
   }
 }

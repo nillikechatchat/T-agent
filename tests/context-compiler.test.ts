@@ -92,6 +92,12 @@ describe('Context Compiler', () => {
     ])
     expect(result.sources.every((source) => source.durationMs >= 0)).toBe(true)
     expect(result.totalContextBytes).toBe(result.systemPrompt.length)
+    expect(result.stablePrefix).toContain('默认系统提示')
+    expect(result.stablePrefix).toContain('先验证再发布')
+    expect(result.stablePrefix).not.toContain('架构资料')
+    expect(result.systemPrompt.indexOf('先验证再发布')).toBeLessThan(
+      result.systemPrompt.indexOf('架构资料')
+    )
   })
 
   it('单个上下文来源失败时降级且不阻塞执行', async () => {

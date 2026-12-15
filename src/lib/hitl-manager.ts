@@ -409,11 +409,17 @@ class HITLManager {
 // 单例
 // ====================================================
 
-let hitlManager: HITLManager | null = null
+const globalForHitl = globalThis as unknown as {
+  __tagentHitlManager?: HITLManager
+}
+let hitlManager: HITLManager | null = globalForHitl.__tagentHitlManager ?? null
 
 export function getHITLManager(): HITLManager {
   if (!hitlManager) {
-    hitlManager = new HITLManager()
+    hitlManager = globalForHitl.__tagentHitlManager ?? new HITLManager()
+    if (process.env.NODE_ENV !== 'production') {
+      globalForHitl.__tagentHitlManager = hitlManager
+    }
   }
   return hitlManager
 }

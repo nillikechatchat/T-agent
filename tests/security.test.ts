@@ -51,6 +51,9 @@ describe('security SSRF 防护', () => {
     expect(isSSRFSafe('http://localhost:3000')).toBe(false)
     expect(isSSRFSafe('http://192.168.1.1/admin')).toBe(false)
     expect(isSSRFSafe('http://10.0.0.1/secret')).toBe(false)
+    expect(isSSRFSafe('http://[::1]:3000/api')).toBe(false)
+    expect(isSSRFSafe('http://[::ffff:127.0.0.1]/admin')).toBe(false)
+    expect(isSSRFSafe('http://100.64.0.1/internal')).toBe(false)
   })
 
   it('云元数据地址应被拒绝', () => {

@@ -273,12 +273,30 @@ const webFetchTool: BuiltinTool = {
     let timeoutId: ReturnType<typeof setTimeout> | undefined
     try {
       timeoutId = setTimeout(() => controller.abort(), TIMEOUT.WEB_FETCH)
-      const isAihot = new URL(url).hostname === 'aihot.virxact.com'
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: { 'User-Agent': isAihot ? 'Mozilla/5.0 (T-Agent; aihot-skill/0.3.1)' : 'T-Agent/1.0 (Agent Runtime)' },
-      })
+      let currentUrl = url
+      let res: Response | null = null
+      for (let hop = 0; hop < 4; hop++) {
+        const isAihot = new URL(currentUrl).hostname === 'aihot.virxact.com'
+        res = await fetch(currentUrl, {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: { 'User-Agent': isAihot ? 'Mozilla/5.0 (T-Agent; aihot-skill/0.3.1)' : 'T-Agent/1.0 (Agent Runtime)' },
+        })
+        if (res.status >= 300 && res.status < 400) {
+          const location = res.headers.get('location')
+          if (!location) break
+          const nextUrl = new URL(location, currentUrl).toString()
+          if (!isSSRFSafe(nextUrl)) {
+            clearTimeout(timeoutId)
+            return { success: false, output: '', error: '重定向目标指向内网或受限地址，已被 SSRF 防护拦截' }
+          }
+          currentUrl = nextUrl
+          continue
+        }
+        break
+      }
       clearTimeout(timeoutId)
+      if (!res) return { success: false, output: '', error: '抓取失败：未收到响应' }
       if (!res.ok) return { success: false, output: '', error: `抓取失败：${res.status}` }
       const html = await res.text()
       // 简易 HTML 转文本：去标签 + 压缩空白
