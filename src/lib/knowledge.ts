@@ -237,21 +237,19 @@ export async function searchKnowledge(query: string, limit: number = 5, agentId?
 export async function buildKnowledgeContext(agentId: string, query: string): Promise<string> {
   const q = query.trim()
 
-  // 1. 查询与 agentId 关联的知识库条目（最多 10 条）
-  const agentItems = await db.knowledgeBase.findMany({
-    where: {
-      agentId,
-      status: 'active',
-    },
-    orderBy: { updatedAt: 'desc' },
-    take: 10,
-  })
-
-  // 2. 按查询关键词搜索匹配的条目（仅当前 agent 专属 + 全局共享，最多 5 条）
-  const searchItems = q ? await searchKnowledge(q, 5, agentId) : []
-
-  // 3. Shared Selective Memory: 同 tag 智能体的知识库条目（最多 5 条）
-  const sharedItems = await getSharedKnowledge(agentId)
+  // 并行加载：agent 专属条目 + 关键词检索（专属 + 全局共享）+ 同 tag 共享知识
+  const [agentItems, searchItems, sharedItems] = await Promise.all([
+    db.knowledgeBase.findMany({
+      where: {
+        agentId,
+        status: 'active',
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 10,
+    }),
+    q ? searchKnowledge(q, 5, agentId) : Promise.resolve([]),
+    getSharedKnowledge(agentId),
+  ])
 
   // 4. 合并去重（按 id）
   const seen = new Set<string>()
@@ -278,9 +276,10 @@ export async function buildKnowledgeContext(agentId: string, query: string): Pro
 
   if (merged.length === 0) return ''
 
+  const sharedIds = new Set(sharedItems.map((s) => s.id))
   // 5. 拼接成上下文字符串
   const parts = merged.map((item, idx) => {
-    const shared = sharedItems.some((s) => s.id === item.id)
+    const shared = sharedIds.has(item.id)
     const header = `## ${shared ? '[共享] ' : ''}知识条目 ${idx + 1}：${item.title}`
     const meta = `分类：${item.category}${item.tags ? ` | 标签：${item.tags}` : ''}`
     const body = item.content || item.summary || '（无内容）'

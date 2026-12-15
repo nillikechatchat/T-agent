@@ -11,10 +11,21 @@ interface TaskRecord {
   peerId?: string
   peerName?: string
   streamSubscribers: Set<(event: A2ATaskStatus) => void>
+  updatedAt: number
 }
 
-const taskStore = new Map<string, TaskRecord>()
 const MAX_TASKS = 1000
+const TASK_TTL_MS = 30 * 60 * 1000
+
+const globalForA2A = globalThis as unknown as {
+  __tagentA2ATaskStore?: Map<string, TaskRecord>
+  __tagentA2ATaskManager?: TaskManager
+  __tagentA2ACleanupTimer?: ReturnType<typeof setTimeout>
+}
+const taskStore = globalForA2A.__tagentA2ATaskStore ?? new Map<string, TaskRecord>()
+if (process.env.NODE_ENV !== 'production') {
+  globalForA2A.__tagentA2ATaskStore = taskStore
+}
 
 function getOrCreateTask(taskId: string): TaskRecord {
   let record = taskStore.get(taskId)
@@ -26,6 +37,7 @@ function getOrCreateTask(taskId: string): TaskRecord {
         history: [],
       },
       streamSubscribers: new Set(),
+      updatedAt: Date.now(),
     }
     taskStore.set(taskId, record)
     pruneIfNeeded()
@@ -42,8 +54,6 @@ function pruneIfNeeded(): void {
   }
 }
 
-const TASK_TTL_MS = 30 * 60 * 1000
-
 function cleanupCompleted(): void {
   const now = Date.now()
   for (const [taskId, record] of taskStore) {
@@ -52,12 +62,21 @@ function cleanupCompleted(): void {
       record.task.status === 'failed' ||
       record.task.status === 'canceled'
     ) {
-      const lastEvent = record.task.history?.[record.task.history.length - 1]
-      const lastTime = lastEvent ? new Date(lastEvent.messageId || '').getTime() : 0
-      if (now - lastTime > TASK_TTL_MS) {
+      if (now - record.updatedAt > TASK_TTL_MS) {
         taskStore.delete(taskId)
       }
     }
+  }
+}
+
+function scheduleCleanup(): void {
+  if (globalForA2A.__tagentA2ACleanupTimer) return
+  globalForA2A.__tagentA2ACleanupTimer = setTimeout(() => {
+    globalForA2A.__tagentA2ACleanupTimer = undefined
+    cleanupCompleted()
+  }, TASK_TTL_MS + 5000)
+  if (typeof globalForA2A.__tagentA2ACleanupTimer.unref === 'function') {
+    globalForA2A.__tagentA2ACleanupTimer.unref()
   }
 }
 
@@ -83,6 +102,7 @@ export class TaskManager {
     }
 
     record.task.status = state
+    record.updatedAt = Date.now()
     if (message) {
       record.task.history = [...(record.task.history || []), message]
     }
@@ -106,7 +126,7 @@ export class TaskManager {
     }
 
     if (state === 'completed' || state === 'failed' || state === 'canceled') {
-      setTimeout(() => cleanupCompleted(), TASK_TTL_MS + 5000)
+      scheduleCleanup()
     }
 
     return status
@@ -132,6 +152,7 @@ export class TaskManager {
   addMessage(taskId: string, message: A2AMessage): void {
     const record = taskStore.get(taskId)
     if (!record) return
+    record.updatedAt = Date.now()
     record.task.history = [...(record.task.history || []), message]
   }
 
@@ -147,9 +168,11 @@ export class TaskManager {
     // 当前执行器不支持中断 LLM/工具调用，拒绝伪成功的运行中取消。
     if (record.task.status === 'working') return false
     record.task.status = 'canceled'
+    record.updatedAt = Date.now()
     for (const subscriber of record.streamSubscribers) {
       try { subscriber({ taskId, state: 'canceled', timestamp: new Date().toISOString() }) } catch {}
     }
+    scheduleCleanup()
     return true
   }
 
@@ -167,9 +190,9 @@ export class TaskManager {
   }
 }
 
-let taskManager: TaskManager | null = null
-
 export function getTaskManager(): TaskManager {
-  if (!taskManager) taskManager = new TaskManager()
-  return taskManager
+  if (!globalForA2A.__tagentA2ATaskManager) {
+    globalForA2A.__tagentA2ATaskManager = new TaskManager()
+  }
+  return globalForA2A.__tagentA2ATaskManager
 }

@@ -69,6 +69,7 @@ export class McpV2Client {
   private _tools: McpTool[] = []
   private _resources: McpResource[] = []
   private _capabilities: ServerCapabilities | null = null
+  private _connectPromise: Promise<ServerCapabilities> | null = null
 
   constructor(options: McpV2ClientOptions) {
     this.options = {
@@ -99,18 +100,25 @@ export class McpV2Client {
 
   async connect(): Promise<ServerCapabilities> {
     if (this._connected) return this._capabilities!
+    if (this._connectPromise) return this._connectPromise
 
-    const { transport } = this.options
-    const timeout = this.options.connectTimeout || TIMEOUT.MCP
+    this._connectPromise = (async () => {
+      const { transport } = this.options
+      const timeout = this.options.connectTimeout || TIMEOUT.MCP
 
-    if (transport === 'stdio') {
-      await this.connectStdio(timeout)
-    } else {
-      await this.connectHttp(timeout)
-    }
+      if (transport === 'stdio') {
+        await this.connectStdio(timeout)
+      } else {
+        await this.connectHttp(timeout)
+      }
 
-    this._connected = true
-    return this._capabilities!
+      this._connected = true
+      return this._capabilities!
+    })().finally(() => {
+      this._connectPromise = null
+    })
+
+    return this._connectPromise
   }
 
   private async connectStdio(timeout: number): Promise<void> {
@@ -278,8 +286,10 @@ export class McpV2Client {
   ): AsyncGenerator<McpToolResult> {
     const url = this.meta.url!
     const controller = new AbortController()
+    const onAbort = () => controller.abort()
     if (signal) {
-      signal.addEventListener('abort', () => controller.abort())
+      if (signal.aborted) controller.abort()
+      else signal.addEventListener('abort', onAbort, { once: true })
     }
     const timeoutMs = this.options.requestTimeout || TIMEOUT.MCP
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
@@ -302,29 +312,62 @@ export class McpV2Client {
       const contentType = resp.headers.get('content-type') || ''
 
       if (contentType.includes('text/event-stream')) {
-        // SSE 流式响应
-        const text = await resp.text()
-        const chunks: Array<{ event: string; data: string }> = []
-
-        parseSSELines(text, (event, data) => {
-          chunks.push({ event, data })
-        })
-
-        // 最后一条是最终结果
-        for (let i = 0; i < chunks.length; i++) {
-          const chunk = chunks[i]
+        const emitSseData = (data: string): McpToolResult => {
           try {
-            const parsed = JSON.parse(chunk.data)
+            const parsed = JSON.parse(data)
             const respData = parsed as JsonRpcResponse
             if (respData.result) {
               const r = respData.result as { content: McpToolResult['content']; isError?: boolean }
-              yield { content: r.content || [], isError: r.isError }
+              return { content: r.content || [], isError: r.isError }
             } else if (respData.error) {
-              yield { content: [{ type: 'text', text: `Error: ${respData.error.message}` }], isError: true }
+              return { content: [{ type: 'text', text: `Error: ${respData.error.message}` }], isError: true }
             }
           } catch {
-            // 非 JSON 数据，text/event-stream 透传
-            yield { content: [{ type: 'text', text: chunk.data }] }
+            return { content: [{ type: 'text', text: data }] }
+          }
+          return { content: [{ type: 'text', text: data }] }
+        }
+
+        if (resp.body && typeof resp.body.getReader === 'function') {
+          // 增量流式读取 SSE，避免缓冲整个响应体
+          const reader = resp.body.getReader()
+          const decoder = new TextDecoder()
+          let buffer = ''
+          let currentData = ''
+          try {
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+              buffer += decoder.decode(value, { stream: true })
+              const lines = buffer.split(/\r?\n/)
+              buffer = lines.pop() ?? ''
+              for (const line of lines) {
+                if (line.startsWith('data: ')) {
+                  currentData += (currentData ? '\n' : '') + line.slice(6)
+                } else if (line === '' && currentData) {
+                  yield emitSseData(currentData)
+                  currentData = ''
+                }
+              }
+            }
+            buffer += decoder.decode()
+            if (buffer.startsWith('data: ')) {
+              currentData += (currentData ? '\n' : '') + buffer.slice(6)
+            }
+            if (currentData) {
+              yield emitSseData(currentData)
+            }
+          } finally {
+            reader.releaseLock()
+          }
+        } else {
+          const text = await resp.text()
+          const chunks: Array<{ event: string; data: string }> = []
+          parseSSELines(text, (event, data) => {
+            chunks.push({ event, data })
+          })
+          for (const chunk of chunks) {
+            yield emitSseData(chunk.data)
           }
         }
       } else {
@@ -335,6 +378,9 @@ export class McpV2Client {
       }
     } finally {
       clearTimeout(timeoutId)
+      if (signal) {
+        signal.removeEventListener('abort', onAbort)
+      }
     }
   }
 
@@ -451,6 +497,7 @@ export class McpV2Client {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(notif),
+        signal: AbortSignal.timeout(this.options.requestTimeout || TIMEOUT.MCP),
       })
     } catch { /* ignore */ }
   }

@@ -22,7 +22,13 @@ export const DEFAULT_SAMPLING_POLICY: SamplingPolicy = {
   version: 1,
 }
 
-const pendingEvents: TelemetryEvent[] = []
+const globalForTelemetry = globalThis as unknown as {
+  __tagentPendingTelemetryEvents?: TelemetryEvent[]
+}
+const pendingEvents: TelemetryEvent[] = globalForTelemetry.__tagentPendingTelemetryEvents ?? []
+if (process.env.NODE_ENV !== 'production') {
+  globalForTelemetry.__tagentPendingTelemetryEvents = pendingEvents
+}
 
 function isExceptional(event: TelemetryEvent): boolean {
   return event.status === 'failed' || event.status === 'timed_out'
@@ -143,7 +149,18 @@ export async function processTelemetryExportJobs(now = new Date()): Promise<{ pr
   })
   let deadLetters = 0
   for (const job of jobs) {
-    const events = JSON.parse(job.payloadJson) as TelemetryEvent[]
+    let events: TelemetryEvent[]
+    try {
+      const parsed = JSON.parse(job.payloadJson)
+      events = Array.isArray(parsed) ? (parsed as TelemetryEvent[]) : []
+    } catch (parseErr) {
+      deadLetters++
+      await db.telemetryExportJob.update({
+        where: { id: job.id },
+        data: { status: 'dead_letter', errorSummary: `Invalid payloadJson: ${(parseErr as Error).message}`.slice(0, 500) },
+      }).catch(() => {})
+      continue
+    }
     try {
       await db.telemetryExportJob.update({ where: { id: job.id }, data: { status: 'processing' } })
       await sendJob(job.target, events)
@@ -176,17 +193,60 @@ export async function retainTelemetry(environment = process.env.NODE_ENV || 'dev
   const policy = await db.observabilityPolicy.findUnique({ where: { environment } }).catch(() => null)
   const retentionDays = policy?.traceRetentionDays ?? 30
   const cutoff = new Date(now.getTime() - retentionDays * 86_400_000)
-  const traces = await db.observabilityTrace.findMany({ where: { createdAt: { lt: cutoff }, status: { in: ['completed', 'failed', 'cancelled', 'timed_out'] } } })
+  const traces = await db.observabilityTrace.findMany({
+    where: { createdAt: { lt: cutoff }, status: { in: ['completed', 'failed', 'cancelled', 'timed_out'] } },
+    select: { traceId: true, createdAt: true, agentId: true, status: true, totalTokens: true, totalCost: true, duration: true },
+    take: 1000,
+  })
+  if (traces.length === 0) return 0
+
+  const bucketAcc = new Map<string, {
+    bucketDate: Date
+    agentId: string
+    status: string
+    traceCount: number
+    totalTokens: number
+    totalCost: number
+    durationSum: number
+  }>()
   for (const trace of traces) {
     const bucketDate = new Date(trace.createdAt)
     bucketDate.setUTCHours(0, 0, 0, 0)
-    await db.telemetryAggregateBucket.upsert({
-      where: { bucketDate_agentId_status: { bucketDate, agentId: trace.agentId, status: trace.status } },
-      create: { bucketDate, agentId: trace.agentId, status: trace.status, traceCount: 1, totalTokens: trace.totalTokens, totalCost: trace.totalCost, durationSum: trace.duration },
-      update: { traceCount: { increment: 1 }, totalTokens: { increment: trace.totalTokens }, totalCost: { increment: trace.totalCost }, durationSum: { increment: trace.duration } },
-    })
+    const key = `${bucketDate.toISOString()}::${trace.agentId}::${trace.status}`
+    const entry = bucketAcc.get(key)
+    if (entry) {
+      entry.traceCount += 1
+      entry.totalTokens += trace.totalTokens
+      entry.totalCost += trace.totalCost
+      entry.durationSum += trace.duration
+    } else {
+      bucketAcc.set(key, {
+        bucketDate,
+        agentId: trace.agentId,
+        status: trace.status,
+        traceCount: 1,
+        totalTokens: trace.totalTokens,
+        totalCost: trace.totalCost,
+        durationSum: trace.duration,
+      })
+    }
   }
-  if (traces.length) await db.telemetrySpan.deleteMany({ where: { traceId: { in: traces.map((trace) => trace.traceId) } } })
+
+  await Promise.all([
+    ...Array.from(bucketAcc.values()).map((bucket) =>
+      db.telemetryAggregateBucket.upsert({
+        where: { bucketDate_agentId_status: { bucketDate: bucket.bucketDate, agentId: bucket.agentId, status: bucket.status } },
+        create: bucket,
+        update: {
+          traceCount: { increment: bucket.traceCount },
+          totalTokens: { increment: bucket.totalTokens },
+          totalCost: { increment: bucket.totalCost },
+          durationSum: { increment: bucket.durationSum },
+        },
+      })
+    ),
+    db.telemetrySpan.deleteMany({ where: { traceId: { in: traces.map((trace) => trace.traceId) } } }),
+  ])
   return traces.length
 }
 

@@ -22,22 +22,34 @@ export interface Metrics {
   llmModelCounts: Record<string, number>
 }
 
+const MAX_METRIC_KEYS = 200
+
 // 全局指标实例
-const metrics: Metrics = {
-  requestCount: 0,
-  errorCount: 0,
-  responseTimeSum: 0,
-  responseTimeMax: 0,
-  responseTimeMin: Infinity,
-  statusCounts: {},
-  pathCounts: {},
-  startedAt: Date.now(),
-  lastUpdatedAt: Date.now(),
-  llmCallCount: 0,
-  llmErrorCount: 0,
-  llmTokenSum: 0,
-  llmDurationSum: 0,
-  llmModelCounts: {},
+function createInitialMetrics(): Metrics {
+  return {
+    requestCount: 0,
+    errorCount: 0,
+    responseTimeSum: 0,
+    responseTimeMax: 0,
+    responseTimeMin: Infinity,
+    statusCounts: {},
+    pathCounts: {},
+    startedAt: Date.now(),
+    lastUpdatedAt: Date.now(),
+    llmCallCount: 0,
+    llmErrorCount: 0,
+    llmTokenSum: 0,
+    llmDurationSum: 0,
+    llmModelCounts: {},
+  }
+}
+
+const globalForMetrics = globalThis as unknown as {
+  __tagentMetrics?: Metrics
+}
+const metrics: Metrics = globalForMetrics.__tagentMetrics ?? createInitialMetrics()
+if (process.env.NODE_ENV !== 'production') {
+  globalForMetrics.__tagentMetrics = metrics
 }
 
 // 获取指标快照
@@ -82,7 +94,12 @@ export function recordLlmCall(options: {
   metrics.llmCallCount++
   metrics.llmTokenSum += options.tokens
   metrics.llmDurationSum += options.duration
-  metrics.llmModelCounts[options.model] = (metrics.llmModelCounts[options.model] || 0) + 1
+  if (
+    Object.prototype.hasOwnProperty.call(metrics.llmModelCounts, options.model) ||
+    Object.keys(metrics.llmModelCounts).length < MAX_METRIC_KEYS
+  ) {
+    metrics.llmModelCounts[options.model] = (metrics.llmModelCounts[options.model] || 0) + 1
+  }
   if (!options.success) {
     metrics.llmErrorCount++
   }

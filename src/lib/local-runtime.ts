@@ -217,6 +217,9 @@ export interface RuntimeStats {
 // ----------------------------------------------------
 
 class MemoryModule {
+  private dedupInFlight = new Set<string>()
+  private forgetInFlight = new Set<string>()
+
   /**
    * 构建记忆上下文：根据用户最新消息检索相关记忆，组装成系统提示片段
    * 返回空字符串表示无相关记忆
@@ -224,21 +227,20 @@ class MemoryModule {
   async buildContext(agentId: string, query: string): Promise<string> {
     if (!query || query.length < 2) return ''
     try {
-      // 1. 关键词命中的记忆（retrieve 内部已更新访问次数）
-      const matched = await this.retrieve(agentId, query, { limit: 5 })
-
-      // 2. 始终注入的高重要性记忆（无论关键词是否命中），提升检索命中率
-      const topMemories = (await db.memory.findMany({
-        where: { agentId },
-        orderBy: { importance: 'desc' },
-        take: 3,
-      })) as MemoryItem[]
-
-      // 3. Shared Selective Memory: 加载同 tag 智能体的经验记忆
-      const sharedMemories = (await this.getSharedExperience(agentId)) as MemoryItem[]
+      // 并行加载：关键词命中记忆 + 高重要性保底记忆 + 同 tag 共享经验
+      const [matched, topMemories, sharedMemories] = await Promise.all([
+        this.retrieve(agentId, query, { limit: 5 }),
+        db.memory.findMany({
+          where: { agentId },
+          orderBy: { importance: 'desc' },
+          take: 3,
+        }) as Promise<MemoryItem[]>,
+        this.getSharedExperience(agentId),
+      ])
 
       // 4. 合并去重：命中的在前，兜底高重要性记忆在后，共享经验末尾
       const matchedIds = new Set(matched.map((m) => m.id))
+      const sharedIds = new Set(sharedMemories.map((s) => s.id))
       const all = [
         ...matched,
         ...topMemories.filter((t) => !matchedIds.has(t.id)),
@@ -247,9 +249,7 @@ class MemoryModule {
       if (all.length === 0) return ''
 
       const lines = all.map((m, i) => {
-        const prefix = sharedMemories.some((s) => s.id === m.id)
-          ? '[共享经验] '
-          : ''
+        const prefix = sharedIds.has(m.id) ? '[共享经验] ' : ''
         return `${i + 1}. ${prefix}[${m.category}] ${m.summary || m.content.slice(0, 120)}`
       })
       return `\n\n## 历史记忆（与当前话题相关）\n${lines.join('\n')}\n`
@@ -336,17 +336,15 @@ class MemoryModule {
       take: limit,
     })
 
-    // 异步更新访问次数（不阻塞返回）
+    // 异步批量更新访问次数（单次 updateMany，避免 N+1 写锁争用）
     if (items.length > 0) {
       const now = new Date()
-      Promise.all(
-        items.map((m) =>
-          db.memory.update({
-            where: { id: m.id },
-            data: { accessCount: { increment: 1 }, lastAccessed: now },
-          }).catch(() => {})
-        )
-      ).catch(() => {})
+      db.memory
+        .updateMany({
+          where: { id: { in: items.map((m) => m.id) } },
+          data: { accessCount: { increment: 1 }, lastAccessed: now },
+        })
+        .catch(() => {})
     }
 
     return items as MemoryItem[]
@@ -407,11 +405,19 @@ class MemoryModule {
       },
     })
 
-    // 异步触发去重检查（不阻塞写入返回）
-    this.deduplicate(input.agentId).catch(() => {})
-
-    // 异步触发遗忘检查（超过上限时清理）
-    this.forget(input.agentId).catch(() => {})
+    // 按 agentId 合并并发去重与遗忘检查，避免高并发写入下 SQLite 写锁争用
+    if (!this.dedupInFlight.has(input.agentId)) {
+      this.dedupInFlight.add(input.agentId)
+      this.deduplicate(input.agentId)
+        .catch(() => {})
+        .finally(() => this.dedupInFlight.delete(input.agentId))
+    }
+    if (!this.forgetInFlight.has(input.agentId)) {
+      this.forgetInFlight.add(input.agentId)
+      this.forget(input.agentId)
+        .catch(() => {})
+        .finally(() => this.forgetInFlight.delete(input.agentId))
+    }
 
     return memory as MemoryItem
   }
@@ -463,28 +469,35 @@ class MemoryModule {
 
       if (toDelete.length === 0) return 0
 
-      // 将被删除记忆的 ID 记录到保留项的 metadata.duplicates（版本回滚依据）
+      // 按 mergeInto 分组批量更新 metadata，再一次性 deleteMany
+      const groupedByTarget = new Map<string, string[]>()
       for (const item of toDelete) {
-        try {
-          const target = memories.find((m) => m.id === item.mergeInto)
-          if (!target) continue
-          let metadata: Record<string, unknown> = {}
-          try { metadata = JSON.parse(target.metadata || '{}') } catch {}
-          const dups = Array.isArray(metadata.duplicates) ? metadata.duplicates as string[] : []
-          if (!dups.includes(item.id)) dups.push(item.id)
-          metadata.duplicates = dups
-          metadata.lastDedupAt = new Date().toISOString()
-          await db.memory.update({
-            where: { id: item.mergeInto },
-            data: { metadata: JSON.stringify(metadata) },
-          })
-          await db.memory.delete({ where: { id: item.id } })
-        } catch {
-          // 单条删除失败跳过
-        }
+        const list = groupedByTarget.get(item.mergeInto) || []
+        list.push(item.id)
+        groupedByTarget.set(item.mergeInto, list)
       }
 
-      return toDelete.length
+      const memoryById = new Map(memories.map((m) => [m.id, m]))
+      await Promise.all(
+        Array.from(groupedByTarget.entries()).map(async ([targetId, dupIds]) => {
+          const target = memoryById.get(targetId)
+          if (!target) return
+          let metadata: Record<string, unknown> = {}
+          try { metadata = JSON.parse(target.metadata || '{}') } catch {}
+          const existingDups = Array.isArray(metadata.duplicates) ? (metadata.duplicates as string[]) : []
+          metadata.duplicates = Array.from(new Set([...existingDups, ...dupIds]))
+          metadata.lastDedupAt = new Date().toISOString()
+          await db.memory.update({
+            where: { id: targetId },
+            data: { metadata: JSON.stringify(metadata) },
+          }).catch(() => {})
+        })
+      )
+
+      const deleted = await db.memory.deleteMany({
+        where: { id: { in: toDelete.map((item) => item.id) } },
+      })
+      return deleted.count
     } catch (e) {
       console.error('[localRuntime.memory.deduplicate] error:', (e as Error).message)
       return 0

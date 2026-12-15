@@ -55,6 +55,7 @@ function createPrismaClient(): PrismaClient {
 // 全局单例（避免开发模式热重载时创建多个连接）
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined
+  sqlitePragmasInitialized: boolean | undefined
 }
 
 export const db = globalForPrisma.prisma ?? createPrismaClient()
@@ -63,12 +64,33 @@ if (process.env.NODE_ENV !== 'production') {
   globalForPrisma.prisma = db
 }
 
+// 为 SQLite 启用 WAL 模式与 busy_timeout，减少并发写入时的 SQLITE_BUSY 锁冲突
+async function initSqlitePragmas(): Promise<void> {
+  if (provider !== 'sqlite' || globalForPrisma.sqlitePragmasInitialized) return
+  globalForPrisma.sqlitePragmasInitialized = true
+  try {
+    if (typeof db.$queryRawUnsafe === 'function') {
+      await db.$queryRawUnsafe('PRAGMA journal_mode = WAL;')
+      await db.$queryRawUnsafe('PRAGMA busy_timeout = 5000;')
+      await db.$queryRawUnsafe('PRAGMA synchronous = NORMAL;')
+    }
+  } catch (e) {
+    globalForPrisma.sqlitePragmasInitialized = false
+    logger.warn('SQLite PRAGMA 初始化跳过', { error: (e as Error).message })
+  }
+}
+
+if (provider === 'sqlite' && process.env.VITEST !== 'true') {
+  void initSqlitePragmas()
+}
+
 // 导出数据库提供者类型（供其他模块使用）
 export const DB_PROVIDER = provider
 
 // 数据库健康检查
 export async function checkDatabaseConnection(): Promise<{ ok: boolean; latency?: number; error?: string }> {
   try {
+    await initSqlitePragmas()
     const start = Date.now()
     if (provider === 'postgresql') {
       await db.$queryRaw`SELECT 1`

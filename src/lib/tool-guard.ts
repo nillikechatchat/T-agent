@@ -92,45 +92,76 @@ const DEFAULT_RULES: Omit<ToolGuardRule, 'id'>[] = [
 // ToolGuard：工具安全拦截器
 // ====================================================
 
+interface CompiledToolGuardRule extends ToolGuardRule {
+  toolRegex: RegExp | null
+  argRegex: RegExp | null
+}
+
+function compileToolNameRegex(pattern: string): RegExp | null {
+  if (pattern === '*') return null
+  const regexStr = pattern
+    .split('*')
+    .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*')
+  return new RegExp(`^${regexStr}$`)
+}
+
+function compileArgRegex(pattern: string): RegExp | null {
+  try {
+    return new RegExp(pattern)
+  } catch {
+    return null
+  }
+}
+
 export class ToolGuard {
-  private rules: ToolGuardRule[] = []
+  private rules: CompiledToolGuardRule[] = []
   private loaded = false
+  private loadPromise: Promise<void> | null = null
 
   // 从 DB 加载规则；若 DB 为空则初始化默认规则
   async loadRules(): Promise<void> {
-    const dbRules = await db.toolGuardRule.findMany({
-      orderBy: { priority: 'asc' },
-    })
-
-    if (dbRules.length === 0) {
-      // DB 为空，初始化默认规则
-      for (const rule of DEFAULT_RULES) {
-        await db.toolGuardRule.create({
-          data: {
-            name: rule.name,
-            description: rule.reason, // 默认规则用 reason 作为 description
-            toolName: rule.toolName,
-            pattern: rule.pattern,
-            action: rule.action,
-            reason: rule.reason,
-            enabled: rule.enabled,
-            priority: rule.priority,
-          },
-        })
-      }
-      // 重新查询已持久化的规则（拿到 DB 生成的 id）
-      const fresh = await db.toolGuardRule.findMany({
+    if (this.loadPromise) return this.loadPromise
+    this.loadPromise = (async () => {
+      const dbRules = await db.toolGuardRule.findMany({
         orderBy: { priority: 'asc' },
       })
-      this.rules = fresh.map((r) => this.mapDbRule(r))
-    } else {
-      this.rules = dbRules.map((r) => this.mapDbRule(r))
-    }
-    this.loaded = true
+
+      if (dbRules.length === 0) {
+        // DB 为空，并行初始化默认规则
+        await Promise.all(
+          DEFAULT_RULES.map((rule) =>
+            db.toolGuardRule.create({
+              data: {
+                name: rule.name,
+                description: rule.reason, // 默认规则用 reason 作为 description
+                toolName: rule.toolName,
+                pattern: rule.pattern,
+                action: rule.action,
+                reason: rule.reason,
+                enabled: rule.enabled,
+                priority: rule.priority,
+              },
+            })
+          )
+        )
+        // 重新查询已持久化的规则（拿到 DB 生成的 id）
+        const fresh = await db.toolGuardRule.findMany({
+          orderBy: { priority: 'asc' },
+        })
+        this.rules = fresh.map((r) => this.mapDbRule(r))
+      } else {
+        this.rules = dbRules.map((r) => this.mapDbRule(r))
+      }
+      this.loaded = true
+    })().finally(() => {
+      this.loadPromise = null
+    })
+    return this.loadPromise
   }
 
   // 映射 DB 记录到 ToolGuardRule
-  private mapDbRule(r: DbToolGuardRule): ToolGuardRule {
+  private mapDbRule(r: DbToolGuardRule): CompiledToolGuardRule {
     return {
       id: r.id,
       name: r.name,
@@ -140,6 +171,8 @@ export class ToolGuard {
       reason: r.reason,
       enabled: r.enabled,
       priority: r.priority,
+      toolRegex: compileToolNameRegex(r.toolName),
+      argRegex: compileArgRegex(r.pattern),
     }
   }
 
@@ -159,13 +192,14 @@ export class ToolGuard {
     await this.ensureLoaded()
 
     // 按 priority 升序遍历启用的规则
-    const sorted = [...this.rules]
-      .filter((r) => r.enabled)
-      .sort((a, b) => a.priority - b.priority)
+    const argsStr = JSON.stringify(args)
 
-    for (const rule of sorted) {
-      if (!this.matchToolName(rule.toolName, toolName)) continue
-      if (!this.matchArgs(rule.pattern, args)) continue
+    for (const rule of this.rules) {
+      if (!rule.enabled) continue
+      if (rule.toolName !== '*' && rule.toolName !== toolName) {
+        if (!rule.toolRegex || !rule.toolRegex.test(toolName)) continue
+      }
+      if (!rule.argRegex || !rule.argRegex.test(argsStr)) continue
 
       // 命中规则，返回拦截结果
       return {
@@ -239,13 +273,16 @@ export class ToolGuard {
 // 默认 ToolGuard 单例
 // ====================================================
 
-let defaultGuard: ToolGuard | null = null
+const globalForToolGuard = globalThis as unknown as {
+  __tagentDefaultToolGuard?: ToolGuard
+}
 
 // 获取默认 ToolGuard 实例（单例，首次调用时自动加载规则）
 export async function getDefaultToolGuard(): Promise<ToolGuard> {
-  if (!defaultGuard) {
-    defaultGuard = new ToolGuard()
-    await defaultGuard.loadRules()
+  if (!globalForToolGuard.__tagentDefaultToolGuard) {
+    const guard = new ToolGuard()
+    await guard.loadRules()
+    globalForToolGuard.__tagentDefaultToolGuard = guard
   }
-  return defaultGuard
+  return globalForToolGuard.__tagentDefaultToolGuard
 }

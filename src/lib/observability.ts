@@ -51,13 +51,46 @@ export interface AggregatedMetrics {
 // 内存中的活跃 Trace 缓存
 // ====================================================
 
-const activeTraces = new Map<string, { traceId: string; agentId: string; userId: string; input: string; startTime: number; spans: TraceSpan[] }>()
+interface ActiveTraceEntry {
+  traceId: string
+  agentId: string
+  userId: string
+  input: string
+  startTime: number
+  spans: TraceSpan[]
+}
+
+const MAX_ACTIVE_TRACES = 500
+const ACTIVE_TRACE_TTL_MS = 30 * 60_000
+
+const globalForObs = globalThis as unknown as {
+  __tagentActiveTraces?: Map<string, ActiveTraceEntry>
+}
+const activeTraces = globalForObs.__tagentActiveTraces ?? new Map<string, ActiveTraceEntry>()
+if (process.env.NODE_ENV !== 'production') {
+  globalForObs.__tagentActiveTraces = activeTraces
+}
+
+function pruneStaleTraces(now = Date.now()): void {
+  if (activeTraces.size === 0) return
+  for (const [id, entry] of activeTraces) {
+    if (now - entry.startTime > ACTIVE_TRACE_TTL_MS) {
+      activeTraces.delete(id)
+    }
+  }
+  while (activeTraces.size >= MAX_ACTIVE_TRACES) {
+    const oldestKey = activeTraces.keys().next().value
+    if (!oldestKey) break
+    activeTraces.delete(oldestKey)
+  }
+}
 
 // ====================================================
 // 核心 API
 // ====================================================
 
 export function startTrace(agentId: string, userId: string, input: string, traceId = `trace_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`): string {
+  pruneStaleTraces()
   activeTraces.set(traceId, {
     traceId,
     agentId,
@@ -97,36 +130,38 @@ export async function endTrace(traceId: string, output: string, status: TraceSta
 
   try {
     const rootSpan = trace.spans.find((span) => !span.parentSpanId)
-    await db.observabilityTrace.create({
-      data: {
-        traceId: trace.traceId,
-        agentId: trace.agentId,
-        userId: trace.userId,
-        input: trace.input,
-        output,
-        totalTokens,
-        totalCost,
-        duration,
-        status,
-        rootSpanId: rootSpan?.spanId || '',
-        spans: JSON.stringify(trace.spans),
-      },
-    })
-    if (trace.spans.length > 0) {
-      await db.telemetrySpan.createMany({
-        data: trace.spans.map((span) => ({
-          spanId: span.spanId,
+    await Promise.all([
+      db.observabilityTrace.create({
+        data: {
           traceId: trace.traceId,
-          parentSpanId: span.parentSpanId || '',
-          kind: span.name,
-          status: span.endTime ? status : 'running',
-          startedAt: new Date(span.startTime),
-          endedAt: span.endTime ? new Date(span.endTime) : null,
-          attributesJson: JSON.stringify(span.attributes),
-          errorCategory: status === 'failed' ? 'execution_error' : '',
-        })),
-      })
-    }
+          agentId: trace.agentId,
+          userId: trace.userId,
+          input: trace.input,
+          output,
+          totalTokens,
+          totalCost,
+          duration,
+          status,
+          rootSpanId: rootSpan?.spanId || '',
+          spans: JSON.stringify(trace.spans),
+        },
+      }),
+      trace.spans.length > 0
+        ? db.telemetrySpan.createMany({
+            data: trace.spans.map((span) => ({
+              spanId: span.spanId,
+              traceId: trace.traceId,
+              parentSpanId: span.parentSpanId || '',
+              kind: span.name,
+              status: span.endTime ? status : 'running',
+              startedAt: new Date(span.startTime),
+              endedAt: span.endTime ? new Date(span.endTime) : null,
+              attributesJson: JSON.stringify(span.attributes),
+              errorCategory: status === 'failed' ? 'execution_error' : '',
+            })),
+          })
+        : Promise.resolve(),
+    ])
     logger.info('Trace 完成', { traceId, agentId: trace.agentId, duration, totalTokens, status })
   } catch (e) {
     logger.error('Trace 写入失败', { traceId, error: (e as Error).message })
@@ -156,8 +191,14 @@ export async function queryTraces(filter: TraceFilter) {
   })
 
   const filteredTraces = traces.filter((trace: { spans: string }) => {
-    const spans = JSON.parse(trace.spans || '[]') as TraceSpan[]
-    const attributes = spans.flatMap((span) => Object.entries(span.attributes).map(([key, value]) => `${key}:${String(value)}`))
+    let spans: TraceSpan[] = []
+    try {
+      const parsed = JSON.parse(trace.spans || '[]')
+      spans = Array.isArray(parsed) ? (parsed as TraceSpan[]) : []
+    } catch {
+      spans = []
+    }
+    const attributes = spans.flatMap((span) => Object.entries(span.attributes || {}).map(([key, value]) => `${key}:${String(value)}`))
     return (!filter.model || attributes.some((value) => value.includes(`gen_ai.request.model:${filter.model}`)))
       && (!filter.workflow || attributes.some((value) => value.includes(`t_agent.workflow.id:${filter.workflow}`)))
       && (!filter.tool || attributes.some((value) => value.includes(`tool.name:${filter.tool}`)))
@@ -178,24 +219,41 @@ export async function getAggregatedMetrics(filter: Omit<TraceFilter, 'page' | 'p
     if (endTime) (where.createdAt as Record<string, Date>).lte = new Date(endTime)
   }
 
-  const traces = await db.observabilityTrace.findMany({ where })
+  const traces = await db.observabilityTrace.findMany({
+    where,
+    orderBy: { createdAt: 'desc' },
+    take: 5000,
+    select: {
+      agentId: true,
+      totalTokens: true,
+      totalCost: true,
+      duration: true,
+      status: true,
+    },
+  })
 
   const totalTraces = traces.length
-  const totalTokens = traces.reduce((sum: number, t: { totalTokens: number }) => sum + t.totalTokens, 0)
-  const totalCost = traces.reduce((sum: number, t: { totalCost: number }) => sum + t.totalCost, 0)
-  const avgDuration = totalTraces > 0 ? traces.reduce((sum: number, t: { duration: number }) => sum + t.duration, 0) / totalTraces : 0
-  const successCount = traces.filter((t: { status: string }) => t.status === 'completed').length
-  const successRate = totalTraces > 0 ? (successCount / totalTraces) * 100 : 0
-
-  // 按智能体聚合
+  let totalTokens = 0
+  let totalCost = 0
+  let durationSum = 0
+  let successCount = 0
   const byAgentMap = new Map<string, { traces: number; tokens: number; cost: number }>()
-  for (const t of traces as Array<{ agentId: string; totalTokens: number; totalCost: number }>) {
+
+  for (const t of traces as Array<{ agentId: string; totalTokens: number; totalCost: number; duration: number; status: string }>) {
+    totalTokens += t.totalTokens
+    totalCost += t.totalCost
+    durationSum += t.duration
+    if (t.status === 'completed') successCount++
+
     const entry = byAgentMap.get(t.agentId) || { traces: 0, tokens: 0, cost: 0 }
     entry.traces++
     entry.tokens += t.totalTokens
     entry.cost += t.totalCost
     byAgentMap.set(t.agentId, entry)
   }
+
+  const avgDuration = totalTraces > 0 ? durationSum / totalTraces : 0
+  const successRate = totalTraces > 0 ? (successCount / totalTraces) * 100 : 0
   const byAgent = Array.from(byAgentMap.entries()).map(([agentId, data]) => ({ agentId, agentName: agentId, ...data }))
 
   return { totalTraces, totalTokens, totalCost, avgDuration, successRate, byAgent, byModel: [] }

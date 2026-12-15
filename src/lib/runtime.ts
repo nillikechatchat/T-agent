@@ -416,19 +416,51 @@ class HermesRuntime implements RuntimeAdapter {
     const start = Date.now()
     const toolsUsed: string[] = []
     const agentId = options.agentId || ''
+    const maxTurns = Math.max(1, options.maxTurns ?? 12)
 
-    // === 1. Rails beforeExecute 钩子 ===
-    let railManager: import('@/lib/rails').RailManager | null = null
-    try {
-      const { createDefaultRailManager } = await import('@/lib/rails')
-      railManager = createDefaultRailManager({
-        enableSafety: true,
-        enableTaskCompletion: true,
-        enableTokenLimit: true,
-        enableLogging: false,
-      })
-      const beforeResult = await railManager.runBeforeExecute(messages, options)
-      if (!beforeResult.proceed) {
+    // 并行预加载 Rails / Skills / Tools 上下文
+    const [railLoaded, skillsContext, toolsPrompt] = await Promise.all([
+      (async () => {
+        try {
+          const { createDefaultRailManager } = await import('@/lib/rails')
+          const mgr = createDefaultRailManager({
+            enableSafety: true,
+            enableTaskCompletion: true,
+            enableTokenLimit: true,
+            enableLogging: false,
+          })
+          const beforeResult = await mgr.runBeforeExecute(messages, options)
+          return { mgr, beforeResult }
+        } catch (e) {
+          console.warn('[HermesRuntime] Rails 初始化失败，继续执行:', (e as Error).message)
+          return null
+        }
+      })(),
+      (async () => {
+        if (!agentId) return ''
+        try {
+          const { getAgentSkills, buildSkillsContext } = await import('@/lib/skills')
+          const skills = await getAgentSkills(agentId)
+          return skills.length > 0 ? buildSkillsContext(skills) : ''
+        } catch (e) {
+          console.warn('[HermesRuntime] Skills 加载失败:', (e as Error).message)
+          return ''
+        }
+      })(),
+      (async () => {
+        try {
+          const { buildToolsPrompt } = await import('@/lib/tools')
+          return buildToolsPrompt(options.tools)
+        } catch (e) {
+          console.warn('[HermesRuntime] 工具提示构建失败:', (e as Error).message)
+          return ''
+        }
+      })(),
+    ])
+
+    const railManager: import('@/lib/rails').RailManager | null = railLoaded?.mgr ?? null
+    if (railLoaded) {
+      if (!railLoaded.beforeResult.proceed) {
         return {
           content: '⚠️ 请求被安全 Rail 拦截（检测到潜在 prompt 注入或违规内容）',
           turns: 0,
@@ -437,9 +469,7 @@ class HermesRuntime implements RuntimeAdapter {
           errorMessage: 'Rail beforeExecute 拦截',
         }
       }
-      messages = beforeResult.messages
-    } catch (e) {
-      console.warn('[HermesRuntime] Rails 初始化失败，继续执行:', (e as Error).message)
+      messages = railLoaded.beforeResult.messages
     }
 
     // === 2. 构建 Hermes 风格消息 ===
@@ -457,37 +487,18 @@ class HermesRuntime implements RuntimeAdapter {
       finalMessages.push({ role: 'system', content: hermesSystemPrompt }, ...messages)
     }
 
-    // === 3. 注入 Skills 上下文 ===
-    try {
-      const { getAgentSkills, buildSkillsContext } = await import('@/lib/skills')
-      if (agentId) {
-        const skills = await getAgentSkills(agentId)
-        if (skills.length > 0) {
-          const skillsContext = buildSkillsContext(skills)
-          if (skillsContext) {
-            finalMessages[0] = {
-              role: 'system',
-              content: finalMessages[0].content + skillsContext,
-            }
-          }
-        }
+    if (skillsContext) {
+      finalMessages[0] = {
+        role: 'system',
+        content: finalMessages[0].content + skillsContext,
       }
-    } catch (e) {
-      console.warn('[HermesRuntime] Skills 加载失败:', (e as Error).message)
     }
 
-    // === 4. 注入工具说明 ===
-    try {
-      const { buildToolsPrompt } = await import('@/lib/tools')
-      const toolsPrompt = buildToolsPrompt(options.tools)
-      if (toolsPrompt) {
-        finalMessages[0] = {
-          role: 'system',
-          content: finalMessages[0].content + toolsPrompt,
-        }
+    if (toolsPrompt) {
+      finalMessages[0] = {
+        role: 'system',
+        content: finalMessages[0].content + toolsPrompt,
       }
-    } catch (e) {
-      console.warn('[HermesRuntime] 工具提示构建失败:', (e as Error).message)
     }
 
     // === 5. ReAct 循环：Reason → Act → Observe ===
@@ -501,7 +512,7 @@ class HermesRuntime implements RuntimeAdapter {
     try {
       const loopProgress = new ToolLoopProgressTracker()
       let turn = 0
-      while (true) {
+      while (turn < maxTurns) {
         turn++
         // Reason: 调用 LLM
         const result = await chatCompletion(
@@ -599,6 +610,18 @@ class HermesRuntime implements RuntimeAdapter {
             totalTokens,
           }
         }
+      }
+
+      return {
+        content: `已达到最大执行轮次 (${maxTurns})，任务提前收敛返回。`,
+        thinking: thinkingAccumulated,
+        turns: turn,
+        stoppedReason: 'max_turns',
+        durationMs: Date.now() - start,
+        toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+        inputTokens: totalInputTokens,
+        outputTokens: totalOutputTokens,
+        totalTokens,
       }
     } catch (e) {
       const errMsg = `Hermes SDK 调用失败：${(e as Error).message}`
@@ -1048,7 +1071,13 @@ function buildPrompt(messages: RuntimeMessage[]): string {
 // ====================================================
 // 运行时注册表
 // ====================================================
-const runtimes: Map<RuntimeType, RuntimeAdapter> = new Map()
+const globalForRuntimes = globalThis as unknown as {
+  __tagentRuntimes?: Map<RuntimeType, RuntimeAdapter>
+}
+const runtimes: Map<RuntimeType, RuntimeAdapter> = globalForRuntimes.__tagentRuntimes ?? new Map()
+if (process.env.NODE_ENV !== 'production') {
+  globalForRuntimes.__tagentRuntimes = runtimes
+}
 
 export function registerRuntime(adapter: RuntimeAdapter) {
   runtimes.set(adapter.info.id, adapter)

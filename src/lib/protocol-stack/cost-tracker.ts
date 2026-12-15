@@ -24,23 +24,35 @@ export async function getCostSummary(agentId: string, days = 30) {
     where: { agentId, createdAt: { gte: since } },
     select: { inputTokens: true, outputTokens: true, costUsd: true, success: true, taskType: true },
   })
-  const totalCalls = logs.length
-  const totalInputTokens = logs.reduce((sum, l) => sum + l.inputTokens, 0)
-  const totalOutputTokens = logs.reduce((sum, l) => sum + l.outputTokens, 0)
-  const totalCostUsd = logs.reduce((sum, l) => sum + l.costUsd, 0)
-  const failedCalls = logs.filter((l) => !l.success).length
-  const byTaskType = Object.fromEntries(
-    [...new Set(logs.map((l) => l.taskType))].map((taskType) => {
-      const taskLogs = logs.filter((l) => l.taskType === taskType)
-      return [taskType, {
-        calls: taskLogs.length,
-        inputTokens: taskLogs.reduce((sum, l) => sum + l.inputTokens, 0),
-        outputTokens: taskLogs.reduce((sum, l) => sum + l.outputTokens, 0),
-        costUsd: taskLogs.reduce((sum, l) => sum + l.costUsd, 0),
-      }]
-    })
-  )
-  return { totalCalls, totalInputTokens, totalOutputTokens, totalCostUsd, failedCalls, byTaskType }
+  let totalInputTokens = 0
+  let totalOutputTokens = 0
+  let totalCostUsd = 0
+  let failedCalls = 0
+  const byTaskType: Record<string, { calls: number; inputTokens: number; outputTokens: number; costUsd: number }> = {}
+
+  for (const log of logs) {
+    totalInputTokens += log.inputTokens
+    totalOutputTokens += log.outputTokens
+    totalCostUsd += log.costUsd
+    if (!log.success) failedCalls++
+
+    const entry = byTaskType[log.taskType]
+    if (entry) {
+      entry.calls++
+      entry.inputTokens += log.inputTokens
+      entry.outputTokens += log.outputTokens
+      entry.costUsd += log.costUsd
+    } else {
+      byTaskType[log.taskType] = {
+        calls: 1,
+        inputTokens: log.inputTokens,
+        outputTokens: log.outputTokens,
+        costUsd: log.costUsd,
+      }
+    }
+  }
+
+  return { totalCalls: logs.length, totalInputTokens, totalOutputTokens, totalCostUsd, failedCalls, byTaskType }
 }
 
 export async function getGlobalCostSummary(days = 30) {
@@ -49,18 +61,24 @@ export async function getGlobalCostSummary(days = 30) {
     where: { createdAt: { gte: since } },
     select: { agentId: true, inputTokens: true, outputTokens: true, costUsd: true, success: true },
   })
-  const byAgent = Object.fromEntries(
-    [...new Set(logs.map((l) => l.agentId).filter(Boolean))].map((agentId) => {
-      const agentLogs = logs.filter((l) => l.agentId === agentId)
-      return [agentId, {
-        calls: agentLogs.length,
-        costUsd: agentLogs.reduce((sum, l) => sum + l.costUsd, 0),
-      }]
-    })
-  )
+  let totalCostUsd = 0
+  const byAgent: Record<string, { calls: number; costUsd: number }> = {}
+
+  for (const log of logs) {
+    totalCostUsd += log.costUsd
+    if (!log.agentId) continue
+    const entry = byAgent[log.agentId]
+    if (entry) {
+      entry.calls++
+      entry.costUsd += log.costUsd
+    } else {
+      byAgent[log.agentId] = { calls: 1, costUsd: log.costUsd }
+    }
+  }
+
   return {
     totalCalls: logs.length,
-    totalCostUsd: logs.reduce((sum, l) => sum + l.costUsd, 0),
+    totalCostUsd,
     byAgent,
   }
 }

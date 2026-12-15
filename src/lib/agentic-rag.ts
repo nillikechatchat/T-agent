@@ -177,7 +177,7 @@ async function evaluateConfidence(
 function buildContext(results: RetrievalResult[], _agentId: string): string {
   if (results.length === 0) return ''
 
-  results.sort((a, b) => b.relevance - a.relevance)
+  const sorted = [...results].sort((a, b) => b.relevance - a.relevance)
 
   const parts: string[] = ['## 检索上下文（Agentic RAG）\n']
 
@@ -186,7 +186,7 @@ function buildContext(results: RetrievalResult[], _agentId: string): string {
   let webCount = 0
   let codeCount = 0
 
-  for (const r of results) {
+  for (const r of sorted) {
     const sourceLabel = r.source === 'knowledge_base' ? `知识库条目 #${++kbCount}`
       : r.source === 'memory' ? `记忆 #${++memCount}`
       : r.source === 'web_search' ? `网页搜索 #${++webCount}`
@@ -285,9 +285,13 @@ export class AgenticRAGEngine {
   }
 }
 
-let engine: AgenticRAGEngine | null = null
+const globalForRag = globalThis as unknown as {
+  __tagentAgenticRagEngine?: AgenticRAGEngine
+}
 
 export function getAgenticRAGEngine(): AgenticRAGEngine {
-  if (!engine) engine = new AgenticRAGEngine()
-  return engine
+  if (!globalForRag.__tagentAgenticRagEngine) {
+    globalForRag.__tagentAgenticRagEngine = new AgenticRAGEngine()
+  }
+  return globalForRag.__tagentAgenticRagEngine
 }

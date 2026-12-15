@@ -8,7 +8,9 @@ import { randomUUID } from 'crypto'
 import { execFile, spawn } from 'child_process'
 import { promisify } from 'util'
 import { existsSync, mkdirSync } from 'fs'
+import { unlink } from 'fs/promises'
 import { request as httpRequest } from 'http'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import type {
   Sandbox,
@@ -24,9 +26,13 @@ import { LocalSandboxProvider } from './sandbox-fallback'
 import { decryptApiKey } from './crypto'
 
 const execFileAsync = promisify(execFile)
-const TMP_DIR = '/tmp/t-agent-firecracker'
+const TMP_DIR = join(tmpdir(), 't-agent-firecracker')
 
-mkdirSync(TMP_DIR, { recursive: true })
+function ensureFirecrackerTmpDir(): void {
+  if (!existsSync(TMP_DIR)) {
+    mkdirSync(TMP_DIR, { recursive: true })
+  }
+}
 
 // ====================================================
 // Firecracker 通用工具
@@ -100,7 +106,7 @@ class FirecrackerSandbox implements Sandbox {
     if (!existsSync(rootfsPath)) throw new Error(`Firecracker rootfs not found: ${rootfsPath}`)
 
     // 删除残留 socket
-    try { execFileAsync('rm', ['-f', socketPath], { timeout: 2000 }) } catch {}
+    await unlink(socketPath).catch(() => {})
 
     // 启动 firecracker 进程
     this.process = spawn('firecracker', ['--api-sock', socketPath, '--id', this.id], {
@@ -204,11 +210,11 @@ class FirecrackerSandbox implements Sandbox {
   }
 
   async writeFile(path: string, content: string): Promise<void> {
+    ensureFirecrackerTmpDir()
     const { vmIp, vmUser, vmPassword } = this.config
     const tmpFile = join(TMP_DIR, `upload-${randomUUID()}`)
     try {
       const { writeFile: fsWrite } = await import('fs/promises')
-      const { unlink } = await import('fs/promises')
       await fsWrite(tmpFile, content, 'utf-8')
       await execFileAsync('sshpass', [
         '-p', vmPassword,
@@ -218,7 +224,7 @@ class FirecrackerSandbox implements Sandbox {
       await unlink(tmpFile)
     } catch (e) {
       const msg = (e as Error).message
-      try { await import('fs/promises').then((m) => m.unlink(tmpFile)) } catch {}
+      await unlink(tmpFile).catch(() => {})
       throw new Error(`Firecracker 文件写入失败: ${msg}`)
     }
   }
@@ -276,7 +282,7 @@ class FirecrackerSandbox implements Sandbox {
       }
     } catch { /* ignore */ }
 
-    try { execFileAsync('rm', ['-f', socketPath], { timeout: 2000 }) } catch {}
+    await unlink(socketPath).catch(() => {})
   }
 }
 
@@ -302,6 +308,7 @@ export class FirecrackerSandboxProvider implements SandboxProvider {
 
   async createSandbox(options: SandboxOptions): Promise<Sandbox> {
     try {
+      ensureFirecrackerTmpDir()
       const db = (await import('@/lib/db')).db
       const config = await db.sandboxConfig.findUnique({
         where: { agentId: options.agentId },
@@ -352,7 +359,8 @@ export class FirecrackerSandboxProvider implements SandboxProvider {
       const rootfs = this.rootfsPath || process.env.FIRECRACKER_ROOTFS_PATH || '/var/lib/firecracker/rootfs.ext4'
       if (!existsSync(kernel)) return false
       if (!existsSync(rootfs)) return false
-      await execFileAsync('which', ['sshpass'], { timeout: 3000 })
+      const detectCmd = process.platform === 'win32' ? 'where' : 'which'
+      await execFileAsync(detectCmd, ['sshpass'], { timeout: 3000 })
       this.isAvailable = true
       return true
     } catch {

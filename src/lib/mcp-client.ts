@@ -375,9 +375,13 @@ class McpClientManager {
       return
     }
 
+    const autoConnectTasks: Array<Promise<unknown>> = []
     for (const server of servers) {
       // 先用 DB 中的状态初始化连接信息（即使未自动连接也保留记录）
       const tools = this.safeParseJsonArray<McpTool>(server.tools)
+      const existing = this.connections.get(server.id)
+      if (existing?.status === 'connected') continue
+
       this.connections.set(server.id, {
         id: server.id,
         name: server.name,
@@ -390,21 +394,25 @@ class McpClientManager {
       // 仅自动连接 enabled 且 autoConnect 的服务器
       if (!server.enabled || !server.autoConnect) continue
 
-      // 避免重复连接已是 connected 状态的
-      const existing = this.connections.get(server.id)
-      if (existing?.status === 'connected') continue
-
-      try {
-        if (server.transport === 'stdio') {
-          const args = this.safeParseJsonArray<string>(server.args)
-          const env = this.safeParseJsonObject<Record<string, string>>(server.env)
-          await this.connectStdio(server.id, server.name, server.command, args, env)
-        } else if (server.transport === 'http' || server.transport === 'sse') {
-          await this.connectHttp(server.id, server.name, server.url)
-        }
-      } catch (err) {
-        console.error(`[MCP] 自动连接 ${server.name} 失败:`, err)
+      if (server.transport === 'stdio') {
+        const args = this.safeParseJsonArray<string>(server.args)
+        const env = this.safeParseJsonObject<Record<string, string>>(server.env)
+        autoConnectTasks.push(
+          this.connectStdio(server.id, server.name, server.command, args, env).catch((err) => {
+            console.error(`[MCP] 自动连接 ${server.name} 失败:`, err)
+          })
+        )
+      } else if (server.transport === 'http' || server.transport === 'sse') {
+        autoConnectTasks.push(
+          this.connectHttp(server.id, server.name, server.url).catch((err) => {
+            console.error(`[MCP] 自动连接 ${server.name} 失败:`, err)
+          })
+        )
       }
+    }
+
+    if (autoConnectTasks.length > 0) {
+      await Promise.allSettled(autoConnectTasks)
     }
   }
 
@@ -413,21 +421,20 @@ class McpClientManager {
    * 将内存中的连接状态、工具列表、错误信息写回 DB
    */
   async syncToDb(): Promise<void> {
-    for (const conn of this.connections.values()) {
-      try {
-        await db.mcpServer.update({
+    await Promise.allSettled(
+      Array.from(this.connections.values()).map((conn) =>
+        db.mcpServer.update({
           where: { id: conn.id },
           data: {
             status: conn.status,
             lastError: conn.lastError,
             tools: JSON.stringify(conn.tools),
           },
+        }).catch((err) => {
+          console.warn(`[MCP] 同步 ${conn.name} 状态到 DB 失败:`, err)
         })
-      } catch (err) {
-        // 可能是 DB 中尚无此记录（未通过 API 创建），忽略
-        console.warn(`[MCP] 同步 ${conn.name} 状态到 DB 失败:`, err)
-      }
-    }
+      )
+    )
   }
 
   // ==================================================
@@ -671,4 +678,10 @@ class McpClientManager {
 // 导出单例
 // ----------------------------------------------------
 
-export const mcpClientManager = new McpClientManager()
+const globalForMcp = globalThis as unknown as {
+  __tagentMcpClientManager?: McpClientManager
+}
+export const mcpClientManager = globalForMcp.__tagentMcpClientManager ?? new McpClientManager()
+if (process.env.NODE_ENV !== 'production') {
+  globalForMcp.__tagentMcpClientManager = mcpClientManager
+}

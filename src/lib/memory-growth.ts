@@ -75,12 +75,28 @@ const COMPLEXITY_THRESHOLDS = {
 const DEFAULT_BASELINE_MEMORY_LIMIT = 300
 const DEFAULT_MAX_MEMORY_LIMIT = 1200
 const DEFAULT_CHECKPOINT_INTERVAL = 5
+const MAX_POLICY_CACHE_AGENTS = 200
+const MAX_IDF_TERMS = 5000
 
 // 全局策略缓存（按 agentId 索引，运行时状态不持久化到 DB）
-const policyCache = new Map<string, GrowthPolicy>()
+const globalForMemoryGrowth = globalThis as unknown as {
+  __tagentMemoryPolicyCache?: Map<string, GrowthPolicy>
+  __tagentIdfCache?: Map<string, { totalDocs: number; termDocs: Map<string, number> }>
+}
+const policyCache = globalForMemoryGrowth.__tagentMemoryPolicyCache ?? new Map<string, GrowthPolicy>()
+const IDF_CACHE = globalForMemoryGrowth.__tagentIdfCache ?? new Map<string, { totalDocs: number; termDocs: Map<string, number> }>()
+if (process.env.NODE_ENV !== 'production') {
+  globalForMemoryGrowth.__tagentMemoryPolicyCache = policyCache
+  globalForMemoryGrowth.__tagentIdfCache = IDF_CACHE
+}
 
 export function getPolicy(agentId: string): GrowthPolicy {
   if (!policyCache.has(agentId)) {
+    while (policyCache.size >= MAX_POLICY_CACHE_AGENTS) {
+      const oldestKey = policyCache.keys().next().value
+      if (!oldestKey) break
+      policyCache.delete(oldestKey)
+    }
     policyCache.set(agentId, {
       baselineMemoryLimit: DEFAULT_BASELINE_MEMORY_LIMIT,
       currentMemoryLimit: DEFAULT_BASELINE_MEMORY_LIMIT,
@@ -118,8 +134,6 @@ function cosineSimilarity(vecA: number[], vecB: number[]): number {
   return denominator === 0 ? 0 : dot / denominator
 }
 
-const IDF_CACHE = new Map<string, { totalDocs: number; termDocs: Map<string, number> }>()
-
 function updateIdfCache(agentId: string, text: string): void {
   const normalized = text.toLowerCase().replace(/[^\w\u4e00-\u9fff]/g, ' ')
   const words = new Set(normalized.split(/\s+/).filter((w) => w.length > 1))
@@ -127,11 +141,20 @@ function updateIdfCache(agentId: string, text: string): void {
 
   let cache = IDF_CACHE.get(agentId)
   if (!cache) {
+    while (IDF_CACHE.size >= MAX_POLICY_CACHE_AGENTS) {
+      const oldestKey = IDF_CACHE.keys().next().value
+      if (!oldestKey) break
+      IDF_CACHE.delete(oldestKey)
+    }
     cache = { totalDocs: 0, termDocs: new Map() }
     IDF_CACHE.set(agentId, cache)
   }
   cache.totalDocs++
   for (const w of words) {
+    if (!cache.termDocs.has(w) && cache.termDocs.size >= MAX_IDF_TERMS) {
+      const oldestTerm = cache.termDocs.keys().next().value
+      if (oldestTerm) cache.termDocs.delete(oldestTerm)
+    }
     cache.termDocs.set(w, (cache.termDocs.get(w) || 0) + 1)
   }
 }

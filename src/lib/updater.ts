@@ -240,13 +240,15 @@ export interface UpdateStatus {
 }
 
 // 更新锁：防止并发更新
-let updateInProgress = false
+const globalForUpdater = globalThis as unknown as {
+  __tagentUpdateInProgress?: boolean
+}
 
 /**
  * 重置更新状态（允许重试）
  */
 export function resetUpdateState(): void {
-  updateInProgress = false
+  globalForUpdater.__tagentUpdateInProgress = false
   logger.info('更新状态已重置')
 }
 
@@ -371,13 +373,13 @@ export async function performUpdate(
   onProgress?: (p: UpdateProgress) => void
 ): Promise<{ success: boolean; error?: string; newCommit?: string; newVersion?: string }> {
   // 检查是否有更新正在进行
-  if (updateInProgress) {
+  if (globalForUpdater.__tagentUpdateInProgress) {
     const err = '更新正在进行中，请等待完成或刷新页面后重试'
     return { success: false, error: err }
   }
 
   // 设置更新锁
-  updateInProgress = true
+  globalForUpdater.__tagentUpdateInProgress = true
 
   const emit = (p: Partial<UpdateProgress> & { step: UpdateProgress['step']; message: string; progress: number }) => {
     onProgress?.({
@@ -457,7 +459,7 @@ export async function performUpdate(
     
     // 5.2 清理旧构建
     emit({ step: 'build', message: '正在清理旧构建…', progress: 74 })
-    await execCommand('rm', ['-rf', '.next'], { timeout: 10_000 })
+    await fs.rm(path.join(getProjectRoot(), '.next'), { recursive: true, force: true }).catch(() => {})
     
     // 5.3 next build
     emit({ step: 'build', message: '正在执行 next build…', progress: 76 })
@@ -494,7 +496,7 @@ export async function performUpdate(
     return { success: false, error: err }
   } finally {
     // 释放更新锁
-    updateInProgress = false
+    globalForUpdater.__tagentUpdateInProgress = false
   }
 }
 

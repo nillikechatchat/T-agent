@@ -7,13 +7,13 @@ export async function autoPromote(agentId: string, threshold = 5) {
     orderBy: { accessCount: 'desc' },
     take: 10,
   })
-  const promoted: string[] = []
-  for (const mem of candidates) {
-    if (mem.importance < 0.8) {
-      await db.memory.update({ where: { id: mem.id }, data: { importance: Math.min(1, mem.importance + 0.1) } })
-      promoted.push(mem.id)
-    }
-  }
+  const eligible = candidates.filter((mem) => mem.importance < 0.8)
+  await Promise.all(
+    eligible.map((mem) =>
+      db.memory.update({ where: { id: mem.id }, data: { importance: Math.min(1, mem.importance + 0.1) } })
+    )
+  )
+  const promoted = eligible.map((mem) => mem.id)
   if (promoted.length > 0) {
     await db.memoryRebalanceLog.create({ data: { agentId, action: 'promote', memoryIds: JSON.stringify(promoted), fromTier: 'warm', toTier: 'hot', reason: `Access count >= ${threshold}` } })
   }
@@ -27,11 +27,12 @@ export async function autoDemote(agentId: string, demotionDays = 30) {
     orderBy: { lastAccessed: 'asc' },
     take: 10,
   })
-  const demoted: string[] = []
-  for (const mem of candidates) {
-    await db.memory.update({ where: { id: mem.id }, data: { importance: Math.max(0, mem.importance - 0.1) } })
-    demoted.push(mem.id)
-  }
+  await Promise.all(
+    candidates.map((mem) =>
+      db.memory.update({ where: { id: mem.id }, data: { importance: Math.max(0, mem.importance - 0.1) } })
+    )
+  )
+  const demoted = candidates.map((mem) => mem.id)
   if (demoted.length > 0) {
     await db.memoryRebalanceLog.create({ data: { agentId, action: 'demote', memoryIds: JSON.stringify(demoted), fromTier: 'hot', toTier: 'warm', reason: `Last accessed > ${demotionDays} days ago` } })
   }
@@ -45,11 +46,8 @@ export async function autoForget(agentId: string, forgetDays = 90) {
     orderBy: { importance: 'asc' },
     take: 10,
   })
-  const forgotten: string[] = []
-  for (const mem of candidates) {
-    await db.memory.delete({ where: { id: mem.id } })
-    forgotten.push(mem.id)
-  }
+  await Promise.all(candidates.map((mem) => db.memory.delete({ where: { id: mem.id } })))
+  const forgotten = candidates.map((mem) => mem.id)
   if (forgotten.length > 0) {
     await db.memoryRebalanceLog.create({ data: { agentId, action: 'forget', memoryIds: JSON.stringify(forgotten), fromTier: 'cold', toTier: '', reason: `Last accessed > ${forgetDays} days ago and importance < 0.3` } })
   }
@@ -75,8 +73,10 @@ export async function getMemoryTierStats(agentId: string) {
 }
 
 export async function rebalanceMemories(agentId: string, config?: { promotionThreshold?: number; demotionDays?: number; forgetDays?: number }) {
-  const promoted = await autoPromote(agentId, config?.promotionThreshold)
-  const demoted = await autoDemote(agentId, config?.demotionDays)
-  const forgotten = await autoForget(agentId, config?.forgetDays)
+  const [promoted, demoted, forgotten] = await Promise.all([
+    autoPromote(agentId, config?.promotionThreshold),
+    autoDemote(agentId, config?.demotionDays),
+    autoForget(agentId, config?.forgetDays),
+  ])
   return { promoted: promoted.length, demoted: demoted.length, forgotten: forgotten.length }
 }

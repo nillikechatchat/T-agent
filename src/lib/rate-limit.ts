@@ -12,18 +12,30 @@ interface RateLimitEntry {
 }
 
 // 全局存储：key → 限流状态
-const store = new Map<string, RateLimitEntry>()
-
-// 定期清理过期条目（避免内存泄漏）
+const MAX_STORE_SIZE = 10_000
 const CLEANUP_INTERVAL = 5 * 60 * 1000 // 5 分钟
-let lastCleanup = Date.now()
 
-function cleanup() {
+const globalForRateLimit = globalThis as unknown as {
+  __tagentRateLimitStore?: Map<string, RateLimitEntry>
+  __tagentRateLimitLastCleanup?: number
+}
+const store = globalForRateLimit.__tagentRateLimitStore ?? new Map<string, RateLimitEntry>()
+if (process.env.NODE_ENV !== 'production') {
+  globalForRateLimit.__tagentRateLimitStore = store
+}
+
+function cleanup(force = false) {
   const now = Date.now()
-  if (now - lastCleanup < CLEANUP_INTERVAL) return
-  lastCleanup = now
+  const lastCleanup = globalForRateLimit.__tagentRateLimitLastCleanup ?? 0
+  if (!force && now - lastCleanup < CLEANUP_INTERVAL && store.size < MAX_STORE_SIZE) return
+  globalForRateLimit.__tagentRateLimitLastCleanup = now
   for (const [k, v] of store) {
     if (v.resetAt <= now) store.delete(k)
+  }
+  while (store.size >= MAX_STORE_SIZE) {
+    const oldestKey = store.keys().next().value
+    if (!oldestKey) break
+    store.delete(oldestKey)
   }
 }
 
@@ -45,6 +57,7 @@ export function rateLimit(key: string, options: RateLimitOptions): NextResponse 
 
   if (!entry || entry.resetAt <= now) {
     // 新窗口
+    if (store.size >= MAX_STORE_SIZE) cleanup(true)
     store.set(key, { count: 1, resetAt: now + options.windowMs })
     return null
   }

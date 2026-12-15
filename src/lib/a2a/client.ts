@@ -166,10 +166,10 @@ export class A2AClient {
       attempts++
 
       if (this.card.capabilities.streaming) {
+        const connectController = new AbortController()
+        const connectTimer = setTimeout(() => connectController.abort(), 10_000)
         try {
           // SSE 连接超时仅用于建立连接，流式持续读取无超时
-          const connectController = new AbortController()
-          const connectTimer = setTimeout(() => connectController.abort(), 10_000)
             const response = await fetch(this.getTaskEndpoint(taskId), {
               headers: { Accept: 'text/event-stream', ...this.authHeaders },
             signal: connectController.signal,
@@ -182,38 +182,44 @@ export class A2AClient {
             const decoder = new TextDecoder()
             let buffer = ''
 
-            while (true) {
-              const { done, value } = await reader.read()
-              if (done) break
-              buffer += decoder.decode(value, { stream: true })
+            try {
+              while (true) {
+                const { done, value } = await reader.read()
+                if (done) break
+                buffer += decoder.decode(value, { stream: true })
 
-              const lines = buffer.split('\n')
-              buffer = lines.pop() || ''
+                const lines = buffer.split('\n')
+                buffer = lines.pop() || ''
 
-              for (const line of lines) {
-                if (line.startsWith('data: ')) {
-                  const data = line.slice(6).trim()
-                  if (data === '[DONE]') return
-                  try {
-                    const event = JSON.parse(data) as A2AEvent
-                    if (event.state) {
-                      state = event.state
-                      taskManager.updateTaskState(taskId, state)
-                    }
-                    if (event.state === 'completed' || event.state === 'failed' || event.state === 'canceled') {
+                for (const line of lines) {
+                  if (line.startsWith('data: ')) {
+                    const data = line.slice(6).trim()
+                    if (data === '[DONE]') return
+                    try {
+                      const event = JSON.parse(data) as A2AEvent
+                      if (event.state) {
+                        state = event.state
+                        taskManager.updateTaskState(taskId, state)
+                      }
+                      if (event.state === 'completed' || event.state === 'failed' || event.state === 'canceled') {
+                        yield event
+                        return
+                      }
                       yield event
-                      return
+                    } catch {
+                      yield { type: 'message', taskId, message: { messageId: `msg_${Date.now()}`, role: 'agent', parts: [{ type: 'text', text: data }] } }
                     }
-                    yield event
-                  } catch {
-                    yield { type: 'message', taskId, message: { messageId: `msg_${Date.now()}`, role: 'agent', parts: [{ type: 'text', text: data }] } }
                   }
                 }
               }
+            } finally {
+              reader.releaseLock()
             }
           }
         } catch {
           // SSE 不支持，回退到轮询
+        } finally {
+          clearTimeout(connectTimer)
         }
       }
 

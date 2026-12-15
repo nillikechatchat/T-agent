@@ -7,6 +7,7 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { randomUUID } from 'crypto'
+import { tmpdir } from 'os'
 import type {
   Sandbox,
   SandboxProvider,
@@ -23,6 +24,9 @@ const SAFE_SHELL_ENV: NodeJS.ProcessEnv = {
   LANG: process.env.LANG || 'C.UTF-8',
   LC_ALL: process.env.LC_ALL || 'C.UTF-8',
   NODE_ENV: process.env.NODE_ENV || 'production',
+  ...(process.env.SYSTEMROOT ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
+  ...(process.env.TEMP ? { TEMP: process.env.TEMP } : {}),
+  ...(process.env.TMP ? { TMP: process.env.TMP } : {}),
 }
 
 class LocalSandbox implements Sandbox {
@@ -40,8 +44,11 @@ class LocalSandbox implements Sandbox {
     if (this.destroyed) throw new Error('Sandbox already destroyed')
     const start = Date.now()
     try {
-      const result = await execFileAsync('sh', ['-c', command], {
-        cwd: options?.cwd || '/tmp',
+      const isWin = process.platform === 'win32'
+      const shellBin = isWin ? 'cmd.exe' : 'sh'
+      const shellArgs = isWin ? ['/d', '/s', '/c', command] : ['-c', command]
+      const result = await execFileAsync(shellBin, shellArgs, {
+        cwd: options?.cwd || tmpdir(),
         // 本地降级也不得继承宿主机密钥、数据库地址等敏感环境变量。
         env: { ...SAFE_SHELL_ENV, ...options?.env },
         timeout: options?.timeout || 30_000,
@@ -79,7 +86,7 @@ class LocalSandbox implements Sandbox {
   async listFiles(path?: string): Promise<FileEntry[]> {
     const { readdir, stat } = await import('fs/promises')
     const { join } = await import('path')
-    const dir = path || '/tmp'
+    const dir = path || tmpdir()
     const names = await readdir(dir)
     const entries: FileEntry[] = []
     for (const name of names) {

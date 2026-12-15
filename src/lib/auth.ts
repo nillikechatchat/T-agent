@@ -151,8 +151,23 @@ interface SessionData {
 
 const SESSION_TTL = 8 * 60 * 60 * 1000 // 8h
 const MAX_CACHE_SIZE = 1000
+const MAX_LOGIN_ATTEMPTS_CACHE = 2000
+const MAX_CSRF_TOKENS = 1000
+
+const globalForAuth = globalThis as unknown as {
+  __tagentSessionCache?: Map<string, SessionData>
+  __tagentLoginAttempts?: Map<string, { count: number; lastAttempt: number }>
+  __tagentCsrfTokens?: Map<string, number>
+}
 // 内存缓存（快速路径，DB 为权威源）
-const sessionCache = new Map<string, SessionData>()
+const sessionCache = globalForAuth.__tagentSessionCache ?? new Map<string, SessionData>()
+const loginAttempts = globalForAuth.__tagentLoginAttempts ?? new Map<string, { count: number; lastAttempt: number }>()
+const csrfTokens = globalForAuth.__tagentCsrfTokens ?? new Map<string, number>()
+if (process.env.NODE_ENV !== 'production') {
+  globalForAuth.__tagentSessionCache = sessionCache
+  globalForAuth.__tagentLoginAttempts = loginAttempts
+  globalForAuth.__tagentCsrfTokens = csrfTokens
+}
 
 export async function createSession(
   userId: string,
@@ -301,7 +316,6 @@ export async function revokeUserSessions(userId: string): Promise<void> {
 }
 
 // ============ 登录限流 ============
-const loginAttempts = new Map<string, { count: number; lastAttempt: number }>()
 const MAX_LOGIN_ATTEMPTS = 5
 const LOGIN_WINDOW = 15 * 60 * 1000 // 15 min
 
@@ -325,27 +339,50 @@ export function recordLoginAttempt(ip: string, success: boolean): void {
   } else {
     entry.count++
     entry.lastAttempt = Date.now()
+    if (loginAttempts.size >= MAX_LOGIN_ATTEMPTS_CACHE) {
+      const now = Date.now()
+      for (const [k, v] of loginAttempts) {
+        if (now - v.lastAttempt > LOGIN_WINDOW) loginAttempts.delete(k)
+      }
+      while (loginAttempts.size >= MAX_LOGIN_ATTEMPTS_CACHE) {
+        const oldestKey = loginAttempts.keys().next().value
+        if (!oldestKey) break
+        loginAttempts.delete(oldestKey)
+      }
+    }
     loginAttempts.set(ip, entry)
   }
 }
 
 // ============ CSRF Token ============
-const csrfTokens = new Set<string>()
 const CSRF_TTL = 60 * 60 * 1000 // 1h
 
 export function generateCSRFToken(): string {
+  const now = Date.now()
   const token = randomBytes(16).toString('hex')
-  csrfTokens.add(token)
-  // 清理过期 token
-  if (csrfTokens.size > 500) {
-    csrfTokens.clear() // 简单清理
+  if (csrfTokens.size >= MAX_CSRF_TOKENS) {
+    for (const [k, expiresAt] of csrfTokens) {
+      if (expiresAt <= now) csrfTokens.delete(k)
+    }
+    while (csrfTokens.size >= MAX_CSRF_TOKENS) {
+      const oldestKey = csrfTokens.keys().next().value
+      if (!oldestKey) break
+      csrfTokens.delete(oldestKey)
+    }
   }
+  csrfTokens.set(token, now + CSRF_TTL)
   return token
 }
 
 export function validateCSRFToken(token: string | null | undefined): boolean {
   if (!token) return false
-  return csrfTokens.has(token)
+  const expiresAt = csrfTokens.get(token)
+  if (!expiresAt) return false
+  if (Date.now() > expiresAt) {
+    csrfTokens.delete(token)
+    return false
+  }
+  return true
 }
 
 export function consumeCSRFToken(token: string): void {

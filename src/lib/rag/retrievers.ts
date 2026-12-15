@@ -144,45 +144,118 @@ export class WebSearchRetriever implements Retriever {
 }
 
 // ====================================================
-// 代码库检索器（工作空间文件 grep）
+// 代码库检索器（跨平台异步文件检索，不阻塞事件循环）
 // ====================================================
+const CODEBASE_IGNORED_DIRS = new Set([
+  'node_modules', '.next', '.git', '_build', 'dist', 'coverage', 'target', '.turbo',
+])
+const CODEBASE_TEXT_EXTS = new Set([
+  '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mbt', '.json', '.md', '.css', '.prisma', '.sql', '.yml', '.yaml',
+])
+
 export class CodebaseRetriever implements Retriever {
   readonly type = 'codebase' as const
-  private workspaceRoot = '/workspace'
+  private workspaceRoot: string
 
   constructor(root?: string) {
-    if (root) this.workspaceRoot = root
+    this.workspaceRoot = root || process.cwd()
   }
 
   async search(_agentId: string, query: string, limit: number): Promise<RetrievalResult[]> {
     try {
-      const { execSync } = await import('child_process')
-      // 拒绝含 shell 元字符的查询，防命令注入
-      const safeQuery = query.replace(/[^a-zA-Z0-9\u4e00-\u9fff _\-.:/\\{}()[\]=+*?|&!~@#%^,;']+/g, ' ').trim()
-      if (!safeQuery) return []
-      const escaped = safeQuery.replace(/'/g, "'\\''")
-      const result = execSync(
-        `grep -rni -m ${limit} -e '${escaped}' '${this.workspaceRoot}/src/' 2>/dev/null || true`,
-        { encoding: 'utf-8', timeout: 5000, maxBuffer: 1024 * 1024 }
-      ).trim() || ''
+      const { readdir, readFile, stat } = await import('fs/promises')
+      const path = await import('path')
 
-      const lines = result.trim().split('\n').filter(Boolean).slice(0, limit)
-      return lines.map((line, i) => {
-        const colonIdx = line.indexOf(':')
-        const filePart = line.slice(0, colonIdx)
-        const contentPart = line.slice(colonIdx + 1)
-        const secondColon = contentPart.indexOf(':')
-        const lineNum = secondColon >= 0 ? contentPart.slice(0, secondColon) : '?'
-        const snippet = secondColon >= 0 ? contentPart.slice(secondColon + 1) : contentPart
+      const safeQuery = query.trim()
+      if (!safeQuery || limit <= 0) return []
 
-        return {
-          source: 'codebase' as const,
-          content: `${filePart}:${lineNum}\n  ${snippet.slice(0, 500)}`,
-          relevance: 1 - i * 0.1,
-          citation: `#code:${filePart}:${lineNum}`,
-          metadata: { file: filePart, line: parseInt(lineNum), rank: i + 1 },
+      const terms = safeQuery
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((t) => t.length >= 2)
+        .slice(0, 6)
+      const primaryTerm = safeQuery.toLowerCase()
+      const searchTerms = terms.length > 0 ? terms : [primaryTerm]
+
+      const srcCandidate = path.join(this.workspaceRoot, 'src')
+      const srcStat = await stat(srcCandidate).catch(() => null)
+      const scanRoot = srcStat?.isDirectory() ? srcCandidate : this.workspaceRoot
+
+      const deadline = Date.now() + 3000
+      const MAX_FILES = 400
+      const MAX_FILE_BYTES = 512 * 1024
+      const MAX_DEPTH = 8
+
+      const filesToScan: string[] = []
+      const queue: Array<{ dir: string; depth: number }> = [{ dir: scanRoot, depth: 0 }]
+
+      while (queue.length > 0 && filesToScan.length < MAX_FILES && Date.now() < deadline) {
+        const current = queue.shift()!
+        const entries = await readdir(current.dir, { withFileTypes: true }).catch(() => [])
+        for (const entry of entries) {
+          if (Date.now() >= deadline || filesToScan.length >= MAX_FILES) break
+          if (entry.isDirectory()) {
+            if (!CODEBASE_IGNORED_DIRS.has(entry.name) && current.depth < MAX_DEPTH) {
+              queue.push({ dir: path.join(current.dir, entry.name), depth: current.depth + 1 })
+            }
+          } else if (entry.isFile()) {
+            const ext = path.extname(entry.name).toLowerCase()
+            if (CODEBASE_TEXT_EXTS.has(ext)) {
+              filesToScan.push(path.join(current.dir, entry.name))
+            }
+          }
         }
-      })
+      }
+
+      const matches: Array<{ file: string; line: number; snippet: string; score: number }> = []
+      const CONCURRENCY = 16
+      for (let idx = 0; idx < filesToScan.length && Date.now() < deadline && matches.length < limit * 3; idx += CONCURRENCY) {
+        const batch = filesToScan.slice(idx, idx + CONCURRENCY)
+        await Promise.all(
+          batch.map(async (filePath) => {
+            const fileStat = await stat(filePath).catch(() => null)
+            if (!fileStat || fileStat.size > MAX_FILE_BYTES) return
+            const text = await readFile(filePath, 'utf-8').catch(() => '')
+            if (!text) return
+            const lower = text.toLowerCase()
+            if (!lower.includes(primaryTerm) && !searchTerms.some((t) => lower.includes(t))) return
+
+            const lines = text.split(/\r?\n/)
+            const relPath = path.relative(this.workspaceRoot, filePath).replace(/\\/g, '/')
+            for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+              const lineLower = lines[lineIdx].toLowerCase()
+              let hitScore = 0
+              if (lineLower.includes(primaryTerm)) {
+                hitScore = 1
+              } else {
+                let termHits = 0
+                for (const t of searchTerms) {
+                  if (lineLower.includes(t)) termHits++
+                }
+                if (termHits > 0) hitScore = 0.5 + 0.4 * (termHits / searchTerms.length)
+              }
+              if (hitScore > 0) {
+                matches.push({
+                  file: relPath,
+                  line: lineIdx + 1,
+                  snippet: lines[lineIdx].trim().slice(0, 500),
+                  score: hitScore,
+                })
+                break
+              }
+            }
+          })
+        )
+      }
+
+      matches.sort((a, b) => b.score - a.score)
+      return matches.slice(0, limit).map((m, i) => ({
+        source: 'codebase' as const,
+        content: `${m.file}:${m.line}\n  ${m.snippet}`,
+        relevance: Math.max(0.1, Math.min(1, m.score - i * 0.05)),
+        citation: `#code:${m.file}:${m.line}`,
+        metadata: { file: m.file, line: m.line, rank: i + 1 },
+      }))
     } catch {
       return []
     }
@@ -192,7 +265,13 @@ export class CodebaseRetriever implements Retriever {
 // ====================================================
 // 注册表：按名称获取检索器
 // ====================================================
-const retrievers = new Map<string, Retriever>()
+const globalForRetrievers = globalThis as unknown as {
+  __tagentRetrievers?: Map<string, Retriever>
+}
+const retrievers = globalForRetrievers.__tagentRetrievers ?? new Map<string, Retriever>()
+if (process.env.NODE_ENV !== 'production') {
+  globalForRetrievers.__tagentRetrievers = retrievers
+}
 
 export function registerRetriever(retriever: Retriever): void {
   retrievers.set(retriever.type, retriever)
