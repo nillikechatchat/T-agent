@@ -473,6 +473,88 @@ const listA2APeersTool: BuiltinTool = {
 }
 
 // ----------------------------------------------------
+// 延迟工具检索（Deferred Tool Search，MCP 2025-11 风格）
+// 接入大量 MCP 服务器时，模型无需预读全部工具定义：
+// 先按关键词检索，再按返回的工具名直接调用，避免每轮提示膨胀。
+// ----------------------------------------------------
+
+/** 检索当前 agent 可调用的全部工具（内置 + MCP），按关键词打分 */
+export async function searchAvailableTools(
+  agentId: string,
+  query: string,
+  limit = 8,
+): Promise<Array<{
+  name: string
+  description: string
+  source: 'builtin' | 'mcp'
+  serverName?: string
+  parameters: ToolParameter[]
+  score: number
+}>> {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (terms.length === 0) return []
+  const allTools = await getToolsForAgent(agentId)
+
+  return allTools
+    .map((tool) => {
+      const name = tool.definition.name.toLowerCase()
+      const description = (tool.definition.description || '').toLowerCase()
+      const paramNames = tool.definition.parameters.map((param) => param.name.toLowerCase()).join(' ')
+      let score = 0
+      for (const term of terms) {
+        if (name === term) score += 6
+        else if (name.includes(term)) score += 3
+        if (description.includes(term)) score += 2
+        if (paramNames.includes(term)) score += 1
+      }
+      const meta = tool._meta
+      return {
+        name: tool.definition.name,
+        description: tool.definition.description,
+        source: meta?.source === 'mcp' ? ('mcp' as const) : ('builtin' as const),
+        serverName: meta?.source === 'mcp' ? meta.serverName : undefined,
+        parameters: tool.definition.parameters,
+        score,
+      }
+    })
+    .filter((tool) => tool.score > 0)
+    .sort((left, right) => right.score - left.score)
+    .slice(0, Math.max(1, Math.min(limit, 20)))
+}
+
+const toolSearchTool: BuiltinTool = {
+  definition: {
+    name: 'tool_search',
+    description: '检索所有可用工具（含 MCP 服务器工具），返回匹配的工具名、参数与调用说明。当不确定该用哪个工具、或可用工具列表中没有合适工具时，先调用本工具检索，再按返回的工具名直接调用。',
+    category: 'agent',
+    parameters: [
+      { name: 'query', type: 'string', description: '检索关键词（空格分隔多个词），例如 "数据库 查询" 或 "http 请求"', required: true },
+      { name: 'limit', type: 'number', description: '最多返回的工具数量（默认 8，最大 20）', required: false },
+    ],
+  },
+  execute: async (agentId: string, args: Record<string, unknown>): Promise<ToolCallResult> => {
+    const query = String(args.query || '').trim()
+    if (!query) return { success: false, output: '', error: '缺少参数：query' }
+    const limit = typeof args.limit === 'number' ? args.limit : 8
+    const matches = await searchAvailableTools(agentId, query, limit)
+    if (matches.length === 0) {
+      return { success: true, output: `未找到与「${query}」匹配的工具。可尝试更换关键词，或确认相关 MCP 服务器已连接。` }
+    }
+    const lines = matches.map((tool, index) => {
+      const params = tool.parameters
+        .map((param) => `${param.name}:${param.type}${param.required ? '(必填)' : ''}`)
+        .join(', ') || '无'
+      const source = tool.source === 'mcp' ? `MCP:${tool.serverName}` : '内置'
+      return `${index + 1}. ${tool.name}（${source}）\n   描述：${tool.description}\n   参数：${params}`
+    })
+    return {
+      success: true,
+      output: `找到 ${matches.length} 个匹配工具：\n\n${lines.join('\n\n')}\n\n调用方式：直接使用 TOOL_CALL: <工具名>，无需再次检索。`,
+    }
+  },
+}
+
+// ----------------------------------------------------
 // 工具注册表
 // ----------------------------------------------------
 
@@ -497,6 +579,7 @@ registerBuiltinTool(memorySearchTool)
 registerBuiltinTool(memorySaveTool)
 registerBuiltinTool(delegateTaskTool)
 registerBuiltinTool(listA2APeersTool)
+registerBuiltinTool(toolSearchTool)
 
 // ----------------------------------------------------
 // 统一工具调度：内置工具 + MCP 工具
@@ -696,6 +779,7 @@ export function buildToolsPrompt(tools?: string[]): string {
   lines.push('ARGS: {"参数名": "值", ...}')
   lines.push('```')
   lines.push('系统会执行工具并将结果返回给你，你可以继续推理或给出最终答案。')
+  lines.push('如果列表中没有合适工具，可先用 TOOL_CALL: tool_search 检索（含 MCP 服务器工具），再按需调用。')
   lines.push('如果你不需要工具，直接给出最终回复即可。')
   return lines.join('\n')
 }

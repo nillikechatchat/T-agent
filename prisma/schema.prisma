@@ -386,6 +386,22 @@ model StreamCheckpoint {
   @@index([agentId, conversationId])
 }
 
+// 常驻核心记忆块（Letta/MemGPT 风格可编辑记忆：人格/用户偏好/活跃项目等）
+model MemoryBlock {
+  id        String   @id @default(cuid())
+  agentId   String
+  label     String   // persona, user_prefs, active_project, ...
+  content   String   @default("")
+  pinned    Boolean  @default(true)
+  version   Int      @default(1)
+  updatedBy String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([agentId, label])
+  @@index([agentId, pinned])
+}
+
 model NewsArticle {
   id          String   @id @default(cuid())
   title       String
@@ -441,10 +457,15 @@ model WorkflowRun {
   totalDuration Int    @default(0)
   nodeCount   Int      @default(0)
   edgeCount   Int      @default(0)
+  status      String   @default("completed") // running, suspended, completed, failed
+  resumable   Boolean  @default(false)
+  checkpoint  String   @default("") // JSON: { completedNodeIds, outputs, steps, suspendedNodeId }
   createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
   workflow    Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
 
   @@index([createdBy, createdAt])
+  @@index([status, updatedAt])
 }
 
 model WorkflowNode {

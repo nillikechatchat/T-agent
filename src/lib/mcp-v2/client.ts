@@ -149,7 +149,13 @@ export class McpV2Client {
       for (const line of lines) {
         if (!line.trim()) continue
         try {
-          const resp: JsonRpcResponse = JSON.parse(line)
+          const parsed = JSON.parse(line) as JsonRpcResponse & { method?: string }
+          // 服务端发起的请求（MCP 2025-11 elicitation / sampling）
+          if (parsed.method && parsed.id !== undefined && !('result' in parsed) && !('error' in parsed)) {
+            void this.handleServerRequest(parsed.id, parsed.method, (parsed as { params?: Record<string, unknown> }).params)
+            continue
+          }
+          const resp: JsonRpcResponse = parsed
           const pending = this.meta.pending.get(resp.id)
           if (pending) {
             this.meta.pending.delete(resp.id)
@@ -200,6 +206,42 @@ export class McpV2Client {
       this._resources = (resourcesResult as { resources: McpResource[] }).resources || []
     } catch {
       this._resources = []
+    }
+  }
+
+  // 处理服务端发起的 JSON-RPC 请求（MCP 2025-11 elicitation / sampling）
+  private async handleServerRequest(
+    id: number | string,
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<void> {
+    let response: {
+      jsonrpc: '2.0'
+      id: number | string
+      result?: unknown
+      error?: { code: number; message: string }
+    }
+    const handler = this.options.onServerRequest
+    if (!handler) {
+      response = { jsonrpc: '2.0', id, error: { code: -32601, message: `Unsupported server request: ${method}` } }
+    } else {
+      try {
+        const outcome = await handler({ id, method, params })
+        if (outcome && 'error' in outcome) {
+          response = { jsonrpc: '2.0', id, error: { code: -32601, message: outcome.error } }
+        } else if (outcome && 'result' in outcome) {
+          response = { jsonrpc: '2.0', id, result: outcome.result }
+        } else {
+          response = { jsonrpc: '2.0', id, error: { code: -32601, message: `Declined: ${method}` } }
+        }
+      } catch (error) {
+        response = { jsonrpc: '2.0', id, error: { code: -32603, message: (error as Error).message } }
+      }
+    }
+    try {
+      this.meta.process?.stdin?.write(JSON.stringify(response) + '\n')
+    } catch {
+      // 写入失败忽略（连接可能已关闭）
     }
   }
 

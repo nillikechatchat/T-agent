@@ -23,6 +23,7 @@ import type {
 } from './sandbox-provider'
 import { registerSandboxProvider } from './sandbox-provider'
 import { LocalSandboxProvider } from './sandbox-fallback'
+import { initRemoteSandboxProvider } from './sandbox-remote'
 import { decryptApiKey } from './crypto'
 
 const execFileAsync = promisify(execFile)
@@ -509,6 +510,7 @@ export function initSandboxProviders(opts?: {
   }))
   registerSandboxProvider(new DockerSandboxProvider(opts?.dockerImage))
   registerSandboxProvider(new LocalSandboxProvider())
+  initRemoteSandboxProvider()
   initialized = true
 }
 

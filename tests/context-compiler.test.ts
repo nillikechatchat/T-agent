@@ -16,7 +16,22 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/db', () => ({
-  db: { agent: { findUnique: vi.fn() } },
+  db: {
+    agent: { findUnique: vi.fn() },
+    memoryBlock: {
+      findMany: vi.fn().mockResolvedValue([
+        {
+          id: 'mb1',
+          agentId: 'agent-1',
+          label: 'persona',
+          content: '冷静严谨',
+          pinned: true,
+          version: 1,
+          updatedBy: '',
+        },
+      ]),
+    },
+  },
 }))
 vi.mock('@/lib/local-runtime', () => ({
   localRuntime: { memory: { buildContext: mocks.buildContext } },
@@ -81,6 +96,8 @@ describe('Context Compiler', () => {
     expect(result.systemPrompt).toContain('知识库内容')
     expect(result.systemPrompt).toContain('严谨、直接')
     expect(result.systemPrompt).toContain('先验证再发布')
+    expect(result.systemPrompt).toContain('常驻核心记忆')
+    expect(result.systemPrompt).toContain('冷静严谨')
     expect(result.sources.map((source) => source.name)).toEqual([
       'memory',
       'rag',
@@ -89,11 +106,14 @@ describe('Context Compiler', () => {
       'knowledge',
       'workspace',
       'rules',
+      'memory_blocks',
     ])
     expect(result.sources.every((source) => source.durationMs >= 0)).toBe(true)
     expect(result.totalContextBytes).toBe(result.systemPrompt.length)
     expect(result.stablePrefix).toContain('默认系统提示')
     expect(result.stablePrefix).toContain('先验证再发布')
+    // 常驻记忆块注入到稳定前缀，保持 KV-cache 命中
+    expect(result.stablePrefix).toContain('常驻核心记忆')
     expect(result.stablePrefix).not.toContain('架构资料')
     expect(result.systemPrompt.indexOf('先验证再发布')).toBeLessThan(
       result.systemPrompt.indexOf('架构资料')

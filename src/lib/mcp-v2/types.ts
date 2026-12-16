@@ -124,7 +124,23 @@ export interface McpV2ClientOptions {
   env?: Record<string, string>
   connectTimeout?: number
   requestTimeout?: number
+  // 服务端发起请求（MCP 2025-11 elicitation / sampling）的处理器
+  onServerRequest?: McpServerRequestHandler
 }
+
+export interface McpServerRequest {
+  id: number | string
+  method: string
+  params?: Record<string, unknown>
+}
+
+/**
+ * 处理服务端发起的 JSON-RPC 请求，返回值作为 JSON-RPC result。
+ * 返回 { error: string } 表示以错误码 -32601 回复（例如拒绝采样）。
+ */
+export type McpServerRequestHandler = (
+  request: McpServerRequest
+) => Promise<{ result: unknown } | { error: string } | void>
 
 // ----------------------------------------------------
 // 连接状态

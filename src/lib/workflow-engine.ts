@@ -17,6 +17,9 @@ const logger = createNamedLogger('workflow')
 export interface WorkflowExecutionResult {
   workflowName: string
   success: boolean
+  runId?: string
+  status?: 'running' | 'suspended' | 'completed' | 'failed'
+  resumeToken?: string
   steps: Array<{
     agentName: string
     agentType: string
@@ -28,6 +31,53 @@ export interface WorkflowExecutionResult {
   finalOutput: string
   totalDuration: number
   totalTokens: number
+}
+
+interface WorkflowRunCheckpoint {
+  completedNodeIds: string[]
+  outputs: Record<string, string>
+  steps: WorkflowExecutionResult['steps']
+  totalTokens: number
+  suspendedNodeId?: string
+}
+
+function parseRunCheckpoint(raw: string): WorkflowRunCheckpoint | null {
+  try {
+    const parsed = JSON.parse(raw || '{}')
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.completedNodeIds)) return null
+    return {
+      completedNodeIds: parsed.completedNodeIds as string[],
+      outputs: (parsed.outputs as Record<string, string>) || {},
+      steps: Array.isArray(parsed.steps) ? parsed.steps : [],
+      totalTokens: typeof parsed.totalTokens === 'number' ? parsed.totalTokens : 0,
+      suspendedNodeId: typeof parsed.suspendedNodeId === 'string' ? parsed.suspendedNodeId : undefined,
+    }
+  } catch {
+    return null
+  }
+}
+
+async function persistRunCheckpoint(
+  runId: string,
+  checkpoint: WorkflowRunCheckpoint,
+  status: 'running' | 'suspended',
+): Promise<void> {
+  try {
+    await db.workflowRun.update({
+      where: { id: runId },
+      data: {
+        status,
+        resumable: true,
+        checkpoint: JSON.stringify(checkpoint),
+        totalTokens: checkpoint.totalTokens,
+        steps: JSON.stringify(checkpoint.steps),
+        successSteps: checkpoint.steps.filter((step) => step.status === 'success').length,
+        failedSteps: checkpoint.steps.filter((step) => step.status === 'failed').length,
+      },
+    })
+  } catch (error) {
+    logger.warn('工作流检查点持久化失败', { runId, error: (error as Error).message })
+  }
 }
 
 export function validateWorkflowGraph(nodes: Array<{ id: string }>, edges: Array<{ from: string; to: string }>): string | null {
@@ -85,6 +135,7 @@ export async function executeWorkflow(
   workflowId: string,
   input: string,
   userId?: string,
+  options?: { runId?: string },
 ): Promise<WorkflowExecutionResult> {
   const workflow = await db.workflow.findUnique({
     where: { id: workflowId },
@@ -148,11 +199,60 @@ export async function executeWorkflow(
   let totalTokens = 0
   const startTime = Date.now()
 
+  // 持久化检查点：新建 run 或恢复已有 run
+  let runId = options?.runId
+  const completedNodeIds = new Set<string>()
+  if (runId) {
+    try {
+      const existing = await db.workflowRun.findUnique({ where: { id: runId } })
+      const checkpoint = existing ? parseRunCheckpoint(existing.checkpoint) : null
+      if (existing && checkpoint && existing.status !== 'completed') {
+        const nodeIdSet = new Set(nodes.map((node) => node.id))
+        for (const nodeId of checkpoint.completedNodeIds) {
+          if (nodeIdSet.has(nodeId)) completedNodeIds.add(nodeId)
+        }
+        for (const [nodeId, output] of Object.entries(checkpoint.outputs)) {
+          if (nodeIdSet.has(nodeId)) outputs.set(nodeId, output)
+        }
+        for (let index = 0; index < checkpoint.steps.length && index < checkpoint.completedNodeIds.length; index++) {
+          const nodeId = checkpoint.completedNodeIds[index]
+          if (nodeIdSet.has(nodeId)) stepByNodeId.set(nodeId, checkpoint.steps[index])
+        }
+        totalTokens = checkpoint.totalTokens
+        logger.info('恢复工作流检查点', { runId, completed: completedNodeIds.size })
+      }
+    } catch (error) {
+      logger.warn('工作流检查点恢复失败，将重新执行', { runId, error: (error as Error).message })
+      runId = undefined
+    }
+  }
+  if (!runId) {
+    try {
+      const created = await db.workflowRun.create({
+        data: {
+          workflowId: workflow.id,
+          createdBy: userId || '',
+          workflowName: workflow.name,
+          input: input.slice(0, 2000),
+          status: 'running',
+          resumable: true,
+          nodeCount: nodes.length,
+          edgeCount: edges.length,
+        },
+      })
+      runId = created.id
+    } catch (error) {
+      logger.warn('工作流 run 记录创建失败，检查点持久化将跳过', { error: (error as Error).message })
+    }
+  }
+
   // 按 MoonBit 波前层（Wavefront Layers）并行扇出执行，跨层汇聚上游输出
   for (let layerIndex = 0; layerIndex < plan.layers.length; layerIndex++) {
     const layerNodes = plan.layers[layerIndex]
+    const pendingNodes = layerNodes.filter((node) => !completedNodeIds.has(node.id))
+    if (pendingNodes.length === 0) continue
     await Promise.all(
-      layerNodes.map(async (node) => {
+      pendingNodes.map(async (node) => {
         const agent = agentMap.get(node.agentId) as any
         if (!agent) {
           stepByNodeId.set(node.id, {
@@ -303,49 +403,119 @@ export async function executeWorkflow(
         }
       })
     )
+    for (const node of pendingNodes) completedNodeIds.add(node.id)
+    if (runId) {
+      const checkpointSteps = plan.flatOrder
+        .filter((node) => completedNodeIds.has(node.id))
+        .map((node) => stepByNodeId.get(node.id))
+        .filter((step): step is WorkflowExecutionResult['steps'][number] => Boolean(step))
+      await persistRunCheckpoint(
+        runId,
+        {
+          completedNodeIds: Array.from(completedNodeIds),
+          outputs: Object.fromEntries(outputs),
+          steps: checkpointSteps,
+          totalTokens,
+        },
+        'running',
+      )
+    }
   }
 
   for (const node of order) {
     const step = stepByNodeId.get(node.id)
-    if (step) {
+    if (step && !steps.includes(step)) {
       steps.push(step)
     }
   }
 
   const finalOutput = outputs.get(order[order.length - 1]?.id || '') || ''
 
-  // 记录执行历史
+  // 记录执行历史（复用 run 行，标记完成并清理检查点）
+  const success = steps.every((s) => s.status === 'success')
   try {
-    await db.workflowRun.create({
-      data: {
-        workflowId: workflow.id,
-        createdBy: userId || '',
-        workflowName: workflow.name,
-        input: input.slice(0, 2000),
-        finalOutput: finalOutput.slice(0, 10000),
-        steps: JSON.stringify(steps),
-        success: steps.every((s) => s.status === 'success'),
-        totalSteps: steps.length,
-        successSteps: steps.filter((s) => s.status === 'success').length,
-        failedSteps: steps.filter((s) => s.status === 'failed').length,
-        totalTokens,
-        totalDuration: Date.now() - startTime,
-        nodeCount: nodes.length,
-        edgeCount: edges.length,
-      },
-    })
+    if (runId) {
+      await db.workflowRun.update({
+        where: { id: runId },
+        data: {
+          finalOutput: finalOutput.slice(0, 10000),
+          steps: JSON.stringify(steps),
+          success,
+          totalSteps: steps.length,
+          successSteps: steps.filter((s) => s.status === 'success').length,
+          failedSteps: steps.filter((s) => s.status === 'failed').length,
+          totalTokens,
+          totalDuration: Date.now() - startTime,
+          nodeCount: nodes.length,
+          edgeCount: edges.length,
+          status: success ? 'completed' : 'failed',
+          resumable: false,
+          checkpoint: '',
+        },
+      })
+    } else {
+      await db.workflowRun.create({
+        data: {
+          workflowId: workflow.id,
+          createdBy: userId || '',
+          workflowName: workflow.name,
+          input: input.slice(0, 2000),
+          finalOutput: finalOutput.slice(0, 10000),
+          steps: JSON.stringify(steps),
+          success,
+          totalSteps: steps.length,
+          successSteps: steps.filter((s) => s.status === 'success').length,
+          failedSteps: steps.filter((s) => s.status === 'failed').length,
+          totalTokens,
+          totalDuration: Date.now() - startTime,
+          nodeCount: nodes.length,
+          edgeCount: edges.length,
+          status: success ? 'completed' : 'failed',
+          resumable: false,
+        },
+      })
+    }
   } catch (e) {
     logger.error('工作流执行历史保存失败', { workflowId, error: (e as Error).message })
   }
 
   return {
     workflowName: workflow.name,
-    success: steps.every((s) => s.status === 'success'),
+    success,
+    runId,
+    status: success ? 'completed' : 'failed',
     steps,
     finalOutput,
     totalDuration: Date.now() - startTime,
     totalTokens,
   }
+}
+
+/** 恢复被中断（进程崩溃/HITL 暂停）的工作流运行 */
+export async function resumeWorkflowRun(runId: string): Promise<WorkflowExecutionResult> {
+  const run = await db.workflowRun.findUnique({ where: { id: runId } })
+  if (!run) {
+    return {
+      workflowName: `run-${runId}`,
+      success: false,
+      steps: [],
+      finalOutput: '工作流运行记录不存在',
+      totalDuration: 0,
+      totalTokens: 0,
+    }
+  }
+  if (!run.workflowId) {
+    return {
+      workflowName: run.workflowName,
+      success: false,
+      runId,
+      steps: [],
+      finalOutput: '工作流已删除，无法恢复',
+      totalDuration: 0,
+      totalTokens: 0,
+    }
+  }
+  return executeWorkflow(run.workflowId, run.input, run.createdBy || undefined, { runId })
 }
 
 // 格式化工作流执行结果为文本

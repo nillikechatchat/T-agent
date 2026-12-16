@@ -6,6 +6,7 @@
 
 import { db } from '@/lib/db'
 import { localRuntime } from '@/lib/local-runtime'
+import { buildMemoryBlockContext } from '@/lib/memory-blocks'
 import { buildKnowledgeContext } from '@/lib/knowledge'
 import { initAgentConfigFiles } from '@/lib/agent-config'
 import { getAgenticRAGEngine } from '@/lib/agentic-rag'
@@ -21,7 +22,7 @@ import {
 } from '@/lib/workflow-engine'
 
 export interface CompiledContextSource {
-  name: 'memory' | 'rag' | 'skills' | 'workflow' | 'knowledge' | 'workspace' | 'rules'
+  name: 'memory' | 'rag' | 'skills' | 'workflow' | 'knowledge' | 'workspace' | 'rules' | 'memory_blocks'
   included: boolean
   bytes: number
   durationMs: number
@@ -91,6 +92,7 @@ export async function compileExecutionContext(
     knowledgeRes,
     workspaceRes,
     rulesRes,
+    memoryBlocksRes,
   ] = await Promise.all([
     agentId && conversationId
       ? timed('memory', () =>
@@ -175,6 +177,9 @@ export async function compileExecutionContext(
           return `## 智能体配置（已生效）\n以下是你的实时配置文件内容，请在对话中严格遵循：\n${sections.join('\n\n')}`
         })
       : Promise.resolve(null),
+    agentId
+      ? timed('memory_blocks', () => buildMemoryBlockContext(agentId))
+      : Promise.resolve(null),
   ])
 
   const sources: CompiledContextSource[] = [
@@ -185,6 +190,7 @@ export async function compileExecutionContext(
     knowledgeRes,
     workspaceRes,
     rulesRes,
+    memoryBlocksRes,
   ]
     .filter((item): item is { content: string; source: CompiledContextSource } => item !== null)
     .map((item) => item.source)
@@ -196,9 +202,11 @@ export async function compileExecutionContext(
   const knowledgeContext = knowledgeRes?.content || ''
   const workspaceContext = workspaceRes?.content || ''
   const rulesContext = rulesRes?.content || ''
+  const memoryBlocksContext = memoryBlocksRes?.content || ''
 
   const baseSystemPrompt = messages.find((message) => message.role === 'system')?.content || defaultSystemPrompt
   const staticSections: string[] = [baseSystemPrompt]
+  if (memoryBlocksContext) staticSections.push(memoryBlocksContext)
   if (workspaceContext || rulesContext) {
     if (workspaceContext) staticSections.push(workspaceContext)
     staticSections.push(rulesContext || '配置文件：personality.md（人格）、rules.md（规则）、capabilities.md（能力）')

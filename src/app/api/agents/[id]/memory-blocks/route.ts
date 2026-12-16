@@ -1,0 +1,68 @@
+import { NextRequest, NextResponse } from 'next/server'
+import {
+  getMemoryBlocks,
+  upsertMemoryBlock,
+  deleteMemoryBlock,
+  DEFAULT_MEMORY_BLOCK_LABELS,
+} from '@/lib/memory-blocks'
+import { requireSession } from '@/lib/session-guard'
+import { requireAgentAccess } from '@/lib/agent-access'
+
+export const dynamic = 'force-dynamic'
+
+// 列出常驻记忆块
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  const { id } = await params
+  if (!await requireAgentAccess(id, session)) {
+    return NextResponse.json({ error: '未找到' }, { status: 404 })
+  }
+  const blocks = await getMemoryBlocks(id)
+  return NextResponse.json({ blocks, defaultLabels: DEFAULT_MEMORY_BLOCK_LABELS })
+}
+
+// 创建或更新记忆块
+export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  const { id } = await params
+  if (!await requireAgentAccess(id, session)) {
+    return NextResponse.json({ error: '未找到' }, { status: 404 })
+  }
+  const body = await req.json().catch(() => ({}))
+  if (typeof body.label !== 'string' || !body.label.trim()) {
+    return NextResponse.json({ error: 'label 必填' }, { status: 400 })
+  }
+  try {
+    const block = await upsertMemoryBlock({
+      agentId: id,
+      label: body.label,
+      content: typeof body.content === 'string' ? body.content : '',
+      pinned: body.pinned,
+      updatedBy: session.userId,
+    })
+    return NextResponse.json({ block })
+  } catch (error) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 400 })
+  }
+}
+
+// 删除记忆块
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  const { id } = await params
+  if (!await requireAgentAccess(id, session)) {
+    return NextResponse.json({ error: '未找到' }, { status: 404 })
+  }
+  const label = new URL(req.url).searchParams.get('label') || ''
+  if (!label) {
+    return NextResponse.json({ error: '需要 label 参数' }, { status: 400 })
+  }
+  const deleted = await deleteMemoryBlock(id, label)
+  return NextResponse.json({ ok: deleted })
+}

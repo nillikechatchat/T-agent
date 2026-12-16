@@ -21,6 +21,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       finalOutput: true,
       steps: true,
       success: true,
+      status: true,
+      resumable: true,
       totalSteps: true,
       successSteps: true,
       failedSteps: true,

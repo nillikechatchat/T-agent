@@ -44,6 +44,7 @@ import { getTraceManager } from '@/lib/otel-exporter'
 import type { TokenOptimizationScope } from '@/lib/token-optimization'
 import { recordTokenOptimizationRun } from '@/lib/token-optimization-service'
 import { ToolLoopProgressTracker } from '@/lib/tool-loop-progress'
+import { compactSessionHistory } from '@/lib/execution/session-compaction'
 
 const logger = createNamedLogger('hermes')
 
@@ -83,6 +84,8 @@ export interface HermesOptions {
   // 流式中断断点续跑
   resumeSnapshot?: StreamSnapshot // 恢复已有检查点继续生成
   onCheckpoint?: (_snapshot: StreamSnapshot) => void | Promise<void> // 每轮工具循环后回调检查点
+  // 会话压缩：触发预算（字符数），缺省使用内置默认值
+  compactionBudgetChars?: number
 }
 
 // 流式中断检查点快照
@@ -370,6 +373,23 @@ export async function* hermesChatStream(
   const otTrace = tracer.startAgentTrace(agentId || '', options.userId || '', messages[messages.length - 1]?.content || '')
 
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')
+
+  // 长会话结构化压缩：接近预算时将较早消息折叠为确定性摘要并保留关键事实
+  const compaction = compactSessionHistory(messages, {
+    keepRecent: 8,
+    budgetChars: options.compactionBudgetChars,
+  })
+  if (compaction.compacted) {
+    messages = compaction.messages as typeof messages
+    logger.info('会话已压缩', {
+      agentId,
+      conversationId,
+      droppedMessages: compaction.droppedMessages,
+      originalChars: compaction.originalChars,
+      compactedChars: compaction.compactedChars,
+      pinnedFacts: compaction.pinnedFacts.length,
+    })
+  }
   const {
     systemPrompt: initialSystemPrompt,
     stablePrefix,

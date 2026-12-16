@@ -48,7 +48,7 @@ export interface Sandbox {
   destroy(): Promise<void>
 }
 
-export type SandboxProviderType = 'firecracker' | 'docker' | 'local'
+export type SandboxProviderType = 'firecracker' | 'docker' | 'local' | 'remote'
 
 export interface SandboxProvider {
   readonly type: SandboxProviderType
@@ -79,7 +79,7 @@ export function getAvailableProviders(): SandboxProvider[] {
 // 自动选择提供者（优先 Firecracker → Docker → Local）
 // ----------------------------------------------------
 
-const PROVIDER_FALLBACK_ORDER: SandboxProviderType[] = ['firecracker', 'docker', 'local']
+const PROVIDER_FALLBACK_ORDER: SandboxProviderType[] = ['firecracker', 'docker', 'remote', 'local']
 
 /**
  * 自定义错误类，用于表示没有可用沙箱提供者，供调用方 instanceof 检测降级
