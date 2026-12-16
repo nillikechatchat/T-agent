@@ -6,6 +6,7 @@ import {
   type CompactableMessage,
 } from '@/lib/execution/session-compaction'
 import { hybridRank } from '@/lib/rag/hybrid-search'
+import { KnowledgeBaseRetriever } from '@/lib/rag/retrievers'
 import {
   evaluateAssertions,
   parseAssertions,
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   memoryBlockUpsert: vi.fn(),
   memoryBlockDeleteMany: vi.fn(),
   evaluationCaseFindMany: vi.fn(),
+  knowledgeBaseFindMany: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -39,6 +41,9 @@ vi.mock('@/lib/db', () => ({
     },
     evaluationCase: {
       findMany: mocks.evaluationCaseFindMany,
+    },
+    knowledgeBase: {
+      findMany: mocks.knowledgeBaseFindMany,
     },
   },
 }))
@@ -135,6 +140,36 @@ describe('hybridRank', () => {
     const candidates = [{ id: 'a', content: 'nothing here' }]
     const ranked = hybridRank(candidates, 'zzz_nomatch_term')
     expect(ranked[0].score).toBe(0)
+  })
+
+  it('KnowledgeBaseRetriever uses hybridRank to order results', async () => {
+    mocks.knowledgeBaseFindMany.mockResolvedValue([
+      {
+        id: 'kb1',
+        title: '其他条目',
+        tags: '',
+        content: '随便提了一句 workflow',
+        category: 'general',
+        wordCount: 10,
+        createdAt: new Date(),
+        updatedAt: new Date(Date.now() - 60 * 86_400_000),
+      },
+      {
+        id: 'kb2',
+        title: 'Workflow Engine 架构',
+        tags: 'workflow,engine',
+        content: 'workflow engine durable checkpoint and resume',
+        category: 'general',
+        wordCount: 20,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ])
+    const retriever = new KnowledgeBaseRetriever()
+    const results = await retriever.search('agent-1', 'workflow engine', 5)
+    expect(results).toHaveLength(2)
+    expect(results[0].citation).toBe('#kb:kb2')
+    expect(results[0].metadata.hybridScore).toBeGreaterThan(0)
   })
 })
 

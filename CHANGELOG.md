@@ -8,6 +8,9 @@
 
 ### 新增
 
+- **耐久性与会话工程（P0）**：`WorkflowRun` 新增 `status` / `resumable` / `checkpoint` / `updatedAt` 字段，支持波前层检查点持久化与 `resumeWorkflowRun` / `POST /api/workflows/runs/[id]/resume` 断点续跑；新增确定性会话压缩 `src/lib/execution/session-compaction.ts`（关键事实钉点 + 防膨胀护栏）接入 `hermesChat` 与 `hermesChatStream`；新增延迟工具检索 `tool_search` 与 `searchAvailableTools`。
+- **协议、记忆与评估闭环（P1）**：`McpV2Client` 支持 MCP 2025 服务端主动发起的 `elicitation / sampling` 请求回调（`onServerRequest`）；新增 `MemoryBlock` 模型、`src/lib/memory-blocks.ts` 与 `/api/agents/[id]/memory-blocks` 接口，并将 pinned 记忆块注入 `stablePrefix`；新增 `src/lib/rag/hybrid-search.ts`（单遍 BM25 + 重要性 + 时效衰减）并接入 `KnowledgeBaseRetriever`；新增 `src/lib/evolution/replay-runner.ts` 与 `POST /api/agents/[id]/evaluation/replay` 回归回放门禁。
+- **远程 HTTP 代码沙箱（P2）**：新增 `RemoteSandboxProvider`（`src/lib/sandbox-remote.ts`），支持通过 `REMOTE_SANDBOX_URL` / `REMOTE_SANDBOX_TOKEN` 对接 E2B 风格远端沙箱网关，沙箱回退顺序升级为 `firecracker → docker → remote → local`。
 - **Firecracker 沙箱替代 E2B**：代码执行沙箱由 E2B 云服务迁移至自托管 Firecracker microVM；新增 `FirecrackerSandboxProvider` 通过 Unix socket HTTP API 管理 VM 生命周期；VM 内部通过 SSH 执行命令、SCP 传输文件；沙箱降级链调整为 Firecracker -> Docker -> Local；Prisma `SandboxConfig` 的 `e2bApiKey`/`e2bTemplate` 替换为 `firecrackerKernelPath`/`firecrackerRootfsPath`/`firecrackerVmUser`/`firecrackerVmPassword`。
 - **动态记忆增长与稀疏选择性检索 (Google Memory Caching)**：新增 `src/lib/memory-growth.ts` 实现自适应记忆容量管理；`Conversation` 模型新增 `complexityTier` 字段；`MemoryGrowthLog` 模型追踪记忆容量变化；工具循环中定期创建记忆检查点用于稀疏检索；API 路由根据对话复杂度自适应调整历史消息窗口（20/30/50/80 条）；`forget` 方法改用动态上限替代固定 `MEMORY_LIMIT=500`。
 - **基于复杂度的 Token 预算缩放**：`scaleTokenBudgetByComplexity` 支持四档复杂度（simple/moderate/complex/very_complex）的 Token 预算自适应缩放。

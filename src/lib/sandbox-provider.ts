@@ -1,6 +1,6 @@
 // ====================================================
 // 沙箱提供者接口
-// 定义代码执行沙箱的统一抽象，支持 Firecracker / Docker / Local 三种提供者
+// 定义代码执行沙箱的统一抽象，支持 Firecracker / Docker / Remote / Local 四种提供者
 // ====================================================
 
 // ----------------------------------------------------
@@ -76,7 +76,7 @@ export function getAvailableProviders(): SandboxProvider[] {
 }
 
 // ----------------------------------------------------
-// 自动选择提供者（优先 Firecracker → Docker → Local）
+// 自动选择提供者（优先 Firecracker → Docker → Remote → Local）
 // ----------------------------------------------------
 
 const PROVIDER_FALLBACK_ORDER: SandboxProviderType[] = ['firecracker', 'docker', 'remote', 'local']

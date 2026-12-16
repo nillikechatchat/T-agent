@@ -5,6 +5,7 @@
 // ====================================================
 
 import { searchKnowledge } from '@/lib/knowledge'
+import { hybridRank } from '@/lib/rag/hybrid-search'
 
 export interface RetrievalResult {
   source: 'knowledge_base' | 'memory' | 'web_search' | 'codebase'
@@ -26,10 +27,28 @@ export class KnowledgeBaseRetriever implements Retriever {
   readonly type = 'knowledge_base' as const
 
   async search(agentId: string, query: string, limit: number): Promise<RetrievalResult[]> {
-    const results = await searchKnowledge(query, limit, agentId)
+    const candidates = await searchKnowledge(query, Math.max(limit * 2, limit), agentId)
+    if (candidates.length === 0) return []
 
-    return results.slice(0, limit).map((item, i) => {
-      const relevance = this.scoreRelevance(item.title || '', item.content || '', query)
+    const ranked = hybridRank(
+      candidates.map((item) => ({
+        id: item.id,
+        title: item.title || '',
+        tags: item.tags || '',
+        content: item.content || '',
+        updatedAt: item.updatedAt,
+        raw: item,
+      })),
+      query,
+      { limit }
+    )
+
+    const maxBm25Score = ranked.reduce((max, entry) => Math.max(max, entry.score), 0)
+    return ranked.slice(0, limit).map((entry, i) => {
+      const item = entry.raw
+      const fallbackRelevance = this.scoreRelevance(item.title || '', item.content || '', query)
+      const bm25Relevance = maxBm25Score > 0 ? Math.min(1, entry.score / maxBm25Score) : 0
+      const relevance = Math.max(fallbackRelevance * 0.4 + bm25Relevance * 0.6, fallbackRelevance)
       return {
         source: 'knowledge_base' as const,
         content: `[${item.title || '知识条目'}]\n${(item.content || '').slice(0, 2000)}`,
@@ -43,6 +62,7 @@ export class KnowledgeBaseRetriever implements Retriever {
           wordCount: item.wordCount,
           createdAt: item.createdAt,
           updatedAt: item.updatedAt,
+          hybridScore: entry.score,
           rank: i + 1,
         },
       }

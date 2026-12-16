@@ -77,6 +77,14 @@ describe('RemoteSandboxProvider', () => {
     expect(provider.isAvailable).toBe(true)
   })
 
+  it('rejects empty or non-http baseUrl when creating sandbox', async () => {
+    const emptyProvider = new RemoteSandboxProvider({ baseUrl: '' })
+    await expect(emptyProvider.createSandbox({ agentId: 'a1' })).rejects.toThrow('baseUrl')
+
+    const badSchemeProvider = new RemoteSandboxProvider({ baseUrl: 'ftp://sandbox.local' })
+    await expect(badSchemeProvider.createSandbox({ agentId: 'a1' })).rejects.toThrow('http/https')
+  })
+
   it('file operations round-trip through HTTP endpoints', async () => {
     const fetchMock = vi.mocked(global.fetch)
     fetchMock

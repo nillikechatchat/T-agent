@@ -37,6 +37,7 @@ interface WorkflowRunCheckpoint {
   completedNodeIds: string[]
   outputs: Record<string, string>
   steps: WorkflowExecutionResult['steps']
+  stepByNodeId?: Record<string, WorkflowExecutionResult['steps'][number]>
   totalTokens: number
   suspendedNodeId?: string
 }
@@ -49,6 +50,10 @@ function parseRunCheckpoint(raw: string): WorkflowRunCheckpoint | null {
       completedNodeIds: parsed.completedNodeIds as string[],
       outputs: (parsed.outputs as Record<string, string>) || {},
       steps: Array.isArray(parsed.steps) ? parsed.steps : [],
+      stepByNodeId:
+        parsed.stepByNodeId && typeof parsed.stepByNodeId === 'object'
+          ? (parsed.stepByNodeId as Record<string, WorkflowExecutionResult['steps'][number]>)
+          : undefined,
       totalTokens: typeof parsed.totalTokens === 'number' ? parsed.totalTokens : 0,
       suspendedNodeId: typeof parsed.suspendedNodeId === 'string' ? parsed.suspendedNodeId : undefined,
     }
@@ -214,9 +219,20 @@ export async function executeWorkflow(
         for (const [nodeId, output] of Object.entries(checkpoint.outputs)) {
           if (nodeIdSet.has(nodeId)) outputs.set(nodeId, output)
         }
-        for (let index = 0; index < checkpoint.steps.length && index < checkpoint.completedNodeIds.length; index++) {
-          const nodeId = checkpoint.completedNodeIds[index]
-          if (nodeIdSet.has(nodeId)) stepByNodeId.set(nodeId, checkpoint.steps[index])
+        if (checkpoint.stepByNodeId) {
+          for (const [nodeId, step] of Object.entries(checkpoint.stepByNodeId)) {
+            if (nodeIdSet.has(nodeId) && step) stepByNodeId.set(nodeId, step)
+          }
+        } else {
+          // 兼容旧版检查点格式：按节点在拓扑序中的顺序回填
+          const completedSet = new Set(checkpoint.completedNodeIds)
+          const orderedCompletedIds = plan.flatOrder
+            .map((node) => node.id)
+            .filter((id) => completedSet.has(id))
+          for (let index = 0; index < checkpoint.steps.length && index < orderedCompletedIds.length; index++) {
+            const nodeId = orderedCompletedIds[index]
+            if (nodeIdSet.has(nodeId)) stepByNodeId.set(nodeId, checkpoint.steps[index])
+          }
         }
         totalTokens = checkpoint.totalTokens
         logger.info('恢复工作流检查点', { runId, completed: completedNodeIds.size })
@@ -409,12 +425,18 @@ export async function executeWorkflow(
         .filter((node) => completedNodeIds.has(node.id))
         .map((node) => stepByNodeId.get(node.id))
         .filter((step): step is WorkflowExecutionResult['steps'][number] => Boolean(step))
+      const checkpointStepMap: Record<string, WorkflowExecutionResult['steps'][number]> = {}
+      for (const nodeId of completedNodeIds) {
+        const step = stepByNodeId.get(nodeId)
+        if (step) checkpointStepMap[nodeId] = step
+      }
       await persistRunCheckpoint(
         runId,
         {
           completedNodeIds: Array.from(completedNodeIds),
           outputs: Object.fromEntries(outputs),
           steps: checkpointSteps,
+          stepByNodeId: checkpointStepMap,
           totalTokens,
         },
         'running',

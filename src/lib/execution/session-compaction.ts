@@ -111,14 +111,13 @@ export function compactSessionHistory(
 ): CompactionResult {
   const originalChars = totalChars(messages)
   const keepRecent = Math.max(2, options.keepRecent ?? DEFAULT_KEEP_RECENT)
-  const facts = extractPinnedFacts(messages)
 
   if (!shouldCompact(messages, options) || messages.length <= keepRecent + 2) {
     return {
       messages,
       compacted: false,
       summary: '',
-      pinnedFacts: facts,
+      pinnedFacts: extractPinnedFacts(messages),
       droppedMessages: 0,
       originalChars,
       compactedChars: originalChars,
@@ -137,6 +136,8 @@ export function compactSessionHistory(
   const folded = preservedFirstUser
     ? older.filter((message) => message !== preservedFirstUser)
     : older
+
+  const facts = extractPinnedFacts(folded)
 
   if (folded.length === 0) {
     return {

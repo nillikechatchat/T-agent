@@ -89,8 +89,9 @@
     ├─ skills      按需技能检索
     ├─ knowledge   知识库参考
     ├─ workspace   工作空间边界
-    └─ rules       人格与行为规则
-    │  └─ 产出：单一编译系统提示 + 来源级可观测预算报告
+    ├─ rules       人格与行为规则
+    └─ memory_blocks 常驻核心记忆块（注入 stablePrefix 保持 KV-cache 命中）
+    │  └─ 产出：单一编译系统提示 + stablePrefix + 来源级可观测预算报告
     │
     ▼
 [Stage 2] Budget & Complexity Planner (src/lib/execution/budget-planner.ts)
@@ -358,6 +359,15 @@ FSM 转换规则、9 大行为检测器及风险评分由 `moonbit/` 中的 Moon
 `src/lib/engineering-harness.ts` 提供风险分级工程流程：低风险改动从实现阶段开始，标准和高风险改动依次经过需求、设计、实现和验证。每个必经阶段同时要求工件路径和工具事件，阶段推进失败会返回明确原因；状态事件可用于后续接入持久化审计与门禁。
 
 `src/lib/agent-factory.ts` 通过 `resolveModel()` 和统一的 `chatCompletion()` 生成受类型白名单约束的智能体人格设计；`agent-factory-shared.ts` 保持前端可安全导入的提示词组装与建议数据。`/api/agent-factory` 仅向已登录用户提供领域、场景建议和设计生成能力，前端预览确认后复用既有 `/api/agents` 与技能关联接口创建智能体，模型解析、授权和智能体归属规则保持一致。
+
+### 工程化扩展能力（耐久性、会话压缩、检索与隔离）
+
+- **工作流持久化检查点与断点续跑（`src/lib/workflow-engine.ts`）**：`WorkflowRun` 维护 `status`、`resumable` 与 JSON `checkpoint`（含 `completedNodeIds`、`outputs`、`stepByNodeId`、`totalTokens`）。每次波前层执行完毕即持久化层检查点；通过 `resumeWorkflowRun()` 或 `POST /api/workflows/runs/[id]/resume` 恢复时跳过已完成节点，直接复用已有输出继续执行。
+- **确定性会话压缩（`src/lib/execution/session-compaction.ts`）**：在 `hermesChat` 与 `hermesChatStream` 进入上下文编译前，若对话历史超过预算触发阈值（默认 `48,000 * 0.7` 字符），折叠较早消息为确定性摘要并提取文件路径与决策钉点（Pinned Facts），同时保留 `system` 消息、首条 `user` 消息与最近 `keepRecent` 条消息，并带防膨胀护栏（摘要不短于被折叠内容时自动放弃压缩）。
+- **常驻核心记忆块（`src/lib/memory-blocks.ts`）**：基于 `MemoryBlock` 模型按 `agentId + label` 维护版本化记忆块（`persona` / `user_prefs` / `active_project`），通过 `/api/agents/[id]/memory-blocks` 管理，并由 Context Compiler 注入 `stablePrefix`，避免在长会话压缩中丢失并维持 Prompt Cache 命中。
+- **延迟工具检索与 MCP 2025 双向交互（`src/lib/tools.ts` · `src/lib/mcp-v2/`）**：新增内置工具 `tool_search`（`searchAvailableTools`）按关键词检索内置与 MCP 工具，降低每轮系统提示膨胀；`McpV2Client` 在 stdio 传输中支持处理服务端主动发起的 JSON-RPC 请求（`onServerRequest`，覆盖 `elicitation / sampling`）。
+- **BM25 混合重排与评估回放门禁（`src/lib/rag/hybrid-search.ts` · `src/lib/evolution/replay-runner.ts`）**：`KnowledgeBaseRetriever` 使用单遍 BM25 + 重要性 + 时效衰减（`hybridRank`）重排检索候选；`runEvaluationReplay()` 配合 `POST /api/agents/[id]/evaluation/replay` 重放历史评估案例并按 `contains` / `not_contains` / `regex` / `max_tokens` / `max_latency_ms` 输出回归得分。
+- **HTTP 远程代码沙箱（`src/lib/sandbox-remote.ts`）**：实现 E2B 风格 HTTP 沙箱网关客户端 `RemoteSandboxProvider`；配置 `REMOTE_SANDBOX_URL` 后自动注册到 `sandbox-provider.ts`（优先级 `firecracker → docker → remote → local`），未配置或不可用时自动降级本地受限沙箱。
 
 ---
 

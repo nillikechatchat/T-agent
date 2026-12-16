@@ -10,7 +10,7 @@
 [![MoonBit](https://img.shields.io/badge/MoonBit-Deterministic_Core-7c3aed?style=for-the-badge)](https://www.moonbitlang.com)
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=next.js)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x_Strict-2563eb?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org)
-[![Tests](https://img.shields.io/badge/Tests-313_Passed-22c55e?style=for-the-badge&logo=vitest)](https://atomgit.com/hongjianjian/T-agent)
+[![Tests](https://img.shields.io/badge/Tests-352_Passed-22c55e?style=for-the-badge&logo=vitest)](https://atomgit.com/hongjianjian/T-agent)
 [![License](https://img.shields.io/badge/License-MIT-0ea5e9?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
 
 **[** [架构总览](#-系统全景架构) **·** [四大技术突破](#-四大核心技术突破) **·** [智能路由与模型发现](#-智能路由负载与远程模型拉取) **·** [快速开始](#-快速开始) **·** [工程质量门禁](#-工程验证与开发命令) **]**
@@ -47,7 +47,7 @@ flowchart TB
     end
 
     subgraph Kernel["⚙️ 四阶段执行内核 (src/lib/execution)"]
-        S1["Stage 1 · Context Compiler<br/>9 源上下文编译 · 字节/耗时遥测"]
+        S1["Stage 1 · Context Compiler<br/>多源并发编译 · MemoryBlock 稳定前缀"]
         S2["Stage 2 · Adaptive Budget Planner<br/>MC 复杂度分级 · Prompt Cache · 动态轮次预算"]
         S3["Stage 3 · Governed Tool Gateway<br/>前置物理拦截 · HITL 风险快照 · MCP v2 流式执行"]
         S4["Stage 4 · Post-Turn Pipeline<br/>确定性验证 · 代码归档 · 经验沉淀 · Harness 进化"]
@@ -105,10 +105,13 @@ sequenceDiagram
     S4->>S4: 异步归档代码产物、沉淀失败经验、推进 EvoSkill 自进化飞轮
 ```
 
-- **Stage 1 · 多源上下文编译器（`context-compiler.ts`）**：统一编排系统提示、运行时人格、长期/短期记忆、前瞻记忆、知识库 RAG、同标签跨智能体共享记忆、静态技能与已进化技能，精确记录每个上下文源的字节体积与编译耗时。
+- **Stage 1 · 多源上下文编译器（`context-compiler.ts`）**：并发编排系统提示、常驻核心记忆块（`MemoryBlock`）、运行时人格、长期/短期记忆、前瞻记忆、知识库 RAG（BM25 混合检索 `hybridRank`）、同标签跨智能体共享记忆、静态技能与已进化技能，并将常驻块注入 `stablePrefix` 以最大化 KV-cache 命中。
 - **Stage 2 · 自适应复杂度与预算规划器（`budget-planner.ts`）**：基于 MC 记忆增长论文实现对话复杂度四级自适应（`simple` / `moderate` / `complex` / `very_complex`），动态分配最大工具轮次（8～25 轮）、压缩策略与稳定 `promptCacheKey`。
+  - **长会话结构化压缩（`session-compaction.ts`）**：当会话历史接近预算上限时，确定性折叠较早消息、提取文件路径与决策钉点（Pinned Facts），并内置防膨胀护栏。
 - **Stage 3 · 治理型工具执行网关（`tool-executor.ts`）**：每次工具执行前经过 MoonBit 物理约束检测与 HITL（Human-in-the-Loop）四级风险评估；高危操作自动生成执行快照并挂起等待人工审批，全程输出 OpenTelemetry Span。
+  - **延迟工具检索 & MCP 2025 双向交互**：内置 `tool_search` 按需检索工具定义避免提示膨胀；`mcp-v2` 支持服务端发起的 `elicitation / sampling` 请求处理；代码沙箱支持 Firecracker / Docker / Remote HTTP (`RemoteSandboxProvider`) / Local 四级降级。
 - **Stage 4 · 回合后置生命周期管道（`post-turn-pipeline.ts`）**：严格遵守流式完整性（在 `done` 事件后异步执行），完成 MoonBit 回复质量验证、代码块语义化自动归档、失败经验向知识库自动晋升，以及 Pi / Harness 技能进化。
+  - **回归回放门禁（`replay-runner.ts`）**：支持通过 `POST /api/agents/[id]/evaluation/replay` 重放历史评估案例并按确定性断言（`contains` / `regex` / `max_tokens` / `max_latency_ms`）输出回归报告。
 
 ---
 
@@ -144,7 +147,7 @@ sequenceDiagram
 
 ### 4. Wavefront DAG 多智能体并行编排与自进化 Harness
 
-- **DAG 波前并行扇出（Wavefront Fan-out / Fan-in）**：`src/lib/workflow-engine.ts` 调用 MoonBit `planWorkflowLayers` 将有向无环图拆解为可并行的拓扑波前层（`layers: string[][]`），同一波前层内无依赖的 Agent 节点使用 `Promise.all` 并行执行，跨层自动汇聚上游输出。
+- **DAG 波前并行扇出 & 持久化断点续跑（Wavefront Fan-out / Fan-in + Checkpoints）**：`src/lib/workflow-engine.ts` 调用 MoonBit `planWorkflowLayers` 将有向无环图拆解为可并行的拓扑波前层（`layers: string[][]`），同层节点使用 `Promise.all` 并行执行并在层边界持久化 `WorkflowRun` 检查点，支持中断后通过 `resumeWorkflowRun` / `POST /api/workflows/runs/[id]/resume` 跳过已完成节点续跑。
 - **结构化子智能体契约（Subagent Contract）**：父智能体委派子任务时自动封装【核心任务 + 执行边界 + 验收标准】结构化契约（`buildSubagentContractPrompt`），杜绝子 Agent 越界操作。
 - **双通道证据与自动进化闭环**：每次交互后自动识别领域分类（`code_review` / `debugging` / `api_design` / `research` / `writing` / `general`），依据确定性验证得分自动打标 `positive` / `negative` 并记录 `artifact + event` 双通道工程证据，持续驱动 `EvoSkill` 技能提炼与回归验证。
 
@@ -159,7 +162,7 @@ sequenceDiagram
 | **开放协议与工具链** | **8 大内置工具** + **19 个预置 MCP 服务器** + **54+ 技能生态** + **7 种 CLI 运行时适配**（Hermes / OpenClaw / Kimi-Code / MiniMax-Code / MiMo-Code / Atom-Code） |
 | **全链路可观测与计费** | OpenTelemetry 标准 Span 树 + SLO 窗口告警 + Token 预算压缩审计 + **多服务商路由负载监控与模型级成本账单** |
 | **企业级安全防线** | Session + TOTP 两步验证 · Double Submit CSRF · AES-256-GCM 密钥加密 · SSRF 内网防护 · 19 类高危 Shell 拦截 · ToolGuard 规则引擎 · `agentId` 行级数据隔离 |
-| **自动化测试覆盖** | **36 个 Vitest 测试套件（313 项测试）+ 8 项 MoonBit 内核测试 100% 通过** |
+| **自动化测试覆盖** | **40 个 Vitest 测试套件（352 项测试）+ 8 项 MoonBit 内核测试 100% 通过** |
 
 ---
 
@@ -217,17 +220,21 @@ T-agent/
 │   ├── app/api/                    # 110+ REST & SSE 流式 API 路由
 │   ├── components/views/           # 13 大核心业务视图与可视化组件
 │   └── lib/
-│       ├── execution/              # ⚙️ 四阶段执行内核 (Compiler / Planner / Executor / Post-Turn)
+│       ├── execution/              # ⚙️ 四阶段执行内核 (Compiler / Planner / Executor / Post-Turn / Compaction)
 │       ├── constraint/             # MoonBit 运行时桥接与异步 Hook 编排器
+│       ├── evolution/              # 自主进化课程、评估数据集、策略守卫与 Replay 回放门禁
 │       ├── protocol-stack/         # 智能模型路由引擎、A2A AgentCard、审计与成本追踪
 │       ├── harness-evolution/      # 轨迹脱敏采集、EvoSkill 技能提炼、记忆重平衡
+│       ├── rag/                    # Agentic RAG 多源检索器与 BM25 混合重排 (hybrid-search)
+│       ├── memory-blocks.ts        # Letta 风格可版本化常驻核心记忆块
 │       ├── provider-discovery.ts   # 服务商预设模板与远程 /models 自动发现
+│       ├── sandbox-remote.ts       # E2B 风格 HTTP 远程沙箱提供者
 │       ├── workflow-engine.ts      # 基于 MoonBit 波前分层的并行 DAG 工作流引擎
 │       ├── engineering-harness.ts  # 双通道工程证据流转与子智能体调用契约
 │       ├── hermes.ts               # Hermes 流式编排主入口
 │       └── llm.ts                  # 统一多模型路由、自动 Failover 与 SSE 流式网关
 ├── prisma/schema.prisma            # 30+ 领域数据模型 (SQLite / PostgreSQL)
-├── tests/                          # 36 个测试文件 / 313 项自动化单元测试
+├── tests/                          # 40 个测试文件 / 352 项自动化单元测试
 └── ARCHITECTURE.md                 # 深度架构设计文档
 ```
 
@@ -243,7 +250,7 @@ npm run moonbit:build    # 编译生成 MoonBit JS Release 产物
 
 # 全栈开发与验证
 npm run dev              # 启动开发服务器 (0.0.0.0:19981)
-npm test                 # 编译 MoonBit 并运行全部 313 项 Vitest 测试
+npm test                 # 编译 MoonBit 并运行全部 352 项 Vitest 测试
 npx tsc --noEmit         # TypeScript 严格类型检查
 npm run build            # 生产环境构建
 ```

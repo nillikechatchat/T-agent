@@ -152,6 +152,23 @@ export async function hermesChat(
   const tracer = getTraceManager()
   const otTrace = tracer.startAgentTrace(agentId || '', options.userId || '', messages[messages.length - 1]?.content || '')
 
+  // 长会话结构化压缩：接近预算时折叠较早消息，同步路径与流式路径保持一致
+  const compaction = compactSessionHistory(messages, {
+    keepRecent: 8,
+    budgetChars: options.compactionBudgetChars,
+  })
+  if (compaction.compacted) {
+    messages = compaction.messages as typeof messages
+    logger.info('会话已压缩', {
+      agentId,
+      conversationId,
+      droppedMessages: compaction.droppedMessages,
+      originalChars: compaction.originalChars,
+      compactedChars: compaction.compactedChars,
+      pinnedFacts: compaction.pinnedFacts.length,
+    })
+  }
+
   const { runtimeType: resolvedRuntimeType, runtimeConfig } = await loadAgentRuntimeConfig(agentId)
   const runtimeType = resolvedRuntimeType as RuntimeType
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')

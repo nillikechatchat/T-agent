@@ -108,6 +108,33 @@ describe('workflow durable checkpoint & resume', () => {
     const checkpoint = JSON.parse(checkpointUpdates[0].checkpoint)
     expect(checkpoint.completedNodeIds).toContain('n1')
     expect(checkpoint.outputs.n1).toBe('节点输出')
+    expect(checkpoint.stepByNodeId?.n1?.output).toBe('节点输出')
+  })
+
+  it('resumes using stepByNodeId even when completedNodeIds order differs from flatOrder', async () => {
+    const checkpoint = {
+      completedNodeIds: ['n2', 'n1'],
+      outputs: { n1: '研究结论', n2: '最终稿件' },
+      steps: [],
+      stepByNodeId: {
+        n1: { agentName: '研究员', agentType: 'general', output: '研究结论', status: 'success', duration: 8, tokens: 12 },
+        n2: { agentName: '写手', agentType: 'general', output: '最终稿件', status: 'success', duration: 9, tokens: 15 },
+      },
+      totalTokens: 27,
+    }
+    mocks.workflowRunFindUnique.mockResolvedValue({
+      id: 'run-12',
+      workflowId: 'wf1',
+      createdBy: 'user-1',
+      input: '输入',
+      status: 'running',
+      checkpoint: JSON.stringify(checkpoint),
+    })
+
+    const result = await executeWorkflow('wf1', '输入', 'user-1', { runId: 'run-12' })
+    expect(mocks.chatCompletion).not.toHaveBeenCalled()
+    expect(result.steps[0].output).toBe('研究结论')
+    expect(result.steps[1].output).toBe('最终稿件')
   })
 
   it('resumes from checkpoint skipping completed nodes', async () => {

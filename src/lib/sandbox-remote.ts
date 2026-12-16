@@ -24,6 +24,23 @@ interface RemoteSandboxProviderConfig {
 
 export const REMOTE_PROVIDER_TYPE: SandboxProviderType = 'remote'
 
+function normalizeRemoteBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/$/, '')
+  if (!trimmed) {
+    throw new Error('Remote sandbox baseUrl 未配置')
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(`Remote sandbox baseUrl 无效: ${trimmed}`)
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Remote sandbox baseUrl 仅支持 http/https: ${parsed.protocol}`)
+  }
+  return trimmed
+}
+
 class RemoteSandbox implements Sandbox {
   readonly id: string
   readonly providerType = REMOTE_PROVIDER_TYPE
@@ -35,10 +52,11 @@ class RemoteSandbox implements Sandbox {
   }
 
   private async call<T>(path: string, body: Record<string, unknown>, timeoutMs?: number): Promise<T> {
+    const baseUrl = normalizeRemoteBaseUrl(this.config.baseUrl)
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs ?? this.config.timeoutMs ?? 30_000)
     try {
-      const response = await fetch(`${this.config.baseUrl.replace(/\/$/, '')}${path}`, {
+      const response = await fetch(`${baseUrl}${path}`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -122,11 +140,12 @@ export class RemoteSandboxProvider implements SandboxProvider {
   }
 
   async createSandbox(options: SandboxOptions): Promise<Sandbox> {
+    const baseUrl = normalizeRemoteBaseUrl(this.config.baseUrl)
     const id = `remote-${options.agentId}-${randomUUID().slice(0, 8)}`
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15_000)
     try {
-      const response = await fetch(`${this.config.baseUrl.replace(/\/$/, '')}/create`, {
+      const response = await fetch(`${baseUrl}/create`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -150,7 +169,8 @@ export class RemoteSandboxProvider implements SandboxProvider {
   async healthCheck(): Promise<boolean> {
     if (!this.config.baseUrl) return false
     try {
-      const response = await fetch(`${this.config.baseUrl.replace(/\/$/, '')}/health`, {
+      const baseUrl = normalizeRemoteBaseUrl(this.config.baseUrl)
+      const response = await fetch(`${baseUrl}/health`, {
         headers: this.config.token ? { authorization: `Bearer ${this.config.token}` } : {},
         signal: AbortSignal.timeout(5_000),
       })
