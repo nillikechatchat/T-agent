@@ -1,14 +1,24 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, type NextRequest } from 'next/server'
 import { db } from '@/lib/db'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { FALLBACK_MODEL } from '@/lib/constants'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 // 模型成本估算：优先使用 AgentRun.inputTokens/outputTokens，旧数据回退 40/60 估算
 // 价格来源：getModelPricing（DB + 自定义服务商）
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  const visibleScope = session.role === 'admin'
+    ? {}
+    : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }
+  const ownedAgentIds = session.role === 'admin'
+    ? null
+    : (await db.agent.findMany({ where: visibleScope, select: { id: true } })).map((agent) => agent.id)
   const runs = await db.agentRun.findMany({
+    where: ownedAgentIds ? { agentId: { in: ownedAgentIds } } : {},
     orderBy: { createdAt: 'desc' },
     take: 1000,
     select: {

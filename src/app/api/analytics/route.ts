@@ -1,17 +1,26 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, type NextRequest } from 'next/server'
 import { db } from '@/lib/db'
 import { FALLBACK_MODEL } from '@/lib/constants'
+import { requireSession } from '@/lib/session-guard'
 import { getRoutingLoadAnalytics } from '@/lib/protocol-stack/route-engine'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  const visibleScope = session.role === 'admin'
+    ? {}
+    : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }
+  const ownedAgentIds = session.role === 'admin'
+    ? null
+    : (await db.agent.findMany({ where: visibleScope, select: { id: true } })).map((agent) => agent.id)
   const [agents, tasks, runs, conversations, routingLoad] = await Promise.all([
-    db.agent.findMany(),
-    db.task.findMany(),
-    db.agentRun.findMany({ orderBy: { createdAt: 'desc' }, take: 500 }),
-    db.conversation.findMany(),
-    getRoutingLoadAnalytics(14).catch(() => null),
+    db.agent.findMany({ where: visibleScope }),
+    db.task.findMany({ where: visibleScope }),
+    db.agentRun.findMany({ where: ownedAgentIds ? { agentId: { in: ownedAgentIds } } : {}, orderBy: { createdAt: 'desc' }, take: 500 }),
+    db.conversation.findMany({ where: visibleScope }),
+    session.role === 'admin' ? getRoutingLoadAnalytics(14).catch(() => null) : Promise.resolve(null),
   ])
 
   const totalAgents = agents.length

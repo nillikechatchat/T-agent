@@ -7,6 +7,13 @@ import {
   resolveSmartRouteCandidates,
   type ResolvedProviderEndpoint,
 } from '@/lib/protocol-stack/route-engine'
+import {
+  acquireGatewaySlot,
+  checkGatewayRequest,
+  recordCircuitFailure,
+  recordCircuitSuccess,
+} from '@/lib/protocol-stack/gateway-policy'
+import { recordLlmCall } from '@/lib/metrics'
 import type { TaskType } from '@/lib/protocol-stack/types'
 
 // ====================================================
@@ -128,6 +135,14 @@ function recordModelCallAsync(params: {
   success: boolean
   errorMessage?: string
 }) {
+  recordLlmCall({
+    duration: params.latencyMs,
+    tokens: params.inputTokens + params.outputTokens,
+    model: params.endpoint.modelId,
+    success: params.success,
+  })
+  if (params.success) recordCircuitSuccess(params.endpoint)
+  else recordCircuitFailure(params.endpoint)
   const cost = calculateCost(
     params.inputTokens,
     params.outputTokens,
@@ -150,6 +165,25 @@ function recordModelCallAsync(params: {
       },
     })
     .catch(() => {})
+}
+
+function createGatewayLimitError(message: string, code: string, retryAfter?: number) {
+  const error = new Error(message) as Error & { code: string; retryAfter?: number }
+  error.name = 'GatewayLimitError'
+  error.code = code
+  error.retryAfter = retryAfter
+  return error
+}
+
+async function assertGatewayAllowed(agentId: string | undefined, maxTokens?: number) {
+  const decision = await checkGatewayRequest({ agentId, estimatedTokens: maxTokens })
+  if (!decision.allowed) {
+    throw createGatewayLimitError(
+      decision.message || '模型网关请求已被限流',
+      decision.code || 'GATEWAY_RATE_LIMITED',
+      decision.retryAfter
+    )
+  }
 }
 
 function getCustomModelConfigError(model: string): string {
@@ -372,6 +406,7 @@ export async function chatCompletion(
   }
   const temperature = options.temperature ?? 0.7
   const taskType = options.taskType || inferTaskTypeFromMessages(messages)
+  await assertGatewayAllowed(options.agentId, options.maxTokens)
   const smartRoute = await resolveSmartRouteCandidates({
     requestedModel: model,
     taskType,
@@ -403,6 +438,8 @@ export async function chatCompletion(
 
   let lastError: Error | null = null
   const maxAttempts = Math.min(candidates.length, 2)
+  const releaseSlot = acquireGatewaySlot(options.agentId)
+  try {
   for (let i = 0; i < maxAttempts; i++) {
     const endpoint = candidates[i]
     const startTime = Date.now()
@@ -440,6 +477,9 @@ export async function chatCompletion(
     }
   }
   throw lastError || new Error(getCustomModelConfigError(model))
+  } finally {
+    releaseSlot()
+  }
 }
 
 // ====================================================
@@ -891,6 +931,16 @@ export async function* streamChatCompletion(
   }
   const temperature = options.temperature ?? 0.7
   const taskType = options.taskType || inferTaskTypeFromMessages(messages)
+  const gatewayDecision = await checkGatewayRequest({
+    agentId: options.agentId,
+    estimatedTokens: options.maxTokens,
+  })
+  if (!gatewayDecision.allowed) {
+    yield { type: 'error', error: gatewayDecision.message || '模型网关请求已被限流' }
+    return
+  }
+  const releaseSlot = acquireGatewaySlot(options.agentId)
+  try {
   const smartRoute = await resolveSmartRouteCandidates({
     requestedModel: model,
     taskType,
@@ -1002,6 +1052,9 @@ export async function* streamChatCompletion(
 
   if (lastError) throw lastError
   if (lastErrorMsg) yield { type: 'error', error: lastErrorMsg }
+  } finally {
+    releaseSlot()
+  }
 }
 
 // aihot API 客户端（AI 资讯/论文数据源）

@@ -8,6 +8,7 @@ import {
 import { createNamedLogger } from '@/lib/logger'
 import type { TaskType, ModelRouteData } from '@/lib/protocol-stack/types'
 import { getProviderModels } from '@/lib/protocol-stack/provider-registry'
+import { isCircuitOpen } from '@/lib/protocol-stack/gateway-policy'
 
 const logger = createNamedLogger('route-engine')
 
@@ -395,6 +396,7 @@ export async function resolveSmartRouteCandidates(options: {
     .map((scored: MoonBitRouteCandidateScore) => {
       const raw = rawById.get(scored.id)
       if (!raw) return null
+      const circuitOpen = isCircuitOpen({ providerId: raw.providerId, modelId: raw.modelId })
       return {
         routeId: raw.id,
         providerId: raw.providerId,
@@ -404,13 +406,17 @@ export async function resolveSmartRouteCandidates(options: {
         modelId: raw.modelId,
         taskType: raw.taskType,
         score: scored.score,
-        healthy: scored.healthy,
-        reason: scored.reason,
+        healthy: scored.healthy && !circuitOpen,
+        reason: circuitOpen ? 'circuit_open_cooldown' : scored.reason,
         inputPricePerMillion: raw.inputPrice,
         outputPricePerMillion: raw.outputPrice,
       }
     })
     .filter((item): item is ResolvedProviderEndpoint => item !== null)
+    .sort((left, right) => {
+      if (left.healthy !== right.healthy) return left.healthy ? -1 : 1
+      return right.score - left.score
+    })
 
   return {
     strategy,
@@ -420,7 +426,8 @@ export async function resolveSmartRouteCandidates(options: {
 }
 
 export async function getRoutingLoadAnalytics(days = 14) {
-  const since = new Date(Date.now() - days * 86_400_000)
+  const safeDays = Math.min(90, Math.max(1, Math.round(days) || 14))
+  const since = new Date(Date.now() - safeDays * 86_400_000)
   const [strategy, customProviders, explicitRoutes, callLogs, agentRuns] =
     await Promise.all([
       getRoutingStrategy(),
@@ -429,12 +436,12 @@ export async function getRoutingLoadAnalytics(days = 14) {
       db.modelCallLog.findMany({
         where: { createdAt: { gte: since } },
         orderBy: { createdAt: 'desc' },
-        take: 2000,
+        take: 10_000,
       }),
       db.agentRun.findMany({
         where: { createdAt: { gte: since } },
         orderBy: { createdAt: 'desc' },
-        take: 1000,
+        take: 2000,
       }),
     ])
 
@@ -451,6 +458,8 @@ export async function getRoutingLoadAnalytics(days = 14) {
     cost: number
     success: boolean
     createdAt: Date
+    agentId: string
+    errorMessage: string
   }
 
   const unifiedCalls: UnifiedCall[] = []
@@ -467,6 +476,8 @@ export async function getRoutingLoadAnalytics(days = 14) {
       cost: log.costUsd,
       success: log.success,
       createdAt: log.createdAt,
+        agentId: log.agentId || '',
+        errorMessage: log.errorMessage || '',
     })
   }
 
@@ -491,11 +502,69 @@ export async function getRoutingLoadAnalytics(days = 14) {
         cost: run.cost,
         success: run.status === 'success',
         createdAt: run.createdAt,
+        agentId: run.agentId || '',
+        errorMessage: run.status === 'success' ? '' : run.status,
       })
     }
   }
 
   const totalCalls = unifiedCalls.length
+  const totalSuccesses = unifiedCalls.filter((call) => call.success).length
+  const failedCalls = totalCalls - totalSuccesses
+  const totalInputTokens = unifiedCalls.reduce((sum, call) => sum + call.inputTokens, 0)
+  const totalOutputTokens = unifiedCalls.reduce((sum, call) => sum + call.outputTokens, 0)
+  const totalCost = unifiedCalls.reduce((sum, call) => sum + call.cost, 0)
+  const allLatencies = unifiedCalls.filter((call) => call.latencyMs > 0).map((call) => call.latencyMs)
+  const percentile = (values: number[], ratio: number) => {
+    if (values.length === 0) return 0
+    const sorted = [...values].sort((left, right) => left - right)
+    return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * ratio) - 1)]
+  }
+  const errorCategories = new Map<string, number>()
+  for (const call of unifiedCalls) {
+    if (call.success) continue
+    const message = call.errorMessage.toLowerCase()
+    const category = /429|rate limit|too many requests|频繁/.test(message)
+      ? 'rate_limit'
+      : /timeout|timed out|超时|abort/.test(message)
+        ? 'timeout'
+        : /401|403|unauthorized|forbidden|api key|authentication|权限/.test(message)
+          ? 'authentication'
+          : /econnrefused|enotfound|fetch failed|network|连接|dns/.test(message)
+            ? 'network'
+            : /5\d\d|server error|bad gateway|unavailable/.test(message)
+              ? 'upstream_5xx'
+              : 'unknown'
+    errorCategories.set(category, (errorCategories.get(category) ?? 0) + 1)
+  }
+  const agentMap = new Map<string, { agentId: string; calls: number; failed: number; totalTokens: number; cost: number }>()
+  const dailyMap = new Map<string, { date: string; calls: number; failed: number; totalTokens: number; cost: number }>()
+  for (const call of unifiedCalls) {
+    if (call.agentId) {
+      const agent = agentMap.get(call.agentId) ?? { agentId: call.agentId, calls: 0, failed: 0, totalTokens: 0, cost: 0 }
+      agent.calls++
+      if (!call.success) agent.failed++
+      agent.totalTokens += call.inputTokens + call.outputTokens
+      agent.cost += call.cost
+      agentMap.set(call.agentId, agent)
+    }
+    const date = call.createdAt.toISOString().slice(0, 10)
+    const daily = dailyMap.get(date) ?? { date, calls: 0, failed: 0, totalTokens: 0, cost: 0 }
+    daily.calls++
+    if (!call.success) daily.failed++
+    daily.totalTokens += call.inputTokens + call.outputTokens
+    daily.cost += call.cost
+    dailyMap.set(date, daily)
+  }
+  const recentErrors = callLogs.filter((log) => !log.success).slice(0, 12).map((log) => ({
+    id: log.id,
+    createdAt: log.createdAt,
+    agentId: log.agentId,
+    providerName: providerNameMap.get(log.providerId) || log.providerId,
+    modelName: log.modelName,
+    latencyMs: log.latencyMs,
+    errorMessage: log.errorMessage.slice(0, 240),
+  }))
   const nodeMap = new Map<
     string,
     {
@@ -700,11 +769,32 @@ export async function getRoutingLoadAnalytics(days = 14) {
 
   return {
     strategy,
+    windowDays: safeDays,
     totalCalls,
+    successfulCalls: totalSuccesses,
+    failedCalls,
+    errorRate: totalCalls > 0 ? Math.round((failedCalls / totalCalls) * 1000) / 10 : 0,
+    totalInputTokens,
+    totalOutputTokens,
+    totalTokens: totalInputTokens + totalOutputTokens,
+    totalCost: Math.round(totalCost * 10000) / 10000,
+    avgLatencyMs: allLatencies.length > 0 ? Math.round(allLatencies.reduce((sum, value) => sum + value, 0) / allLatencies.length) : 0,
+    p50LatencyMs: percentile(allLatencies, 0.5),
+    p95LatencyMs: percentile(allLatencies, 0.95),
+    p99LatencyMs: percentile(allLatencies, 0.99),
     activeRouteRules: explicitRoutes.filter((r) => r.enabled).length,
     routes: explicitRoutes,
     nodes,
     byProvider,
     byTaskType,
+    byAgent: Array.from(agentMap.values())
+      .map((agent) => ({ ...agent, cost: Math.round(agent.cost * 10000) / 10000 }))
+      .sort((left, right) => right.calls - left.calls)
+      .slice(0, 20),
+    daily: Array.from(dailyMap.values()).sort((left, right) => left.date.localeCompare(right.date)),
+    errorCategories: Array.from(errorCategories.entries())
+      .map(([category, count]) => ({ category, count, share: failedCalls > 0 ? Math.round((count / failedCalls) * 1000) / 10 : 0 }))
+      .sort((left, right) => right.count - left.count),
+    recentErrors,
   }
 }

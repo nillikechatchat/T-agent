@@ -18,7 +18,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Activity, Zap, DollarSign, Cpu, Coins, Route, Server } from 'lucide-react'
+import { Activity, Zap, DollarSign, Cpu, Coins, Route, Server, Gauge, ShieldAlert, Clock3 } from 'lucide-react'
 import {
   ResponsiveContainer, ComposedChart, Bar, Line, BarChart, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip as RTooltip, AreaChart, Area,
@@ -184,7 +184,28 @@ export function UsageView({ hideHeader = false }: { hideHeader?: boolean }) {
 
       {/* 智能路由负载与服务商健康监控 */}
       {routingLoad && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              { icon: Route, label: `网关调用 · ${routingLoad.windowDays || 14}天`, value: fmtNum(routingLoad.totalCalls || 0), hint: `${fmtNum(routingLoad.totalTokens || 0)} Tokens` },
+              { icon: ShieldAlert, label: '网关错误率', value: `${routingLoad.errorRate || 0}%`, hint: `${routingLoad.failedCalls || 0} 次失败` },
+              { icon: Gauge, label: 'P95 / P99 延迟', value: `${routingLoad.p95LatencyMs || 0}ms`, hint: `P99 ${routingLoad.p99LatencyMs || 0}ms` },
+              { icon: DollarSign, label: '网关记录成本', value: fmtCost(routingLoad.totalCost || 0), hint: `P50 ${routingLoad.p50LatencyMs || 0}ms` },
+            ].map((item, index) => (
+              <Card key={index}>
+                <CardContent className="p-4">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[10px] text-muted-foreground uppercase tracking-wide">{item.label}</span>
+                    <item.icon className="h-4 w-4 text-cyan-500" />
+                  </div>
+                  <div className="text-xl font-bold tabular-nums">{item.value}</div>
+                  <div className="text-[10px] text-muted-foreground mt-0.5">{item.hint}</div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <Card className="lg:col-span-2">
             <CardHeader className="pb-2">
               <div className="flex items-center justify-between flex-wrap gap-2">
@@ -308,6 +329,105 @@ export function UsageView({ hideHeader = false }: { hideHeader?: boolean }) {
               )}
             </CardContent>
           </Card>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <Card className="lg:col-span-2">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+                <Activity className="h-3.5 w-3.5 text-cyan-500" />
+                网关调用与失败趋势
+              </CardTitle>
+              <CardDescription className="text-xs">按 UTC 日期聚合模型调用日志，观察流量、失败与 Token 变化</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ResponsiveContainer width="100%" height={210}>
+                <ComposedChart data={routingLoad.daily || []}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} opacity={0.5} />
+                  <XAxis dataKey="date" tick={chartColors.tick} stroke={chartColors.axis} tickFormatter={(value) => String(value).slice(5)} />
+                  <YAxis tick={chartColors.tick} stroke={chartColors.axis} />
+                  <RTooltip contentStyle={tooltipStyle} />
+                  <Bar dataKey="calls" name="调用" fill="var(--chart-1)" radius={[3,3,0,0]} />
+                  <Line type="monotone" dataKey="failed" name="失败" stroke="var(--chart-5)" strokeWidth={2} dot={false} />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+                <ShieldAlert className="h-3.5 w-3.5 text-rose-500" />
+                错误分类
+              </CardTitle>
+              <CardDescription className="text-xs">近窗口失败请求的可归因分布</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2.5">
+              {(routingLoad.errorCategories || []).length === 0 ? (
+                <div className="py-8 text-center text-xs text-muted-foreground">暂无失败记录</div>
+              ) : (
+                (routingLoad.errorCategories || []).map((error: any) => (
+                  <div key={error.category} className="space-y-1 text-xs">
+                    <div className="flex justify-between gap-2">
+                      <span className="font-mono truncate">{error.category}</span>
+                      <span className="tabular-nums text-muted-foreground">{error.count} · {error.share}%</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                      <div className="h-full rounded-full bg-rose-500" style={{ width: `${error.share}%` }} />
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {(routingLoad.recentErrors || []).length > 0 && (
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm font-semibold flex items-center gap-1.5">
+                <Clock3 className="h-3.5 w-3.5 text-amber-500" />
+                最近异常调用
+              </CardTitle>
+              <CardDescription className="text-xs">仅展示错误摘要，不包含 API Key、请求正文或用户数据</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="rounded-md border border-border/60 overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="text-[11px]">
+                      <TableHead>时间</TableHead>
+                      <TableHead>服务商 / 模型</TableHead>
+                      <TableHead>智能体</TableHead>
+                      <TableHead className="text-right">耗时</TableHead>
+                      <TableHead>错误摘要</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {routingLoad.recentErrors.map((error: any) => (
+                      <TableRow key={error.id} className="text-xs">
+                        <TableCell className="whitespace-nowrap text-muted-foreground">
+                          {new Date(error.createdAt).toLocaleString('zh-CN', { hour12: false })}
+                        </TableCell>
+                        <TableCell className="max-w-[220px]">
+                          <div className="font-medium truncate">{error.providerName}</div>
+                          <div className="font-mono text-[10px] text-muted-foreground truncate">{error.modelName}</div>
+                        </TableCell>
+                        <TableCell className="font-mono text-[10px] text-muted-foreground">{error.agentId || 'system'}</TableCell>
+                        <TableCell className="text-right font-mono whitespace-nowrap">{error.latencyMs}ms</TableCell>
+                        <TableCell className="max-w-[420px]">
+                          <span className="line-clamp-2 text-rose-600 dark:text-rose-400" title={error.errorMessage}>
+                            {error.errorMessage || '未知错误'}
+                          </span>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        )}
         </div>
       )}
 

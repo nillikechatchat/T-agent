@@ -17,15 +17,16 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  const includeGlobal = session.role === 'admin'
   const { searchParams } = new URL(req.url)
   const days = Math.min(90, Math.max(1, Number(searchParams.get('days')) || 14))
   const [routes, analytics] = await Promise.all([
-    listRoutes(),
-    getRoutingLoadAnalytics(days),
+    includeGlobal ? listRoutes() : [],
+    includeGlobal ? getRoutingLoadAnalytics(days) : Promise.resolve(null),
   ])
   return NextResponse.json({
     routes,
-    strategy: analytics.strategy,
+    strategy: analytics?.strategy ?? 'weighted_score',
     analytics,
   })
 }
@@ -58,6 +59,7 @@ export async function PATCH(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  if (session.role !== 'admin') return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
   const body = await req.json().catch(() => ({}))
   const strategy = body.strategy as LoadBalanceStrategy | undefined
   if (

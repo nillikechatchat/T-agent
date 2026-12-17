@@ -64,7 +64,11 @@ export async function evaluateSloAlerts(now = Date.now(), dailyBudget = Number(p
   ]
   for (const rule of rules) {
     if (rule.threshold > 0 && rule.observedValue >= rule.threshold) {
-      await db.sloAlert.create({ data: rule })
+      const duplicate = await db.sloAlert.findFirst({
+        where: { signal: rule.signal, window: rule.window, status: 'open' },
+        select: { id: true },
+      }).catch(() => null)
+      if (!duplicate) await db.sloAlert.create({ data: rule })
     }
   }
   return metrics

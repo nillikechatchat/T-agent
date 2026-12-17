@@ -354,6 +354,12 @@ FSM 转换规则、9 大行为检测器及风险评分由 `moonbit/` 中的 Moon
 
 `src/lib/telemetry-exporter.ts` 将终态 Span 异步加入持久化 `TelemetryExportJob`。导出器按 100 条批次处理 OTLP HTTP JSON 与 Langfuse 数据，失败时按五档退避转入死信；内存缓冲优先保留异常遥测。`ObservabilityPolicy`、`TelemetryAggregateBucket`、`SloAlert` 与 `TelemetryAccessAudit` 支持环境采样、原始数据聚合保留、SLO 告警和详情访问审计。分析 API 以用户范围返回 Trace 和 Span 树，管理员支持跨用户聚合与死信重试。
 
+### 模型网关治理与监控
+
+`src/lib/protocol-stack/gateway-policy.ts` 在统一模型入口提供进程内治理：默认每个 Agent 每分钟 60 次、并发 8 次、平台每分钟 600 次；连续 5 次失败后熔断 30 秒，半开冷却期允许重新探测。`GATEWAY_AGENT_DAILY_TOKEN_BUDGET` 与 `GATEWAY_DAILY_COST_BUDGET_CNY` 默认关闭，开启后基于最近 24 小时 `ModelCallLog` 预检；预算查询失败只记录告警并放行。限流、并发与熔断状态均为单实例内存状态，多实例部署应替换为 Redis 等共享存储。
+
+`recordModelCallAsync()` 同时更新进程指标、成功/失败熔断状态和持久化调用日志。`getRoutingLoadAnalytics()` 在路由负载之外计算总调用量、错误率、输入/输出 Token、成本、P50/P95/P99 延迟、错误类别、Agent 排行、UTC 日趋势与最近错误摘要。`/api/analytics` 和 `/api/analytics/cost` 要求登录，普通用户仅能查看自己及系统默认 Agent；全局服务商分析与 `/api/gateway/status` 仅管理员可访问。SLO 巡检每 5 分钟随调度器执行，相同 `signal + window` 的未恢复告警不会重复创建。
+
 `src/lib/token-optimization.ts` 在模型调用前将系统提示、当前用户消息和可选历史上下文构造成可排序片段，以必需性、优先级、相关性与新鲜度在作用域预算内选择内容。聊天调用基于当前请求识别高风险、创意、确定性和常规任务，分别选择保守、平衡、激进的预算档位；缓存归因键仅由智能体、策略版本和稳定系统前缀摘要派生。`token-optimization-service.ts` 按智能体策略、全局策略、内置默认策略的顺序解析预算，并将上下文摘要、估算节省、回退使用、质量状态、任务等级、压缩档位和缓存归因异步持久化。Hermes、群聊、工作流和子智能体共享基础规划；主预算无法容纳必需上下文时仅扩展到策略声明的回退预算。`/api/analytics/token-optimization` 按智能体可见范围查询指标，策略写入限管理员权限。
 
 `src/lib/engineering-harness.ts` 提供风险分级工程流程：低风险改动从实现阶段开始，标准和高风险改动依次经过需求、设计、实现和验证。每个必经阶段同时要求工件路径和工具事件，阶段推进失败会返回明确原因；状态事件可用于后续接入持久化审计与门禁。

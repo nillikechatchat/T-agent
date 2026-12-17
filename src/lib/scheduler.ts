@@ -296,6 +296,7 @@ const globalForScheduler = globalThis as unknown as {
 let schedulerTimer: ReturnType<typeof setInterval> | null =
   globalForScheduler.__tagentSchedulerTimer ?? null
 let running = false
+let lastSloEvaluationAt = 0
 
 // 检查并执行到期任务
 async function tick() {
@@ -354,6 +355,16 @@ async function tick() {
     logger.error('前瞻记忆 tick 出错', { error: (e as Error).message })
   } finally {
     running = false
+  }
+
+  if (now.getTime() - lastSloEvaluationAt >= 5 * 60_000) {
+    lastSloEvaluationAt = now.getTime()
+    try {
+      const { evaluateSloAlerts } = await import('@/lib/observability-service')
+      await evaluateSloAlerts(now.getTime())
+    } catch (e) {
+      logger.warn('SLO 告警巡检失败', { error: (e as Error).message })
+    }
   }
 }
 
