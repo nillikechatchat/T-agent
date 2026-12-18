@@ -27,6 +27,7 @@ const SESSION_COOKIE = 't-agent-session'
 const CSRF_COOKIE = 't-agent-csrf'
 const CSRF_HEADER = 'x-csrf-token'
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const REQUEST_START_HEADER = 'x-tagent-request-start'
 
 // 需要额外限流兜底的高危接口（路径前缀）
 const RATE_LIMITED_PATHS = [
@@ -102,6 +103,7 @@ function checkRateLimit(req: NextRequest): boolean {
 
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl
+  const requestStartedAt = Date.now()
 
   // 1. 公开路径 / 静态资源放行
   if (isPublicPath(pathname) || isStaticAsset(pathname)) {
@@ -155,7 +157,9 @@ export function proxy(req: NextRequest) {
   }
 
   // 5. 安全响应头
-  const res = NextResponse.next()
+  const requestHeaders = new Headers(req.headers)
+  requestHeaders.set(REQUEST_START_HEADER, String(requestStartedAt))
+  const res = NextResponse.next({ request: { headers: requestHeaders } })
   res.headers.set('X-Content-Type-Options', 'nosniff')
   res.headers.set('X-Frame-Options', 'DENY')
   res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')

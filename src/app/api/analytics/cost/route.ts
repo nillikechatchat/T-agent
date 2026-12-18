@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { FALLBACK_MODEL } from '@/lib/constants'
 import { requireSession } from '@/lib/session-guard'
+import { withApiMetrics } from '@/lib/api-response-metrics'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,7 +11,7 @@ export const dynamic = 'force-dynamic'
 // 价格来源：getModelPricing（DB + 自定义服务商）
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
+  if (!session.ok) return withApiMetrics(req, session.response)
   const visibleScope = session.role === 'admin'
     ? {}
     : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }
@@ -33,19 +34,19 @@ export async function GET(req: NextRequest) {
     },
   })
 
-  // 价格缓存：避免对同一模型重复查询 DB
-  const pricingCache = new Map<string, {
-    input: number
-    output: number
-    currency: string
-    source: 'db'
-  } | null>()
+  const pricingByModel = new Map<string, Awaited<ReturnType<typeof getModelPricing>>>()
+  const pricingRequests = new Map<string, ReturnType<typeof getModelPricing>>()
 
-  async function getPricing(modelKey: string) {
-    if (pricingCache.has(modelKey)) return pricingCache.get(modelKey)!
-    const p = await getModelPricing(modelKey)
-    pricingCache.set(modelKey, p)
-    return p
+  function getPricing(modelKey: string) {
+    if (pricingByModel.has(modelKey)) return Promise.resolve(pricingByModel.get(modelKey))
+    const pending = pricingRequests.get(modelKey)
+    if (pending) return pending
+    const request = getModelPricing(modelKey).then((pricing) => {
+      pricingByModel.set(modelKey, pricing)
+      return pricing
+    }).finally(() => pricingRequests.delete(modelKey))
+    pricingRequests.set(modelKey, request)
+    return request
   }
 
   // 解析单次运行的实际 token 数：优先用存储值，旧数据回退 40/60 估算
@@ -71,9 +72,13 @@ export async function GET(req: NextRequest) {
     estimatedRuns: number // 使用 40/60 估算的运行次数
   }>()
 
-  for (const r of runs) {
+  const runPricing = await Promise.all(
+    runs.map((run) => getPricing(run.model || FALLBACK_MODEL))
+  )
+
+  for (const [runIndex, r] of runs.entries()) {
     const modelKey = r.model || FALLBACK_MODEL
-    const pricing = await getPricing(modelKey)
+    const pricing = runPricing[runIndex]
     const priceInput = pricing?.input ?? 0
     const priceOutput = pricing?.output ?? 0
     const priceSource = pricing?.source ?? 'unknown'
@@ -150,7 +155,7 @@ export async function GET(req: NextRequest) {
   const dailyAvgCost = totalCost / 14
   const monthlyEst = Math.round(dailyAvgCost * 30 * 100) / 100
 
-  return NextResponse.json({
+  return withApiMetrics(req, NextResponse.json({
     costByModel,
     dailyCost,
     totalCost: Math.round(totalCost * 1000) / 1000,
@@ -161,5 +166,5 @@ export async function GET(req: NextRequest) {
     freeModels: costByModel.filter((m) => m.pricing.input === 0 && m.pricing.output === 0).length,
     paidModels: costByModel.filter((m) => m.pricing.input > 0 || m.pricing.output > 0).length,
     currency: 'CNY',
-  })
+  }))
 }

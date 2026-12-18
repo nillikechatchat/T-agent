@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { validatePath } from '@/lib/workspace'
+import { getWorkspacePath, validatePath } from '@/lib/workspace'
+import path from 'path'
 
 describe('workspace 路径校验', () => {
   it('合法相对路径应通过', () => {
@@ -83,5 +84,14 @@ describe('路径穿越变体', () => {
   it('含 .. 前缀的文件名应被拒绝', () => {
     expect(validatePath('..hidden')).toBe(false)
     expect(validatePath('..config')).toBe(false)
+  })
+})
+
+describe('workspace 根目录边界', () => {
+  it('只接受安全的智能体目录标识', () => {
+    expect(getWorkspacePath('agent-1')).toBe(path.resolve(process.cwd(), 'workspaces', 'agent-1'))
+    expect(() => getWorkspacePath('../outside')).toThrow('非法的智能体工作区标识')
+    expect(() => getWorkspacePath('/tmp/outside')).toThrow('非法的智能体工作区标识')
+    expect(() => getWorkspacePath('a'.repeat(129))).toThrow('非法的智能体工作区标识')
   })
 })

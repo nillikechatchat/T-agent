@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { decryptApiKey } from '@/lib/crypto'
+import { getDecryptedProviderApiKey } from '@/lib/provider-config-cache'
 import {
   selectOptimalRouteWithMoonBit,
   type MoonBitRouteCandidateMetrics,
@@ -274,7 +274,7 @@ export async function resolveSmartRouteCandidates(options: {
       providerId: cp.id,
       providerName: cp.name,
       baseUrl: cp.baseUrl,
-      apiKey: decryptApiKey(cp.apiKey),
+      apiKey: getDecryptedProviderApiKey(cp),
       modelId: r.modelName,
       taskType: (r.taskType as TaskType) || 'general',
       priority: r.priority || 60,
@@ -305,7 +305,7 @@ export async function resolveSmartRouteCandidates(options: {
           providerId: cp.id,
           providerName: cp.name,
           baseUrl: cp.baseUrl,
-          apiKey: decryptApiKey(cp.apiKey),
+          apiKey: getDecryptedProviderApiKey(cp),
           modelId: m.id,
           taskType: inferredTask,
           priority: 50,

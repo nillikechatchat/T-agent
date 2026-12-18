@@ -1,6 +1,5 @@
 import { db } from '@/lib/db'
 import { MAX_TOKENS, TIMEOUT } from '@/lib/constants'
-import { decryptApiKey } from '@/lib/crypto'
 import { calculateCost } from '@/lib/models'
 import {
   inferTaskTypeFromMessages,
@@ -14,6 +13,7 @@ import {
   recordCircuitSuccess,
 } from '@/lib/protocol-stack/gateway-policy'
 import { recordLlmCall } from '@/lib/metrics'
+import { getDecryptedProviderApiKey } from '@/lib/provider-config-cache'
 import type { TaskType } from '@/lib/protocol-stack/types'
 
 // ====================================================
@@ -117,7 +117,7 @@ async function resolveCustomProviderModel(model: string): Promise<{
       providerId: cp.id,
       providerName: cp.name,
       baseUrl: cp.baseUrl,
-      apiKey: decryptApiKey(cp.apiKey),
+      apiKey: getDecryptedProviderApiKey(cp),
       modelId: parsed.modelId,
     }
   }
@@ -254,7 +254,7 @@ export async function findCustomProviderForModel(modelId: string): Promise<{
           providerId: p.id,
           providerName: p.name,
           baseUrl: p.baseUrl,
-          apiKey: decryptApiKey(p.apiKey),
+          apiKey: getDecryptedProviderApiKey(p),
           modelId: found.id,
         }
       }

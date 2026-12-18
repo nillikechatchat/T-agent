@@ -8,6 +8,7 @@
 import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
+import { hybridRank } from '@/lib/rag/hybrid-search'
 
 // ----------------------------------------------------
 // 记忆治理常量
@@ -310,44 +311,70 @@ class MemoryModule {
   async retrieve(
     agentId: string,
     query: string,
-    opts?: { limit?: number }
+    opts?: { limit?: number; trackAccess?: boolean }
   ): Promise<MemoryItem[]> {
     const limit = Math.min(opts?.limit ?? 10, 50)
-    // 关键词切分：支持空格与中英文标点（提升中文查询命中率）
-    const keywords = query.trim().split(/[\s，。、,.;；！？!?]+/).filter((k) => k.length >= 2)
-    if (keywords.length === 0) return []
+    const normalizedQuery = query.trim().slice(0, 500)
+    if (normalizedQuery.length < 2) return []
 
-    // 构造 OR 条件：整句匹配 + 各关键词匹配 content/tags/summary
+    const keywords = [...new Set(
+      normalizedQuery.match(/[一-鿿]{2,}|[a-zA-Z0-9_.-]{2,}/g) || []
+    )].slice(0, 8)
+    const searchTerms = [...new Set([
+      normalizedQuery.slice(0, 200),
+      ...keywords.flatMap((keyword) => {
+        if (!/[一-鿿]/.test(keyword) || keyword.length <= 4) return [keyword]
+        return Array.from(
+          { length: Math.min(keyword.length - 1, 12) },
+          (_, index) => keyword.slice(index, index + 2)
+        )
+      }),
+    ])].filter((keyword) => keyword.length >= 2)
+    if (searchTerms.length === 0) return []
+
     const orClauses = [
-      { content: { contains: query.slice(0, 200) } },
-      ...keywords.flatMap((kw) => [
+      ...searchTerms.flatMap((kw) => [
         { content: { contains: kw } },
         { tags: { contains: kw } },
         { summary: { contains: kw } },
       ]),
     ]
 
+    const candidateLimit = Math.min(100, Math.max(limit * 4, 30))
     const items = await db.memory.findMany({
       where: {
         agentId,
         AND: [{ OR: orClauses }],
       },
       orderBy: [{ importance: 'desc' }, { lastAccessed: 'desc' }],
-      take: limit,
+      take: candidateLimit,
     })
+    const ranked = hybridRank(
+      items.map((item) => ({
+        ...item,
+        title: '',
+        tags: item.tags,
+        updatedAt: item.lastAccessed,
+      })),
+      normalizedQuery,
+      { limit, importanceWeight: 0.75, recencyHalfLifeDays: 30 }
+    )
 
-    // 异步批量更新访问次数（单次 updateMany，避免 N+1 写锁争用）
-    if (items.length > 0) {
+    if (opts?.trackAccess !== false && ranked.length > 0) {
       const now = new Date()
       db.memory
-        .updateMany({
-          where: { id: { in: items.map((m) => m.id) } },
+        .updateMany?.({
+          where: { id: { in: ranked.map((m) => m.id) }, agentId },
           data: { accessCount: { increment: 1 }, lastAccessed: now },
         })
         .catch(() => {})
     }
 
-    return items as MemoryItem[]
+    return ranked.map((item) => {
+      const { score, ...memory } = item
+      void score
+      return memory as MemoryItem
+    })
   }
 
   /**

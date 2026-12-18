@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { decryptApiKey, encryptApiKey, isSSRFSafe } from '@/lib/crypto'
 import { requireSession } from '@/lib/session-guard'
+import { invalidateProviderApiKeyCache } from '@/lib/provider-config-cache'
+import { invalidateModelPricingCache } from '@/lib/models'
+import { withApiMetrics } from '@/lib/api-response-metrics'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,12 +40,12 @@ function maskKey(key: string): string {
 // GET /api/providers/custom/[id] — 单个详情（apiKey 脱敏）
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
+  if (!session.ok) return withApiMetrics(req, session.response)
 
   const { id } = await params
   const p = await db.customProvider.findUnique({ where: { id } })
-  if (!p) return NextResponse.json({ error: '未找到' }, { status: 404 })
-  return NextResponse.json({
+  if (!p) return withApiMetrics(req, NextResponse.json({ error: '未找到' }, { status: 404 }))
+  return withApiMetrics(req, NextResponse.json({
     provider: {
       id: p.id,
       name: p.name,
@@ -54,7 +57,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
     },
-  })
+  }))
 }
 
 // PATCH /api/providers/custom/[id] — 更新
@@ -62,21 +65,21 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 // models 支持 [{ id, name, inputPrice?, outputPrice? }]，价格为元/百万 token
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
+  if (!session.ok) return withApiMetrics(req, session.response)
 
   const { id } = await params
   const body = await req.json()
   const existing = await db.customProvider.findUnique({ where: { id } })
-  if (!existing) return NextResponse.json({ error: '未找到' }, { status: 404 })
+  if (!existing) return withApiMetrics(req, NextResponse.json({ error: '未找到' }, { status: 404 }))
   if (session.role !== 'admin' && existing.createdBy !== session.userId && existing.createdBy !== '') {
-    return NextResponse.json({ error: '无权修改' }, { status: 403 })
+    return withApiMetrics(req, NextResponse.json({ error: '无权修改' }, { status: 403 }))
   }
 
   const data: Record<string, unknown> = {}
   if (body.name !== undefined) data.name = String(body.name)
   if (body.baseUrl !== undefined) {
     if (!isSSRFSafe(String(body.baseUrl))) {
-      return NextResponse.json({ error: 'baseUrl 不安全：不允许指向内网或元数据服务' }, { status: 400 })
+      return withApiMetrics(req, NextResponse.json({ error: 'baseUrl 不安全：不允许指向内网或元数据服务' }, { status: 400 }))
     }
     data.baseUrl = String(body.baseUrl)
   }
@@ -93,7 +96,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   const updated = await db.customProvider.update({ where: { id }, data })
-  return NextResponse.json({
+  invalidateProviderApiKeyCache(id)
+  invalidateModelPricingCache()
+  return withApiMetrics(req, NextResponse.json({
     provider: {
       id: updated.id,
       name: updated.name,
@@ -103,21 +108,23 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       models: normalizeModels(JSON.parse(updated.models || '[]')),
       enabled: updated.enabled,
     },
-  })
+  }))
 }
 
 // DELETE /api/providers/custom/[id] — 删除
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
+  if (!session.ok) return withApiMetrics(req, session.response)
 
   const { id } = await params
   const existing = await db.customProvider.findUnique({ where: { id } })
-  if (!existing) return NextResponse.json({ error: '未找到' }, { status: 404 })
+  if (!existing) return withApiMetrics(req, NextResponse.json({ error: '未找到' }, { status: 404 }))
   if (session.role !== 'admin' && existing.createdBy !== session.userId && existing.createdBy !== '') {
-    return NextResponse.json({ error: '无权删除' }, { status: 403 })
+    return withApiMetrics(req, NextResponse.json({ error: '无权删除' }, { status: 403 }))
   }
 
   await db.customProvider.delete({ where: { id } })
-  return NextResponse.json({ ok: true })
+  invalidateProviderApiKeyCache(id)
+  invalidateModelPricingCache()
+  return withApiMetrics(req, NextResponse.json({ ok: true }))
 }

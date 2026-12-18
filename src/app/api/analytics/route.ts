@@ -2,13 +2,14 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { db } from '@/lib/db'
 import { FALLBACK_MODEL } from '@/lib/constants'
 import { requireSession } from '@/lib/session-guard'
+import { withApiMetrics } from '@/lib/api-response-metrics'
 import { getRoutingLoadAnalytics } from '@/lib/protocol-stack/route-engine'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
+  if (!session.ok) return withApiMetrics(req, session.response)
   const visibleScope = session.role === 'admin'
     ? {}
     : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }
@@ -112,7 +113,7 @@ export async function GET(req: NextRequest) {
     })
   }
 
-  return NextResponse.json({
+  return withApiMetrics(req, NextResponse.json({
     overview: {
       totalAgents,
       activeAgents,
@@ -131,5 +132,5 @@ export async function GET(req: NextRequest) {
     tokensByDayModel,
     modelNames,
     routingLoad,
-  })
+  }))
 }

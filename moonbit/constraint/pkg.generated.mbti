@@ -7,6 +7,8 @@ import {
 }
 
 // Values
+pub fn analyzeToolCall(String, @json.Json?) -> ToolCallRisk
+
 pub fn classifyTrajectoryCategory(String, String, Array[String]) -> String
 
 pub fn detectBruteForce(Array[RunHistoryEntry]) -> DetectionResult
@@ -170,6 +172,13 @@ pub fn StateMachine::getTransitionCount(Self) -> Int32
 pub fn StateMachine::isExhausted(Self) -> Bool
 pub fn StateMachine::reset(Self, state? : AgentRunState) -> Unit
 pub fn StateMachine::transition(Self, AgentRunState, reason? : String, timestamp? : Int32) -> Unit raise ConstraintError
+
+pub(all) struct ToolCallRisk {
+  level : String
+  score : Double
+  reasons : Array[String]
+  approval : String
+}
 
 pub(all) struct ToolExecutionSummary {
   name : String

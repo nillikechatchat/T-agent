@@ -1,20 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { invalidateModelPricingCache } from '@/lib/models'
+import { withApiMetrics } from '@/lib/api-response-metrics'
 
 export const dynamic = 'force-dynamic'
 
 // PATCH /api/settings/model-pricing/[id] — 更新 ModelPricing
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
+  if (!session.ok) return withApiMetrics(req, session.response)
   if (session.role !== 'admin') {
-    return NextResponse.json({ error: '只有管理员可以修改模型价格' }, { status: 403 })
+    return withApiMetrics(req, NextResponse.json({ error: '只有管理员可以修改模型价格' }, { status: 403 }))
   }
 
   const { id } = await params
   const existing = await db.modelPricing.findUnique({ where: { id } })
-  if (!existing) return NextResponse.json({ error: '未找到' }, { status: 404 })
+  if (!existing) return withApiMetrics(req, NextResponse.json({ error: '未找到' }, { status: 404 }))
 
   const body = await req.json()
   const data: Record<string, unknown> = {}
@@ -26,18 +28,22 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (body.enabled !== undefined) data.enabled = Boolean(body.enabled)
 
   const updated = await db.modelPricing.update({ where: { id }, data })
-  return NextResponse.json({ pricing: updated })
+  invalidateModelPricingCache(existing.modelKey)
+  if (existing.modelKey !== updated.modelKey) invalidateModelPricingCache(updated.modelKey)
+  return withApiMetrics(req, NextResponse.json({ pricing: updated }))
 }
 
 // DELETE /api/settings/model-pricing/[id] — 删除 ModelPricing
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
+  if (!session.ok) return withApiMetrics(req, session.response)
   if (session.role !== 'admin') {
-    return NextResponse.json({ error: '只有管理员可以修改模型价格' }, { status: 403 })
+    return withApiMetrics(req, NextResponse.json({ error: '只有管理员可以修改模型价格' }, { status: 403 }))
   }
 
   const { id } = await params
+  const existing = await db.modelPricing.findUnique({ where: { id } })
   await db.modelPricing.delete({ where: { id } })
-  return NextResponse.json({ ok: true })
+  if (existing) invalidateModelPricingCache(existing.modelKey)
+  return withApiMetrics(req, NextResponse.json({ ok: true }))
 }

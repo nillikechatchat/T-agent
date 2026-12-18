@@ -71,4 +71,4 @@ export const TIMEOUT = {
 /**
  * 应用版本号（与 CHANGELOG.md 保持同步）
  */
-export const APP_VERSION = '8.1.0'
+export const APP_VERSION = '8.1.2'

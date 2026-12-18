@@ -29,4 +29,12 @@ describe('security API Key 加密', () => {
     expect(decryptApiKey('not-encrypted')).toBe('not-encrypted')
     expect(decryptApiKey('invalid:format:extra:parts')).toBe('invalid:format:extra:parts')
   })
+
+  it('重复加解密应复用派生密钥且保持随机 IV', () => {
+    const first = encryptApiKey('sk-cache-check')
+    const second = encryptApiKey('sk-cache-check')
+    expect(first).not.toBe(second)
+    expect(decryptApiKey(first)).toBe('sk-cache-check')
+    expect(decryptApiKey(second)).toBe('sk-cache-check')
+  })
 })

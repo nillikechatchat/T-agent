@@ -46,6 +46,7 @@ local-*
 .claude
 .z-ai-config
 *.log
+.dev-server.pid
 dev.log
 dev.out.log
 test

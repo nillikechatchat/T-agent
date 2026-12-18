@@ -205,6 +205,32 @@ export async function searchKnowledge(query: string, limit: number = 5, agentId?
     { tags: { contains: q } },
     { summary: { contains: q } },
   ]
+  const keywords = [...new Set(q.match(/[一-鿿]{2,}|[a-zA-Z0-9_.-]{2,}/g) || [])].slice(0, 6)
+  for (const keyword of keywords) {
+    if (keyword === q) continue
+    keywordConditions.push(
+      { title: { contains: keyword } },
+      { content: { contains: keyword } },
+      { tags: { contains: keyword } },
+      { summary: { contains: keyword } },
+    )
+  }
+  const chineseTerms = [...new Set(
+    (q.match(/[一-鿿]{3,}/g) || [])
+      .flatMap((phrase) => Array.from(
+        { length: Math.max(0, phrase.length - 1) },
+        (_, index) => phrase.slice(index, index + 2)
+      ))
+      .filter((term) => term !== q)
+  )].slice(0, 12)
+  for (const term of chineseTerms) {
+    keywordConditions.push(
+      { title: { contains: term } },
+      { content: { contains: term } },
+      { tags: { contains: term } },
+      { summary: { contains: term } },
+    )
+  }
 
   // 按门禁规则：传了 agentId 时只查当前 agent 专属 + 全局共享（agentId=null），
   // 未传 agentId 时退回全局搜索（保持向后兼容）
@@ -224,7 +250,7 @@ export async function searchKnowledge(query: string, limit: number = 5, agentId?
   const items = await db.knowledgeBase.findMany({
     where,
     orderBy: { updatedAt: 'desc' },
-    take: Math.max(1, Math.min(limit, 50)),
+    take: Math.max(20, Math.min(limit * 4, 100)),
   })
   return items
 }

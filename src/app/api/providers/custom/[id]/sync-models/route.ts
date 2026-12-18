@@ -7,6 +7,7 @@ import {
   mergeDiscoveredModels,
   type CustomProviderModelItem,
 } from '@/lib/provider-discovery'
+import { invalidateModelPricingCache } from '@/lib/models'
 
 export const dynamic = 'force-dynamic'
 
@@ -76,6 +77,7 @@ export async function POST(
       where: { id },
       data: { models: JSON.stringify(merged) },
     })
+    invalidateModelPricingCache()
   }
 
   return NextResponse.json({

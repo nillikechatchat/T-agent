@@ -26,6 +26,41 @@ export interface ModelPricingInfo {
   source: 'db'
 }
 
+const PRICING_CACHE_TTL_MS = 60_000
+
+type PricingCacheEntry = {
+  value: ModelPricingInfo | null
+  expiresAt: number
+}
+
+type PricingLookupResult = {
+  value: ModelPricingInfo | null
+  databaseAvailable: boolean
+}
+
+const pricingInflight = new Map<string, Promise<PricingLookupResult>>()
+
+const globalForPricing = globalThis as unknown as {
+  __tagentModelPricingCache?: Map<string, PricingCacheEntry>
+}
+
+const pricingCache = globalForPricing.__tagentModelPricingCache ?? new Map<string, PricingCacheEntry>()
+globalForPricing.__tagentModelPricingCache = pricingCache
+
+export function invalidateModelPricingCache(modelKey?: string): void {
+  if (modelKey) {
+    pricingCache.delete(modelKey)
+    pricingInflight.delete(modelKey)
+  } else {
+    pricingCache.clear()
+    pricingInflight.clear()
+  }
+}
+
+export function resetModelPricingCacheForTests(): void {
+  invalidateModelPricingCache()
+}
+
 export const BADGE_STYLES: Record<string, { label: string; className: string }> = {
   new: { label: 'NEW', className: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' },
   hot: { label: '热门', className: 'bg-rose-500/15 text-rose-600 dark:text-rose-400' },
@@ -55,19 +90,48 @@ export function calculateCost(
 }
 
 export async function getModelPricing(modelKey: string): Promise<ModelPricingInfo | null> {
+  const cached = pricingCache.get(modelKey)
+  if (cached && cached.expiresAt > Date.now()) return cached.value
+  const inflight = pricingInflight.get(modelKey)
+  if (inflight) return (await inflight).value
+
+  const request = loadModelPricing(modelKey)
+  pricingInflight.set(modelKey, request)
+  try {
+    const result = await request
+    const pricing = result.value
+    if (result.databaseAvailable || pricing) {
+      pricingCache.set(modelKey, {
+        value: pricing,
+        expiresAt: Date.now() + PRICING_CACHE_TTL_MS,
+      })
+      while (pricingCache.size > 500) {
+        const oldestKey = pricingCache.keys().next().value
+        if (!oldestKey) break
+        pricingCache.delete(oldestKey)
+      }
+    }
+    return pricing
+  } finally {
+    if (pricingInflight.get(modelKey) === request) pricingInflight.delete(modelKey)
+  }
+}
+
+async function loadModelPricing(modelKey: string): Promise<PricingLookupResult> {
+  let databaseAvailable = true
   try {
     const { db } = await import('@/lib/db')
     const record = await db.modelPricing.findUnique({ where: { modelKey } })
-    if (record && record.enabled) {
-      return {
+    if (record?.enabled) {
+      return { value: {
         input: record.inputPrice,
         output: record.outputPrice,
         currency: record.currency || 'CNY',
         source: 'db',
-      }
+      }, databaseAvailable }
     }
   } catch {
-    // DB 查询失败，跳过
+    databaseAvailable = false
   }
 
   try {
@@ -76,26 +140,23 @@ export async function getModelPricing(modelKey: string): Promise<ModelPricingInf
     const parsed = parseCustomModel(modelKey)
     if (parsed) {
       const cp = await db.customProvider.findUnique({ where: { id: parsed.providerId } })
-      if (cp) {
-        const models = JSON.parse(cp.models || '[]') as Array<{
-          id: string; name: string; inputPrice?: number; outputPrice?: number
-        }>
-        const model = models.find((m) => m.id === parsed.modelId)
-        if (model && (model.inputPrice !== undefined || model.outputPrice !== undefined)) {
-          return {
-            input: model.inputPrice ?? 0,
-            output: model.outputPrice ?? 0,
-            currency: 'CNY',
-            source: 'db',
-          }
-        }
+      const models = JSON.parse(cp?.models || '[]') as Array<{
+        id: string; inputPrice?: number; outputPrice?: number
+      }>
+      const model = models.find((item) => item.id === parsed.modelId)
+      if (model && (model.inputPrice !== undefined || model.outputPrice !== undefined)) {
+        return { value: {
+          input: model.inputPrice ?? 0,
+          output: model.outputPrice ?? 0,
+          currency: 'CNY',
+          source: 'db',
+        }, databaseAvailable }
       }
     }
   } catch {
-    // 静默失败
+    databaseAvailable = false
   }
-
-  return null
+  return { value: null, databaseAvailable }
 }
 
 export async function getAllModelPricings(): Promise<Map<string, { input: number; output: number }>> {

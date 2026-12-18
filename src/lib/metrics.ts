@@ -22,6 +22,12 @@ export interface Metrics {
   llmModelCounts: Record<string, number>
 }
 
+export interface RequestMetricLabels {
+  route?: string
+  statusCode: number
+  durationMs: number
+}
+
 const MAX_METRIC_KEYS = 200
 
 // 全局指标实例
@@ -104,6 +110,39 @@ export function recordLlmCall(options: {
     metrics.llmErrorCount++
   }
   metrics.lastUpdatedAt = Date.now()
+}
+
+/** Record one completed HTTP request without retaining raw URLs or identifiers. */
+export function recordHttpRequest(options: RequestMetricLabels): void {
+  const duration = Math.max(0, options.durationMs)
+  const statusCode = options.statusCode
+  const statusClass = `${Math.floor(statusCode / 100)}xx`
+  metrics.requestCount++
+  metrics.responseTimeSum += duration
+  metrics.responseTimeMax = Math.max(metrics.responseTimeMax, duration)
+  metrics.responseTimeMin = Math.min(metrics.responseTimeMin, duration)
+  metrics.statusCounts[statusClass] = (metrics.statusCounts[statusClass] || 0) + 1
+  if (statusCode >= 500) metrics.errorCount++
+
+  const path = normalizeMetricRoute(options.route || 'unknown')
+  if (
+    Object.prototype.hasOwnProperty.call(metrics.pathCounts, path) ||
+    Object.keys(metrics.pathCounts).length < MAX_METRIC_KEYS
+  ) {
+    metrics.pathCounts[path] = (metrics.pathCounts[path] || 0) + 1
+  }
+  metrics.lastUpdatedAt = Date.now()
+}
+
+export function normalizeMetricRoute(route: string): string {
+  const path = route.split('?')[0] || 'unknown'
+  return path
+    .replace(/\/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, '/:id')
+    .replace(/\/c[a-z0-9]{20,}(?=\/|$)/gi, '/:id')
+    .replace(/\/\d+(?=\/|$)/g, '/:id')
+    .replace(/\/[^/]{20,}(?=\/|$)/g, '/:id')
+    .replace(/^(\/api\/(?:conversations|agents|tasks|workflows\/runs|sessions|memories|knowledge|providers\/custom))\/[^/]+/i, '$1/:id')
+    .slice(0, 160)
 }
 
 /**

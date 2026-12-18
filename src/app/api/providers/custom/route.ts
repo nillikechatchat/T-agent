@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { isSSRFSafe, encryptApiKey, decryptApiKey } from '@/lib/crypto'
 import { requireSession } from '@/lib/session-guard'
+import { invalidateModelPricingCache } from '@/lib/models'
+import { withApiMetrics } from '@/lib/api-response-metrics'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,7 +34,7 @@ function normalizeModels(models: unknown): CustomModel[] {
 // GET /api/providers/custom — 列出所有自定义服务商（apiKey 脱敏）
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
+  if (!session.ok) return withApiMetrics(req, session.response)
 
   const providers = await db.customProvider.findMany({
     orderBy: { createdAt: 'desc' },
@@ -48,7 +50,7 @@ export async function GET(req: NextRequest) {
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
   }))
-  return NextResponse.json({ providers: result })
+  return withApiMetrics(req, NextResponse.json({ providers: result }))
 }
 
 // POST /api/providers/custom — 新建自定义服务商
@@ -56,16 +58,16 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const session = await requireSession(req)
-    if (!session.ok) return session.response
+    if (!session.ok) return withApiMetrics(req, session.response)
 
     const body = await req.json()
     const { name, baseUrl, apiKey, models } = body
     if (!name || !baseUrl) {
-      return NextResponse.json({ error: 'name 和 baseUrl 必填' }, { status: 400 })
+      return withApiMetrics(req, NextResponse.json({ error: 'name 和 baseUrl 必填' }, { status: 400 }))
     }
     // SSRF 防护：验证 baseUrl 不指向内网
     if (!isSSRFSafe(String(baseUrl))) {
-      return NextResponse.json({ error: 'baseUrl 不安全：不允许指向内网或元数据服务' }, { status: 400 })
+      return withApiMetrics(req, NextResponse.json({ error: 'baseUrl 不安全：不允许指向内网或元数据服务' }, { status: 400 }))
     }
     const provider = await db.customProvider.create({
       data: {
@@ -77,7 +79,8 @@ export async function POST(req: NextRequest) {
         createdBy: session.userId,
       },
     })
-    return NextResponse.json({
+    invalidateModelPricingCache()
+    return withApiMetrics(req, NextResponse.json({
       provider: {
         id: provider.id,
         name: provider.name,
@@ -87,9 +90,9 @@ export async function POST(req: NextRequest) {
         models: normalizeModels(JSON.parse(provider.models || '[]')),
         enabled: provider.enabled,
       },
-    }, { status: 201 })
+    }, { status: 201 }))
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    return withApiMetrics(req, NextResponse.json({ error: (e as Error).message }, { status: 500 }))
   }
 }
 

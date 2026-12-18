@@ -5,8 +5,9 @@ import {
   shouldCompact,
   type CompactableMessage,
 } from '@/lib/execution/session-compaction'
-import { hybridRank } from '@/lib/rag/hybrid-search'
+import { hybridRank, resetHybridSearchIndexCacheForTests } from '@/lib/rag/hybrid-search'
 import { KnowledgeBaseRetriever } from '@/lib/rag/retrievers'
+import { searchKnowledge } from '@/lib/knowledge'
 import {
   evaluateAssertions,
   parseAssertions,
@@ -140,6 +141,40 @@ describe('hybridRank', () => {
     const candidates = [{ id: 'a', content: 'nothing here' }]
     const ranked = hybridRank(candidates, 'zzz_nomatch_term')
     expect(ranked[0].score).toBe(0)
+  })
+
+  it('supports Chinese bigram matching and reuses the document index', () => {
+    resetHybridSearchIndexCacheForTests()
+    const candidates = [
+      { id: 'cn-1', content: '智能体记忆检索采用混合排序与时间衰减' },
+      { id: 'cn-2', content: '今天适合学习烹饪和旅行计划' },
+    ]
+    const first = hybridRank(candidates, '记忆检索', { limit: 2 })
+    const second = hybridRank(candidates, '混合排序', { limit: 2 })
+    expect(first[0].id).toBe('cn-1')
+    expect(first[0].score).toBeGreaterThan(0)
+    expect(second[0].id).toBe('cn-1')
+    expect(second[0].score).toBeGreaterThan(0)
+  })
+
+  it('rebuilds changed documents without reusing stale term frequencies', () => {
+    const candidates = [{ id: 'doc-1', content: 'workflow checkpoint' }]
+    expect(hybridRank(candidates, 'workflow')[0].score).toBeGreaterThan(0)
+    candidates[0].content = 'cooking recipe'
+    expect(hybridRank(candidates, 'workflow')[0].score).toBe(0)
+    expect(hybridRank(candidates, 'cooking')[0].score).toBeGreaterThan(0)
+  })
+
+  it('expands Chinese phrases while retaining agent visibility filters', async () => {
+    mocks.knowledgeBaseFindMany.mockResolvedValue([])
+    await searchKnowledge('智能体记忆检索', 5, 'agent-1')
+
+    const args = mocks.knowledgeBaseFindMany.mock.calls.at(-1)?.[0]
+    expect(args.take).toBe(20)
+    expect(args.where.status).toBe('active')
+    expect(args.where.AND[0]).toEqual({ OR: [{ agentId: 'agent-1' }, { agentId: null }] })
+    expect(JSON.stringify(args.where.AND[1])).toContain('记忆')
+    expect(JSON.stringify(args.where.AND[1])).toContain('检索')
   })
 
   it('KnowledgeBaseRetriever uses hybridRank to order results', async () => {

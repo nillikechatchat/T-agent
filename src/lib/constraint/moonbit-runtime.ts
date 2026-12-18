@@ -73,6 +73,13 @@ export type MoonBitRouteSelection = {
   ranked: MoonBitRouteCandidateScore[]
 }
 
+export type MoonBitToolCallRisk = {
+  level: 'low' | 'medium' | 'high' | 'critical'
+  score: number
+  reasons: string[]
+  approval: 'none' | 'review' | 'required'
+}
+
 type MoonBitConstraintBridge = {
   transition: (from: string, to: string) => boolean
   detectors: (historyJson: string) => string
@@ -93,6 +100,7 @@ type MoonBitConstraintBridge = {
     strategy: string,
     targetTaskType: string
   ) => string
+  analyzeToolCall: (toolName: string, argsJson: string) => string
 }
 
 declare global {
@@ -239,6 +247,50 @@ export function selectOptimalRouteWithMoonBit(
     throw new Error('MoonBit constraint runtime returned invalid route selection')
   }
   return parsed as MoonBitRouteSelection
+}
+
+export function analyzeToolCallWithMoonBit(
+  toolName: string,
+  args: unknown
+): MoonBitToolCallRisk {
+  const output = getMoonBitBridge().analyzeToolCall(
+    toolName.slice(0, 128),
+    serializeToolArguments(args)
+  )
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('MoonBit tool safety runtime returned invalid output')
+  }
+  const risk = parsed as Partial<MoonBitToolCallRisk>
+  const levels: MoonBitToolCallRisk['level'][] = ['low', 'medium', 'high', 'critical']
+  if (!levels.includes(risk.level as MoonBitToolCallRisk['level'])) {
+    throw new Error('MoonBit tool safety runtime returned invalid risk level')
+  }
+  if (!Array.isArray(risk.reasons) || !risk.reasons.every((reason) => typeof reason === 'string')) {
+    throw new Error('MoonBit tool safety runtime returned invalid reasons')
+  }
+  const score = Number(risk.score)
+  if (!Number.isFinite(score) || score < 0 || score > 1) {
+    throw new Error('MoonBit tool safety runtime returned invalid score')
+  }
+  const approval = risk.approval === 'required' || risk.approval === 'review'
+    ? risk.approval
+    : 'none'
+  return {
+    level: risk.level as MoonBitToolCallRisk['level'],
+    score,
+    reasons: risk.reasons,
+    approval,
+  }
+}
+
+function serializeToolArguments(args: unknown): string {
+  try {
+    const serialized = JSON.stringify(args ?? {})
+    return serialized.length > 32_768 ? serialized.slice(0, 32_768) : serialized
+  } catch {
+    return JSON.stringify({ serializationError: 'unserializable_arguments' })
+  }
 }
 
 function serializeHistory(history: unknown[]): string {

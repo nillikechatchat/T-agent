@@ -2,6 +2,8 @@
 package "hongjianjian/T-agent-moonbit/cmd/main"
 
 // Values
+pub fn analyzeToolCallJson(String, String) -> String
+
 pub fn computeRiskScoreJson(String) -> Double
 
 pub fn evaluateHarnessTrajectoryJson(String, String, String, Double, Bool) -> String

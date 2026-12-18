@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { getMetrics, recordLlmCall, resetMetrics, performHealthCheck } from '@/lib/metrics'
+import { getMetrics, recordLlmCall, recordHttpRequest, normalizeMetricRoute, resetMetrics, performHealthCheck } from '@/lib/metrics'
 
 describe('应用指标采集', () => {
   beforeEach(() => {
@@ -52,6 +52,24 @@ describe('应用指标采集', () => {
     const m = getMetrics()
     expect(m.llmCallCount).toBe(0)
     expect(m.llmModelCounts).toEqual({})
+  })
+
+  it('recordHttpRequest 应按状态类与归一化路径统计', () => {
+    recordHttpRequest({ route: '/api/agents/cms43qnfu00032l3so2zik5tn', statusCode: 200, durationMs: 120 })
+    recordHttpRequest({ route: '/api/agents/cms43qnfu00032l3so2zik5tn?tab=runs', statusCode: 503, durationMs: 300 })
+
+    const metrics = getMetrics()
+    expect(metrics.requestCount).toBe(2)
+    expect(metrics.errorCount).toBe(1)
+    expect(metrics.statusCounts).toEqual({ '2xx': 1, '5xx': 1 })
+    expect(metrics.pathCounts['/api/agents/:id']).toBe(2)
+    expect(metrics.avgResponseTime).toBe(210)
+    expect(metrics.responseTimeMax).toBe(300)
+  })
+
+  it('normalizeMetricRoute 不保留查询参数与资源 ID', () => {
+    expect(normalizeMetricRoute('/api/conversations/abc123/messages?limit=20')).toBe('/api/conversations/:id/messages')
+    expect(normalizeMetricRoute('/api/workflows/runs/123/resume')).toBe('/api/workflows/runs/:id/resume')
   })
 
   it('performHealthCheck 应返回健康检查结果', async () => {

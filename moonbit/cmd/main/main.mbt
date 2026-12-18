@@ -294,6 +294,22 @@ pub fn selectOptimalRouteJson(
 }
 
 ///|
+pub fn analyzeToolCallJson(toolName : String, argsJson : String) -> String {
+  let args = Some(@json.parse(argsJson)) catch { _ => None }
+  let risk = @constraint.analyzeToolCall(toolName, args)
+  let fields : Map[String, Json] = Map([])
+  let reasons : Array[Json] = []
+  for reason in risk.reasons {
+    reasons.push(Json::string(reason))
+  }
+  fields.set("level", Json::string(risk.level))
+  fields.set("score", Json::number(risk.score))
+  fields.set("reasons", Json::array(reasons))
+  fields.set("approval", Json::string(risk.approval))
+  Json::object(fields).stringify()
+}
+
+///|
 fn decodeHistory(historyJson : String) -> Array[@constraint.RunHistoryEntry] {
   let parsed = Some(@json.parse(historyJson)) catch { _ => None }
   let history : Array[@constraint.RunHistoryEntry] = []
@@ -454,8 +470,9 @@ extern "js" fn publishBridge(
   planWorkflowLayers : (String, String) -> String,
   evaluateHarnessTrajectory : (String, String, String, Double, Bool) -> String,
   selectOptimalRoute : (String, String, String) -> String,
+  analyzeToolCall : (String, String) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -466,6 +483,7 @@ extern "js" fn publishBridge(
   #|     planWorkflowLayers,
   #|     evaluateHarnessTrajectory,
   #|     selectOptimalRoute,
+  #|     analyzeToolCall,
   #|   };
   #| }
 
@@ -475,5 +493,6 @@ fn main {
     isLegalTransitionJson, runDetectorsJson, runDetectorJson, computeRiskScoreJson,
     verifyReplyJson, evaluateLoopProgressJson, planWorkflowLayersJson, evaluateHarnessTrajectoryJson,
     selectOptimalRouteJson,
+    analyzeToolCallJson,
   )
 }

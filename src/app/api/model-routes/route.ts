@@ -10,13 +10,14 @@ import {
   type LoadBalanceStrategy,
 } from '@/lib/protocol-stack/route-engine'
 import { parseModelRouteData } from '@/lib/protocol-stack/types'
+import { withApiMetrics } from '@/lib/api-response-metrics'
 
 export const dynamic = 'force-dynamic'
 
 // GET - list routes
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
+  if (!session.ok) return withApiMetrics(req, session.response)
   const includeGlobal = session.role === 'admin'
   const { searchParams } = new URL(req.url)
   const days = Math.min(90, Math.max(1, Number(searchParams.get('days')) || 14))
@@ -24,42 +25,42 @@ export async function GET(req: NextRequest) {
     includeGlobal ? listRoutes() : [],
     includeGlobal ? getRoutingLoadAnalytics(days) : Promise.resolve(null),
   ])
-  return NextResponse.json({
+  return withApiMetrics(req, NextResponse.json({
     routes,
     strategy: analytics?.strategy ?? 'weighted_score',
     analytics,
-  })
+  }))
 }
 
 // POST - add route
 export async function POST(req: NextRequest) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
-  if (session.role !== 'admin') return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
+  if (!session.ok) return withApiMetrics(req, session.response)
+  if (session.role !== 'admin') return withApiMetrics(req, NextResponse.json({ error: '需要管理员权限' }, { status: 403 }))
   const body = await req.json().catch(() => null)
   const data = parseModelRouteData(body)
-  if (!data) return NextResponse.json({ error: '参数非法' }, { status: 400 })
+  if (!data) return withApiMetrics(req, NextResponse.json({ error: '参数非法' }, { status: 400 }))
   const route = await addRoute(data)
-  return NextResponse.json({ route }, { status: 201 })
+  return withApiMetrics(req, NextResponse.json({ route }, { status: 201 }))
 }
 
 // PATCH - update route
 export async function PATCH(req: NextRequest) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
-  if (session.role !== 'admin') return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
+  if (!session.ok) return withApiMetrics(req, session.response)
+  if (session.role !== 'admin') return withApiMetrics(req, NextResponse.json({ error: '需要管理员权限' }, { status: 403 }))
   const body = await req.json().catch(() => ({}))
   const { id, ...data } = body as { id?: string } & Record<string, unknown>
-  if (!id) return NextResponse.json({ error: '缺少 id' }, { status: 400 })
+  if (!id) return withApiMetrics(req, NextResponse.json({ error: '缺少 id' }, { status: 400 }))
   const route = await updateRoute(id, data)
-  return NextResponse.json({ route })
+  return withApiMetrics(req, NextResponse.json({ route }))
 }
 
 // PUT - update global routing load-balance strategy
 export async function PUT(req: NextRequest) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
-  if (session.role !== 'admin') return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
+  if (!session.ok) return withApiMetrics(req, session.response)
+  if (session.role !== 'admin') return withApiMetrics(req, NextResponse.json({ error: '需要管理员权限' }, { status: 403 }))
   const body = await req.json().catch(() => ({}))
   const strategy = body.strategy as LoadBalanceStrategy | undefined
   if (
@@ -68,7 +69,7 @@ export async function PUT(req: NextRequest) {
       strategy
     )
   ) {
-    return NextResponse.json({ error: '无效的路由负载策略' }, { status: 400 })
+    return withApiMetrics(req, NextResponse.json({ error: '无效的路由负载策略' }, { status: 400 }))
   }
   await db.setting.upsert({
     where: { key: 'routing.strategy' },
@@ -80,17 +81,17 @@ export async function PUT(req: NextRequest) {
       secret: false,
     },
   })
-  return NextResponse.json({ ok: true, strategy })
+  return withApiMetrics(req, NextResponse.json({ ok: true, strategy }))
 }
 
 // DELETE - delete route
 export async function DELETE(req: NextRequest) {
   const session = await requireSession(req)
-  if (!session.ok) return session.response
-  if (session.role !== 'admin') return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
+  if (!session.ok) return withApiMetrics(req, session.response)
+  if (session.role !== 'admin') return withApiMetrics(req, NextResponse.json({ error: '需要管理员权限' }, { status: 403 }))
   const { searchParams } = new URL(req.url)
   const id = searchParams.get('id')
-  if (!id) return NextResponse.json({ error: '缺少 id' }, { status: 400 })
+  if (!id) return withApiMetrics(req, NextResponse.json({ error: '缺少 id' }, { status: 400 }))
   await deleteRoute(id)
-  return NextResponse.json({ deleted: true })
+  return withApiMetrics(req, NextResponse.json({ deleted: true }))
 }

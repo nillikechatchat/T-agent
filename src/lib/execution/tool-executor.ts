@@ -12,6 +12,7 @@ import { createNamedLogger } from '@/lib/logger'
 import { getTraceManager, type OtelHerTrace } from '@/lib/otel-exporter'
 import type { ConstraintEngine } from '@/lib/constraint'
 import type { ChatMessage, StreamChunk } from '@/lib/llm'
+import { analyzeToolCallWithMoonBit, type MoonBitToolCallRisk } from '@/lib/constraint/moonbit-runtime'
 
 const logger = createNamedLogger('tool-executor')
 
@@ -40,6 +41,7 @@ export interface ExecutedToolResultItem {
 export interface ToolConstraintCheckOutcome {
   blocked: boolean
   reason?: string
+  risk?: MoonBitToolCallRisk
 }
 
 export async function checkToolCallConstraint(
@@ -49,6 +51,7 @@ export async function checkToolCallConstraint(
   args: unknown,
   result?: unknown
 ): Promise<ToolConstraintCheckOutcome> {
+  let advisoryRisk: MoonBitToolCallRisk | undefined
   try {
     const toolArgs =
       args && typeof args === 'object' ? (args as Record<string, unknown>) : undefined
@@ -86,7 +89,26 @@ export async function checkToolCallConstraint(
       error: (error as Error).message,
     })
   }
-  return { blocked: false }
+
+  try {
+    advisoryRisk = analyzeToolCallWithMoonBit(toolName || 'unknown', args)
+    if (advisoryRisk.score > 0) {
+      logger.warn('MoonBit 工具风险建议（未改变执行决策）', {
+        agentId,
+        tool: toolName,
+        riskLevel: advisoryRisk.level,
+        riskScore: advisoryRisk.score,
+        reasons: advisoryRisk.reasons,
+        approval: advisoryRisk.approval,
+      })
+    }
+  } catch (error) {
+    logger.warn('MoonBit 工具风险分析失败（tool_call）', {
+      agentId,
+      error: (error as Error).message,
+    })
+  }
+  return { blocked: false, risk: advisoryRisk }
 }
 
 export interface ExecuteToolBatchOptions {

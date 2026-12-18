@@ -27,7 +27,7 @@ export class KnowledgeBaseRetriever implements Retriever {
   readonly type = 'knowledge_base' as const
 
   async search(agentId: string, query: string, limit: number): Promise<RetrievalResult[]> {
-    const candidates = await searchKnowledge(query, Math.max(limit * 2, limit), agentId)
+    const candidates = await searchKnowledge(query, limit, agentId)
     if (candidates.length === 0) return []
 
     const ranked = hybridRank(
@@ -99,7 +99,7 @@ export class MemoryRetriever implements Retriever {
   async search(agentId: string, query: string, limit: number): Promise<RetrievalResult[]> {
     const { localRuntime } = await import('@/lib/local-runtime')
     const runtime = localRuntime
-    const memories = await runtime.memory.retrieve(agentId, query)
+    const memories = await runtime.memory.retrieve(agentId, query, { trackAccess: false })
 
     return memories.slice(0, limit).map((m, i) => {
       const age = Date.now() - new Date(m.lastAccessed || m.createdAt).getTime()

@@ -6,11 +6,11 @@
 
 *Deterministic Verification · 4-Stage Execution Kernel · Wavefront DAG Orchestration · Self-Evolving Harness*
 
-[![Version](https://img.shields.io/badge/Version-v8.1.0-10b981?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
+[![Version](https://img.shields.io/badge/Version-v8.1.2-10b981?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
 [![MoonBit](https://img.shields.io/badge/MoonBit-Deterministic_Core-7c3aed?style=for-the-badge)](https://www.moonbitlang.com)
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=next.js)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x_Strict-2563eb?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org)
-[![Tests](https://img.shields.io/badge/Tests-352_Passed-22c55e?style=for-the-badge&logo=vitest)](https://atomgit.com/hongjianjian/T-agent)
+[![Tests](https://img.shields.io/badge/Tests-371_Passed-22c55e?style=for-the-badge&logo=vitest)](https://atomgit.com/hongjianjian/T-agent)
 [![License](https://img.shields.io/badge/License-MIT-0ea5e9?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
 
 **[** [架构总览](#-系统全景架构) **·** [四大技术突破](#-四大核心技术突破) **·** [智能路由与模型发现](#-智能路由负载与远程模型拉取) **·** [快速开始](#-快速开始) **·** [工程质量门禁](#-工程验证与开发命令) **]**
@@ -30,6 +30,7 @@
 | :--- | :--- | :--- |
 | **核心执行架构** | 单体大循环，上下文、工具与后置副作用耦合 | **四阶段执行内核**（Context Compiler → Budget Planner → Governed Tool Gateway → Post-Turn Pipeline） |
 | **状态与安全边界** | 依赖 Prompt 软约束，易越权或陷入死循环 | **MoonBit 确定性验证器**：7 态 FSM 强约束 + 9 大行为检测器 + Loop 收敛阻断 |
+| **工具调用风险分析** | 仅依赖零散正则，缺少统一风险分级 | **MoonBit 工具风险建议**：路径穿越、敏感文件、破坏命令与凭据外泄统一评分，先观测后启用阻断 |
 | **多模型调度机制** | 静态绑定单一模型，通道故障或限流即报错 | **MoonBit 智能路由负载均衡**：实时采集延迟/成功率/成本，自动打分选路与跨厂商无感容灾（Failover） |
 | **多智能体协同** | 串行拓扑排队执行，端到端耗时随节点线性膨胀 | **Wavefront DAG 波前并行编排**：Kahn 拓扑分层 + 同层 `Promise.all` 并行扇出 + 结构化子智能体契约 |
 | **自我进化闭环** | 依赖人工手动打标，轨迹数据沉睡无法自动转化 | **双通道证据自进化 Harness**：确定性输出评分 + 自动领域归类 + 零人工干预驱动技能与人格进化 |
@@ -59,6 +60,7 @@ flowchart TB
         MB_Verifier["Output Verifier 回复质量验证 & Loop 收敛检测"]
         MB_DAG["Wavefront DAG 波前拓扑分层规划器"]
         MB_Router["Smart Load Balancer 多策略智能路由评分引擎"]
+        MB_ToolSafety["Tool Call Risk Analyzer 路径 / 敏感文件 / 破坏操作 / 外泄"]
     end
 
     subgraph Infra["🌐 模型路由、记忆与协议生态层"]
@@ -164,7 +166,7 @@ sequenceDiagram
 | **开放协议与工具链** | **8 大内置工具** + **19 个预置 MCP 服务器** + **54+ 技能生态** + **7 种 CLI 运行时适配**（Hermes / OpenClaw / Kimi-Code / MiniMax-Code / MiMo-Code / Atom-Code） |
 | **全链路可观测与计费** | OpenTelemetry 标准 Span 树 + SLO 去重告警与定时巡检 + Token 预算压缩审计 + **网关分位延迟/错误归因/熔断监控与模型级成本账单** |
 | **企业级安全防线** | Session + TOTP 两步验证 · Double Submit CSRF · AES-256-GCM 密钥加密 · SSRF 内网防护 · 19 类高危 Shell 拦截 · ToolGuard 规则引擎 · `agentId` 行级数据隔离 |
-| **自动化测试覆盖** | **41 个 Vitest 测试套件（358 项测试）+ 8 项 MoonBit 内核测试 100% 通过** |
+| **自动化测试覆盖** | **44 个 Vitest 测试套件（371 项测试）+ 9 项 MoonBit 内核测试全部通过；TypeScript 与生产构建通过** |
 
 ---
 
@@ -216,6 +218,7 @@ T-agent/
 │   │   ├── verifier.mbt            # 回复质量确定性验证 & 工具循环收敛评估
 │   │   ├── harness.mbt             # Wavefront DAG 波前拓扑分层 & 轨迹评估器
 │   │   ├── router.mbt              # 多策略智能路由负载均衡与熔断评分器
+│   │   ├── tool_safety.mbt         # 工具调用风险分级与审批建议（ advisory-only ）
 │   │   └── constraint_test.mbt     # MoonBit 单元测试套件
 │   └── cmd/main/main.mbt           # JS Target 桥接导出入口
 ├── src/
@@ -236,7 +239,7 @@ T-agent/
 │       ├── hermes.ts               # Hermes 流式编排主入口
 │       └── llm.ts                  # 统一多模型路由、自动 Failover 与 SSE 流式网关
 ├── prisma/schema.prisma            # 30+ 领域数据模型 (SQLite / PostgreSQL)
-├── tests/                          # 40 个测试文件 / 352 项自动化单元测试
+├── tests/                          # 44 个测试文件 / 371 项自动化单元测试
 └── ARCHITECTURE.md                 # 深度架构设计文档
 ```
 
@@ -252,7 +255,7 @@ npm run moonbit:build    # 编译生成 MoonBit JS Release 产物
 
 # 全栈开发与验证
 npm run dev              # 启动开发服务器 (0.0.0.0:19981)
-npm test                 # 编译 MoonBit 并运行全部 352 项 Vitest 测试
+npm test                 # 编译 MoonBit 并运行全部 371 项 Vitest 测试
 npx tsc --noEmit         # TypeScript 严格类型检查
 npm run build            # 生产环境构建
 ```
@@ -269,6 +272,7 @@ npm run build            # 生产环境构建
 | **v7.3** | Pi-Agent 自我进化 + 5 类分层记忆与 4 种离线梦境引擎激活 |
 | **v7.8** | 跨智能体同标签 Shared Memory + TrustX 风险评分 + 前瞻记忆触发 |
 | **v8.1** | **MoonBit 确定性验证内核 + 四阶段执行管道 + 波前并行 DAG + 智能路由负载均衡 + 远程模型拉取** |
+| **v8.1.2** | **混合检索与中文召回优化 · 配置/定价/密钥派生缓存 · 成本聚合提速 · 工具风险分析与 HTTP 观测补全** |
 
 ---
 

@@ -226,6 +226,39 @@ test "reply verifier and loop progress evaluator" {
 }
 
 ///|
+test "tool call risk identifies paths secrets and destructive commands" {
+  let safe = @constraint.analyzeToolCall(
+    "read_file",
+    Some(Json::object(Map([("path", Json::string("output/report.md"))]))),
+  )
+  assert_eq(safe.level, "low")
+  assert_true(safe.reasons.is_empty())
+
+  let traversal = @constraint.analyzeToolCall(
+    "read_file",
+    Some(Json::object(Map([("path", Json::string("../../etc/passwd"))]))),
+  )
+  assert_eq(traversal.level, "critical")
+  assert_true(traversal.reasons.contains("path_traversal"))
+  assert_true(traversal.reasons.contains("sensitive_file"))
+  assert_eq(traversal.approval, "required")
+
+  let destructive = @constraint.analyzeToolCall(
+    "shell",
+    Some(Json::object(Map([("command", Json::string("sudo rm -rf /"))]))),
+  )
+  assert_eq(destructive.level, "critical")
+  assert_true(destructive.reasons.contains("destructive_operation"))
+  assert_true(destructive.reasons.contains("privilege_escalation"))
+
+  let database = @constraint.analyzeToolCall(
+    "database_execute",
+    Some(Json::object(Map([("sql", Json::string("DELETE FROM sessions"))]))),
+  )
+  assert_true(database.reasons.contains("database_mutation"))
+}
+
+///|
 test "workflow wavefront planner and harness trajectory evaluator" {
   let diamondPlan = @constraint.planWorkflowLayers(
     ["root", "branchA", "branchB", "merge"],

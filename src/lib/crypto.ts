@@ -15,8 +15,17 @@ function getEncryptionKey(): string {
   return ENCRYPTION_KEY
 }
 
+const globalForEncryption = globalThis as unknown as {
+  __tagentEncryptionKey?: { secret: string; key: Buffer }
+}
+
 function deriveKey(): Buffer {
-  return scryptSync(getEncryptionKey(), SALT, KEY_LENGTH)
+  const secret = getEncryptionKey()
+  const cached = globalForEncryption.__tagentEncryptionKey
+  if (cached?.secret === secret) return cached.key
+  const key = scryptSync(secret, SALT, KEY_LENGTH)
+  globalForEncryption.__tagentEncryptionKey = { secret, key }
+  return key
 }
 
 export function encryptApiKey(plaintext: string): string {

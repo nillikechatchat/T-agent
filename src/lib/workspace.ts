@@ -35,6 +35,9 @@ function isPathWithin(parentPath: string, targetPath: string): boolean {
  */
 export function getWorkspacePath(agentId: string): string {
   const workspacesRoot = path.resolve(process.cwd(), 'workspaces')
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(agentId)) {
+    throw new Error('非法的智能体工作区标识')
+  }
   const workspacePath = path.resolve(workspacesRoot, agentId)
   if (!isPathWithin(workspacesRoot, workspacePath)) {
     throw new Error('非法的工作区路径')

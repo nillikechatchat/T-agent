@@ -1,6 +1,6 @@
 # 🏗️ T-agent 架构文档
 
-> **版本**：v8.1.0 | **更新**：2026-07-26 | **状态**：里程碑
+> **版本**：v8.1.2 | **更新**：2026-12-18 | **状态**：稳定维护
 
 本文档详细描述 T-agent 的系统架构、模块设计和数据流。
 
@@ -123,6 +123,8 @@
 借鉴 SCALE OS 的"物理约束替代提示词自律"哲学，T-agent 实现了完整的物理约束层：
 
 FSM 转换规则、9 大行为检测器及风险评分由 `moonbit/` 中的 MoonBit 实现并编译至 JavaScript；TypeScript 层保留异步 Hook、Action 执行和引擎 API。`npm run dev`、`npm test` 和 `npm run build` 会先构建 MoonBit JS 运行时，独立检查与测试可使用 `npm run moonbit:check` 和 `npm run moonbit:test`。
+
+`tool_safety.mbt` 是 8.1.2 新增的窄边界试点：接收工具名与最多 32KB 的参数 JSON，输出风险等级、0–1 评分、命中原因和审批建议。它当前只写入结构化告警，不改变既有 `checkCommandSafety()`、ToolGuard、工作区校验和 HITL 的最终决策；待真实流量语料验证误报率后，再决定是否将高置信度信号升级为审批条件。该边界遵循“MoonBit 负责确定性规则，TypeScript 负责 I/O、持久化与执行”的原则，跨语言 JSON 序列化成本也计入后续迁移评估。
 
 ### FSM 状态机
 
@@ -361,6 +363,14 @@ FSM 转换规则、9 大行为检测器及风险评分由 `moonbit/` 中的 Moon
 `recordModelCallAsync()` 同时更新进程指标、成功/失败熔断状态和持久化调用日志。`getRoutingLoadAnalytics()` 在路由负载之外计算总调用量、错误率、输入/输出 Token、成本、P50/P95/P99 延迟、错误类别、Agent 排行、UTC 日趋势与最近错误摘要。`/api/analytics` 和 `/api/analytics/cost` 要求登录，普通用户仅能查看自己及系统默认 Agent；全局服务商分析与 `/api/gateway/status` 仅管理员可访问。SLO 巡检每 5 分钟随调度器执行，相同 `signal + window` 的未恢复告警不会重复创建。
 
 `src/lib/token-optimization.ts` 在模型调用前将系统提示、当前用户消息和可选历史上下文构造成可排序片段，以必需性、优先级、相关性与新鲜度在作用域预算内选择内容。聊天调用基于当前请求识别高风险、创意、确定性和常规任务，分别选择保守、平衡、激进的预算档位；缓存归因键仅由智能体、策略版本和稳定系统前缀摘要派生。`token-optimization-service.ts` 按智能体策略、全局策略、内置默认策略的顺序解析预算，并将上下文摘要、估算节省、回退使用、质量状态、任务等级、压缩档位和缓存归因异步持久化。Hermes、群聊、工作流和子智能体共享基础规划；主预算无法容纳必需上下文时仅扩展到策略声明的回退预算。`/api/analytics/token-optimization` 按智能体可见范围查询指标，策略写入限管理员权限。
+
+### 检索、配置缓存与请求观测
+
+`src/lib/rag/hybrid-search.ts` 对候选文档建立词频、文档频率和长度索引，以内容指纹复用未变化文档的分词结果；索引按候选 ID 集合进行 60 秒 TTL 与 100 组容量限制，超过 200 个候选时不进入缓存。记忆检索先按 `agentId` 和扩展后的中英文词项取最多 100 条候选，再使用 BM25、重要性与访问时效统一排序；RAG 调用通过 `trackAccess: false` 避免检索本身改写记忆访问计数。知识检索保留当前智能体与 `agentId=null` 的全局共享范围，并扩大候选集后重排，避免仅按更新时间截断低相关结果。
+
+`src/lib/provider-config-cache.ts` 仅缓存同一服务商 ID、同一密文解密后的明文 10 秒，密钥更新或删除时主动失效。`crypto.ts` 缓存 scrypt 派生密钥，避免重复执行高成本 KDF。`models.ts` 提供 60 秒定价缓存、同模型并发请求合并和写后失效；数据库不可用时的查询失败不会被当作有效空价格长期缓存。成本接口并行加载本次运行涉及的模型价格，并在模型与按天聚合之间复用结果，消除逐日循环中的重复定价查询。
+
+`proxy.ts` 通过内部 `x-tagent-request-start` 请求头传递可信的进程内开始时间，`withApiMetrics()` 在响应返回前记录状态类、归一化路由和耗时；查询参数、资源 ID 与长动态段不会进入路径标签。指标覆盖分析、成本、网关、路由、服务商、定价和 `/api/metrics` 自身，为后续 P95 与错误率看板提供数据。多实例部署时，这些进程内指标仍需通过 OpenTelemetry 或共享指标后端汇聚。
 
 `src/lib/engineering-harness.ts` 提供风险分级工程流程：低风险改动从实现阶段开始，标准和高风险改动依次经过需求、设计、实现和验证。每个必经阶段同时要求工件路径和工具事件，阶段推进失败会返回明确原因；状态事件可用于后续接入持久化审计与门禁。
 
@@ -601,4 +611,4 @@ FSM 转换规则、9 大行为检测器及风险评分由 `moonbit/` 中的 Moon
 
 ---
 
-*Built with Heart and AI · T-agent v8.1.0*
+*Built with Heart and AI · T-agent v8.1.2*
