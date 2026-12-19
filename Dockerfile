@@ -28,15 +28,20 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
+ENV DATABASE_URL=file:/app/data/prod.db
 
 # standalone 输出已包含运行所需依赖
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/public ./public
+COPY --from=builder /app/prisma/schema.prisma ./prisma/schema.prisma
+COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
+COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
+COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 
 # SQLite 数据目录（若使用文件数据库）
 RUN mkdir -p /app/data
 
 EXPOSE 3000
 
-CMD ["bun", "server.js"]
+CMD ["sh", "-c", "bunx prisma db push --skip-generate && bun server.js"]

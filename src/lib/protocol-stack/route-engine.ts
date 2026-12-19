@@ -9,6 +9,7 @@ import { createNamedLogger } from '@/lib/logger'
 import type { TaskType, ModelRouteData } from '@/lib/protocol-stack/types'
 import { getProviderModels } from '@/lib/protocol-stack/provider-registry'
 import { isCircuitOpen } from '@/lib/protocol-stack/gateway-policy'
+import { decryptApiKey } from '@/lib/crypto'
 
 const logger = createNamedLogger('route-engine')
 
@@ -161,7 +162,7 @@ export async function getRouteConfig(taskType: TaskType = 'general') {
     providerName: provider.name,
     providerType: provider.type,
     baseUrl: provider.baseUrl,
-    apiKey: provider.apiKeyEnc,
+    apiKey: decryptApiKey(provider.apiKeyEnc),
     modelName: route.modelName,
     maxTokens: route.maxTokens,
     temperature: route.temperature,

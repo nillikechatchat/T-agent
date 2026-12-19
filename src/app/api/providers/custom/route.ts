@@ -37,6 +37,9 @@ export async function GET(req: NextRequest) {
   if (!session.ok) return withApiMetrics(req, session.response)
 
   const providers = await db.customProvider.findMany({
+    where: session.role === 'admin'
+      ? {}
+      : { OR: [{ createdBy: session.userId }, { createdBy: '' }] },
     orderBy: { createdAt: 'desc' },
   })
   const result = providers.map((p) => ({
@@ -45,6 +48,7 @@ export async function GET(req: NextRequest) {
     baseUrl: p.baseUrl,
     apiKeyMasked: p.apiKey ? maskKey(decryptApiKey(p.apiKey)) : '',
     apiKeyConfigured: !!p.apiKey,
+      createdBy: p.createdBy,
     models: normalizeModels(JSON.parse(p.models || '[]')),
     enabled: p.enabled,
     createdAt: p.createdAt,

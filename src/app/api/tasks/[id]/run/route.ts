@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { executeScheduledTask } from '@/lib/scheduler'
 import { requireSession } from '@/lib/session-guard'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 // 手动触发可能耗时较长（LLM 调用），放宽超时
@@ -15,13 +16,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params
   const task = await db.task.findUnique({ where: { id } })
   if (!task) return NextResponse.json({ error: '任务不存在' }, { status: 404 })
-  if (session.role !== 'admin' && task.createdBy !== session.userId) {
+  if (session.role !== 'admin' && task.createdBy !== session.userId &&
+      !await requireAgentAccess(task.agentId, session)) {
     return NextResponse.json({ error: '无权执行该任务' }, { status: 403 })
   }
 
   const result = await executeScheduledTask(id)
   if (!result.success) {
-    return NextResponse.json({ error: result.error || '执行失败', reply: result.reply }, { status: 500 })
+    const status = result.error?.includes('正在执行') ? 409 : 500
+    return NextResponse.json({ error: result.error || '执行失败', reply: result.reply }, { status })
   }
   return NextResponse.json({ ok: true, reply: result.reply })
 }

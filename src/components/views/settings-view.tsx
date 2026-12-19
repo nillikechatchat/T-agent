@@ -7,6 +7,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useTheme } from 'next-themes'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
+import { useCurrentUser } from '@/lib/use-current-user-role'
 import { toast } from 'sonner'
 import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
 import { RuntimesSection } from '@/components/views/runtimes-section'
@@ -183,6 +184,7 @@ function SettingsSkeleton() {
 // ============ 自定义 OpenAI 兼容服务商管理 ============
 interface CustomProvider {
   id: string
+  createdBy?: string
   name: string
   baseUrl: string
   apiKeyMasked: string
@@ -193,6 +195,10 @@ interface CustomProvider {
 }
 
 function CustomProvidersSection() {
+  const currentUser = useCurrentUser()
+  const role = currentUser?.role ?? null
+  const canManage = (provider: CustomProvider) =>
+    role === 'admin' || (!!currentUser && provider.createdBy !== '' && provider.createdBy === currentUser.id)
   const [providers, setProviders] = useState<CustomProvider[]>([])
   const [loading, setLoading] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -215,7 +221,7 @@ function CustomProvidersSection() {
     setLoading(true)
     try {
       const data = await api<{ providers: CustomProvider[] }>('/api/providers/custom')
-      setProviders(data.providers)
+      setProviders(data.providers.map((provider) => ({ ...provider, createdBy: provider.createdBy || '' })))
     } catch (e) {
       toast.error('加载自定义服务商失败', { description: (e as Error).message })
     } finally {
@@ -488,10 +494,12 @@ function CustomProvidersSection() {
               接入任意 OpenAI 兼容 API：OneAPI / LiteLLM / Ollama / OpenRouter / vLLM / 私有部署等
             </CardDescription>
           </div>
-          <Button size="sm" onClick={openCreate} className="h-8 gap-1.5 bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white">
-            <Plus className="h-3.5 w-3.5" />
-            添加服务商
-          </Button>
+          {role === 'admin' && (
+            <Button size="sm" onClick={openCreate} className="h-8 gap-1.5 bg-gradient-to-br from-violet-500 to-purple-600 hover:from-violet-600 hover:to-purple-700 text-white">
+              <Plus className="h-3.5 w-3.5" />
+              添加服务商
+            </Button>
+          )}
         </div>
       </CardHeader>
       <CardContent>
@@ -508,10 +516,12 @@ function CustomProvidersSection() {
             <p className="text-xs text-muted-foreground/70 mt-1">
               支持 OneAPI、LiteLLM、Ollama、OpenRouter 等任何兼容 OpenAI 接口格式的服务
             </p>
-            <Button size="sm" variant="outline" onClick={openCreate} className="mt-3 h-8 gap-1.5">
-              <Plus className="h-3.5 w-3.5" />
-              添加第一个服务商
-            </Button>
+            {role === 'admin' && (
+              <Button size="sm" variant="outline" onClick={openCreate} className="mt-3 h-8 gap-1.5">
+                <Plus className="h-3.5 w-3.5" />
+                添加第一个服务商
+              </Button>
+            )}
           </div>
         ) : (
           <div className="space-y-2">
@@ -584,32 +594,34 @@ function CustomProvidersSection() {
                       </div>
                     )}
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2 text-[11px] gap-1"
-                      disabled={syncingId === p.id}
-                      onClick={() => handleSyncProviderModels(p)}
-                      title="从服务商 /models 接口一键拉取并同步最新模型"
-                    >
-                      {syncingId === p.id ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Download className="h-3 w-3 text-violet-500" />
-                      )}
-                      拉取模型
-                    </Button>
-                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => handleToggle(p)} title={p.enabled ? '禁用' : '启用'}>
-                      <Power className={cn('h-3.5 w-3.5', p.enabled ? 'text-emerald-500' : 'text-muted-foreground')} />
-                    </Button>
-                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => openEdit(p)} title="编辑">
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive hover:bg-destructive hover:text-destructive-foreground" onClick={() => handleDelete(p)} title="删除">
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
+                  {canManage(p) && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[11px] gap-1"
+                        disabled={syncingId === p.id}
+                        onClick={() => handleSyncProviderModels(p)}
+                        title="从服务商 /models 接口一键拉取并同步最新模型"
+                      >
+                        {syncingId === p.id ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Download className="h-3 w-3 text-violet-500" />
+                        )}
+                        拉取模型
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => handleToggle(p)} title={p.enabled ? '禁用' : '启用'}>
+                        <Power className={cn('h-3.5 w-3.5', p.enabled ? 'text-emerald-500' : 'text-muted-foreground')} />
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => openEdit(p)} title="编辑">
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive hover:bg-destructive hover:text-destructive-foreground" onClick={() => handleDelete(p)} title="删除">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -627,7 +639,7 @@ function CustomProvidersSection() {
       </CardContent>
 
       {/* 新建/编辑 Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={role === 'admin' && dialogOpen} onOpenChange={(open) => { if (role === 'admin') setDialogOpen(open) }}>
         <DialogContent className="sm:max-w-xl max-h-[88vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing ? '编辑自定义服务商' : '添加自定义服务商'}</DialogTitle>

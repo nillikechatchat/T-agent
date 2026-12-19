@@ -21,6 +21,21 @@ export async function requireAgentAccess(
   })
 
   if (!agent) return null
+  if (
+    session.role === 'admin' ||
+    agent.createdBy === session.userId ||
+    agent.createdBy === ''
+  ) return agent
+  return null
+}
+
+/** Returns the agent only when the session may mutate it (owner or admin). */
+export async function requireAgentWriteAccess(
+  agentId: string,
+  session: SessionIdentity,
+): Promise<AuthorizedAgent | null> {
+  const agent = await requireAgentAccess(agentId, session)
+  if (!agent) return null
   if (session.role === 'admin' || agent.createdBy === session.userId) return agent
   return null
 }

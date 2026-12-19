@@ -64,6 +64,8 @@ export async function GET(req: NextRequest) {
       nodeCount: true,
       edgeCount: true,
       createdAt: true,
+      status: true,
+      resumable: true,
     },
   })
 

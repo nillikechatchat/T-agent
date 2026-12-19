@@ -25,11 +25,20 @@ export async function POST(req: NextRequest) {
   let baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
   let apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
   const providerId = typeof body.providerId === 'string' ? body.providerId.trim() : ''
+  if (providerId) {
+    const existing = await db.customProvider.findUnique({ where: { id: providerId } })
+    if (!existing) {
+      return NextResponse.json({ error: '未找到该服务商' }, { status: 404 })
+    }
+    if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+      return NextResponse.json({ error: '无权操作该服务商' }, { status: 403 })
+    }
+  } else if (session.role !== 'admin') {
+    return NextResponse.json({ error: '只有管理员或服务商所有者可以测试远程模型连接' }, { status: 403 })
+  }
 
   if (providerId && (!baseUrl || !apiKey)) {
-    const existing = await db.customProvider.findUnique({
-      where: { id: providerId },
-    })
+    const existing = await db.customProvider.findUnique({ where: { id: providerId } })
     if (existing) {
       if (!baseUrl) baseUrl = existing.baseUrl
       if (!apiKey && existing.apiKey) {

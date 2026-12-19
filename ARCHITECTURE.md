@@ -1,6 +1,6 @@
 # 🏗️ T-agent 架构文档
 
-> **版本**：v8.1.2 | **更新**：2026-12-18 | **状态**：稳定维护
+> **版本**：v8.1.3 | **更新**：2026-12-19 | **状态**：稳定维护
 
 本文档详细描述 T-agent 的系统架构、模块设计和数据流。
 
@@ -125,6 +125,45 @@
 FSM 转换规则、9 大行为检测器及风险评分由 `moonbit/` 中的 MoonBit 实现并编译至 JavaScript；TypeScript 层保留异步 Hook、Action 执行和引擎 API。`npm run dev`、`npm test` 和 `npm run build` 会先构建 MoonBit JS 运行时，独立检查与测试可使用 `npm run moonbit:check` 和 `npm run moonbit:test`。
 
 `tool_safety.mbt` 是 8.1.2 新增的窄边界试点：接收工具名与最多 32KB 的参数 JSON，输出风险等级、0–1 评分、命中原因和审批建议。它当前只写入结构化告警，不改变既有 `checkCommandSafety()`、ToolGuard、工作区校验和 HITL 的最终决策；待真实流量语料验证误报率后，再决定是否将高置信度信号升级为审批条件。该边界遵循“MoonBit 负责确定性规则，TypeScript 负责 I/O、持久化与执行”的原则，跨语言 JSON 序列化成本也计入后续迁移评估。
+
+### 受约束 RSI 闭环
+
+RSI（Recursive Self-Improvement）闭环位于 `src/lib/evolution/`，将反馈采集、冻结评测集、基线/候选对照评测、门禁决策、管理员审批与版本回滚串成可审计链路：
+
+```
+执行轨迹 / 用户反馈 / 自动评分
+        │  脱敏
+        ▼
+EvaluationCandidate（pending）
+        │  人工确认断言 + 风险级别
+        ▼
+EvaluationCase（冻结样本，datasetVersion）
+        │  课程选择：最低分且样本充足的类别
+        ▼
+EvolutionRun（baselineVersion / datasetVersion / budget / lease）
+        ├─▶ 基线旁路回放（evaluationMode=true）
+        ├─▶ 候选草稿生成（仅 personality / rules / temperature）
+        ├─▶ 策略守卫（白名单 + 约束引擎）
+        ├─▶ 候选旁路回放 → EvolutionEvaluation 逐案证据
+        └─▶ 质量 / 安全 / 回归 / 延迟 / Token / 基线漂移门禁
+                    │ 通过
+                    ▼
+            EvolutionRelease（pending_approval）
+                    │ 管理员审批
+                    ▼
+            AgentVersion 完整快照 → published
+                    │ 管理员回滚
+                    ▼
+            新 AgentVersion（restoredFromVersion）+ rolled_back
+```
+
+- **受限变更面**：`parseEvolutionCandidateConfig()` 只接受 `personality`、`rules`、`temperature`；模型、工具、权限、安全策略、评测标准与审批规则不在可进化范围内。
+- **旁路隔离评测**：`evaluationMode` 强制使用内置运行时，跳过工作流执行、回合后生命周期与 Token 优化记录；候选通过 `evolutionOverrides` 注入，不写线上文件。
+- **确定性与预算门禁**：`evaluateEvolutionGates()` 同时检查最小样本数、相对基线提升、历史回归、高风险安全、延迟/Token 回退和基线版本；`parseEvolutionBudget()` 将候选数、样本数、模型调用与时间窗口夹紧在安全范围。
+- **并发与审计**：运行通过原子认领与租约防重入，创建运行支持幂等键；候选、逐案评测、发布决策与审批备注全部持久化；启动时恢复中断运行。
+- **发布与回滚**：审批、拒绝和发布项回滚仅管理员可操作；发布失败保留原门禁决策并记录 `publishError`；回滚恢复完整快照并补偿文件写入失败。
+
+详细门禁参数、API、权限矩阵与论文依据见 [`docs/RSI.md`](./docs/RSI.md)。
 
 ### FSM 状态机
 
@@ -383,6 +422,7 @@ FSM 转换规则、9 大行为检测器及风险评分由 `moonbit/` 中的 Moon
 - **常驻核心记忆块（`src/lib/memory-blocks.ts`）**：基于 `MemoryBlock` 模型按 `agentId + label` 维护版本化记忆块（`persona` / `user_prefs` / `active_project`），通过 `/api/agents/[id]/memory-blocks` 管理，并由 Context Compiler 注入 `stablePrefix`，避免在长会话压缩中丢失并维持 Prompt Cache 命中。
 - **延迟工具检索与 MCP 2025 双向交互（`src/lib/tools.ts` · `src/lib/mcp-v2/`）**：新增内置工具 `tool_search`（`searchAvailableTools`）按关键词检索内置与 MCP 工具，降低每轮系统提示膨胀；`McpV2Client` 在 stdio 传输中支持处理服务端主动发起的 JSON-RPC 请求（`onServerRequest`，覆盖 `elicitation / sampling`）。
 - **BM25 混合重排与评估回放门禁（`src/lib/rag/hybrid-search.ts` · `src/lib/evolution/replay-runner.ts`）**：`KnowledgeBaseRetriever` 使用单遍 BM25 + 重要性 + 时效衰减（`hybridRank`）重排检索候选；`runEvaluationReplay()` 配合 `POST /api/agents/[id]/evaluation/replay` 重放历史评估案例并按 `contains` / `not_contains` / `regex` / `max_tokens` / `max_latency_ms` 输出回归得分。
+- **受约束 RSI 闭环（`src/lib/evolution/`）**：`evaluation-dataset.ts` 负责反馈脱敏与冻结样本；`curriculum.ts` 选择最弱类别；`run-executor.ts` 执行基线与候选对照评测；`types.ts` 执行多目标门禁；`release-controller.ts` 与 `agent-config.ts` 完成审批、完整快照和回滚补偿。该闭环仅修改受白名单约束的智能体配置，不修改代码、工具、模型权重或安全策略。
 - **HTTP 远程代码沙箱（`src/lib/sandbox-remote.ts`）**：实现 E2B 风格 HTTP 沙箱网关客户端 `RemoteSandboxProvider`；配置 `REMOTE_SANDBOX_URL` 后自动注册到 `sandbox-provider.ts`（优先级 `firecracker → docker → remote → local`），未配置或不可用时自动降级本地受限沙箱。
 
 ---
@@ -607,8 +647,9 @@ FSM 转换规则、9 大行为检测器及风险评分由 `moonbit/` 中的 Moon
 - [README.md](./README.md) — 项目简介
 - [CHANGELOG.md](./CHANGELOG.md) — 更新日志
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — 贡献指南
+- [docs/RSI.md](./docs/RSI.md) — 受约束 RSI 闭环设计与运维手册
 - [SCALE OS](https://scale-os.hongmaple.top/) — 方法论参考
 
 ---
 
-*Built with Heart and AI · T-agent v8.1.2*
+*Built with Heart and AI · T-agent v8.1.3*

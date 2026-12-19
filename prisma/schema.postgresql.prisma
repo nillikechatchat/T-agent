@@ -86,6 +86,16 @@ model Agent {
   memories     Memory[]
   dreams       Dream[]
   agentSkills  AgentSkill[]
+  evaluationCandidates EvaluationCandidate[]
+  evaluationCases      EvaluationCase[]
+  evolutionRuns        EvolutionRun[]
+  evolutionReleases    EvolutionRelease[]
+  executionTraces      ExecutionTrace[]
+  evolvedSkills        EvolvedSkill[]
+  memoryRebalanceLogs  MemoryRebalanceLog[]
+  metaSkillConfig      MetaSkillConfig?
+  parentSubagentTasks SubagentTask[] @relation("ParentSubagentTasks")
+  childSubagentTasks  SubagentTask[] @relation("ChildSubagentTasks")
 
   @@index([createdBy])
 }
@@ -148,6 +158,121 @@ model AgentVersion {
   note         String   @default("")
   createdAt    DateTime @default(now())
   agent        Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+}
+
+model EvaluationCandidate {
+  id              String   @id @default(cuid())
+  agentId         String
+  source          String
+  inputSummary    String
+  outcome         String   @default("{}")
+  category        String   @default("general")
+  redactionStatus String   @default("pending")
+  status          String   @default("pending")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, status, createdAt])
+  @@index([agentId, category])
+}
+
+model EvaluationCase {
+  id             String   @id @default(cuid())
+  agentId        String
+  sourceId       String   @default("")
+  datasetVersion Int      @default(1)
+  category       String   @default("general")
+  input          String
+  assertions     String   @default("[]")
+  scoringConfig  String   @default("{}")
+  riskLevel      String   @default("standard")
+  status         String   @default("active")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  agent          Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  evaluations    EvolutionEvaluation[]
+
+  @@index([agentId, datasetVersion, status])
+  @@index([agentId, category, createdAt])
+}
+
+model EvolutionRun {
+  id              String   @id @default(cuid())
+  agentId         String
+  status          String   @default("pending")
+  trigger         String   @default("automatic")
+  requestedBy     String   @default("")
+  idempotencyKey  String?
+  targetCategory  String   @default("")
+  baselineVersion Int      @default(0)
+  datasetVersion  Int      @default(0)
+  model           String   @default("")
+  budget          String   @default("{}")
+  result          String   @default("{}")
+  error           String   @default("")
+  leaseExpiresAt  DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  candidates      EvolutionCandidate[]
+
+  @@index([agentId, status, createdAt])
+  @@index([agentId, targetCategory])
+  @@unique([agentId, idempotencyKey])
+}
+
+model EvolutionCandidate {
+  id            String   @id @default(cuid())
+  runId         String
+  parentVersion Int      @default(0)
+  changeSummary String   @default("")
+  config        String   @default("{}")
+  policyResult  String   @default("{}")
+  status        String   @default("pending")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  run           EvolutionRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  evaluations   EvolutionEvaluation[]
+  releases      EvolutionRelease[]
+
+  @@index([runId, status])
+}
+
+model EvolutionEvaluation {
+  id              String   @id @default(cuid())
+  candidateId     String
+  caseId          String
+  score           Float
+  assertionResult String   @default("{}")
+  modelConfig     String   @default("{}")
+  evidence        String   @default("{}")
+  durationMs      Int      @default(0)
+  createdAt       DateTime @default(now())
+  candidate       EvolutionCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  evaluationCase  EvaluationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([candidateId, caseId])
+  @@index([caseId, createdAt])
+}
+
+model EvolutionRelease {
+  id               String   @id @default(cuid())
+  agentId          String
+  candidateId      String
+  status           String   @default("pending_approval")
+  approvedBy       String   @default("")
+  publishedVersion Int      @default(0)
+  note             String   @default("")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  agent            Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  candidate        EvolutionCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, status, createdAt])
+  @@index([candidateId])
 }
 
 model Conversation {
@@ -417,6 +542,7 @@ model TaskLoop {
   id          String   @id @default(cuid())
   agentId     String
   conversationId String @default("")
+  createdBy   String   @default("")
   status      String   @default("idle") // idle, running, paused, aborted, completed
   initialInput String  @default("")
   followUpQueue String @default("[]") // JSON: 待处理的 follow_up 消息
@@ -431,6 +557,7 @@ model TaskLoop {
 
   @@index([agentId, status])
   @@index([conversationId])
+  @@index([createdBy])
 }
 
 // ====================================================
@@ -440,15 +567,19 @@ model SubagentTask {
   id          String   @id @default(cuid())
   parentAgentId String
   childAgentId String
+  createdBy   String   @default("")
   task        String   // 分配的任务描述
   status      String   @default("pending") // pending, running, completed, failed
   result      String   @default("")
   conversationId String @default("")
   createdAt   DateTime @default(now())
   completedAt DateTime?
+  parentAgent Agent @relation("ParentSubagentTasks", fields: [parentAgentId], references: [id], onDelete: Cascade)
+  childAgent  Agent @relation("ChildSubagentTasks", fields: [childAgentId], references: [id], onDelete: Cascade)
 
   @@index([parentAgentId, status])
   @@index([childAgentId, status])
+  @@index([createdBy])
 }
 
 // ====================================================
@@ -476,4 +607,95 @@ model KnowledgeBase {
   @@index([status])
   @@index([agentId])
   @@index([createdBy])
+}
+
+model SkillProposal {
+  id                 String   @id @default(cuid())
+  agentId            String
+  name               String
+  description        String   @default("")
+  content            String
+  category           String   @default("general")
+  changeSummary      String   @default("")
+  sourceTraceIds     String   @default("[]")
+  validationScore    Float    @default(0)
+  baselineScore      Float    @default(0)
+  regressionDetected Boolean  @default(false)
+  status             String   @default("pending")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([agentId])
+  @@index([status])
+}
+
+model ExecutionTrace {
+  id              String   @id @default(cuid())
+  agentId         String
+  conversationId  String   @default("")
+  userInput       String   @default("")
+  reasoningSteps  String   @default("[]")
+  toolCalls       String   @default("[]")
+  finalReply      String   @default("")
+  feedback        String?
+  correctionText  String?
+  redactionStatus String   @default("pending")
+  category        String   @default("general")
+  createdAt       DateTime @default(now())
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, category, createdAt])
+  @@index([agentId, feedback])
+}
+
+model EvolvedSkill {
+  id              String   @id @default(cuid())
+  agentId         String
+  name            String
+  description     String   @default("")
+  content         String   @default("")
+  version         Int      @default(1)
+  category        String   @default("general")
+  sourceTraceIds  String   @default("[]")
+  validationScore Float    @default(0)
+  status          String   @default("draft")
+  filePath        String   @default("")
+  archiveReason   String   @default("")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, status, category])
+  @@index([agentId, name, version])
+}
+
+model MemoryRebalanceLog {
+  id          String   @id @default(cuid())
+  agentId     String
+  action      String
+  memoryIds   String   @default("[]")
+  fromTier    String   @default("")
+  toTier      String   @default("")
+  reason      String   @default("")
+  createdAt   DateTime @default(now())
+  agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, createdAt])
+}
+
+model MetaSkillConfig {
+  id                         String   @id @default(cuid())
+  agentId                    String   @unique
+  skillGenerationStrategy    String   @default("evo_skill")
+  validationThreshold        Float    @default(0.05)
+  minTrajectoryCount         Int      @default(3)
+  forgettingDetectionEnabled Boolean  @default(true)
+  memoryPromotionThreshold   Int      @default(5)
+  memoryDemotionDays         Int      @default(30)
+  memoryForgetDays           Int      @default(90)
+  promptEvolutionEnabled     Boolean  @default(true)
+  toolEvolutionEnabled       Boolean  @default(false)
+  controlEvolutionEnabled    Boolean  @default(false)
+  updatedAt                  DateTime @updatedAt
+  agent                      Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
 }

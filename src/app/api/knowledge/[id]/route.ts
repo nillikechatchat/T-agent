@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getKnowledge, updateKnowledge, deleteKnowledge } from '@/lib/knowledge'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,9 +54,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: '未找到该知识库条目' }, { status: 404 })
     }
 
-    // 校验所有权：admin 可改任何条目，普通用户只能改自己创建的
+    // 系统知识对所有用户只读，仅管理员或创建者可修改。
     if (session.role !== 'admin' && existing.createdBy !== session.userId) {
       return NextResponse.json({ error: '无权操作' }, { status: 403 })
+    }
+    if (body.agentId !== undefined && body.agentId &&
+        !await requireAgentAccess(String(body.agentId), session)) {
+      return NextResponse.json({ error: '无权绑定该智能体' }, { status: 403 })
     }
 
     const item = await updateKnowledge(id, body)
@@ -85,7 +90,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
       return NextResponse.json({ error: '未找到该知识库条目' }, { status: 404 })
     }
 
-    // 校验所有权：admin 可删任何条目，普通用户只能删自己创建的
+    // 系统知识对所有用户只读，仅管理员或创建者可删除。
     if (session.role !== 'admin' && existing.createdBy !== session.userId) {
       return NextResponse.json({ error: '无权操作' }, { status: 403 })
     }

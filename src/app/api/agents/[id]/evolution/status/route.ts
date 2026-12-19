@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/session-guard'
 import { listSkills } from '@/lib/harness-evolution/skill-evolution'
 import { getMemoryTierStats } from '@/lib/harness-evolution/memory-manager'
 import { getMetaSkillConfig } from '@/lib/harness-evolution/meta-skill'
+import { db } from '@/lib/db'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,10 +13,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!session.ok) return session.response
   const { id } = await params
   if (!await requireAgentAccess(id, session)) return NextResponse.json({ error: '未找到' }, { status: 404 })
-  const [skills, memoryTiers, metaConfig] = await Promise.all([
+  const [skills, memoryTiers, metaConfig, activeCases, pendingCandidates, pendingReleases, recentRuns] = await Promise.all([
     listSkills(id),
     getMemoryTierStats(id),
     getMetaSkillConfig(id),
+    db.evaluationCase.count({ where: { agentId: id, status: 'active' } }),
+    db.evaluationCandidate.count({ where: { agentId: id, status: 'pending' } }),
+    db.evolutionRelease.count({ where: { agentId: id, status: 'pending_approval' } }),
+    db.evolutionRun.findMany({ where: { agentId: id }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, status: true, targetCategory: true, createdAt: true, completedAt: true } }),
   ])
-  return NextResponse.json({ skills, memoryTiers, metaConfig })
+  return NextResponse.json({ skills, memoryTiers, metaConfig, rsi: { activeCases, pendingCandidates, pendingReleases, recentRuns } })
 }

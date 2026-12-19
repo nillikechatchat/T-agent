@@ -17,16 +17,6 @@ export type ViewKey =
 
 export type CollabMode = 'confirm_each' | 'on_exception' | 'post_audit'
 
-export interface PendingConfirmation {
-  id: string
-  agentId: string
-  toolName: string
-  toolArgs: Record<string, unknown>
-  riskLevel: 'low' | 'medium' | 'high'
-  description: string
-  requestedAt: number
-}
-
 interface AppState {
   view: ViewKey
   setView: (v: ViewKey) => void
@@ -51,9 +41,6 @@ interface AppState {
   // Collab mode
   collabMode: CollabMode
   setCollabMode: (m: CollabMode) => void
-  pendingConfirmations: PendingConfirmation[]
-  addConfirmation: (c: PendingConfirmation) => void
-  resolveConfirmation: (id: string, approved: boolean) => void
   // Observability
   activeTraceId: string | null
   setActiveTraceId: (id: string | null) => void
@@ -85,9 +72,6 @@ export const useAppStore = create<AppState>((set) => ({
   // Collab mode
   collabMode: 'on_exception',
   setCollabMode: (m) => set({ collabMode: m }),
-  pendingConfirmations: [],
-  addConfirmation: (c) => set((s) => ({ pendingConfirmations: [...s.pendingConfirmations, c] })),
-  resolveConfirmation: (id) => set((s) => ({ pendingConfirmations: s.pendingConfirmations.filter((c) => c.id !== id) })),
   // Observability
   activeTraceId: null,
   setActiveTraceId: (id) => set({ activeTraceId: id }),

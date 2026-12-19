@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server'
+import type { NextRequest } from 'next/server'
 import { listRuntimes, checkAllRuntimes, testRuntime, getRuntimeHelp } from '@/lib/runtime'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 // 列出所有运行时 + 健康检查（支持 ?force=1 强制刷新缓存）
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
+  const session = await requireSession(request)
+  if (!session.ok) return session.response
   const { searchParams } = new URL(request.url)
   const force = searchParams.get('force') === '1'
   const runtimes = await checkAllRuntimes(force)
@@ -17,8 +21,13 @@ export async function GET(request: Request) {
 }
 
 // POST: 测试某个运行时（执行 ping 测试）
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
+    const session = await requireSession(request)
+    if (!session.ok) return session.response
+    if (session.role !== 'admin') {
+      return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
+    }
     const { type } = await request.json()
     if (!type || typeof type !== 'string') {
       return NextResponse.json({ error: '缺少 type 参数' }, { status: 400 })

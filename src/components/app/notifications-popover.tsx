@@ -37,6 +37,7 @@ interface Notification {
   time: string
   agentName?: string
   agentType?: string
+  agentId?: string
   severity: 'info' | 'success' | 'warning' | 'error'
   actionView?: ViewKey
   actionId?: string
@@ -159,12 +160,13 @@ export function NotificationsPopover() {
     setReadIds((prev) => new Set(prev).add(n.id))
     setOpen(false)
     if (n.actionView === 'chat' && n.type === 'chat' && n.actionId) {
-      // 会话通知：跳转到对应会话（需要 agentId，从 desc 无法获取，这里仅跳转视图）
+      if (n.agentId) setSelectedAgentId(n.agentId)
+      setSelectedConversationId(n.actionId)
       setView('chat')
     } else if (n.actionView) {
       setView(n.actionView)
     }
-  }, [setView])
+  }, [setView, setSelectedAgentId, setSelectedConversationId])
 
   const markAllRead = useCallback(() => {
     if (!data) return

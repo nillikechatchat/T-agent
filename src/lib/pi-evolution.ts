@@ -6,9 +6,8 @@
 
 import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
-import { FALLBACK_MODEL } from '@/lib/constants'
 import { createNamedLogger } from '@/lib/logger'
-import { initAgentConfigFiles, updatePersonalityFile, refactorPersonalityFile, refactorRulesFile } from '@/lib/agent-config'
+import { createEvaluationCandidate } from '@/lib/evolution/evaluation-dataset'
 
 const logger = createNamedLogger('pi-evolution')
 
@@ -21,27 +20,6 @@ const scoreHistory = new Map<string, number[]>()
 
 // 评分历史持久化文件名（存放在工作空间，进程重启后可恢复）
 const SCORE_HISTORY_FILE = 'score-history.json'
-
-/**
- * 从工作空间文件加载评分历史到内存缓存（进程重启后恢复）
- * 若内存已有缓存则跳过
- */
-async function loadScoreHistory(agentId: string): Promise<void> {
-  if (scoreHistory.has(agentId)) return // 内存已有
-  try {
-    const { readFile } = await import('@/lib/workspace')
-    const fileContent = await readFile(agentId, SCORE_HISTORY_FILE)
-    const history = JSON.parse(fileContent)
-    if (Array.isArray(history)) {
-      scoreHistory.set(
-        agentId,
-        history.filter((s): s is number => typeof s === 'number')
-      )
-    }
-  } catch {
-    // 文件不存在或解析失败，忽略
-  }
-}
 
 /**
  * 评估智能体本轮对话表现
@@ -156,125 +134,6 @@ async function recordScore(agentId: string, score: number): Promise<void> {
 }
 
 /**
- * 检查是否需要触发女娲技能（连续 3 轮 < 6 分）
- * 内存 miss 时从工作空间文件恢复
- */
-async function shouldTriggerNuwa(agentId: string): Promise<boolean> {
-  let history = scoreHistory.get(agentId)
-  if (!history || history.length === 0) {
-    // 内存 miss，从文件恢复
-    try {
-      const { readFile } = await import('@/lib/workspace')
-      const fileContent = await readFile(agentId, SCORE_HISTORY_FILE)
-      history = JSON.parse(fileContent)
-      if (Array.isArray(history)) {
-        scoreHistory.set(
-          agentId,
-          history.filter((s): s is number => typeof s === 'number')
-        )
-      }
-    } catch {
-      history = []
-    }
-  }
-  if (!history || history.length < 3) return false
-  const last3 = history.slice(-3)
-  return last3.every((s) => s < 6)
-}
-
-/**
- * 通过达尔文技能微调人格配置
- */
-async function darwinOptimize(
-  agentId: string,
-  score: number,
-  suggestion: string
-): Promise<void> {
-  try {
-    const optimization = `本轮评分 ${score}/10。优化建议：${suggestion}`
-
-    await updatePersonalityFile(agentId, optimization, score)
-
-    // 更新数据库中的智能体配置（微调温度等参数）
-    const agent = await db.agent.findUnique({ where: { id: agentId } })
-    if (agent) {
-      // 低分时略微降低温度（更保守），高分时略微提升（更发散）
-      const tempDelta = score < 5 ? -0.05 : score > 8 ? 0.05 : 0
-      const newTemp = Math.max(0.1, Math.min(1.0, agent.temperature + tempDelta))
-
-      if (Math.abs(newTemp - agent.temperature) > 0.001) {
-        await db.agent.update({
-          where: { id: agentId },
-          data: { temperature: newTemp },
-        })
-        logger.info('达尔文优化：已调整温度', {
-          agentId,
-          oldTemp: agent.temperature,
-          newTemp,
-          score,
-        })
-      }
-    }
-  } catch (e) {
-    logger.error('达尔文优化失败', { agentId, error: (e as Error).message })
-  }
-}
-
-/**
- * 通过女娲技能重构规则配置
- */
-async function nuwaRefactor(
-  agentId: string,
-  suggestion: string
-): Promise<void> {
-  try {
-    // 改进覆盖模式：用 refactorRulesFile 让 LLM 改写后覆盖（而非 updateRulesFile 追加）
-    const directions = [
-      '触发女娲技能：系统性规则重构（原因：连续 3 轮评分 < 6）',
-      `优化建议：${suggestion}`,
-      '重新评估交互准则',
-      '调整语气和回复结构',
-      '强化事实核查机制',
-    ]
-
-    await refactorRulesFile(agentId, directions)
-
-    // 创建 AgentVersion 快照（支持回滚）
-    const agent = await db.agent.findUnique({ where: { id: agentId } })
-    if (agent) {
-      const lastVersion = await db.agentVersion.findFirst({
-        where: { agentId },
-        orderBy: { version: 'desc' },
-      })
-      const nextVersion = (lastVersion?.version || 0) + 1
-
-      await db.agentVersion.create({
-        data: {
-          agentId,
-          version: nextVersion,
-          name: agent.name,
-          description: agent.description,
-          systemPrompt: agent.systemPrompt,
-          model: agent.model,
-          temperature: agent.temperature,
-          capabilities: agent.capabilities,
-          tags: agent.tags,
-          config: '{}',
-          note: `女娲重构：连续低分，规则系统性重构`,
-        },
-      })
-
-      logger.info('女娲重构完成，已创建版本快照', {
-        agentId,
-        version: nextVersion,
-      })
-    }
-  } catch (e) {
-    logger.error('女娲重构失败', { agentId, error: (e as Error).message })
-  }
-}
-
-/**
  * 根据评分动态选择进化硬度（借鉴 scale-engine Cortex harness 理念）
  * - score <= 3：单轮严重问题 → 0.9 全量重构
  * - 连续 3 轮 < 6 分：→ 0.9 全量重构（原女娲触发条件）
@@ -299,52 +158,6 @@ function selectHardness(score: number, history: number[]): EvolutionHardness {
 }
 
 /**
- * 提取温度调整为独立函数
- * 低分略微降温（更保守），高分略微升温（更发散）
- */
-async function adjustTemperature(agentId: string, score: number): Promise<void> {
-  const agent = await db.agent.findUnique({ where: { id: agentId } })
-  if (!agent) return
-  const tempDelta = score < 5 ? -0.05 : score > 8 ? 0.05 : 0
-  const newTemp = Math.max(0.1, Math.min(1.0, agent.temperature + tempDelta))
-  if (Math.abs(newTemp - agent.temperature) > 0.001) {
-    await db.agent.update({ where: { id: agentId }, data: { temperature: newTemp } })
-    logger.info('温度已调整', { agentId, oldTemp: agent.temperature, newTemp, score })
-  }
-}
-
-/**
- * 按硬度执行进化
- * - 0.3 轻微：追加注意事项到 personality.md（追加模式，轻度调整）
- * - 0.6 中等：LLM 改进人格配置（覆盖模式）+ 微调温度
- * - 0.9 高硬度：全量重构人格+规则（覆盖模式，女娲）+ 版本快照 + 温度调整
- */
-async function evolveAtHardness(
-  agentId: string,
-  score: number,
-  suggestion: string,
-  hardness: EvolutionHardness
-): Promise<void> {
-  // 高分不进化
-  if (score >= 7) return
-
-  if (hardness === 0.3) {
-    // 低硬度：追加注意事项到 personality.md（追加模式）
-    await updatePersonalityFile(agentId, `⚠️ 注意：${suggestion}（硬度 0.3）`, score)
-  } else if (hardness === 0.6) {
-    // 中硬度：LLM 改进人格配置（覆盖模式）+ 微调温度
-    await refactorPersonalityFile(agentId, [`硬度 0.6 中等调整：${suggestion}`])
-    await adjustTemperature(agentId, score)
-  } else {
-    // 高硬度：全量重构人格 + 规则（覆盖模式）+ 版本快照 + 温度调整
-    await refactorPersonalityFile(agentId, [`硬度 0.9 全量重构：${suggestion}`])
-    await nuwaRefactor(agentId, suggestion) // 内含 refactorRulesFile（覆盖）+ 版本快照
-    await adjustTemperature(agentId, score)
-    scoreHistory.set(agentId, []) // 重置历史
-  }
-}
-
-/**
  * Pi-Agent 自我进化主入口
  * 在每轮对话后异步调用
  */
@@ -354,33 +167,32 @@ export async function piEvolve(
   assistantReply: string
 ): Promise<void> {
   try {
-    // 0. 从工作空间恢复评分历史（进程重启后不丢失连续低分判断）
-    await loadScoreHistory(agentId)
-
-    // 1. 确保配置文件已初始化
-    await initAgentConfigFiles(agentId)
-
-    // 2. 评估本轮表现
+    // 仅采集评分与改进信号，不再直接修改线上配置。
     const { score, suggestion } = await evaluateConversation(
       agentId,
       userMessage,
       assistantReply
     )
 
-    // 3. 记录评分（内存 + 工作空间文件双写）
     await recordScore(agentId, score)
     logger.info('对话评估完成', { agentId, score, suggestion })
-
-    // 4. 根据评分动态选择进化硬度（借鉴 scale-engine Cortex harness 理念）
     const hardness = selectHardness(score, scoreHistory.get(agentId) || [])
-    logger.info('进化硬度已选择', { agentId, score, hardness })
+    if (score < 7 || suggestion) {
+      await createEvaluationCandidate({
+        agentId,
+        source: 'auto_score',
+        inputSummary: userMessage,
+        category: 'general',
+        outcome: {
+          score,
+          suggestion,
+          hardness,
+          assistantReply: assistantReply.slice(0, 4000),
+          policy: 'requires_confirmed_regression_case_and_human_approval',
+        },
+      })
+    }
 
-    // 5. 按硬度执行进化
-    await evolveAtHardness(agentId, score, suggestion, hardness)
-
-    // 6. 同步记忆到工作空间
-    const { syncMemoriesToWorkspace } = await import('@/lib/agent-config')
-    await syncMemoriesToWorkspace(agentId)
   } catch (e) {
     logger.error('Pi 进化失败', { agentId, error: (e as Error).message })
   }

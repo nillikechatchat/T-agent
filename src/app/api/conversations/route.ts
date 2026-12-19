@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,7 +37,10 @@ export async function POST(req: NextRequest) {
   const body = await req.json()
   const { agentId, title } = body
   if (!agentId) return NextResponse.json({ error: 'agentId 必填' }, { status: 400 })
-  const agent = await db.agent.findUnique({ where: { id: agentId } })
+  if (!await requireAgentAccess(agentId, session)) {
+    return NextResponse.json({ error: '智能体不存在或无权访问' }, { status: 404 })
+  }
+  const agent = await db.agent.findUnique({ where: { id: agentId }, select: { name: true } })
   if (!agent) return NextResponse.json({ error: '智能体不存在' }, { status: 404 })
 
   const conversation = await db.conversation.create({

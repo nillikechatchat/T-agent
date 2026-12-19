@@ -25,6 +25,8 @@ import {
   Target,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useCurrentUserRole } from '@/lib/use-current-user-role'
+import { RsiEvolutionPanel } from '@/components/skills/rsi-evolution-panel'
 
 interface Proposal {
   id: string
@@ -47,6 +49,9 @@ interface Agent {
 }
 
 export function SkillsEvolutionPanel() {
+  const [mode, setMode] = useState<'skills' | 'rsi'>('skills')
+  const role = useCurrentUserRole()
+  const isAdmin = role === 'admin'
   const [tab, setTab] = useState('pending')
   const [proposals, setProposals] = useState<Proposal[]>([])
   const [loading, setLoading] = useState(true)
@@ -133,6 +138,18 @@ export function SkillsEvolutionPanel() {
 
   return (
     <div className="space-y-6">
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant={mode === 'skills' ? 'default' : 'outline'} onClick={() => setMode('skills')} className="gap-1.5">
+          <FlaskConical className="size-3.5" />技能进化
+        </Button>
+        <Button size="sm" variant={mode === 'rsi' ? 'default' : 'outline'} onClick={() => setMode('rsi')} className="gap-1.5">
+          <BrainCircuit className="size-3.5" />RSI 闭环
+        </Button>
+      </div>
+      {mode === 'rsi' ? (
+        <RsiEvolutionPanel agents={agents} selectedAgent={selectedAgent} onAgentChange={setSelectedAgent} isAdmin={isAdmin} />
+      ) : (
+      <>
       <Card className="shadow-none">
         <CardHeader className="pb-4">
           <CardTitle className="text-base flex items-center gap-2">
@@ -289,6 +306,8 @@ export function SkillsEvolutionPanel() {
           </TabsContent>
         ))}
       </Tabs>
+      </>
+      )}
     </div>
   )
 }

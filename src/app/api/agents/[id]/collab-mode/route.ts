@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getCollabMode, setCollabMode } from '@/lib/collab-mode'
 import type { CollabMode } from '@/lib/collab-mode'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,6 +13,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!session.ok) return session.response
 
   const { id } = await params
+  if (!await requireAgentAccess(id, session)) {
+    return NextResponse.json({ error: '无权访问该智能体' }, { status: 404 })
+  }
   const mode = await getCollabMode(id)
   return NextResponse.json({ mode })
 }
@@ -21,6 +25,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!session.ok) return session.response
 
   const { id } = await params
+  if (!await requireAgentAccess(id, session)) {
+    return NextResponse.json({ error: '无权访问该智能体' }, { status: 404 })
+  }
   const body = await req.json()
   const mode = body.mode as CollabMode
 

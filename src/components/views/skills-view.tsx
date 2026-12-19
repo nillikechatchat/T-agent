@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { useCurrentUserRole } from '@/lib/use-current-user-role'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -118,6 +119,8 @@ async function uploadSkillFile(file: File, onProgress?: (percent: number) => voi
 // ----------------------------------------------------
 
 function McpPanel() {
+  const role = useCurrentUserRole()
+  const isAdmin = role === 'admin'
   const [servers, setServers] = useState<Array<{ id: string; name: string; url: string; command: string; enabled: boolean }>>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -166,30 +169,32 @@ function McpPanel() {
 
   return (
     <div className="space-y-6">
-      <Card className="shadow-none">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2"><Plug className="size-4" />添加 MCP 服务器</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="mcp-name">名称</Label>
-              <Input id="mcp-name" value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} placeholder="my-server" />
+      {isAdmin && (
+        <Card className="shadow-none">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2"><Plug className="size-4" />添加 MCP 服务器</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="mcp-name">名称</Label>
+                <Input id="mcp-name" value={form.name} onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))} placeholder="my-server" />
+              </div>
+              <div className="space-y-1.5 sm:col-span-1">
+                <Label htmlFor="mcp-url">URL</Label>
+                <Input id="mcp-url" value={form.url} onChange={(e) => setForm((p) => ({ ...p, url: e.target.value }))} placeholder="http://localhost:3000" />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="mcp-cmd">命令</Label>
+                <Input id="mcp-cmd" value={form.command} onChange={(e) => setForm((p) => ({ ...p, command: e.target.value }))} placeholder="npx -y @scope/server" />
+              </div>
             </div>
-            <div className="space-y-1.5 sm:col-span-1">
-              <Label htmlFor="mcp-url">URL</Label>
-              <Input id="mcp-url" value={form.url} onChange={(e) => setForm((p) => ({ ...p, url: e.target.value }))} placeholder="http://localhost:3000" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="mcp-cmd">命令</Label>
-              <Input id="mcp-cmd" value={form.command} onChange={(e) => setForm((p) => ({ ...p, command: e.target.value }))} placeholder="npx -y @scope/server" />
-            </div>
-          </div>
-          <Button onClick={handleAdd} disabled={saving} size="sm" className="gap-1.5">
-            <Plus className="size-3.5" />添加服务器
-          </Button>
-        </CardContent>
-      </Card>
+            <Button onClick={handleAdd} disabled={saving} size="sm" className="gap-1.5">
+              <Plus className="size-3.5" />添加服务器
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {loading ? (
         <div className="space-y-3">
@@ -206,12 +211,14 @@ function McpPanel() {
                   <div className="font-medium text-sm">{s.name}</div>
                   <div className="text-xs text-muted-foreground mt-0.5 truncate">{s.url || s.command}</div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Switch checked={s.enabled} onCheckedChange={(v) => handleToggle(s.id, v)} />
-                  <Button variant="ghost" size="icon" className="size-7" onClick={() => handleDelete(s.id)}>
-                    <Trash2 className="size-3.5 text-destructive" />
-                  </Button>
-                </div>
+                {isAdmin && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Switch checked={s.enabled} onCheckedChange={(v) => handleToggle(s.id, v)} />
+                    <Button variant="ghost" size="icon" className="size-7" onClick={() => handleDelete(s.id)}>
+                      <Trash2 className="size-3.5 text-destructive" />
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
           ))}

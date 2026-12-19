@@ -153,7 +153,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
       const agents = await db.agent.findMany({
         where: { id: { in: uniqueAgentIds }, status: 'active' },
-        select: { id: true },
+        select: { id: true, createdBy: true },
       })
       if (agents.length < 2) {
         return NextResponse.json(
@@ -161,7 +161,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           { status: 400 }
         )
       }
-      const agentSet = new Set(agents.map((a) => a.id))
+      const allowedAgents = session.role === 'admin'
+        ? agents
+        : agents.filter((agent) => agent.createdBy === session.userId || agent.createdBy === '')
+      if (allowedAgents.length < 2) {
+        return NextResponse.json(
+          { error: '无权使用所选智能体，或可用智能体不足 2 个' },
+          { status: 403 }
+        )
+      }
+      const agentSet = new Set(allowedAgents.map((a) => a.id))
       const orderedIds = uniqueAgentIds.filter((aid) => agentSet.has(aid))
       updateData.agentIds = JSON.stringify(orderedIds)
     }

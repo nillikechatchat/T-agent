@@ -85,7 +85,9 @@ export async function POST(req: NextRequest) {
     const agents = await db.agent.findMany({
       where: {
         id: { in: agentIds },
-        ...(session.role === 'admin' ? {} : { createdBy: session.userId }),
+        ...(session.role === 'admin'
+          ? {}
+          : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }),
       },
     })
     if (agents.length !== agentIds.length) {

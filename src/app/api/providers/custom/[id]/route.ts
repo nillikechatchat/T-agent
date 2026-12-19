@@ -45,6 +45,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const { id } = await params
   const p = await db.customProvider.findUnique({ where: { id } })
   if (!p) return withApiMetrics(req, NextResponse.json({ error: '未找到' }, { status: 404 }))
+  if (session.role !== 'admin' && p.createdBy !== session.userId && p.createdBy !== '') {
+    return withApiMetrics(req, NextResponse.json({ error: '无权查看' }, { status: 403 }))
+  }
   return withApiMetrics(req, NextResponse.json({
     provider: {
       id: p.id,
@@ -52,6 +55,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       baseUrl: p.baseUrl,
       apiKeyMasked: p.apiKey ? maskKey(decryptApiKey(p.apiKey)) : '',
       apiKeyConfigured: !!p.apiKey,
+      createdBy: p.createdBy,
       models: normalizeModels(JSON.parse(p.models || '[]')),
       enabled: p.enabled,
       createdAt: p.createdAt,
@@ -71,7 +75,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const body = await req.json()
   const existing = await db.customProvider.findUnique({ where: { id } })
   if (!existing) return withApiMetrics(req, NextResponse.json({ error: '未找到' }, { status: 404 }))
-  if (session.role !== 'admin' && existing.createdBy !== session.userId && existing.createdBy !== '') {
+  if (session.role !== 'admin' && existing.createdBy !== session.userId) {
     return withApiMetrics(req, NextResponse.json({ error: '无权修改' }, { status: 403 }))
   }
 
@@ -119,7 +123,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   const { id } = await params
   const existing = await db.customProvider.findUnique({ where: { id } })
   if (!existing) return withApiMetrics(req, NextResponse.json({ error: '未找到' }, { status: 404 }))
-  if (session.role !== 'admin' && existing.createdBy !== session.userId && existing.createdBy !== '') {
+  if (session.role !== 'admin' && existing.createdBy !== session.userId) {
     return withApiMetrics(req, NextResponse.json({ error: '无权删除' }, { status: 403 }))
   }
 

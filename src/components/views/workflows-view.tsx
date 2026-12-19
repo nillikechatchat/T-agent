@@ -2,12 +2,13 @@
 
 // 多智能体工作流编排视图
 // 三栏布局：左侧智能体托盘 + 预设 / 中间可视化画布 / 右侧节点属性 + 运行日志
-// 纯前端实现：拖拽节点、SVG 连线、模拟执行（拓扑排序逐节点高亮）
+// 可视化编排：拖拽节点、SVG 连线，并通过后端真实执行、检查点续跑
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AnimatePresence, motion } from 'framer-motion'
 import { api } from '@/lib/api'
+import { useCurrentUserRole } from '@/lib/use-current-user-role'
 import { cn } from '@/lib/utils'
 import { getAgentTypeInfo, type AgentType } from '@/lib/agents'
 import { Button } from '@/components/ui/button'
@@ -131,6 +132,8 @@ interface WorkflowRunBrief {
   nodeCount: number
   edgeCount: number
   createdAt: string
+  status?: string
+  resumable?: boolean
 }
 
 interface WorkflowRunStep {
@@ -502,6 +505,7 @@ function edgePath(from: WorkflowNode, to: WorkflowNode) {
 // 主组件
 // ====================================================
 export function WorkflowsView() {
+  const isAdmin = useCurrentUserRole() === 'admin'
   const [agents, setAgents] = useState<Agent[]>([])
   const [loadingAgents, setLoadingAgents] = useState(true)
 
@@ -538,6 +542,7 @@ export function WorkflowsView() {
   const [historyRuns, setHistoryRuns] = useState<WorkflowRunBrief[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [runDetail, setRunDetail] = useState<WorkflowRunDetail | null>(null)
+  const [resumingRunId, setResumingRunId] = useState<string | null>(null)
   const [historySearch, setHistorySearch] = useState('')
   const [historyFilter, setHistoryFilter] = useState<'all' | 'success' | 'failed'>('all')
   const [historyRange, setHistoryRange] = useState<'all' | 'today' | '7d' | '30d'>('all')
@@ -1049,6 +1054,23 @@ export function WorkflowsView() {
       setRunDetail(res.run)
     } catch (e) {
       toast.error('加载执行详情失败', { description: (e as Error).message })
+    }
+  }
+
+  const handleResumeRun = async (runId: string) => {
+    setResumingRunId(runId)
+    try {
+      const result = await api<{ runId?: string; status: string }>(
+        `/api/workflows/runs/${runId}/resume`,
+        { method: 'POST' },
+      )
+      toast.success('工作流已恢复执行', { description: `状态：${result.status}` })
+      await handleViewRunDetail(runId)
+      await loadHistory(historySearch, historyFilter, historyRange)
+    } catch (e) {
+      toast.error('恢复工作流失败', { description: (e as Error).message })
+    } finally {
+      setResumingRunId(null)
     }
   }
 
@@ -1821,7 +1843,7 @@ export function WorkflowsView() {
                     </span>
                     {selectedRunIds.size === historyRuns.length ? '取消全选' : '全选'}
                   </button>
-                  {selectedRunIds.size > 0 && (
+                  {isAdmin && selectedRunIds.size > 0 && (
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] text-violet-600 dark:text-violet-400">已选 {selectedRunIds.size} 项</span>
                       <Button
@@ -1960,15 +1982,31 @@ export function WorkflowsView() {
                         <Target className="h-3 w-3 mr-1" />
                         查看详情
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 text-[11px] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
-                        onClick={() => handleDeleteRun(run.id)}
-                      >
-                        <Trash2 className="h-3 w-3 mr-1" />
-                        删除
-                      </Button>
+                      {run.resumable && run.status !== 'completed' && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 text-[11px] text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+                          onClick={() => handleResumeRun(run.id)}
+                          disabled={resumingRunId === run.id}
+                        >
+                          {resumingRunId === run.id
+                            ? <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                            : <Play className="h-3 w-3 mr-1" />}
+                          断点续跑
+                        </Button>
+                      )}
+                      {isAdmin && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 text-[11px] text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                          onClick={() => handleDeleteRun(run.id)}
+                        >
+                          <Trash2 className="h-3 w-3 mr-1" />
+                          删除
+                        </Button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -2018,6 +2056,14 @@ export function WorkflowsView() {
                 {runDetail.successSteps}/{runDetail.totalSteps} 步成功 · {runDetail.totalTokens} tokens · {runDetail.totalDuration}ms
               </DialogDescription>
             </DialogHeader>
+            {runDetail.resumable && runDetail.status !== 'completed' && (
+              <div className="flex justify-end">
+                <Button size="sm" className="h-8 gap-1.5" onClick={() => handleResumeRun(runDetail.id)} disabled={resumingRunId === runDetail.id}>
+                  {resumingRunId === runDetail.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                  从检查点恢复
+                </Button>
+              </div>
+            )}
             <div className="flex-1 overflow-y-auto scrollbar-thin space-y-3 pr-1">
               {/* 概览统计 */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">

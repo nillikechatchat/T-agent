@@ -55,7 +55,10 @@ export async function POST(req: NextRequest) {
     const agentIds: string[] = Array.from(new Set<string>(nodes.map((node: { agentId: string }) => node.agentId)))
     if (agentIds.length > 0 && session.role !== 'admin') {
       const accessibleAgents = await db.agent.count({
-        where: { id: { in: agentIds }, createdBy: session.userId },
+        where: {
+          id: { in: agentIds },
+          OR: [{ createdBy: session.userId }, { createdBy: '' }],
+        },
       })
       if (accessibleAgents !== agentIds.length) {
         return NextResponse.json({ error: '工作流包含不可访问的智能体' }, { status: 403 })

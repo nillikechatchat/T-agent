@@ -27,7 +27,8 @@ docker compose up -d
 ```
 
 - 应用监听宿主机的 `3000` 端口
-- SQLite 数据会持久化到 `./data`
+- 默认 SQLite 数据库为 `/app/data/prod.db`，并持久化到宿主机 `./data`；如在 `.env` 中覆盖 `DATABASE_URL`，请同步调整持久化配置。
+- 容器启动时自动执行 `prisma db push --skip-generate` 同步表结构；PostgreSQL 也可通过覆盖 `DATABASE_URL` 使用。
 - 容器内置 `/api/health` 健康检查
 
 ### 带 Nginx 反向代理（80/443）

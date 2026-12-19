@@ -6,6 +6,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
+import { useCurrentUserRole } from '@/lib/use-current-user-role'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -67,6 +68,8 @@ const ICON_MAP: Record<string, string> = {
 }
 
 export function RuntimesSection() {
+  const role = useCurrentUserRole()
+  const isAdmin = role === 'admin'
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -336,20 +339,22 @@ export function RuntimesSection() {
                   </div>
 
                   <div className="flex flex-col gap-1.5 flex-shrink-0">
-                    <Button
-                      size="sm"
-                      variant={rt.available ? 'default' : 'outline'}
-                      onClick={() => handleTest(rt)}
-                      disabled={!rt.available || isTesting}
-                      className="h-7 gap-1.5 text-xs"
-                    >
-                      {isTesting ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Play className="h-3 w-3" />
-                      )}
-                      测试
-                    </Button>
+                    {isAdmin && (
+                      <Button
+                        size="sm"
+                        variant={rt.available ? 'default' : 'outline'}
+                        onClick={() => handleTest(rt)}
+                        disabled={!rt.available || isTesting}
+                        className="h-7 gap-1.5 text-xs"
+                      >
+                        {isTesting ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Play className="h-3 w-3" />
+                        )}
+                        测试
+                      </Button>
+                    )}
                     {rt.help && (
                       <TooltipProvider>
                         <Tooltip>

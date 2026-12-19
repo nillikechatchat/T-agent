@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { requireAgentAccess } from '@/lib/agent-access'
 import {
   registerIntention,
   cancelIntention,
@@ -44,6 +45,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'agentId 与 intention 为必填' }, { status: 400 })
   }
   try {
+    if (!await requireAgentAccess(String(body.agentId), session)) {
+      return NextResponse.json({ error: '无权使用该智能体' }, { status: 403 })
+    }
     const record = await registerIntention({
       agentId: String(body.agentId),
       intention: String(body.intention),
@@ -72,8 +76,11 @@ export async function PATCH(req: NextRequest) {
   }
   const record = await db.prospectiveMemory.findUnique({ where: { id: body.id } })
   if (!record) return NextResponse.json({ error: '意图不存在' }, { status: 404 })
-  if (session.role !== 'admin' && record.createdBy && record.createdBy !== session.userId) {
+  if (session.role !== 'admin' && record.createdBy !== session.userId) {
     return NextResponse.json({ error: '无权限操作该意图' }, { status: 403 })
+  }
+  if (!await requireAgentAccess(record.agentId, session)) {
+    return NextResponse.json({ error: '无权操作该智能体的意图' }, { status: 403 })
   }
 
   if (body.action === 'cancel') {

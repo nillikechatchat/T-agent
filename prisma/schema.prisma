@@ -88,6 +88,8 @@ model Agent {
   collabModeConfig     CollabModeConfig?
   memoryGrowthLogs     MemoryGrowthLog[]
   prospectiveMemories  ProspectiveMemory[]
+  parentSubagentTasks  SubagentTask[] @relation("ParentSubagentTasks")
+  childSubagentTasks   SubagentTask[] @relation("ChildSubagentTasks")
 
   @@index([createdBy])
 }
@@ -228,11 +230,16 @@ model EvolutionRun {
   agentId         String
   status          String   @default("pending") // pending, running, completed, failed, insufficient_evidence, budget_exhausted
   trigger         String   @default("automatic") // automatic, manual
+  requestedBy     String   @default("")
+  idempotencyKey  String?
   targetCategory  String   @default("")
   baselineVersion Int      @default(0)
   datasetVersion  Int      @default(0)
+  model           String   @default("")
   budget          String   @default("{}")
   result          String   @default("{}")
+  error           String   @default("")
+  leaseExpiresAt  DateTime?
   startedAt       DateTime?
   completedAt     DateTime?
   createdAt       DateTime @default(now())
@@ -242,6 +249,7 @@ model EvolutionRun {
 
   @@index([agentId, status, createdAt])
   @@index([agentId, targetCategory])
+  @@unique([agentId, idempotencyKey])
 }
 
 // 相对基线版本生成并等待验证的受限配置候选
@@ -724,6 +732,7 @@ model TaskLoop {
   id          String   @id @default(cuid())
   agentId     String
   conversationId String @default("")
+  createdBy   String   @default("")
   status      String   @default("idle") // idle, running, paused, aborted, completed
   initialInput String  @default("")
   followUpQueue String @default("[]") // JSON: 待处理的 follow_up 消息
@@ -738,6 +747,7 @@ model TaskLoop {
 
   @@index([agentId, status])
   @@index([conversationId])
+  @@index([createdBy])
 }
 
 // ====================================================
@@ -747,15 +757,19 @@ model SubagentTask {
   id          String   @id @default(cuid())
   parentAgentId String
   childAgentId String
+  createdBy   String   @default("")
   task        String   // 分配的任务描述
   status      String   @default("pending") // pending, running, completed, failed
   result      String   @default("")
   conversationId String @default("")
   createdAt   DateTime @default(now())
   completedAt DateTime?
+  parentAgent Agent @relation("ParentSubagentTasks", fields: [parentAgentId], references: [id], onDelete: Cascade)
+  childAgent  Agent @relation("ChildSubagentTasks", fields: [childAgentId], references: [id], onDelete: Cascade)
 
   @@index([parentAgentId, status])
   @@index([childAgentId, status])
+  @@index([createdBy])
 }
 
 // ====================================================

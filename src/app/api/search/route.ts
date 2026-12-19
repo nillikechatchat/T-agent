@@ -1,20 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
 // 统一搜索接口：跨智能体、任务、论文、资讯、会话五类资源
 export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
   const q = req.nextUrl.searchParams.get('q')?.trim() ?? ''
   if (!q || q.length < 1) {
     return NextResponse.json({ agents: [], tasks: [], papers: [], news: [], conversations: [] })
   }
   const keyword = q.toLowerCase()
-
+  const agentVisibility = session.role === 'admin'
+    ? {}
+    : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }
+  const taskVisibility = session.role === 'admin'
+    ? {}
+    : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }
   // 并发查询各类资源
   const [agents, tasks, papers, news, conversations] = await Promise.all([
     db.agent.findMany({
       where: {
+        ...agentVisibility,
         OR: [
           { name: { contains: keyword } },
           { description: { contains: keyword } },
@@ -28,6 +37,7 @@ export async function GET(req: NextRequest) {
     }),
     db.task.findMany({
       where: {
+        ...taskVisibility,
         OR: [
           { title: { contains: keyword } },
           { description: { contains: keyword } },
@@ -64,6 +74,7 @@ export async function GET(req: NextRequest) {
     }),
     db.conversation.findMany({
       where: {
+        ...(session.role === 'admin' ? {} : { createdBy: session.userId }),
         OR: [
           { title: { contains: keyword } },
           { agent: { name: { contains: keyword } } },

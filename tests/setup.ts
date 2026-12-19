@@ -21,6 +21,7 @@ vi.mock('@/lib/db', () => ({
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
       count: vi.fn(),
     },
     skill: {
@@ -29,6 +30,7 @@ vi.mock('@/lib/db', () => ({
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
       delete: vi.fn(),
     },
     agentSkill: {
@@ -40,6 +42,7 @@ vi.mock('@/lib/db', () => ({
       findMany: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
       delete: vi.fn(),
     },
     modelPricing: {
@@ -61,12 +64,126 @@ vi.mock('@/lib/db', () => ({
     },
     conversation: {
       findUnique: vi.fn(),
+      findMany: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      delete: vi.fn(),
+      count: vi.fn(),
+    },
+    paper: {
+      findMany: vi.fn(),
+    },
+    newsArticle: {
+      findMany: vi.fn(),
+    },
+    customProvider: {
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+      count: vi.fn(),
+    },
+    groupConversation: {
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    },
+    groupMessage: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      count: vi.fn(),
+    },
+    knowledgeBase: {
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+      count: vi.fn(),
     },
     agentRun: {
       create: vi.fn(),
       findMany: vi.fn(),
+      count: vi.fn(),
+    },
+    setting: {
+      findUnique: vi.fn(),
+      upsert: vi.fn(),
+    },
+    evolvedSkill: {
+      findMany: vi.fn(),
+      findFirst: vi.fn(),
+      create: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    executionTrace: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+    skillProposal: {
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+    metaSkillConfig: {
+      findUnique: vi.fn(),
+      upsert: vi.fn(),
+    },
+    agentVersion: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    evaluationCandidate: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    evaluationCase: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      count: vi.fn(),
+    },
+    evolutionRun: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+      count: vi.fn(),
+    },
+    evolutionCandidate: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    evolutionEvaluation: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+    },
+    evolutionRelease: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+      count: vi.fn(),
     },
     streamCheckpoint: {
       findUnique: vi.fn(),
@@ -78,12 +195,14 @@ vi.mock('@/lib/db', () => ({
       findFirst: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     subagentTask: {
       findUnique: vi.fn(),
       findMany: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     mcpServer: {
       findMany: vi.fn(),
@@ -123,6 +242,25 @@ vi.mock('@/lib/db', () => ({
     telemetryAccessAudit: {
       create: vi.fn(),
     },
+    collabModeConfig: {
+      findUnique: vi.fn(),
+      upsert: vi.fn(),
+    },
+    modelProvider: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    },
+    modelRoute: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+    },
+    memory: {
+      updateMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
     tokenOptimizationPolicy: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
@@ -140,6 +278,7 @@ vi.mock('@/lib/db', () => ({
       createMany: vi.fn(),
       findMany: vi.fn(),
     },
+    $transaction: vi.fn(),
   },
 }))
 

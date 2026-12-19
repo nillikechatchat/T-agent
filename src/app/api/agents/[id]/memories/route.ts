@@ -107,8 +107,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       } catch {}
     }
 
-    await db.memory.update({
-      where: { id: memoryId },
+    const updated = await db.memory.updateMany({
+      where: { id: memoryId, agentId: id },
       data: {
         ...(body.content !== undefined ? { content: body.content } : {}),
         ...(body.summary !== undefined ? { summary: body.summary } : {}),
@@ -118,6 +118,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         ...(body.type !== undefined ? { type: body.type } : {}),
       },
     })
+    if (updated.count === 0) return NextResponse.json({ error: '记忆不存在' }, { status: 404 })
     return NextResponse.json({ ok: true })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 400 })
@@ -141,7 +142,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   }
 
   if (memoryId) {
-    await localRuntime.memory.delete(memoryId)
+    const deleted = await db.memory.deleteMany({ where: { id: memoryId, agentId: id } })
+    if (deleted.count === 0) return NextResponse.json({ error: '记忆不存在' }, { status: 404 })
     return NextResponse.json({ ok: true })
   }
 

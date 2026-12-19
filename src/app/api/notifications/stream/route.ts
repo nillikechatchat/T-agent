@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { NextRequest } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
+import { getDismissedNotifications, notificationAgentFilter } from '@/lib/notifications'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -10,7 +11,7 @@ export async function GET(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
   const encoder = new TextEncoder()
-  const agentFilter = session.role === 'admin' ? {} : { agent: { createdBy: session.userId } }
+  const agentFilter = notificationAgentFilter(session.role, session.userId)
 
   let intervalId: ReturnType<typeof setInterval> | null = null
   let heartbeatId: ReturnType<typeof setInterval> | null = null
@@ -76,7 +77,10 @@ export async function GET(req: NextRequest) {
             desc: string
             time: string
             agentName?: string
+            agentId?: string
             severity: 'info' | 'success' | 'warning' | 'error'
+            actionView?: 'tasks' | 'chat' | 'agents' | 'analytics'
+            actionId?: string
           }
 
           const notifications: Notification[] = []
@@ -139,17 +143,17 @@ export async function GET(req: NextRequest) {
               desc: `${c._count.messages} 条消息 · ${c.agent?.name ?? ''}`,
               time: c.updatedAt.toISOString(),
               agentName: c.agent?.name,
+              agentId: c.agentId,
               severity: 'info',
+              actionView: 'chat',
+              actionId: c.id,
             })
           }
 
           notifications.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
 
           // 获取已删除通知列表
-          const dismissedSetting = await db.setting.findUnique({ where: { key: 'notifications.dismissed' } })
-          const dismissedIds: string[] = dismissedSetting?.value ? (() => {
-            try { return JSON.parse(dismissedSetting.value) as string[] } catch { return [] }
-          })() : []
+          const dismissedIds = await getDismissedNotifications(session.userId)
           const visible = notifications.filter((n) => !dismissedIds.includes(n.id))
 
           const unread = visible.filter((n) => n.severity === 'error' || n.severity === 'warning').length

@@ -1,14 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { matchOptimizationDirections, OPTIMIZATION_DIRECTIONS, getOptimizationDirection } from '@/lib/agents'
+import { requireSession } from '@/lib/session-guard'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
 // 智能体优化方向分析：
 // 从资讯/论文中提取优化方向，结合智能体记忆生成个性化优化建议
 export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
   const url = new URL(req.url)
   const agentId = url.searchParams.get('agentId')
+  if (agentId && !await requireAgentAccess(agentId, session)) {
+    return NextResponse.json({ error: '无权访问该智能体的优化建议' }, { status: 403 })
+  }
 
   // 1. 从资讯+论文中提取优化方向
   const [news, papers] = await Promise.all([

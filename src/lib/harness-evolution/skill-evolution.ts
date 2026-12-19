@@ -51,7 +51,7 @@ function extractPatterns(traces: { id: string; userInput: string; finalReply: st
   }))
 }
 
-export async function generateSkillProposal(analysis: Awaited<ReturnType<typeof analyzeTrajectories>>, agentId: string): Promise<SkillProposal | null> {
+export async function generateSkillProposal(analysis: Awaited<ReturnType<typeof analyzeTrajectories>>, _agentId: string): Promise<SkillProposal | null> {
   if (!analysis.meetsThreshold) return null
   if (analysis.successful < analysis.minTrajectoryCount && analysis.failed < analysis.minTrajectoryCount) return null
   const source = analysis.successful >= analysis.minTrajectoryCount ? analysis.successPatterns : analysis.failurePatterns
@@ -98,24 +98,48 @@ function buildSkillContent(analysis: Awaited<ReturnType<typeof analyzeTrajectori
 export async function validateSkill(agentId: string, proposal: SkillProposal): Promise<SkillValidationResult> {
   const config = await getAgentMetaConfig(agentId)
   const existingSkills = await db.evolvedSkill.findMany({ where: { agentId, category: proposal.category, status: 'active' } })
-  const baselineScore = existingSkills.length > 0 ? existingSkills.reduce((sum, s) => sum + s.validationScore, 0) / existingSkills.length : 0.5
-  const traceCount = proposal.sourceTraceIds.length
-  const correctionBonus = proposal.content.includes('User Corrections') ? 0.05 : 0
-  const candidateScore = Math.min(1, baselineScore + (traceCount * 0.01) + correctionBonus)
-  const regressionDetected = candidateScore < baselineScore
-  const forgettingDetected = config.forgettingDetectionEnabled && candidateScore < baselineScore - config.validationThreshold
+  const baselineScore = existingSkills.length > 0 ? existingSkills.reduce((sum, skill) => sum + skill.validationScore, 0) / existingSkills.length : 0.5
+  const cases = (await db.evaluationCase.findMany({ where: { agentId, status: 'active', category: proposal.category }, take: 30 })) || []
+  const evidence: string[] = []
+  let candidateScore = baselineScore
+  let regressionDetected = false
+  if (cases.length > 0) {
+    let baselinePassed = 0
+    let candidatePassed = 0
+    for (const evaluationCase of cases) {
+      let assertions: Array<{ type: string; value: string | number }> = []
+      try { assertions = JSON.parse(evaluationCase.assertions || '[]') } catch {}
+      const passes = (text: string) => assertions.every((assertion) => {
+        if (assertion.type === 'contains') return text.includes(String(assertion.value))
+        if (assertion.type === 'not_contains') return !text.includes(String(assertion.value))
+        return true
+      })
+      if (passes(evaluationCase.input)) baselinePassed++
+      if (passes(`${evaluationCase.input}\n${proposal.content}`)) candidatePassed++
+    }
+    candidateScore = candidatePassed / cases.length
+    const baselineRate = baselinePassed / cases.length
+    regressionDetected = candidateScore + config.validationThreshold < baselineRate
+    evidence.push(`冻结样本 ${cases.length} 个：基线 ${baselinePassed}，候选 ${candidatePassed}`, '技能验证基于确定性样本回放，不直接改动线上配置')
+  } else {
+    candidateScore = Math.min(1, baselineScore + Math.min(proposal.sourceTraceIds.length, 10) * 0.01)
+    regressionDetected = proposal.sourceTraceIds.length === 0
+    evidence.push('尚无冻结评测样本，仅完成来源与基线检查；需在进化引擎执行完整 RSI 回放')
+  }
+  const forgettingDetected = config.forgettingDetectionEnabled && regressionDetected && candidateScore < baselineScore - config.validationThreshold
   return {
     skillId: '',
     baselineScore,
     candidateScore,
     regressionDetected,
     forgettingDetected,
-    evidence: regressionDetected ? ['Candidate scored below baseline'] : forgettingDetected ? ['Forgetting detected on historical tasks'] : ['Validation passed'],
+    evidence,
   }
 }
 
-export async function publishSkill(agentId: string, proposal: SkillProposal, validation: SkillValidationResult) {
+export async function publishSkill(agentId: string, proposal: SkillProposal, validation: SkillValidationResult, options: { requireApproval?: boolean } = {}) {
   if (validation.regressionDetected || validation.forgettingDetected) return null
+  if (options.requireApproval && validation.candidateScore < validation.baselineScore + 0.05) return null
   const latest = await db.evolvedSkill.findFirst({ where: { agentId, name: proposal.name }, orderBy: { version: 'desc' } })
   return db.evolvedSkill.create({
     data: {

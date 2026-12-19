@@ -5,6 +5,7 @@ vi.mock('@/lib/db', () => ({
   db: {
     metaSkillConfig: { findUnique: vi.fn().mockResolvedValue(null) },
     executionTrace: { findMany: vi.fn().mockResolvedValue([]) },
+    evaluationCase: { findMany: vi.fn().mockResolvedValue([]) },
     evolvedSkill: {
       findMany: vi.fn().mockResolvedValue([]),
       findFirst: vi.fn().mockResolvedValue(null),

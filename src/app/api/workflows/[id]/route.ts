@@ -64,7 +64,10 @@ export async function PATCH(
     if (nodes !== undefined && session.role !== 'admin') {
       const agentIds: string[] = Array.from(new Set<string>(nodes.map((node: { agentId: string }) => node.agentId)))
       const accessibleAgents = await db.agent.count({
-        where: { id: { in: agentIds }, createdBy: session.userId },
+        where: {
+          id: { in: agentIds },
+          OR: [{ createdBy: session.userId }, { createdBy: '' }],
+        },
       })
       if (accessibleAgents !== agentIds.length) {
         return NextResponse.json({ error: '工作流包含不可访问的智能体' }, { status: 403 })

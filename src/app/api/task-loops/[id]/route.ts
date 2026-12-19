@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
-import { updateTaskLoopStatus, TaskLoopStatus } from '@/lib/task-loop'
+import { updateTaskLoopStatus, canAccessTaskLoop, type TaskLoopStatus } from '@/lib/task-loop'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +14,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params
     const taskLoop = await db.taskLoop.findUnique({ where: { id } })
     if (!taskLoop) return NextResponse.json({ error: '未找到该任务循环' }, { status: 404 })
+    if (!await canAccessTaskLoop(taskLoop, session)) {
+      return NextResponse.json({ error: '无权查看该任务循环' }, { status: 403 })
+    }
     return NextResponse.json({ taskLoop })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 })
@@ -30,11 +33,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { id } = await params
     const existing = await db.taskLoop.findUnique({ where: { id } })
     if (!existing) return NextResponse.json({ error: '未找到该任务循环' }, { status: 404 })
+    if (!await canAccessTaskLoop(existing, session)) {
+      return NextResponse.json({ error: '无权修改该任务循环' }, { status: 403 })
+    }
 
     const body = await req.json()
     const { status, result } = body
 
-    if (!status) {
+    if (!['idle', 'running', 'paused', 'aborted', 'completed', 'failed'].includes(status)) {
       return NextResponse.json({ error: 'status 必填' }, { status: 400 })
     }
 

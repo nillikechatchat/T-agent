@@ -1,0 +1,29 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { requireAgentWriteAccess } from '@/lib/agent-access'
+import { confirmEvaluationCandidate, validateEvaluationAssertions } from '@/lib/evolution/evaluation-dataset'
+import { requireSession } from '@/lib/session-guard'
+
+export const dynamic = 'force-dynamic'
+
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string; candidateId: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  const { id, candidateId } = await params
+  if (!await requireAgentWriteAccess(id, session)) return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
+  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const assertionCheck = validateEvaluationAssertions(body.assertions)
+  if (!assertionCheck.valid) return NextResponse.json({ error: assertionCheck.error }, { status: 400 })
+  const riskLevel = body.riskLevel === 'high' ? 'high' : 'standard'
+  const scoringConfig = body.scoringConfig && typeof body.scoringConfig === 'object' && !Array.isArray(body.scoringConfig)
+    ? body.scoringConfig as Record<string, unknown>
+    : {}
+  const evaluationCase = await confirmEvaluationCandidate({
+    agentId: id,
+    candidateId,
+    assertions: assertionCheck.assertions,
+    scoringConfig,
+    riskLevel,
+  })
+  if (!evaluationCase) return NextResponse.json({ error: '候选不存在或已处理' }, { status: 409 })
+  return NextResponse.json({ evaluationCase }, { status: 201 })
+}

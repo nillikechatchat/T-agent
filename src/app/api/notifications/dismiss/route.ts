@@ -1,29 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { getDismissedNotifications, notificationDismissedKey } from '@/lib/notifications'
 
 export const dynamic = 'force-dynamic'
 
 // 标记通知为已删除（持久化到 Setting 表，按用户隔离）
 // POST { id } - 添加到 dismissed 列表
 // DELETE { id } - 从 dismissed 列表移除
-function getSettingKey(userId: string): string {
-  return `notifications.dismissed:${userId}`
-}
-
-async function getDismissed(userId: string): Promise<string[]> {
-  const setting = await db.setting.findUnique({ where: { key: getSettingKey(userId) } })
-  if (!setting || !setting.value) return []
-  try {
-    return JSON.parse(setting.value) as string[]
-  } catch {
-    return []
-  }
-}
-
 async function saveDismissed(userId: string, ids: string[]) {
   const unique = Array.from(new Set(ids)).slice(-200) // 最多保留 200 条
-  const key = getSettingKey(userId)
+  const key = notificationDismissedKey(userId)
   await db.setting.upsert({
     where: { key },
     update: { value: JSON.stringify(unique), category: 'notification' },
@@ -38,7 +25,7 @@ export async function POST(req: NextRequest) {
 
     const { id } = await req.json()
     if (!id) return NextResponse.json({ error: 'id 必填' }, { status: 400 })
-    const dismissed = await getDismissed(session.userId)
+    const dismissed = await getDismissedNotifications(session.userId)
     if (!dismissed.includes(id)) {
       dismissed.push(id)
       await saveDismissed(session.userId, dismissed)
@@ -57,7 +44,7 @@ export async function DELETE(req: NextRequest) {
     const url = new URL(req.url)
     const id = url.searchParams.get('id')
     if (!id) return NextResponse.json({ error: 'id 必填' }, { status: 400 })
-    const dismissed = await getDismissed(session.userId)
+    const dismissed = await getDismissedNotifications(session.userId)
     const next = dismissed.filter((d) => d !== id)
     await saveDismissed(session.userId, next)
     return NextResponse.json({ ok: true, restored: id })

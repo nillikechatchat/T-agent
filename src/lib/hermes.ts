@@ -45,6 +45,7 @@ import type { TokenOptimizationScope } from '@/lib/token-optimization'
 import { recordTokenOptimizationRun } from '@/lib/token-optimization-service'
 import { ToolLoopProgressTracker } from '@/lib/tool-loop-progress'
 import { compactSessionHistory } from '@/lib/execution/session-compaction'
+import type { EvolutionCandidateConfig } from '@/lib/evolution/types'
 
 const logger = createNamedLogger('hermes')
 
@@ -86,6 +87,8 @@ export interface HermesOptions {
   onCheckpoint?: (_snapshot: StreamSnapshot) => void | Promise<void> // 每轮工具循环后回调检查点
   // 会话压缩：触发预算（字符数），缺省使用内置默认值
   compactionBudgetChars?: number
+  evolutionOverrides?: EvolutionCandidateConfig | null
+  evaluationMode?: boolean
 }
 
 // 流式中断检查点快照
@@ -145,7 +148,8 @@ export async function hermesChat(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   options: HermesOptions = {}
 ): Promise<{ reply: string; workflowsExecuted: WorkflowExecutionResult[]; inputTokens: number; outputTokens: number; totalTokens: number }> {
-  const { temperature = 0.7, agentId, conversationId } = options
+  const { temperature: requestedTemperature = 0.7, agentId, conversationId } = options
+  const temperature = options.evolutionOverrides?.temperature ?? requestedTemperature
   const model = options.model || await resolveModel()
 
   // 启动 OTEL Trace
@@ -170,7 +174,7 @@ export async function hermesChat(
   }
 
   const { runtimeType: resolvedRuntimeType, runtimeConfig } = await loadAgentRuntimeConfig(agentId)
-  const runtimeType = resolvedRuntimeType as RuntimeType
+  const runtimeType = options.evaluationMode ? 'built-in' : resolvedRuntimeType as RuntimeType
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')
   const {
     systemPrompt: fullSystemPrompt,
@@ -185,6 +189,8 @@ export async function hermesChat(
       messages,
       defaultSystemPrompt: HERMES_SYSTEM_PROMPT,
       trace: otTrace,
+      evolutionOverrides: options.evolutionOverrides,
+      evaluationMode: options.evaluationMode,
     })
 
   const budgetPlan = await planExecutionBudget({
@@ -337,17 +343,19 @@ export async function hermesChat(
     reply += `\n\n📎 调度：${agentNames.join('、')}`
   }
 
-  schedulePostTurnLifecycle({
-    agentId,
-    conversationId,
-    userMessage: lastUserMsg?.content,
-    reply,
-    messages,
-    contextSources,
-  })
+  if (!options.evaluationMode) {
+    schedulePostTurnLifecycle({
+      agentId,
+      conversationId,
+      userMessage: lastUserMsg?.content,
+      reply,
+      messages,
+      contextSources,
+    })
+  }
 
   tracer.endAgentTrace(otTrace, reply, 'completed').catch(() => {})
-  recordTokenOptimizationRun({
+  if (!options.evaluationMode) recordTokenOptimizationRun({
     policyId: budgetPlan.policyId,
     policy: budgetPlan.policy,
     plan: tokenPlan,

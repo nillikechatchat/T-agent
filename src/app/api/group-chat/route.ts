@@ -83,6 +83,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const conversations = await db.groupConversation.findMany({
+      where: session.role === 'admin' ? {} : { createdBy: session.userId },
       orderBy: { updatedAt: 'desc' },
       include: { _count: { select: { messages: true } } },
       take: 100,
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
     // 校验智能体是否存在且为 active
     const agents = await db.agent.findMany({
       where: { id: { in: uniqueAgentIds }, status: 'active' },
-      select: { id: true, name: true },
+        select: { id: true, name: true, createdBy: true },
     })
     if (agents.length < 2) {
       return NextResponse.json(
@@ -134,8 +135,17 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       )
     }
+    const accessibleAgents = session.role === 'admin'
+      ? agents
+      : agents.filter((agent) => agent.createdBy === session.userId || agent.createdBy === '')
+    if (accessibleAgents.length < 2) {
+      return NextResponse.json(
+        { error: '无权使用所选智能体，或可用智能体不足 2 个' },
+        { status: 403 }
+      )
+    }
     // 按 uniqueAgentIds 顺序排列
-    const agentMap = new Map(agents.map((a) => [a.id, a]))
+    const agentMap = new Map(accessibleAgents.map((a) => [a.id, a]))
     const orderedIds = uniqueAgentIds.filter((id) => agentMap.has(id))
 
     // 默认标题：用智能体名称拼接

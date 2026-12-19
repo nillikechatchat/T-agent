@@ -4,16 +4,16 @@
 
 ### MoonBit 确定性验证驱动 · 下一代企业级自主进化 AI 智能体平台
 
-*Deterministic Verification · 4-Stage Execution Kernel · Wavefront DAG Orchestration · Self-Evolving Harness*
+*Deterministic Verification · 4-Stage Execution Kernel · Wavefront DAG Orchestration · Constrained Auditable RSI*
 
-[![Version](https://img.shields.io/badge/Version-v8.1.2-10b981?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
+[![Version](https://img.shields.io/badge/Version-v8.1.3-10b981?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
 [![MoonBit](https://img.shields.io/badge/MoonBit-Deterministic_Core-7c3aed?style=for-the-badge)](https://www.moonbitlang.com)
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=next.js)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x_Strict-2563eb?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org)
-[![Tests](https://img.shields.io/badge/Tests-371_Passed-22c55e?style=for-the-badge&logo=vitest)](https://atomgit.com/hongjianjian/T-agent)
+[![Tests](https://img.shields.io/badge/Tests-434_Passed-22c55e?style=for-the-badge&logo=vitest)](https://atomgit.com/hongjianjian/T-agent)
 [![License](https://img.shields.io/badge/License-MIT-0ea5e9?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
 
-**[** [架构总览](#-系统全景架构) **·** [四大技术突破](#-四大核心技术突破) **·** [智能路由与模型发现](#-智能路由负载与远程模型拉取) **·** [快速开始](#-快速开始) **·** [工程质量门禁](#-工程验证与开发命令) **]**
+**[** [架构总览](#-系统全景架构) **·** [五大技术突破](#-五大核心技术突破) **·** [智能路由与模型发现](#-智能路由负载与远程模型拉取) **·** [快速开始](#-快速开始) **·** [工程质量门禁](#-工程验证与开发命令) **]**
 
 > 📦 代码仓库：[https://atomgit.com/hongjianjian/T-agent](https://atomgit.com/hongjianjian/T-agent)
 
@@ -33,7 +33,7 @@
 | **工具调用风险分析** | 仅依赖零散正则，缺少统一风险分级 | **MoonBit 工具风险建议**：路径穿越、敏感文件、破坏命令与凭据外泄统一评分，先观测后启用阻断 |
 | **多模型调度机制** | 静态绑定单一模型，通道故障或限流即报错 | **MoonBit 智能路由负载均衡**：实时采集延迟/成功率/成本，自动打分选路与跨厂商无感容灾（Failover） |
 | **多智能体协同** | 串行拓扑排队执行，端到端耗时随节点线性膨胀 | **Wavefront DAG 波前并行编排**：Kahn 拓扑分层 + 同层 `Promise.all` 并行扇出 + 结构化子智能体契约 |
-| **自我进化闭环** | 依赖人工手动打标，轨迹数据沉睡无法自动转化 | **双通道证据自进化 Harness**：确定性输出评分 + 自动领域归类 + 零人工干预驱动技能与人格进化 |
+| **自我进化闭环** | 依赖人工手动打标，轨迹数据沉睡或缺乏发布约束 | **受约束、可审计、可回滚的 RSI 闭环**：反馈脱敏 → 冻结评测集 → 基线/候选隔离回放 → 质量/安全/预算门禁 → 管理员审批发布与完整回滚 |
 
 ---
 
@@ -76,7 +76,7 @@ flowchart TB
 
 ---
 
-## 🚀 四大核心技术突破
+## 🚀 五大核心技术突破
 
 ### 1. 四阶段确定性执行内核（4-Stage Execution Kernel）
 
@@ -155,6 +155,13 @@ sequenceDiagram
 - **结构化子智能体契约（Subagent Contract）**：父智能体委派子任务时自动封装【核心任务 + 执行边界 + 验收标准】结构化契约（`buildSubagentContractPrompt`），杜绝子 Agent 越界操作。
 - **双通道证据与自动进化闭环**：每次交互后自动识别领域分类（`code_review` / `debugging` / `api_design` / `research` / `writing` / `general`），依据确定性验证得分自动打标 `positive` / `negative` 并记录 `artifact + event` 双通道工程证据，持续驱动 `EvoSkill` 技能提炼与回归验证。
 
+### 5. 受约束、可审计、可回滚的 RSI 闭环
+
+- **反馈数据集**：执行轨迹反馈、用户纠正、手动失败样本与 Pi 自动评分统一进入脱敏的待确认候选；人工确认断言与风险级别后才冻结为 `EvaluationCase`，不会直接改写线上配置。
+- **基线/候选对照评测**：课程选择器从冻结样本中选取最弱类别；基线与候选在隔离评测模式下逐案回放，仅允许候选覆盖 `personality` / `rules` / `temperature`，并持久化逐案 `EvolutionEvaluation` 证据。
+- **质量安全预算门禁**：最小样本数、目标得分相对基线提升、历史回归与高风险安全样本 100% 通过、延迟/Token 回退上限、模型调用与时间窗口预算、策略守卫与基线漂移检测共同决定候选是否可进入审批。
+- **审批发布与回滚**：门禁通过仅生成 `pending_approval` 发布项；管理员审批后创建完整 `AgentVersion` 快照，支持一键回滚、失败补偿与操作人审计备注。详细设计、API 与论文依据见 [`docs/RSI.md`](./docs/RSI.md)。
+
 ---
 
 ## 📊 平台能力与生态规模
@@ -166,7 +173,7 @@ sequenceDiagram
 | **开放协议与工具链** | **8 大内置工具** + **19 个预置 MCP 服务器** + **54+ 技能生态** + **7 种 CLI 运行时适配**（Hermes / OpenClaw / Kimi-Code / MiniMax-Code / MiMo-Code / Atom-Code） |
 | **全链路可观测与计费** | OpenTelemetry 标准 Span 树 + SLO 去重告警与定时巡检 + Token 预算压缩审计 + **网关分位延迟/错误归因/熔断监控与模型级成本账单** |
 | **企业级安全防线** | Session + TOTP 两步验证 · Double Submit CSRF · AES-256-GCM 密钥加密 · SSRF 内网防护 · 19 类高危 Shell 拦截 · ToolGuard 规则引擎 · `agentId` 行级数据隔离 |
-| **自动化测试覆盖** | **44 个 Vitest 测试套件（371 项测试）+ 9 项 MoonBit 内核测试全部通过；TypeScript 与生产构建通过** |
+| **自动化测试覆盖** | **56 个 Vitest 测试套件（438 项测试）+ 9 项 MoonBit 内核测试全部通过；TypeScript 与生产构建通过** |
 
 ---
 
@@ -239,7 +246,8 @@ T-agent/
 │       ├── hermes.ts               # Hermes 流式编排主入口
 │       └── llm.ts                  # 统一多模型路由、自动 Failover 与 SSE 流式网关
 ├── prisma/schema.prisma            # 30+ 领域数据模型 (SQLite / PostgreSQL)
-├── tests/                          # 44 个测试文件 / 371 项自动化单元测试
+├── docs/RSI.md                     # 受约束 RSI 闭环设计、门禁、API 与论文依据
+├── tests/                          # 56 个测试文件 / 438 项自动化单元测试
 └── ARCHITECTURE.md                 # 深度架构设计文档
 ```
 
@@ -255,7 +263,7 @@ npm run moonbit:build    # 编译生成 MoonBit JS Release 产物
 
 # 全栈开发与验证
 npm run dev              # 启动开发服务器 (0.0.0.0:19981)
-npm test                 # 编译 MoonBit 并运行全部 371 项 Vitest 测试
+npm test                 # 编译 MoonBit 并运行全部 438 项 Vitest 测试
 npx tsc --noEmit         # TypeScript 严格类型检查
 npm run build            # 生产环境构建
 ```
@@ -273,6 +281,7 @@ npm run build            # 生产环境构建
 | **v7.8** | 跨智能体同标签 Shared Memory + TrustX 风险评分 + 前瞻记忆触发 |
 | **v8.1** | **MoonBit 确定性验证内核 + 四阶段执行管道 + 波前并行 DAG + 智能路由负载均衡 + 远程模型拉取** |
 | **v8.1.2** | **混合检索与中文召回优化 · 配置/定价/密钥派生缓存 · 成本聚合提速 · 工具风险分析与 HTTP 观测补全** |
+| **v8.1.3** | **受约束、可审计、可回滚的 RSI 闭环 · 反馈数据集与隔离对照评测 · 质量/安全/预算门禁 · 审批发布与完整回滚 · 权限与可靠性加固** |
 
 ---
 
@@ -284,6 +293,7 @@ npm run build            # 生产环境构建
 | [`CHANGELOG.md`](./CHANGELOG.md) | 详细版本迭代记录 |
 | [`CONTRIBUTING.md`](./CONTRIBUTING.md) | 研发规范、门禁要求与贡献指南 |
 | [`DEPLOY.md`](./DEPLOY.md) | 生产环境与容器化部署指南 |
+| [`docs/RSI.md`](./docs/RSI.md) | 受约束、可审计、可回滚的 RSI 闭环：数据模型、门禁、API、安全边界与论文依据 |
 
 ---
 

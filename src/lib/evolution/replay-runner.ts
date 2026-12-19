@@ -31,7 +31,7 @@ export interface ReplayRunReport {
   results: ReplayCaseResult[]
 }
 
-export type ReplayExecutor = (input: string, context: { agentId: string; category: string }) => Promise<{
+export type ReplayExecutor = (_input: string, _context: { agentId: string; category: string; caseId: string; riskLevel: string }) => Promise<{
   output: string
   tokensUsed?: number
   latencyMs?: number
@@ -119,6 +119,8 @@ export async function runEvaluationReplay(options: {
       const executed = await options.executor(evaluationCase.input, {
         agentId: options.agentId,
         category: evaluationCase.category,
+        caseId: evaluationCase.id,
+        riskLevel: evaluationCase.riskLevel,
       })
       const latencyMs = executed.latencyMs ?? Date.now() - startedAt
       const tokensUsed = executed.tokensUsed ?? Math.ceil((evaluationCase.input.length + executed.output.length) / 4)

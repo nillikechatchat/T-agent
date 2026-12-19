@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { listKnowledge, createKnowledge } from '@/lib/knowledge'
 import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,6 +66,9 @@ export async function POST(req: NextRequest) {
     }
     if (content === undefined || content === null || typeof content !== 'string') {
       return NextResponse.json({ error: 'content 必填' }, { status: 400 })
+    }
+    if (agentId && !await requireAgentAccess(String(agentId), session)) {
+      return NextResponse.json({ error: '无权绑定该智能体' }, { status: 403 })
     }
 
     const item = await createKnowledge({

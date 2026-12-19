@@ -149,15 +149,29 @@ export async function* executeGovernedToolBatch(
   const hitlManager = getHITLManager()
   const approvedCalls: PendingToolCallItem[] = []
   for (const tc of pendingToolCalls) {
-    const hitlLevel = await hitlManager.shouldPause(
+    let hitlLevel = await hitlManager.shouldPause(
       tc.name,
       tc.args,
       agentId || '',
       conversationId
     )
+    if (!hitlLevel && conversationId) {
+      try {
+        const { shouldConfirm } = await import('@/lib/collab-mode')
+        if (await shouldConfirm(agentId || '', {
+          toolName: tc.name,
+          args: tc.args,
+          agentId: agentId || '',
+        })) {
+          hitlLevel = ApprovalLevel.HIGH
+        }
+      } catch {
+        // 协作配置不可用时沿用默认 HITL 策略，不额外阻塞工具
+      }
+    }
     if (
       hitlLevel &&
-      (hitlLevel === ApprovalLevel.HIGH || hitlLevel === ApprovalLevel.CRITICAL)
+      hitlLevel !== ApprovalLevel.LOW
     ) {
       const snapshot = await hitlManager.createSnapshot({
         agentId: agentId || '',
@@ -193,9 +207,6 @@ export async function* executeGovernedToolBatch(
       continue
     }
 
-    if (hitlLevel === ApprovalLevel.MEDIUM && conversationId) {
-      hitlManager.markSessionApproved(conversationId, tc.name)
-    }
     approvedCalls.push(tc)
   }
 
@@ -204,19 +215,6 @@ export async function* executeGovernedToolBatch(
   ): Promise<ExecutedToolResultItem> => {
     const toolStartedAt = Date.now()
     try {
-      try {
-        const { shouldConfirm } = await import('@/lib/collab-mode')
-        const needsConfirm = await shouldConfirm(agentId || '', {
-          toolName: tc.name,
-          args: tc.args,
-          agentId: agentId || '',
-        })
-        if (needsConfirm) {
-          logger.info('协作模式：工具调用需要用户确认', { agentId, tool: tc.name })
-        }
-      } catch {
-        // 协作模式检查失败不阻塞工具调用
-      }
       const result = await executeTool(agentId || '', tc.name, tc.args)
       const durationMs = Date.now() - toolStartedAt
       if (trace) {

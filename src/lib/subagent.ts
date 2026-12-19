@@ -21,8 +21,21 @@ export interface SubagentTaskInfo {
   status: string // pending, running, completed, failed
   result: string
   conversationId: string
+  createdBy: string
   createdAt: Date
   completedAt: Date | null
+}
+
+export async function recoverInterruptedSubagentTasks(): Promise<number> {
+  const result = await db.subagentTask.updateMany({
+    where: { status: 'running' },
+    data: {
+      status: 'failed',
+      completedAt: new Date(),
+      result: '[服务重启] 子任务执行中断，可点击重新执行复用原会话。',
+    },
+  })
+  return result.count
 }
 
 /**
@@ -35,7 +48,8 @@ export interface SubagentTaskInfo {
 export async function createSubagent(
   parentAgentId: string,
   subagentType: string,
-  task: string
+  task: string,
+  createdBy = ''
 ): Promise<{ agentId: string; taskId: string }> {
   // 1. 查询父 Agent 以继承部分配置
   const parentAgent = await db.agent.findUnique({ where: { id: parentAgentId } })
@@ -56,6 +70,7 @@ export async function createSubagent(
       runtime: parentAgent.runtime,
       runtimeConfig: parentAgent.runtimeConfig,
       parentId: parentAgentId,
+      createdBy,
     },
   })
 
@@ -73,6 +88,7 @@ export async function createSubagent(
     data: {
       parentAgentId,
       childAgentId: childAgent.id,
+      createdBy,
       task,
       status: 'pending',
     },
@@ -98,27 +114,41 @@ export async function executeSubagentTask(taskId: string): Promise<string> {
   if (task.status === 'completed') {
     return task.result
   }
+  if (task.status === 'running') {
+    throw new Error('子任务正在执行，请勿重复触发')
+  }
+  if (task.result.includes('任务已取消')) {
+    throw new Error('任务已取消，不能重新执行')
+  }
 
   // 2. 标记为运行中
-  await db.subagentTask.update({
-    where: { id: taskId },
-    data: { status: 'running' },
+  const claimed = await db.subagentTask.updateMany({
+    where: { id: taskId, status: { notIn: ['running', 'completed'] } },
+    data: { status: 'running', completedAt: null },
   })
+  if (claimed.count === 0) {
+    const latest = await db.subagentTask.findUnique({ where: { id: taskId } })
+    if (latest?.status === 'completed') return latest.result
+    throw new Error('子任务正在执行，请勿重复触发')
+  }
 
   try {
-    // 3. 创建子会话
-    const conversation = await db.conversation.create({
-      data: {
-        agentId: task.childAgentId,
-        title: `子任务：${task.task.slice(0, 50)}`,
-      },
-    })
-
-    // 回写会话 ID
-    await db.subagentTask.update({
-      where: { id: taskId },
-      data: { conversationId: conversation.id },
-    })
+    // 3. 重试时复用已有会话，保留上下文与消息轨迹
+    let conversationId = task.conversationId
+    if (!conversationId) {
+      const conversation = await db.conversation.create({
+        data: {
+          agentId: task.childAgentId,
+          title: `子任务：${task.task.slice(0, 50)}`,
+          createdBy: task.createdBy || '',
+        },
+      })
+      conversationId = conversation.id
+      await db.subagentTask.update({
+        where: { id: taskId },
+        data: { conversationId },
+      })
+    }
 
     // 4. 动态导入 hermesChat 避免循环依赖
     const { hermesChat } = await import('@/lib/hermes')
@@ -141,22 +171,23 @@ export async function executeSubagentTask(taskId: string): Promise<string> {
       ],
       {
         agentId: task.childAgentId,
-        conversationId: conversation.id,
+        conversationId,
         tokenScope: 'subagent',
+        userId: task.createdBy || undefined,
       }
     )
 
     // 6. 保存助手回复到会话消息
     await db.message.create({
       data: {
-        conversationId: conversation.id,
+        conversationId,
         role: 'user',
         content: task.task,
       },
     })
     await db.message.create({
       data: {
-        conversationId: conversation.id,
+        conversationId,
         role: 'assistant',
         content: result.reply,
         tokens: result.totalTokens,
@@ -190,17 +221,6 @@ export async function executeSubagentTask(taskId: string): Promise<string> {
 }
 
 /**
- * 查询父 Agent 下的所有子智能体任务
- */
-export async function getSubagentTasks(parentAgentId: string): Promise<SubagentTaskInfo[]> {
-  const tasks = await db.subagentTask.findMany({
-    where: { parentAgentId },
-    orderBy: { createdAt: 'desc' },
-  })
-  return tasks.map(toSubagentTaskInfo)
-}
-
-/**
  * 查询单个子智能体任务
  */
 export async function getSubagentTask(taskId: string): Promise<SubagentTaskInfo | null> {
@@ -221,6 +241,7 @@ export async function cancelSubagentTask(taskId: string): Promise<void> {
   if (task.status === 'completed') {
     return // 已完成的任务无法取消
   }
+  if (task.result.includes('任务已取消')) return
 
   await db.subagentTask.update({
     where: { id: taskId },
@@ -241,6 +262,7 @@ function toSubagentTaskInfo(task: {
   status: string
   result: string
   conversationId: string
+  createdBy: string
   createdAt: Date
   completedAt: Date | null
 }): SubagentTaskInfo {
@@ -252,7 +274,20 @@ function toSubagentTaskInfo(task: {
     status: task.status,
     result: task.result,
     conversationId: task.conversationId,
+    createdBy: task.createdBy || '',
     createdAt: task.createdAt,
     completedAt: task.completedAt,
   }
+}
+
+export async function canAccessSubagentTask(
+  task: SubagentTaskInfo,
+  session: { userId: string; role: string },
+): Promise<boolean> {
+  if (session.role === 'admin' || task.createdBy === session.userId || task.createdBy === '') return true
+  const parent = await db.agent.findUnique({
+    where: { id: task.parentAgentId },
+    select: { createdBy: true },
+  })
+  return parent?.createdBy === session.userId
 }

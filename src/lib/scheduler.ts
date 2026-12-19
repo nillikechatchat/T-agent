@@ -223,11 +223,17 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
   if (!task) {
     return { success: false, reply: '', error: '任务不存在' }
   }
+  if (task.status === 'in_progress') {
+    return { success: false, reply: '', error: '任务正在执行，请勿重复触发' }
+  }
   let prompt = task.prompt || task.title
-  await db.task.update({
-    where: { id: taskId },
+  const claimed = await db.task.updateMany({
+    where: { id: taskId, status: { not: 'in_progress' } },
     data: { status: 'in_progress', progress: 0, result: '' },
   })
+  if (claimed.count === 0) {
+    return { success: false, reply: '', error: '任务正在执行，请勿重复触发' }
+  }
   try {
     const agent = await db.agent.findUnique({
       where: { id: task.agentId },
@@ -240,7 +246,7 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
     }
     const { reply } = await hermesChat(
       [{ role: 'user', content: prompt }],
-      { agentId: task.agentId }
+      { agentId: task.agentId, userId: task.createdBy || undefined }
     )
     // 保存结果，更新状态
     await db.task.update({
@@ -297,6 +303,18 @@ let schedulerTimer: ReturnType<typeof setInterval> | null =
   globalForScheduler.__tagentSchedulerTimer ?? null
 let running = false
 let lastSloEvaluationAt = 0
+
+export async function recoverInterruptedScheduledTasks(): Promise<number> {
+  const result = await db.task.updateMany({
+    where: { status: 'in_progress' },
+    data: {
+      status: 'failed',
+      progress: 0,
+      result: '[服务重启] 任务执行中断，请手动重新运行。',
+    },
+  })
+  return result.count
+}
 
 // 检查并执行到期任务
 async function tick() {

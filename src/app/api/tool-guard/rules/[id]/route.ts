@@ -9,6 +9,9 @@ export const dynamic = 'force-dynamic'
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
+  }
 
   try {
     const { id } = await params
@@ -24,6 +27,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
+  }
 
   try {
     const { id } = await params

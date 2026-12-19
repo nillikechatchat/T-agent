@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
-import { getSubagentTask, executeSubagentTask, cancelSubagentTask } from '@/lib/subagent'
+import { getSubagentTask, executeSubagentTask, cancelSubagentTask, canAccessSubagentTask } from '@/lib/subagent'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +14,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const task = await getSubagentTask(id)
     if (!task) {
       return NextResponse.json({ error: '子智能体任务不存在' }, { status: 404 })
+    }
+    if (!await canAccessSubagentTask(task, session)) {
+      return NextResponse.json({ error: '无权查看该子任务' }, { status: 403 })
     }
     return NextResponse.json({ task })
   } catch (e) {
@@ -34,6 +37,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!task) {
       return NextResponse.json({ error: '子智能体任务不存在' }, { status: 404 })
     }
+    if (!await canAccessSubagentTask(task, session)) {
+      return NextResponse.json({ error: '无权执行该子任务' }, { status: 403 })
+    }
 
     // 执行（或重新执行）子智能体任务
     const result = await executeSubagentTask(id)
@@ -50,6 +56,11 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
   try {
     const { id } = await params
+    const task = await getSubagentTask(id)
+    if (!task) return NextResponse.json({ error: '子智能体任务不存在' }, { status: 404 })
+    if (!await canAccessSubagentTask(task, session)) {
+      return NextResponse.json({ error: '无权取消该子任务' }, { status: 403 })
+    }
     await cancelSubagentTask(id)
     return NextResponse.json({ ok: true })
   } catch (e) {

@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
-import { getSubagentTasks, createSubagent, executeSubagentTask } from '@/lib/subagent'
+import { createSubagent, executeSubagentTask } from '@/lib/subagent'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
+export const maxDuration = 300
 
 // 获取当前用户的子智能体任务列表
 // query: ?parentAgentId=xxx —— 按父智能体筛选
@@ -12,7 +15,25 @@ export async function GET(req: NextRequest) {
 
   try {
     const parentAgentId = req.nextUrl.searchParams.get('parentAgentId') || undefined
-    const tasks = await getSubagentTasks(parentAgentId as string)
+    if (parentAgentId && !await requireAgentAccess(parentAgentId, session)) {
+      return NextResponse.json({ error: '无权查看该智能体的子任务' }, { status: 403 })
+    }
+    const where = {
+      ...(parentAgentId ? { parentAgentId } : {}),
+      ...(session.role === 'admin'
+        ? {}
+        : {
+            OR: [
+              { createdBy: session.userId },
+              { createdBy: '' },
+              { parent: { createdBy: session.userId } },
+            ],
+          }),
+    }
+    const tasks = await db.subagentTask.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+    })
     return NextResponse.json({ tasks })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 })
@@ -27,7 +48,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json()
-    const { parentAgentId, subagentType, task } = body
+    const { parentAgentId, subagentType, task, autoExecute = true } = body
 
     // 参数校验
     if (!parentAgentId) {
@@ -39,14 +60,20 @@ export async function POST(req: NextRequest) {
     if (!task) {
       return NextResponse.json({ error: 'task 必填' }, { status: 400 })
     }
+    if (!await requireAgentAccess(parentAgentId, session)) {
+      return NextResponse.json({ error: '无权使用该父智能体' }, { status: 404 })
+    }
 
     // 1. 创建子智能体并分配任务
-    const { agentId, taskId } = await createSubagent(parentAgentId, subagentType, task)
+    const { agentId, taskId } = await createSubagent(parentAgentId, subagentType, task, session.userId)
 
-    // 2. 执行子智能体任务
-    const result = await executeSubagentTask(taskId)
+    // 2. 默认同步执行；autoExecute=false 仅创建待执行任务，避免长请求阻塞列表操作
+    if (autoExecute !== false) {
+      const result = await executeSubagentTask(taskId)
+      return NextResponse.json({ agentId, taskId, result }, { status: 201 })
+    }
 
-    return NextResponse.json({ agentId, taskId, result }, { status: 201 })
+    return NextResponse.json({ agentId, taskId, status: 'pending' }, { status: 201 })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 })
   }

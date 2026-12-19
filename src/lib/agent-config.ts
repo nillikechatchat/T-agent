@@ -371,19 +371,114 @@ export async function applyEvolutionCandidateConfig(agentId: string, candidate: 
   if (!agent) throw new Error('智能体不存在')
   const latest = await db.agentVersion.findFirst({ where: { agentId }, orderBy: { version: 'desc' } })
   const version = (latest?.version || 0) + 1
-  await db.$transaction(async (tx) => {
-    await tx.agentVersion.create({ data: { agentId, version, name: agent.name, description: agent.description, systemPrompt: agent.systemPrompt, model: agent.model, temperature: agent.temperature, capabilities: agent.capabilities, tags: agent.tags, config: JSON.stringify(config), note } })
-    await tx.agent.update({ where: { id: agentId }, data: { temperature: config.temperature ?? agent.temperature } })
-  })
-  if (config.personality !== undefined) await writeFile(agentId, CONFIG_FILES.personality, config.personality)
-  if (config.rules !== undefined) await writeFile(agentId, CONFIG_FILES.rules, config.rules)
+  const nextTemperature = config.temperature ?? agent.temperature
+  const previousPersonality = await readFile(agentId, CONFIG_FILES.personality).catch(() => '')
+  const previousRules = await readFile(agentId, CONFIG_FILES.rules).catch(() => '')
+  const snapshotConfig: EvolutionCandidateConfig = {
+    personality: config.personality ?? previousPersonality,
+    rules: config.rules ?? previousRules,
+    temperature: nextTemperature,
+  }
+  let versionCreated = false
+  try {
+    await db.$transaction(async (tx) => {
+      await tx.agentVersion.create({
+        data: {
+          agentId, version, name: agent.name, description: agent.description, systemPrompt: agent.systemPrompt,
+          model: agent.model, temperature: nextTemperature, capabilities: agent.capabilities, tags: agent.tags,
+          config: JSON.stringify(snapshotConfig), note,
+        },
+      })
+      await tx.agent.update({ where: { id: agentId }, data: { temperature: nextTemperature } })
+    })
+    versionCreated = true
+    if (config.personality !== undefined) await writeFile(agentId, CONFIG_FILES.personality, config.personality)
+    if (config.rules !== undefined) await writeFile(agentId, CONFIG_FILES.rules, config.rules)
+  } catch (error) {
+    if (config.personality !== undefined) await writeFile(agentId, CONFIG_FILES.personality, previousPersonality).catch(() => {})
+    if (config.rules !== undefined) await writeFile(agentId, CONFIG_FILES.rules, previousRules).catch(() => {})
+    if (versionCreated) {
+      await db.$transaction(async (tx) => {
+        await tx.agentVersion.deleteMany({ where: { agentId, version } })
+        await tx.agent.update({ where: { id: agentId }, data: { temperature: agent.temperature } })
+      }).catch(() => {})
+    }
+    throw error
+  }
   return version
 }
 
 export async function restoreEvolutionVersion(agentId: string, version: number, note: string): Promise<boolean> {
   const snapshot = await db.agentVersion.findFirst({ where: { agentId, version } })
   if (!snapshot) return false
-  const config = parseEvolutionCandidateConfig(JSON.parse(snapshot.config || '{}')) || { temperature: snapshot.temperature }
-  await applyEvolutionCandidateConfig(agentId, config, `进化回滚：${note}`)
-  return true
+  const current = await db.agent.findUnique({ where: { id: agentId } })
+  if (!current) return false
+  let evolutionConfig: EvolutionCandidateConfig = {}
+  try {
+    evolutionConfig = parseEvolutionCandidateConfig(JSON.parse(snapshot.config || '{}')) || {}
+  } catch { /* legacy versions without evolution config fall back to current files */ }
+  let personality = evolutionConfig.personality
+  let rules = evolutionConfig.rules
+  if (personality === undefined) personality = await readFile(agentId, CONFIG_FILES.personality).catch(() => '')
+  if (rules === undefined) rules = await readFile(agentId, CONFIG_FILES.rules).catch(() => '')
+  const systemPrompt = snapshot.systemPrompt
+  const currentPersonality = await readFile(agentId, CONFIG_FILES.personality).catch(() => '')
+  const currentRules = await readFile(agentId, CONFIG_FILES.rules).catch(() => '')
+  const currentSystemPrompt = await readFile(agentId, CONFIG_FILES.systemPrompt).catch(() => current.systemPrompt || '')
+
+  const latest = await db.agentVersion.findFirst({ where: { agentId }, orderBy: { version: 'desc' }, select: { version: true } })
+  const nextVersion = (latest?.version || 0) + 1
+  let versionCreated = false
+  try {
+    await db.$transaction(async (tx) => {
+      await tx.agentVersion.create({
+        data: {
+          agentId, version: nextVersion,
+          name: snapshot.name, description: snapshot.description, systemPrompt: snapshot.systemPrompt,
+          model: snapshot.model, temperature: snapshot.temperature, capabilities: snapshot.capabilities, tags: snapshot.tags,
+          config: JSON.stringify(evolutionConfig),
+          note: `完整回滚到 v${version}（restoredFromVersion=${version}）：${note}`.slice(0, 2000),
+        },
+      })
+      await tx.agent.update({
+        where: { id: agentId },
+        data: {
+          name: snapshot.name,
+          description: snapshot.description,
+          systemPrompt: snapshot.systemPrompt,
+          model: snapshot.model,
+          temperature: snapshot.temperature,
+          capabilities: snapshot.capabilities,
+          tags: snapshot.tags,
+        },
+      })
+    })
+    versionCreated = true
+    await writeFile(agentId, CONFIG_FILES.personality, personality)
+    await writeFile(agentId, CONFIG_FILES.rules, rules)
+    await writeFile(agentId, CONFIG_FILES.systemPrompt, systemPrompt)
+    return true
+  } catch (error) {
+    await writeFile(agentId, CONFIG_FILES.personality, currentPersonality).catch(() => {})
+    await writeFile(agentId, CONFIG_FILES.rules, currentRules).catch(() => {})
+    await writeFile(agentId, CONFIG_FILES.systemPrompt, currentSystemPrompt).catch(() => {})
+    if (versionCreated) {
+      await db.$transaction(async (tx) => {
+        await tx.agentVersion.deleteMany({ where: { agentId, version: nextVersion } })
+        await tx.agent.update({
+          where: { id: agentId },
+          data: {
+            name: current.name,
+            description: current.description,
+            systemPrompt: current.systemPrompt,
+            model: current.model,
+            temperature: current.temperature,
+            capabilities: current.capabilities,
+            tags: current.tags,
+          },
+        })
+      }).catch(() => {})
+    }
+    throw error
+  }
 }

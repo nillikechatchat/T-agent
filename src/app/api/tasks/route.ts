@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { calculateNextRun, executeScheduledTask, initScheduler, validateCronExpression } from '@/lib/scheduler'
 import { parsePagination, buildPaginatedResponse } from '@/lib/pagination'
 import { requireSession } from '@/lib/session-guard'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -67,6 +68,9 @@ export async function POST(req: NextRequest) {
   const body = await req.json()
   const { agentId, title, description, priority, dueDate } = body
   if (!agentId || !title) return NextResponse.json({ error: 'agentId 和 title 必填' }, { status: 400 })
+  if (!await requireAgentAccess(agentId, session)) {
+    return NextResponse.json({ error: '无权使用该智能体' }, { status: 404 })
+  }
 
   // 定时任务字段
   const scheduleType = (body.scheduleType as string) || 'none'
@@ -74,7 +78,7 @@ export async function POST(req: NextRequest) {
   const intervalMinutes = Number(body.intervalMinutes) || 0
   const scheduleEnabled = !!body.scheduleEnabled
   const prompt = (body.prompt as string) || ''
-  const autoExecute = body.autoExecute !== false && !scheduleEnabled
+  const autoExecute = body.autoExecute === true && !scheduleEnabled
 
   // 校验 cron 表达式
   if (scheduleEnabled && scheduleType === 'cron') {

@@ -1,35 +1,40 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
+import { requireSession } from '@/lib/session-guard'
+import { getDismissedNotifications, notificationAgentFilter } from '@/lib/notifications'
 
 export const dynamic = 'force-dynamic'
 
 // 通知中心：聚合近期任务变动、运行告警、系统动态
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
   const now = new Date()
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+  const agentFilter = notificationAgentFilter(session.role, session.userId)
 
   const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount] = await Promise.all([
     db.task.findMany({
-      where: { updatedAt: { gte: dayAgo } },
+      where: { updatedAt: { gte: dayAgo }, ...agentFilter },
       orderBy: { updatedAt: 'desc' },
       take: 8,
       include: { agent: { select: { name: true, type: true } } },
     }),
     db.agentRun.findMany({
-      where: { status: 'failed', createdAt: { gte: dayAgo } },
+      where: { status: 'failed', createdAt: { gte: dayAgo }, ...agentFilter },
       orderBy: { createdAt: 'desc' },
       take: 5,
       include: { agent: { select: { name: true } } },
     }),
     db.conversation.findMany({
-      where: { updatedAt: { gte: dayAgo } },
+      where: { updatedAt: { gte: dayAgo }, ...agentFilter },
       orderBy: { updatedAt: 'desc' },
       take: 4,
       include: { agent: { select: { name: true, type: true } }, _count: { select: { messages: true } } },
     }),
-    db.agent.count(),
-    db.task.count({ where: { status: { in: ['pending', 'in_progress'] } } }),
-    db.agentRun.count({ where: { createdAt: { gte: dayAgo } } }),
+    db.agent.count(session.role === 'admin' ? undefined : { where: { createdBy: session.userId } }),
+    db.task.count({ where: { status: { in: ['pending', 'in_progress'] }, ...agentFilter } }),
+    db.agentRun.count({ where: { createdAt: { gte: dayAgo }, ...agentFilter } }),
   ])
 
   // 组装统一通知列表
@@ -41,6 +46,7 @@ export async function GET() {
     time: string
     agentName?: string
     agentType?: string
+    agentId?: string
     severity: 'info' | 'success' | 'warning' | 'error'
     actionView?: 'tasks' | 'chat' | 'agents' | 'analytics'
     actionId?: string
@@ -100,6 +106,7 @@ export async function GET() {
       time: c.updatedAt.toISOString(),
       agentName: c.agent?.name,
       agentType: c.agent?.type,
+      agentId: c.agentId,
       severity: 'info',
       actionView: 'chat',
       actionId: c.id,
@@ -110,10 +117,7 @@ export async function GET() {
   notifications.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
 
   // 获取已删除通知列表（持久化）
-  const dismissedSetting = await db.setting.findUnique({ where: { key: 'notifications.dismissed' } })
-  const dismissedIds: string[] = dismissedSetting?.value ? (() => {
-    try { return JSON.parse(dismissedSetting.value) as string[] } catch { return [] }
-  })() : []
+  const dismissedIds = await getDismissedNotifications(session.userId)
 
   // 过滤掉已删除的通知
   const visible = notifications.filter((n) => !dismissedIds.includes(n.id))

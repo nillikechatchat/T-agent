@@ -1,9 +1,10 @@
-import { NextRequest } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { analyzeTrajectories, generateSkillProposal, validateSkill } from '@/lib/harness-evolution/skill-evolution'
 import { TRACE_CATEGORIES } from '@/lib/harness-evolution/types'
 import type { TraceCategory } from '@/lib/harness-evolution/types'
+import { requireAgentWriteAccess } from '@/lib/agent-access'
 
 export async function POST(req: NextRequest) {
   try {
@@ -20,12 +21,8 @@ export async function POST(req: NextRequest) {
       return Response.json({ error: `无效分类，可选: ${TRACE_CATEGORIES.join(', ')}` }, { status: 400 })
     }
 
-    const existingAgent = await db.agent.findUnique({ where: { id: agentId } })
-    if (!existingAgent) {
-      return Response.json({ error: '智能体不存在' }, { status: 404 })
-    }
-    if (session.role !== 'admin' && existingAgent.createdBy !== session.userId) {
-      return Response.json({ error: '无权为该智能体生成提案' }, { status: 403 })
+    if (!await requireAgentWriteAccess(agentId, session)) {
+      return NextResponse.json({ error: '无权为该智能体生成提案' }, { status: 403 })
     }
 
     const analysis = await analyzeTrajectories(agentId, category)

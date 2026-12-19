@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { calculateNextRun, validateCronExpression } from '@/lib/scheduler'
 import { requireSession } from '@/lib/session-guard'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,8 +19,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!current) return NextResponse.json({ error: '任务不存在' }, { status: 404 })
 
   // 校验所有权：admin 可改任何任务，普通用户只能改自己创建的
-  if (session.role !== 'admin' && current.createdBy !== session.userId) {
+  if (session.role !== 'admin' && current.createdBy !== session.userId &&
+      !await requireAgentAccess(current.agentId, session)) {
     return NextResponse.json({ error: '无权操作' }, { status: 403 })
+  }
+  if (body.agentId !== undefined && body.agentId !== current.agentId &&
+    !await requireAgentAccess(String(body.agentId), session)) {
+    return NextResponse.json({ error: '无权使用目标智能体' }, { status: 404 })
   }
 
   // 合并调度相关字段
@@ -52,6 +58,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const task = await db.task.update({
     where: { id },
     data: {
+      ...(body.agentId !== undefined && { agentId: String(body.agentId) }),
       ...(body.title !== undefined && { title: body.title }),
       ...(body.description !== undefined && { description: body.description }),
       ...(body.status !== undefined && { status: body.status }),
@@ -80,7 +87,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   // 校验所有权：admin 可删任何任务，普通用户只能删自己创建的
   const existing = await db.task.findUnique({ where: { id } })
   if (!existing) return NextResponse.json({ error: '任务不存在' }, { status: 404 })
-  if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+  if (session.role !== 'admin' && existing.createdBy !== session.userId &&
+      !await requireAgentAccess(existing.agentId, session)) {
     return NextResponse.json({ error: '无权操作' }, { status: 403 })
   }
 

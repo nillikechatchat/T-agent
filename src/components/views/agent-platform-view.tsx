@@ -6,6 +6,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
+import { useCurrentUserRole } from '@/lib/use-current-user-role'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -396,6 +397,8 @@ interface McpTool {
 }
 
 function McpTab() {
+  const role = useCurrentUserRole()
+  const isAdmin = role === 'admin'
   const [servers, setServers] = useState<McpServer[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -585,10 +588,10 @@ function McpTab() {
             </CardTitle>
             <CardDescription className="text-xs mt-1">管理 Model Context Protocol 服务器，扩展智能体工具能力</CardDescription>
           </div>
-          <Button size="sm" onClick={openCreate} className="h-8 text-xs gap-1.5">
+          {isAdmin && <Button size="sm" onClick={openCreate} className="h-8 text-xs gap-1.5">
             <Plus className="h-3.5 w-3.5" />
             添加服务器
-          </Button>
+          </Button>}
         </div>
       </CardHeader>
       <CardContent>
@@ -649,7 +652,7 @@ function McpTab() {
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </Button>
-                        {isConnected ? (
+                        {isAdmin && (isConnected ? (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -671,13 +674,13 @@ function McpTab() {
                           >
                             {actioning === s.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}
                           </Button>
-                        )}
-                        <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => openEdit(s)} title="编辑">
+                        ))}
+                        {isAdmin && <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => openEdit(s)} title="编辑">
                           <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-rose-500 hover:text-rose-600" onClick={() => handleDelete(s)} title="删除">
+                        </Button>}
+                        {isAdmin && <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-rose-500 hover:text-rose-600" onClick={() => handleDelete(s)} title="删除">
                           <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                        </Button>}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -689,7 +692,7 @@ function McpTab() {
       </CardContent>
 
       {/* 添加/编辑弹窗 */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={isAdmin && dialogOpen} onOpenChange={(open) => { if (isAdmin) setDialogOpen(open) }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{editing ? '编辑 MCP 服务器' : '添加 MCP 服务器'}</DialogTitle>
@@ -810,6 +813,8 @@ interface ToolGuardRule {
 }
 
 function ToolGuardTab() {
+  const role = useCurrentUserRole()
+  const isAdmin = role === 'admin'
   const [rules, setRules] = useState<ToolGuardRule[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -954,10 +959,10 @@ function ToolGuardTab() {
               <Play className="h-3.5 w-3.5" />
               测试检查
             </Button>
-            <Button size="sm" onClick={openCreate} className="h-8 text-xs gap-1.5">
+            {isAdmin && <Button size="sm" onClick={openCreate} className="h-8 text-xs gap-1.5">
               <Plus className="h-3.5 w-3.5" />
               添加规则
-            </Button>
+            </Button>}
           </div>
         </div>
       </CardHeader>
@@ -1001,9 +1006,9 @@ function ToolGuardTab() {
                     )}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-rose-500 hover:text-rose-600" onClick={() => handleDelete(r)} title="删除">
+                    {isAdmin && <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-rose-500 hover:text-rose-600" onClick={() => handleDelete(r)} title="删除">
                       <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    </Button>}
                   </TableCell>
                 </TableRow>
               ))}
@@ -1146,7 +1151,8 @@ function TaskLoopsTab() {
   // 创建弹窗
   const [createOpen, setCreateOpen] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [createForm, setCreateForm] = useState({ agentId: '', conversationId: '', maxTurns: '10' })
+  const [agents, setAgents] = useState<Array<{ id: string; name: string }>>([])
+  const [createForm, setCreateForm] = useState({ agentId: '', conversationId: '', initialInput: '', maxTurns: '10' })
 
   // Follow Up / Steer 弹窗
   const [msgOpen, setMsgOpen] = useState(false)
@@ -1162,6 +1168,8 @@ function TaskLoopsTab() {
       const data = await api<{ loops: TaskLoop[] } | TaskLoop[]>('/api/task-loops')
       const list = Array.isArray(data) ? data : data.loops
       setLoops(list || [])
+      const agentData = await api<{ agents: Array<{ id: string; name: string }> }>('/api/agents')
+      setAgents(agentData.agents || [])
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -1174,8 +1182,8 @@ function TaskLoopsTab() {
   }, [load])
 
   const handleCreate = async () => {
-    if (!createForm.agentId.trim()) {
-      toast.error('Agent ID 必填')
+    if (!createForm.agentId || !createForm.initialInput.trim()) {
+      toast.error('请选择智能体并填写首轮目标')
       return
     }
     setSaving(true)
@@ -1183,14 +1191,15 @@ function TaskLoopsTab() {
       await api('/api/task-loops', {
         method: 'POST',
         body: JSON.stringify({
-          agentId: createForm.agentId.trim(),
+          agentId: createForm.agentId,
           conversationId: createForm.conversationId.trim() || undefined,
+          initialInput: createForm.initialInput.trim(),
           maxTurns: parseInt(createForm.maxTurns, 10) || 10,
         }),
       })
       toast.success('任务循环已创建')
       setCreateOpen(false)
-      setCreateForm({ agentId: '', conversationId: '', maxTurns: '10' })
+      setCreateForm({ agentId: '', conversationId: '', initialInput: '', maxTurns: '10' })
       load()
     } catch (e) {
       toast.error('创建失败', { description: (e as Error).message })
@@ -1248,6 +1257,7 @@ function TaskLoopsTab() {
       paused: { label: '已暂停', class: 'bg-amber-500/15 text-amber-600 dark:text-amber-400' },
       completed: { label: '已完成', class: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' },
       aborted: { label: '已终止', class: 'bg-rose-500/15 text-rose-600 dark:text-rose-400' },
+      failed: { label: '失败', class: 'bg-rose-500/15 text-rose-600 dark:text-rose-400' },
       idle: { label: '空闲', class: 'bg-muted text-muted-foreground' },
     }
     const s = map[status] || { label: status, class: 'bg-muted text-muted-foreground' }
@@ -1315,7 +1325,7 @@ function TaskLoopsTab() {
                         variant="ghost"
                         className="h-7 text-[11px] gap-1"
                         onClick={() => openMsg(l, 'follow-up')}
-                        disabled={l.status === 'aborted' || l.status === 'completed'}
+                        disabled={l.status === 'running'}
                         title="追加消息，继续循环"
                       >
                         <Send className="h-3 w-3" />
@@ -1337,7 +1347,7 @@ function TaskLoopsTab() {
                         variant="ghost"
                         className="h-7 w-7 p-0 text-rose-500 hover:text-rose-600"
                         onClick={() => handleAbort(l)}
-                        disabled={actioning === l.id || l.status === 'aborted' || l.status === 'completed'}
+                        disabled={actioning === l.id || l.status !== 'running'}
                         title="终止循环"
                       >
                         {actioning === l.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <StopCircle className="h-3.5 w-3.5" />}
@@ -1362,12 +1372,26 @@ function TaskLoopsTab() {
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="space-y-1.5">
-              <Label className="text-xs">Agent ID *</Label>
-              <Input value={createForm.agentId} onChange={(e) => setCreateForm({ ...createForm, agentId: e.target.value })} placeholder="智能体 ID" className="h-9 font-mono text-xs" />
+              <Label className="text-xs">执行智能体 *</Label>
+              <Select value={createForm.agentId} onValueChange={(value) => setCreateForm({ ...createForm, agentId: value })}>
+                <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="选择智能体" /></SelectTrigger>
+                <SelectContent>
+                  {agents.map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">会话 ID（可选）</Label>
               <Input value={createForm.conversationId} onChange={(e) => setCreateForm({ ...createForm, conversationId: e.target.value })} placeholder="关联的会话 ID" className="h-9 font-mono text-xs" />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">首轮目标 *</Label>
+              <Textarea
+                value={createForm.initialInput}
+                onChange={(e) => setCreateForm({ ...createForm, initialInput: e.target.value })}
+                placeholder="描述需要持续推进的任务、完成标准或每轮执行目标"
+                className="min-h-[96px] text-sm"
+              />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">最大轮次</Label>
@@ -1378,7 +1402,7 @@ function TaskLoopsTab() {
             <Button variant="outline" onClick={() => setCreateOpen(false)} className="h-9">取消</Button>
             <Button onClick={handleCreate} disabled={saving} className="h-9 gap-1.5">
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              创建循环
+              启动循环
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1451,6 +1475,7 @@ function SubagentsTab() {
   const [error, setError] = useState<string | null>(null)
   const [actioning, setActioning] = useState<string | null>(null)
   const [parentFilter, setParentFilter] = useState('')
+  const [agents, setAgents] = useState<Array<{ id: string; name: string }>>([])
 
   // 创建弹窗
   const [createOpen, setCreateOpen] = useState(false)
@@ -1469,6 +1494,8 @@ function SubagentsTab() {
       const data = await api<{ subagents: Subagent[] } | Subagent[]>(`/api/subagents${query}`)
       const list = Array.isArray(data) ? data : data.subagents
       setSubagents(list || [])
+      const agentData = await api<{ agents: Array<{ id: string; name: string }> }>('/api/agents')
+      setAgents(agentData.agents || [])
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -1477,12 +1504,18 @@ function SubagentsTab() {
   }, [parentFilter])
 
   useEffect(() => {
+    if (!subagents.some((task) => task.status === 'running')) return
+    const timer = setTimeout(load, 3000)
+    return () => clearTimeout(timer)
+  }, [subagents, load])
+
+  useEffect(() => {
     load()
   }, [load])
 
   const handleCreate = async () => {
-    if (!createForm.parentAgentId.trim() || !createForm.subagentType.trim() || !createForm.task.trim()) {
-      toast.error('父 Agent ID、子智能体类型和任务均必填')
+    if (!createForm.parentAgentId || !createForm.subagentType.trim() || !createForm.task.trim()) {
+      toast.error('父智能体、子智能体类型和任务均必填')
       return
     }
     setSaving(true)
@@ -1493,9 +1526,10 @@ function SubagentsTab() {
           parentAgentId: createForm.parentAgentId.trim(),
           subagentType: createForm.subagentType.trim(),
           task: createForm.task.trim(),
+          autoExecute: false,
         }),
       })
-      toast.success('子智能体已创建')
+      toast.success('子任务已创建，可点击执行按钮运行')
       setCreateOpen(false)
       setCreateForm({ parentAgentId: '', subagentType: '', task: '' })
       load()
@@ -1510,7 +1544,7 @@ function SubagentsTab() {
     setActioning(s.id)
     try {
       await api(`/api/subagents/${s.id}`, { method: 'POST' })
-      toast.success('子智能体已触发执行')
+      toast.success('子智能体执行完成')
       load()
     } catch (e) {
       toast.error('执行失败', { description: (e as Error).message })
@@ -1556,12 +1590,13 @@ function SubagentsTab() {
         </div>
         {/* 父 Agent 筛选 */}
         <div className="flex items-center gap-2 mt-2">
-          <Input
-            value={parentFilter}
-            onChange={(e) => setParentFilter(e.target.value)}
-            placeholder="按父 Agent ID 筛选（留空显示全部）"
-            className="h-8 text-xs font-mono max-w-xs"
-          />
+          <Select value={parentFilter || 'all'} onValueChange={(value) => setParentFilter(value === 'all' ? '' : value)}>
+            <SelectTrigger className="h-8 w-56 text-xs"><SelectValue placeholder="全部父智能体" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部父智能体</SelectItem>
+              {agents.map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
           <Button size="sm" variant="outline" onClick={load} className="h-8 text-xs gap-1.5">
             <RefreshCw className="h-3 w-3" />
             刷新
@@ -1636,8 +1671,13 @@ function SubagentsTab() {
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="space-y-1.5">
-              <Label className="text-xs">父 Agent ID *</Label>
-              <Input value={createForm.parentAgentId} onChange={(e) => setCreateForm({ ...createForm, parentAgentId: e.target.value })} placeholder="父智能体 ID" className="h-9 font-mono text-xs" />
+              <Label className="text-xs">父智能体 *</Label>
+              <Select value={createForm.parentAgentId} onValueChange={(value) => setCreateForm({ ...createForm, parentAgentId: value })}>
+                <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="选择父智能体" /></SelectTrigger>
+                <SelectContent>
+                  {agents.map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">子智能体类型 *</Label>

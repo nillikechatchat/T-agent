@@ -26,8 +26,7 @@ export async function POST(
   }
   if (
     session.role !== 'admin' &&
-    existing.createdBy !== session.userId &&
-    existing.createdBy !== ''
+    existing.createdBy !== session.userId
   ) {
     return NextResponse.json({ error: '无权操作该服务商' }, { status: 403 })
   }

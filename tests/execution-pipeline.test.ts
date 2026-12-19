@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   adaptMemoryCapacity: vi.fn(),
   createExecutionTrace: vi.fn(),
   isPiAgent: vi.fn(),
+  shouldConfirm: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -66,6 +67,9 @@ vi.mock('@/lib/pi-evolution', () => ({
   isPiAgent: mocks.isPiAgent,
   piEvolve: vi.fn(),
 }))
+vi.mock('@/lib/collab-mode', () => ({
+  shouldConfirm: mocks.shouldConfirm,
+}))
 
 import type { StreamChunk } from '@/lib/llm'
 import { DEFAULT_TOKEN_POLICY } from '@/lib/token-optimization'
@@ -93,6 +97,7 @@ describe('Execution Pipeline Architecture', () => {
     ])
     mocks.executeTool.mockResolvedValue({ success: true, output: 'file content' })
     mocks.shouldPause.mockResolvedValue(null)
+    mocks.shouldConfirm.mockResolvedValue(false)
     mocks.traceToolCall.mockResolvedValue(undefined)
     mocks.extractTasksFromReply.mockResolvedValue(undefined)
     mocks.createExecutionTrace.mockResolvedValue(undefined)
@@ -262,5 +267,41 @@ describe('Execution Pipeline Architecture', () => {
         feedback: 'positive',
       })
     )
+  })
+
+  it('confirm_each 命中的普通工具进入持久化 HITL 审批而不是只记录日志', async () => {
+    mocks.shouldConfirm.mockResolvedValueOnce(true)
+    mocks.createSnapshot.mockResolvedValue({ id: 'snap-collab-1' })
+
+    const generator = executeGovernedToolBatch({
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      toolTurn: 1,
+      pendingToolCalls: [
+        { id: 'call-1', name: 'memory_save', args: { content: 'remember this' } },
+      ],
+      chatMessages: [],
+      fullReply: '',
+      fullThinking: '',
+    })
+
+    const chunks: StreamChunk[] = []
+    let step = await generator.next()
+    while (!step.done) {
+      chunks.push(step.value)
+      step = await generator.next()
+    }
+
+    expect(chunks[0]).toMatchObject({
+      type: 'hitl_approval_required',
+      callId: 'call-1',
+      result: { hitlSnapshotId: 'snap-collab-1' },
+    })
+    expect(mocks.createSnapshot).toHaveBeenCalledWith(expect.objectContaining({
+      approvalLevel: 'HIGH',
+      pendingToolCall: expect.objectContaining({ callId: 'call-1' }),
+    }))
+    expect(mocks.executeTool).not.toHaveBeenCalled()
+    expect(step.value.blockedCallIds.has('call-1')).toBe(true)
   })
 })

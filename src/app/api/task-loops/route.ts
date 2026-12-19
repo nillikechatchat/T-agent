@@ -1,54 +1,63 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
-import { createTaskLoop } from '@/lib/task-loop'
+import { createTaskLoop, startTaskLoop } from '@/lib/task-loop'
+import { requireAgentAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
-// GET /api/task-loops — 返回任务循环列表，支持 ?status=running 过滤
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
-  try {
-    const { searchParams } = new URL(req.url)
-    const status = searchParams.get('status')
-
-    const where = status ? { status } : {}
-    const taskLoops = await db.taskLoop.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-    })
-    return NextResponse.json({ taskLoops })
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  const status = req.nextUrl.searchParams.get('status')
+  const where = {
+    ...(status ? { status } : {}),
+    ...(session.role === 'admin' ? {} : { createdBy: session.userId }),
   }
+  const [taskLoops, agents] = await Promise.all([
+    db.taskLoop.findMany({ where, orderBy: { createdAt: 'desc' }, take: 100 }),
+    db.agent.findMany({ select: { id: true, name: true } }),
+  ])
+  const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]))
+  return NextResponse.json({
+    taskLoops: taskLoops.map((loop) => ({ ...loop, agentName: agentNames.get(loop.agentId) || loop.agentId })),
+  })
 }
 
-// POST /api/task-loops — 创建新任务循环
-// 请求体: { agentId: string, conversationId: string, maxTurns?: number }
 export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
-  try {
-    const body = await req.json()
-    const { agentId, conversationId, maxTurns } = body
-
-    if (!agentId || !conversationId) {
-      return NextResponse.json(
-        { error: 'agentId 和 conversationId 必填' },
-        { status: 400 }
-      )
-    }
-
-    const id = await createTaskLoop(
-      String(agentId),
-      String(conversationId),
-      typeof maxTurns === 'number' ? maxTurns : 20
-    )
-    return NextResponse.json({ id }, { status: 201 })
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  const body = await req.json().catch(() => null)
+  const agentId = typeof body?.agentId === 'string' ? body.agentId : ''
+  const conversationId = typeof body?.conversationId === 'string' ? body.conversationId : ''
+  const initialInput = typeof body?.initialInput === 'string'
+    ? body.initialInput.trim()
+    : typeof body?.message === 'string' ? body.message.trim() : ''
+  if (!agentId || !initialInput) {
+    return NextResponse.json({ error: 'agentId 和 initialInput 必填' }, { status: 400 })
   }
+  if (!await requireAgentAccess(agentId, session)) {
+    return NextResponse.json({ error: '无权使用该智能体' }, { status: 404 })
+  }
+  if (conversationId) {
+    const conversation = await db.conversation.findUnique({ where: { id: conversationId } })
+    if (!conversation || conversation.agentId !== agentId) {
+      return NextResponse.json({ error: '会话不存在或不属于该智能体' }, { status: 400 })
+    }
+    if (session.role !== 'admin' && conversation.createdBy !== session.userId && conversation.createdBy !== '') {
+      return NextResponse.json({ error: '无权关联该会话' }, { status: 403 })
+    }
+  }
+
+  const id = await createTaskLoop({
+    agentId,
+    conversationId,
+    initialInput,
+    maxTurns: Number(body?.maxTurns),
+    createdBy: session.userId,
+  })
+  await startTaskLoop(id)
+  return NextResponse.json({ id, status: 'running' }, { status: 201 })
 }

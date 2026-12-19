@@ -44,12 +44,17 @@ export interface CompileContextOptions {
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
   defaultSystemPrompt: string
   trace?: OtelHerTrace
+  evolutionOverrides?: {
+    personality?: string
+    rules?: string
+  } | null
+  evaluationMode?: boolean
 }
 
 export async function compileExecutionContext(
   options: CompileContextOptions
 ): Promise<CompiledContext> {
-  const { agentId, conversationId, userId, messages, defaultSystemPrompt, trace } = options
+  const { agentId, conversationId, userId, messages, defaultSystemPrompt, trace, evolutionOverrides, evaluationMode } = options
   const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user')
   const lastUserContent = lastUserMessage?.content || ''
   const workflowsExecuted: WorkflowExecutionResult[] = []
@@ -128,7 +133,7 @@ export async function compileExecutionContext(
           return context
         })
       : Promise.resolve(null),
-    lastUserMessage
+    lastUserMessage && !evaluationMode
       ? timed('workflow', async () => {
           const mentions = parseWorkflowMentions(lastUserMessage.content)
           const contexts: string[] = []
@@ -164,18 +169,25 @@ export async function compileExecutionContext(
         })
       : Promise.resolve(null),
     agentId
-      ? timed('rules', async () => {
-          await initAgentConfigFiles(agentId)
-          const personalityRaw = await readFile(agentId, 'personality.md').catch(() => '')
-          const rulesRaw = await readFile(agentId, 'rules.md').catch(() => '')
-          const personality = personalityRaw.slice(-2000)
-          const rules = rulesRaw.slice(-1500)
-          if (!personality && !rules) return ''
-          const sections: string[] = []
-          if (personality) sections.push(`### 人格配置\n${personality}`)
-          if (rules) sections.push(`### 行为规则\n${rules}`)
-          return `## 智能体配置（已生效）\n以下是你的实时配置文件内容，请在对话中严格遵循：\n${sections.join('\n\n')}`
-        })
+      ? evolutionOverrides && (evolutionOverrides.personality || evolutionOverrides.rules)
+        ? timed('rules', async () => {
+            const sections: string[] = []
+            if (evolutionOverrides.personality) sections.push(`### 人格配置\n${evolutionOverrides.personality.slice(-2000)}`)
+            if (evolutionOverrides.rules) sections.push(`### 行为规则\n${evolutionOverrides.rules.slice(-1500)}`)
+            return `## 智能体配置（进化评测候选，未发布）\n${sections.join('\n\n')}`
+          })
+        : timed('rules', async () => {
+            await initAgentConfigFiles(agentId)
+            const personalityRaw = await readFile(agentId, 'personality.md').catch(() => '')
+            const rulesRaw = await readFile(agentId, 'rules.md').catch(() => '')
+            const personality = personalityRaw.slice(-2000)
+            const rules = rulesRaw.slice(-1500)
+            if (!personality && !rules) return ''
+            const sections: string[] = []
+            if (personality) sections.push(`### 人格配置\n${personality}`)
+            if (rules) sections.push(`### 行为规则\n${rules}`)
+            return `## 智能体配置（已生效）\n以下是你的实时配置文件内容，请在对话中严格遵循：\n${sections.join('\n\n')}`
+          })
       : Promise.resolve(null),
     agentId
       ? timed('memory_blocks', () => buildMemoryBlockContext(agentId))
