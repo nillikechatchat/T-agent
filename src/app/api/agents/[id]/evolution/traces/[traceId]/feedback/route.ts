@@ -4,6 +4,7 @@ import { requireAgentWriteAccess } from '@/lib/agent-access'
 import { createEvaluationCandidate } from '@/lib/evolution/evaluation-dataset'
 import { annotateTraceFeedback } from '@/lib/harness-evolution/trace-service'
 import { TRACE_FEEDBACKS, type TraceFeedback } from '@/lib/harness-evolution/types'
+import { learnFromTraceFeedback, logMemoryLearningFailure } from '@/lib/memory-learning-service'
 import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
@@ -21,6 +22,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const correctionText = typeof body.correctionText === 'string' ? body.correctionText.slice(0, 4000) : undefined
   const trace = await annotateTraceFeedback(traceId, id, feedback as TraceFeedback, correctionText)
   if (!trace) return NextResponse.json({ error: '执行轨迹不存在' }, { status: 404 })
+
+  let memoryLearning = { applied: false, memoryCount: 0, correctionSaved: false }
+  try {
+    memoryLearning = await learnFromTraceFeedback({
+      agentId: id,
+      traceId,
+      feedback: feedback as TraceFeedback,
+      evidence: trace.retrievalEvidence,
+      correctionText: trace.correctionText,
+      rememberCorrection: body.rememberCorrection !== false,
+    })
+  } catch (error) {
+    logMemoryLearningFailure(id, traceId, error)
+  }
 
   let candidate: Awaited<ReturnType<typeof createEvaluationCandidate>> | null = null
   if (body.createCandidate !== false && (feedback === 'negative' || feedback === 'corrected')) {
@@ -40,5 +55,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       },
     })
   }
-  return NextResponse.json({ trace, candidate })
+  return NextResponse.json({ trace, candidate, memoryLearning })
 }

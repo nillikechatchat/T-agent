@@ -93,6 +93,7 @@ model Agent {
   executionTraces      ExecutionTrace[]
   evolvedSkills        EvolvedSkill[]
   memoryRebalanceLogs  MemoryRebalanceLog[]
+  memoryFeedbacks      MemoryFeedback[]
   metaSkillConfig      MetaSkillConfig?
   parentSubagentTasks SubagentTask[] @relation("ParentSubagentTasks")
   childSubagentTasks  SubagentTask[] @relation("ChildSubagentTasks")
@@ -114,13 +115,35 @@ model Memory {
   sourceId    String   @default("")
   tags        String   @default("")
   metadata    String   @default("{}")
+  helpfulCredits Float @default(0)
+  harmfulCredits  Float @default(0)
+  lastFeedbackAt DateTime?
   createdAt   DateTime @default(now())
   lastAccessed DateTime @default(now())
   consolidated Boolean  @default(false)
   agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  feedbackRecords MemoryFeedback[]
   @@index([agentId, type])
   @@index([agentId, importance])
   @@index([agentId, lastAccessed])
+}
+
+model MemoryFeedback {
+  id         String   @id @default(cuid())
+  agentId    String
+  traceId    String
+  memoryId   String
+  feedback   String
+  weight     Float
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  agent      Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  trace      ExecutionTrace @relation(fields: [traceId], references: [id], onDelete: Cascade)
+  memory     Memory   @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+
+  @@unique([traceId, memoryId])
+  @@index([agentId, memoryId])
+  @@index([agentId, createdAt])
 }
 
 model Dream {
@@ -640,9 +663,11 @@ model ExecutionTrace {
   feedback        String?
   correctionText  String?
   redactionStatus String   @default("pending")
+  retrievalEvidence String @default("[]")
   category        String   @default("general")
   createdAt       DateTime @default(now())
   agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  memoryFeedbacks MemoryFeedback[]
 
   @@index([agentId, category, createdAt])
   @@index([agentId, feedback])

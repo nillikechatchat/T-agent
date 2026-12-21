@@ -17,7 +17,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     take: 50,
     select: {
       id: true, conversationId: true, userInput: true, finalReply: true, feedback: true,
-      correctionText: true, category: true, redactionStatus: true, createdAt: true,
+      correctionText: true, category: true, redactionStatus: true, retrievalEvidence: true, createdAt: true,
     },
   })
   return NextResponse.json({ traces })

@@ -1,5 +1,7 @@
 // Harness 自进化类型定义
 
+import type { MemoryEvidence } from '@/lib/memory-learning'
+
 export const TRACE_CATEGORIES = ['general', 'code_review', 'api_design', 'debugging', 'research', 'writing'] as const
 export type TraceCategory = (typeof TRACE_CATEGORIES)[number]
 
@@ -28,6 +30,7 @@ export interface ExecutionTraceData {
   feedback?: TraceFeedback
   correctionText?: string
   category?: TraceCategory
+  retrievalEvidence?: MemoryEvidence[]
 }
 
 export interface ToolCallRecord {

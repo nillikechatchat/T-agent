@@ -15,6 +15,10 @@ vi.mock('@/lib/session-guard', () => sessionGuard)
 vi.mock('@/lib/evolution/run-executor', () => runExecutor)
 vi.mock('@/lib/evolution/orchestrator', () => orchestrator)
 vi.mock('@/lib/evolution/release-controller', () => releaseController)
+vi.mock('@/lib/memory-learning-service', () => ({
+  learnFromTraceFeedback: vi.fn().mockResolvedValue({ applied: true, memoryCount: 1, correctionSaved: false }),
+  logMemoryLearningFailure: vi.fn(),
+}))
 
 import { GET as listRuns, POST as createRun } from '@/app/api/agents/[id]/evolution-runs/route'
 import { POST as executeRun } from '@/app/api/agents/[id]/evolution-runs/[runId]/execute/route'
@@ -23,6 +27,7 @@ import { POST as rejectRelease } from '@/app/api/evolution-releases/[id]/reject/
 import { POST as rollbackRelease } from '@/app/api/evolution-releases/[id]/rollback/route'
 import { POST as confirmCandidate } from '@/app/api/agents/[id]/evaluation-candidates/[candidateId]/confirm/route'
 import { POST as traceFeedback } from '@/app/api/agents/[id]/evolution/traces/[traceId]/feedback/route'
+import { learnFromTraceFeedback } from '@/lib/memory-learning-service'
 
 const userSession = { ok: true, userId: 'user-1', role: 'user' }
 const adminSession = { ok: true, userId: 'admin-1', role: 'admin' }
@@ -129,5 +134,8 @@ describe('RSI route authorization and safety gates', () => {
 
     expect(response.status).toBe(200)
     expect(db.evaluationCandidate.create).toHaveBeenCalledOnce()
+    expect(learnFromTraceFeedback).toHaveBeenCalledWith(expect.objectContaining({
+      agentId: 'agent-1', traceId: 'trace-1', feedback: 'negative',
+    }))
   })
 })

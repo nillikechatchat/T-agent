@@ -14,12 +14,14 @@ import {
   Play, RefreshCw, RotateCcw, ShieldCheck, ThumbsDown, ThumbsUp, XCircle,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { parseMemoryEvidence } from '@/lib/memory-learning'
 
 interface AgentOption { id: string; name: string }
 
 interface Trace {
   id: string; conversationId: string; userInput: string; finalReply: string
   feedback: string | null; correctionText: string | null; category: string; createdAt: string
+  retrievalEvidence?: string
 }
 
 interface EvaluationCandidate {
@@ -93,6 +95,17 @@ function JsonBadge({ value }: { value: unknown }) {
   return <span className="text-[11px] text-muted-foreground break-all">{text}</span>
 }
 
+function MemoryEvidenceNote({ raw }: { raw?: string }) {
+  const evidence = parseMemoryEvidence(raw)
+  if (evidence.length === 0) return null
+  const detail = evidence.map((item) => `${item.memoryId}: ${(item.weight * 100).toFixed(0)}%`).join('\n')
+  return (
+    <div className="text-[10px] text-violet-600/80 dark:text-violet-400/80" title={detail}>
+      本次回答引用 {evidence.length} 条记忆；反馈将按归因权重更新后续排序与遗忘保护
+    </div>
+  )
+}
+
 export function RsiEvolutionPanel({ agents, selectedAgent, onAgentChange, isAdmin }: Props) {
   const [tab, setTab] = useState('runs')
   const [loading, setLoading] = useState(false)
@@ -142,11 +155,15 @@ export function RsiEvolutionPanel({ agents, selectedAgent, onAgentChange, isAdmi
 
   useEffect(() => { loadData() }, [loadData])
 
-  const runAction = async (key: string, action: () => Promise<void>, successMessage: string) => {
+  const runAction = async <T,>(
+    key: string,
+    action: () => Promise<T>,
+    successMessage: string | ((result: T) => string)
+  ) => {
     setBusy(key)
     try {
-      await action()
-      toast.success(successMessage)
+      const result = await action()
+      toast.success(typeof successMessage === 'function' ? successMessage(result) : successMessage)
       await loadData()
     } catch (error) {
       toast.error((error as Error).message || '操作失败')
@@ -167,11 +184,15 @@ export function RsiEvolutionPanel({ agents, selectedAgent, onAgentChange, isAdmi
   }, 'RSI 运行已执行')
 
   const sendFeedback = (trace: Trace, feedback: 'positive' | 'negative' | 'corrected') => runAction(`trace-${trace.id}`, async () => {
-    await api(`/api/agents/${selectedAgent}/evolution/traces/${trace.id}/feedback`, {
+    return api<{ memoryLearning?: { applied: boolean; memoryCount: number; correctionSaved: boolean } }>(`/api/agents/${selectedAgent}/evolution/traces/${trace.id}/feedback`, {
       method: 'POST',
       body: JSON.stringify({ feedback, correctionText: correctionText[trace.id] || trace.correctionText || '' }),
     })
-  }, '反馈已记录')
+  }, (result) => {
+    const count = result.memoryLearning?.memoryCount ?? 0
+    const correction = result.memoryLearning?.correctionSaved ? '，纠正已保存为偏好' : ''
+    return count > 0 ? `反馈已记录，更新 ${count} 条记忆效用${correction}` : `反馈已记录${correction}`
+  })
 
   const createManualCandidate = () => runAction('manual-candidate', async () => {
     if (!manualInput.trim()) throw new Error('请输入失败样本或反馈描述')
@@ -345,7 +366,7 @@ export function RsiEvolutionPanel({ agents, selectedAgent, onAgentChange, isAdmi
 
         <TabsContent value="feedback" className="mt-4 space-y-4">
           <Card className="shadow-none">
-            <CardHeader className="pb-3"><CardTitle className="text-sm">从执行轨迹收集反馈</CardTitle><CardDescription className="text-xs">负反馈或用户纠正会生成脱敏的待确认评测候选，不会直接进入正式评测集。</CardDescription></CardHeader>
+            <CardHeader className="pb-3"><CardTitle className="text-sm">从执行轨迹收集反馈</CardTitle><CardDescription className="text-xs">反馈会按实际引用权重更新记忆效用；负反馈或用户纠正同时生成脱敏的待确认评测候选，不会直接进入正式评测集。</CardDescription></CardHeader>
             <CardContent className="space-y-3">
               {traces.length === 0 && <p className="text-xs text-muted-foreground">暂无执行轨迹。</p>}
               {traces.slice(0, 12).map((trace) => (
@@ -357,6 +378,7 @@ export function RsiEvolutionPanel({ agents, selectedAgent, onAgentChange, isAdmi
                   </div>
                   <div className="text-xs"><span className="font-medium">输入：</span>{trace.userInput.slice(0, 260) || '（空）'}</div>
                   <div className="text-xs text-muted-foreground"><span className="font-medium text-foreground">回复：</span>{trace.finalReply.slice(0, 300) || '（空）'}</div>
+                  <MemoryEvidenceNote raw={trace.retrievalEvidence} />
                   <Textarea
                     value={correctionText[trace.id] ?? trace.correctionText ?? ''}
                     onChange={(event) => setCorrectionText((prev) => ({ ...prev, [trace.id]: event.target.value }))}

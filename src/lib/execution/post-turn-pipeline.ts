@@ -17,6 +17,7 @@ import { assessConversationComplexity, adaptMemoryCapacity } from '@/lib/memory-
 import { createExecutionTrace } from '@/lib/harness-evolution/trace-service'
 import { isPiAgent, piEvolve } from '@/lib/pi-evolution'
 import type { CompiledContextSource } from '@/lib/execution/context-compiler'
+import type { MemoryEvidence } from '@/lib/memory-learning'
 
 const logger = createNamedLogger('post-turn-pipeline')
 
@@ -201,6 +202,7 @@ export interface PostTurnLifecycleOptions {
   }>
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
   contextSources: CompiledContextSource[]
+  retrievalEvidence?: MemoryEvidence[]
   validation?: ReplyValidationResult
   runPostMessageHook?: boolean
 }
@@ -218,6 +220,7 @@ export function schedulePostTurnLifecycle(options: PostTurnLifecycleOptions): vo
     toolCalls = [],
     messages,
     contextSources,
+    retrievalEvidence = [],
     validation,
     runPostMessageHook = false,
   } = options
@@ -307,6 +310,7 @@ export function schedulePostTurnLifecycle(options: PostTurnLifecycleOptions): vo
         finalReply: reply,
         category: harnessEval.category,
         feedback: harnessEval.feedback,
+        retrievalEvidence,
       }).catch((error) =>
         logger.warn('轨迹捕获失败', { agentId, error: (error as Error).message })
       )

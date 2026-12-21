@@ -9,6 +9,7 @@ import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
 import { getAgentTypeInfo } from '@/lib/agents'
+import { getMemoryUtility } from '@/lib/memory-learning'
 import {
   Sheet,
   SheetContent,
@@ -913,12 +914,13 @@ function MemoryList({ agentId }: { agentId: string }) {
   const [memories, setMemories] = useState<Array<{
     id: string; type: string; category: string; content: string; summary: string;
     importance: number; accessCount: number; decay: number; source: string; createdAt: string; tags: string;
+    helpfulCredits?: number; harmfulCredits?: number;
   }>>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    api<{ items: typeof memories }>(`/api/agents/${agentId}/memories?limit=20`)
-      .then((res) => setMemories(res.items || []))
+    api<{ memories?: typeof memories; items?: typeof memories }>(`/api/agents/${agentId}/memories?limit=20`)
+      .then((res) => setMemories(res.memories || res.items || []))
       .catch(() => {})
       .finally(() => setLoading(false))
   }, [agentId])
@@ -970,6 +972,14 @@ function MemoryList({ agentId }: { agentId: string }) {
             <span>访问 {m.accessCount} 次</span>
             <span>·</span>
             <span>衰减 {(m.decay * 100).toFixed(0)}%</span>
+            {((m.helpfulCredits ?? 0) + (m.harmfulCredits ?? 0) > 0) && (
+              <>
+                <span>·</span>
+                <span className={getMemoryUtility(m) >= 0.6 ? 'text-emerald-600 dark:text-emerald-400' : getMemoryUtility(m) <= 0.4 ? 'text-rose-600 dark:text-rose-400' : ''}>
+                  反馈效用 {Math.round(getMemoryUtility(m) * 100)}%
+                </span>
+              </>
+            )}
             {m.source === 'dream' && <><span>·</span><span className="text-violet-500">来自做梦</span></>}
           </div>
         </div>

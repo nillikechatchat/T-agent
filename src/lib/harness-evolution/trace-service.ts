@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { redactText, type ExecutionTraceData, type ToolCallRecord, type TraceFeedback, type TraceCategory } from '@/lib/harness-evolution/types'
+import { normalizeMemoryEvidence } from '@/lib/memory-learning'
 
 const MAX_TRACE_LENGTH = 4000
 
@@ -31,6 +32,7 @@ export async function createExecutionTrace(data: ExecutionTraceData) {
       finalReply: replyRedacted.value.slice(0, MAX_TRACE_LENGTH),
       feedback: data.feedback || null,
       correctionText: data.correctionText ? redactText(data.correctionText).value.slice(0, MAX_TRACE_LENGTH) : null,
+      retrievalEvidence: JSON.stringify(normalizeMemoryEvidence(data.retrievalEvidence || [])),
       category: data.category || 'general',
       redactionStatus: needsRedaction ? 'redacted' : 'clean',
     },

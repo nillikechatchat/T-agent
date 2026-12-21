@@ -5,6 +5,7 @@
 
 import { getEnabledRetrievers } from './rag/retrievers'
 import type { RetrievalResult, Retriever } from './rag/retrievers'
+import { normalizeMemoryEvidence, type MemoryEvidence } from '@/lib/memory-learning'
 
 interface ComplexityResult {
   requiresMultiHop: boolean
@@ -35,6 +36,11 @@ interface BuildContextOptions {
   enableCrossValidation?: boolean
   maxRounds?: number
   confidenceThreshold?: number
+}
+
+export interface BuildFullContextResult {
+  context: string
+  memoryEvidence: MemoryEvidence[]
 }
 
 // ====================================================
@@ -244,6 +250,10 @@ export class AgenticRAGEngine {
   }
 
   async buildFullContext(options: BuildContextOptions): Promise<string> {
+    return (await this.buildFullContextWithDetails(options)).context
+  }
+
+  async buildFullContextWithDetails(options: BuildContextOptions): Promise<BuildFullContextResult> {
     const complexity = await this.analyzeComplexity(options.query)
     const plan = await this.planRetrieval(options.query, complexity, options)
 
@@ -281,7 +291,18 @@ export class AgenticRAGEngine {
       rounds++
     }
 
-    return this.buildContext(allResults, options.agentId)
+    const context = await this.buildContext(allResults, options.agentId)
+    const sortedResults = [...allResults].sort((left, right) => right.relevance - left.relevance)
+    const memoryEvidence = normalizeMemoryEvidence(
+      sortedResults
+        .filter((result) => result.source === 'memory')
+        .map((result) => ({
+          memoryId: typeof result.metadata.id === 'string' ? result.metadata.id : '',
+          source: 'rag',
+          score: Math.max(result.relevance, 0.01),
+        }))
+    )
+    return { context, memoryEvidence }
   }
 }
 

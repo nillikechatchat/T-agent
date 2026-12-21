@@ -1,6 +1,6 @@
 # 🏗️ T-agent 架构文档
 
-> **版本**：v8.1.3 | **更新**：2026-12-19 | **状态**：稳定维护
+> **版本**：v8.1.4 | **更新**：2026-12-21 | **状态**：稳定维护
 
 本文档详细描述 T-agent 的系统架构、模块设计和数据流。
 
@@ -164,6 +164,27 @@ EvolutionRun（baselineVersion / datasetVersion / budget / lease）
 - **发布与回滚**：审批、拒绝和发布项回滚仅管理员可操作；发布失败保留原门禁决策并记录 `publishError`；回滚恢复完整快照并补偿文件写入失败。
 
 详细门禁参数、API、权限矩阵与论文依据见 [`docs/RSI.md`](./docs/RSI.md)。
+
+### 结果驱动记忆学习
+
+`src/lib/memory-learning.ts` 与 `src/lib/memory-learning-service.ts` 在既有 BM25、重要性和时间衰减之上增加了一条显式反馈学习链路：
+
+```
+实际进入提示词的记忆证据（最多 8 条，仅 ID/来源/排名/权重）
+        ▼
+ExecutionTrace.retrievalEvidence
+        ▼
+用户 positive / negative / corrected 反馈
+        ▼
+MemoryFeedback（traceId + memoryId 唯一，当前状态可重算）
+        ▼
+helpfulCredits / harmfulCredits → 排序修正、强化、降权、遗忘保护
+```
+
+- 归因权重来自 RAG 相关度或直接记忆注入顺序，并在本轮实际使用的当前智能体记忆之间归一化；只被检索但未进入最终提示词的记忆不参与归因。
+- 效用使用 Beta 平滑，反馈量不足时接近中性；排序修正有界且不覆盖记忆原始 `importance`。正向证据保护记忆不被常规长期遗忘，强负向证据阻止低质量记忆被仅因访问频繁而强化。
+- 反馈修改后按当前 `MemoryFeedback` 重算信用，而不是再次追加增量；跨智能体共享记忆只保留证据，不会被当前智能体的反馈修改。明确纠正文本经脱敏、长度限制和 `traceId` 去重后才沉淀为偏好，请求可传 `rememberCorrection: false` 关闭。
+- 完整公式、数据模型、API 与升级注意事项见 [`docs/MEMORY_LEARNING.md`](./docs/MEMORY_LEARNING.md)。
 
 ### FSM 状态机
 
@@ -652,4 +673,4 @@ EvolutionRun（baselineVersion / datasetVersion / budget / lease）
 
 ---
 
-*Built with Heart and AI · T-agent v8.1.3*
+*Built with Heart and AI · T-agent v8.1.4*

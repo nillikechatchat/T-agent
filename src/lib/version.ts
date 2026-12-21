@@ -3,7 +3,7 @@
 // 所有版本号引用都应从此文件导入，避免散落不一致
 // ====================================================
 
-export const PLATFORM_VERSION = 'v8.1.3'
+export const PLATFORM_VERSION = 'v8.1.4'
 
 export const PLATFORM_INFO = {
   version: PLATFORM_VERSION,
@@ -55,14 +55,18 @@ export const PLATFORM_INFO = {
 
 // 当前版本的新功能（用于 Dashboard hero badges）
 export const VERSION_HIGHLIGHTS = [
-  { label: '物理约束层', color: 'red', isNew: true },
-  { label: '反惰性机制', color: 'orange', isNew: true },
-  { label: '54+ 技能生态', color: 'violet', isNew: true },
-  { label: '19 MCP 预置', color: 'emerald', isNew: true },
-  { label: '配置向导', color: 'blue', isNew: true },
-  { label: 'CLI 工具链', color: 'cyan', isNew: true },
-  { label: '技能上传', color: 'amber', isNew: true },
-  { label: '一键优化', color: 'teal', isNew: true },
+  { label: '结果驱动记忆学习', color: 'violet', isNew: true },
+  { label: '反馈归因与审计', color: 'emerald', isNew: true },
+  { label: '效用排序与遗忘保护', color: 'cyan', isNew: true },
+  { label: 'RSI 受控闭环', color: 'blue', isNew: true },
+  { label: '物理约束层', color: 'red', isNew: false },
+  { label: '反惰性机制', color: 'orange', isNew: false },
+  { label: '54+ 技能生态', color: 'violet', isNew: false },
+  { label: '19 MCP 预置', color: 'emerald', isNew: false },
+  { label: '配置向导', color: 'blue', isNew: false },
+  { label: 'CLI 工具链', color: 'cyan', isNew: false },
+  { label: '技能上传', color: 'amber', isNew: false },
+  { label: '一键优化', color: 'teal', isNew: false },
   { label: '真流式输出', color: 'violet', isNew: false },
   { label: '多租户', color: 'teal', isNew: false },
   { label: 'PostgreSQL', color: 'blue', isNew: false },

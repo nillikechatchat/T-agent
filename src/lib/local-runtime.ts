@@ -9,6 +9,11 @@ import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
 import { hybridRank } from '@/lib/rag/hybrid-search'
+import {
+  getFeedbackAdjustedImportance,
+  normalizeMemoryEvidence,
+  type MemoryEvidence,
+} from '@/lib/memory-learning'
 
 // ----------------------------------------------------
 // 记忆治理常量
@@ -153,6 +158,9 @@ export interface MemoryItem {
   sourceId: string
   tags: string
   metadata: string
+  helpfulCredits: number
+  harmfulCredits: number
+  lastFeedbackAt: Date | null
   createdAt: Date
   lastAccessed: Date
   consolidated: boolean
@@ -226,7 +234,14 @@ class MemoryModule {
    * 返回空字符串表示无相关记忆
    */
   async buildContext(agentId: string, query: string): Promise<string> {
-    if (!query || query.length < 2) return ''
+    return (await this.buildContextWithEvidence(agentId, query)).context
+  }
+
+  async buildContextWithEvidence(
+    agentId: string,
+    query: string
+  ): Promise<{ context: string; evidence: MemoryEvidence[] }> {
+    if (!query || query.length < 2) return { context: '', evidence: [] }
     try {
       // 并行加载：关键词命中记忆 + 高重要性保底记忆 + 同 tag 共享经验
       const [matched, topMemories, sharedMemories] = await Promise.all([
@@ -239,24 +254,49 @@ class MemoryModule {
         this.getSharedExperience(agentId),
       ])
 
-      // 4. 合并去重：命中的在前，兜底高重要性记忆在后，共享经验末尾
       const matchedIds = new Set(matched.map((m) => m.id))
-      const sharedIds = new Set(sharedMemories.map((s) => s.id))
+      const topFallback = topMemories.filter((memory) => !matchedIds.has(memory.id))
+      const topIds = new Set(topFallback.map((memory) => memory.id))
+      const sharedUnique = sharedMemories.filter(
+        (memory) => !matchedIds.has(memory.id) && !topIds.has(memory.id)
+      )
+      const sharedIds = new Set(sharedUnique.map((s) => s.id))
       const all = [
         ...matched,
-        ...topMemories.filter((t) => !matchedIds.has(t.id)),
-        ...sharedMemories.filter((s) => !matchedIds.has(s.id)),
+        ...topFallback,
+        ...sharedUnique,
       ]
-      if (all.length === 0) return ''
+      if (all.length === 0) return { context: '', evidence: [] }
+
+      const evidence = normalizeMemoryEvidence([
+        ...matched.map((memory, index) => ({
+          memoryId: memory.id,
+          source: 'memory_match',
+          score: Math.pow(0.85, index),
+        })),
+        ...topFallback.map((memory, index) => ({
+          memoryId: memory.id,
+          source: 'importance_fallback',
+          score: Math.pow(0.85, matched.length + index),
+        })),
+        ...sharedUnique.map((memory, index) => ({
+          memoryId: memory.id,
+          source: 'shared_experience',
+          score: Math.pow(0.85, matched.length + topFallback.length + index),
+        })),
+      ])
 
       const lines = all.map((m, i) => {
         const prefix = sharedIds.has(m.id) ? '[共享经验] ' : ''
         return `${i + 1}. ${prefix}[${m.category}] ${m.summary || m.content.slice(0, 120)}`
       })
-      return `\n\n## 历史记忆（与当前话题相关）\n${lines.join('\n')}\n`
+      return {
+        context: `\n\n## 历史记忆（与当前话题相关）\n${lines.join('\n')}\n`,
+        evidence,
+      }
     } catch (e) {
       console.error('[localRuntime.memory.buildContext] error:', (e as Error).message)
-      return ''
+      return { context: '', evidence: [] }
     }
   }
 
@@ -355,6 +395,7 @@ class MemoryModule {
         title: '',
         tags: item.tags,
         updatedAt: item.lastAccessed,
+        rankingImportance: getFeedbackAdjustedImportance(item.importance, item),
       })),
       normalizedQuery,
       { limit, importanceWeight: 0.75, recencyHalfLifeDays: 30 }
@@ -371,8 +412,9 @@ class MemoryModule {
     }
 
     return ranked.map((item) => {
-      const { score, ...memory } = item
+      const { score, rankingImportance, ...memory } = item
       void score
+      void rankingImportance
       return memory as MemoryItem
     })
   }

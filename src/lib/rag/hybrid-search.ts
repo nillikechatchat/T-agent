@@ -10,6 +10,7 @@ export interface HybridSearchCandidate {
   title?: string
   tags?: string
   importance?: number
+  rankingImportance?: number
   updatedAt?: Date | string
 }
 
@@ -183,7 +184,7 @@ export function hybridRank<T extends HybridSearchCandidate>(
     const updatedAt = candidate.updatedAt ? new Date(candidate.updatedAt).getTime() : now
     const ageMs = Math.max(0, now - updatedAt)
     const recency = Math.pow(0.5, ageMs / halfLifeMs)
-    const importance = candidate.importance ?? 0.5
+    const importance = candidate.rankingImportance ?? candidate.importance ?? 0.5
 
     const score = bm25 * (1 + importanceWeight * importance) * (0.6 + 0.4 * recency)
     return { ...candidate, score }

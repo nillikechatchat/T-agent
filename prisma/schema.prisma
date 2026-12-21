@@ -80,6 +80,7 @@ model Agent {
   executionTraces      ExecutionTrace[]
   evolvedSkills        EvolvedSkill[]
   memoryRebalanceLogs  MemoryRebalanceLog[]
+  memoryFeedbacks      MemoryFeedback[]
   metaSkillConfig      MetaSkillConfig?
   agentCard            AgentCard?
   observabilityTraces  ObservabilityTrace[]
@@ -135,14 +136,36 @@ model Memory {
   sourceId    String   @default("") // 来源 ID（会话 ID/做梦 ID）
   tags        String   @default("") // 逗号分隔标签
   metadata    String   @default("{}") // JSON 额外元数据
+  helpfulCredits Float @default(0) // 显式正反馈归因权重累计
+  harmfulCredits  Float @default(0) // 显式负反馈/纠正归因权重累计
+  lastFeedbackAt DateTime?
   createdAt   DateTime @default(now())
   lastAccessed DateTime @default(now())
   consolidated Boolean  @default(false) // 是否已在"做梦"中整理过
   agent       Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  feedbackRecords MemoryFeedback[]
 
   @@index([agentId, type])
   @@index([agentId, importance])
   @@index([agentId, lastAccessed])
+}
+
+model MemoryFeedback {
+  id         String   @id @default(cuid())
+  agentId    String
+  traceId    String
+  memoryId   String
+  feedback   String
+  weight     Float
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  agent      Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  trace      ExecutionTrace @relation(fields: [traceId], references: [id], onDelete: Cascade)
+  memory     Memory   @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+
+  @@unique([traceId, memoryId])
+  @@index([agentId, memoryId])
+  @@index([agentId, createdAt])
 }
 
 // 做梦模块：离线记忆整理、洞察生成、记忆强化
@@ -813,9 +836,11 @@ model ExecutionTrace {
   feedback        String?                   // positive, negative, corrected
   correctionText  String?
   redactionStatus String   @default("pending") // pending, redacted, clean
+  retrievalEvidence String @default("[]") // JSON: memoryId/source/weight/rank，不保存记忆正文
   category        String   @default("general")
   createdAt       DateTime @default(now())
   agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  memoryFeedbacks MemoryFeedback[]
 
   @@index([agentId, category, createdAt])
   @@index([agentId, feedback])

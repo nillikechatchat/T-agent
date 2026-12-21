@@ -57,6 +57,35 @@ describe('memory-manager', () => {
     expect(db.memory.delete).toHaveBeenCalled()
   })
 
+  it('should protect helpful memories from routine forgetting', async () => {
+    const { db } = await import('@/lib/db')
+    vi.mocked(db.memory.findMany).mockResolvedValueOnce([
+      {
+        id: 'm-protected', importance: 0.1, accessCount: 1, consolidated: false,
+        helpfulCredits: 1, harmfulCredits: 0,
+      },
+    ] as never)
+
+    const result = await autoForget('agent-1', 90)
+
+    expect(result).toEqual([])
+    expect(db.memory.delete).not.toHaveBeenCalled()
+  })
+
+  it('should not promote memories with strong harmful feedback', async () => {
+    const { db } = await import('@/lib/db')
+    vi.mocked(db.memory.findMany)
+      .mockResolvedValueOnce([
+        { id: 'm-harmful', importance: 0.5, accessCount: 10, helpfulCredits: 0, harmfulCredits: 1 },
+        { id: 'm-normal', importance: 0.5, accessCount: 9, helpfulCredits: 0, harmfulCredits: 0 },
+      ] as never)
+      .mockResolvedValueOnce([] as never)
+
+    const result = await autoPromote('agent-1', 5)
+
+    expect(result).toEqual(['m-normal'])
+  })
+
   it('should record user corrections as high-priority memories', async () => {
     const { db } = await import('@/lib/db')
     await recordCorrection('agent-1', 'Use pnpm instead of npm')

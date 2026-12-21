@@ -284,4 +284,4 @@ npm run build
 git diff --check
 ```
 
-当前验证结果见 `CHANGELOG.md` 的 `v8.1.3` 条目与最终交付说明。
+当前验证结果见 `CHANGELOG.md` 的 `v8.1.4` 条目与最终交付说明。

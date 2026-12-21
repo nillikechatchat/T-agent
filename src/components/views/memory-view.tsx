@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
 import { getAgentTypeInfo, getOptimizationDirection } from '@/lib/agents'
 import { PLATFORM_VERSION } from '@/lib/version'
+import { getMemoryUtility } from '@/lib/memory-learning'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -88,6 +89,9 @@ interface MemoryItem {
   source: string
   sourceId: string
   tags: string
+  helpfulCredits?: number
+  harmfulCredits?: number
+  lastFeedbackAt?: string | null
   createdAt: string
   lastAccessed: string
   consolidated: boolean
@@ -592,6 +596,10 @@ export function MemoryView() {
                 const typeMeta = TYPE_META[m.type] || TYPE_META.short_term
                 const sourceMeta = SOURCE_META[m.source] || SOURCE_META.system
                 const SourceIcon = sourceMeta.icon
+                const helpfulCredits = m.helpfulCredits ?? 0
+                const harmfulCredits = m.harmfulCredits ?? 0
+                const feedbackCredits = helpfulCredits + harmfulCredits
+                const utility = getMemoryUtility(m)
                 return (
                   <div
                     key={m.id}
@@ -663,6 +671,17 @@ export function MemoryView() {
                       </span>
                       <span>访问 {m.accessCount ?? 0} 次</span>
                       <span>衰减 {((m.decay ?? 0) * 100).toFixed(0)}%</span>
+                      {feedbackCredits > 0 && (
+                        <span
+                          className={cn(
+                            'ml-auto',
+                            utility >= 0.6 ? 'text-emerald-600 dark:text-emerald-400' : utility <= 0.4 ? 'text-rose-600 dark:text-rose-400' : ''
+                          )}
+                          title={`有益权重 ${helpfulCredits.toFixed(1)}，无益权重 ${harmfulCredits.toFixed(1)}；Beta 平滑效用`}
+                        >
+                          反馈效用 {Math.round(utility * 100)}%
+                        </span>
+                      )}
                     </div>
                     {m.tags && (
                       <div className="mt-1.5 flex flex-wrap gap-1">

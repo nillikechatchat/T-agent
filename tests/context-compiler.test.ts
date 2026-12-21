@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   buildContext: vi.fn(),
+  buildContextWithEvidence: vi.fn(),
   buildFullContext: vi.fn(),
+  buildFullContextWithDetails: vi.fn(),
   loadSkillsContext: vi.fn(),
   buildKnowledgeContext: vi.fn(),
   ensureWorkspace: vi.fn(),
@@ -34,10 +36,18 @@ vi.mock('@/lib/db', () => ({
   },
 }))
 vi.mock('@/lib/local-runtime', () => ({
-  localRuntime: { memory: { buildContext: mocks.buildContext } },
+  localRuntime: {
+    memory: {
+      buildContext: mocks.buildContext,
+      buildContextWithEvidence: mocks.buildContextWithEvidence,
+    },
+  },
 }))
 vi.mock('@/lib/agentic-rag', () => ({
-  getAgenticRAGEngine: () => ({ buildFullContext: mocks.buildFullContext }),
+  getAgenticRAGEngine: () => ({
+    buildFullContext: mocks.buildFullContext,
+    buildFullContextWithDetails: mocks.buildFullContextWithDetails,
+  }),
 }))
 vi.mock('@/lib/knowledge', () => ({
   buildKnowledgeContext: mocks.buildKnowledgeContext,
@@ -76,7 +86,15 @@ describe('Context Compiler', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.buildContext.mockResolvedValue('### 记忆\n用户偏好简洁回答')
+    mocks.buildContextWithEvidence.mockResolvedValue({
+      context: '### 记忆\n用户偏好简洁回答',
+      evidence: [{ memoryId: 'direct-memory', weight: 1, source: 'memory_match', rank: 1 }],
+    })
     mocks.buildFullContext.mockResolvedValue('### 检索结果\n架构资料')
+    mocks.buildFullContextWithDetails.mockResolvedValue({
+      context: '### 检索结果\n架构资料',
+      memoryEvidence: [{ memoryId: 'rag-memory', weight: 1, source: 'rag', rank: 1 }],
+    })
     mocks.loadSkillsContext.mockResolvedValue({ context: '## 技能\n架构分析' })
     mocks.buildKnowledgeContext.mockResolvedValue('知识库内容')
     mocks.ensureWorkspace.mockResolvedValue('C:/workspace/agent-1')
@@ -121,6 +139,7 @@ describe('Context Compiler', () => {
   })
 
   it('单个上下文来源失败时降级且不阻塞执行', async () => {
+    mocks.buildFullContextWithDetails.mockRejectedValue(new Error('RAG unavailable'))
     mocks.buildFullContext.mockRejectedValue(new Error('RAG unavailable'))
     mocks.buildKnowledgeContext.mockRejectedValue(new Error('knowledge unavailable'))
 
@@ -130,6 +149,7 @@ describe('Context Compiler', () => {
     expect(result.systemPrompt).toContain('用户偏好简洁回答')
     const rag = result.sources.find((source) => source.name === 'rag')
     expect(rag).toMatchObject({ included: false, error: 'RAG unavailable' })
+    expect(result.retrievalEvidence.map((item) => item.memoryId)).toEqual(['direct-memory'])
   })
 
   it('使用 RAG 时不重复注入记忆上下文', async () => {
@@ -137,6 +157,7 @@ describe('Context Compiler', () => {
 
     expect(result.systemPrompt).toContain('架构资料')
     expect(result.systemPrompt).not.toContain('用户偏好简洁回答')
+    expect(result.retrievalEvidence.map((item) => item.memoryId)).toEqual(['rag-memory'])
   })
 
   it('无智能体时不读取任何智能体专属上下文', async () => {

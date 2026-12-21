@@ -66,6 +66,25 @@ describe('createExecutionTrace', () => {
       data: expect.objectContaining({ agentId: 'agent-2' }),
     }))
   })
+
+  it('should persist normalized memory attribution without memory content', async () => {
+    const { db } = await import('@/lib/db')
+    await createExecutionTrace({
+      agentId: 'agent-1', conversationId: 'conv-1',
+      userInput: 'test', finalReply: 'ok', reasoningSteps: [], toolCalls: [],
+      retrievalEvidence: [{
+        memoryId: 'memory-1', weight: 0.75, source: 'rag', rank: 1,
+      }],
+    })
+
+    const createCall = vi.mocked(db.executionTrace.create).mock.calls.at(-1)?.[0]
+    if (!createCall) throw new Error('expected execution trace create call')
+    const evidence = JSON.parse(createCall.data.retrievalEvidence || '[]')
+    expect(evidence).toEqual([
+      { memoryId: 'memory-1', weight: 1, source: 'rag', rank: 1 },
+    ])
+    expect(createCall.data.retrievalEvidence || '').not.toContain('secret memory body')
+  })
 })
 
 describe('annotateTraceFeedback', () => {

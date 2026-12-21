@@ -4,13 +4,13 @@
 
 ### MoonBit 确定性验证驱动 · 下一代企业级自主进化 AI 智能体平台
 
-*Deterministic Verification · 4-Stage Execution Kernel · Wavefront DAG Orchestration · Constrained Auditable RSI*
+*Deterministic Verification · 4-Stage Execution Kernel · Wavefront DAG Orchestration · Constrained Auditable RSI · Outcome-Driven Memory Learning*
 
-[![Version](https://img.shields.io/badge/Version-v8.1.3-10b981?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
+[![Version](https://img.shields.io/badge/Version-v8.1.4-10b981?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
 [![MoonBit](https://img.shields.io/badge/MoonBit-Deterministic_Core-7c3aed?style=for-the-badge)](https://www.moonbitlang.com)
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=next.js)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x_Strict-2563eb?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org)
-[![Tests](https://img.shields.io/badge/Tests-434_Passed-22c55e?style=for-the-badge&logo=vitest)](https://atomgit.com/hongjianjian/T-agent)
+[![Tests](https://img.shields.io/badge/Tests-451_Passed-22c55e?style=for-the-badge&logo=vitest)](https://atomgit.com/hongjianjian/T-agent)
 [![License](https://img.shields.io/badge/License-MIT-0ea5e9?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
 
 **[** [架构总览](#-系统全景架构) **·** [五大技术突破](#-五大核心技术突破) **·** [智能路由与模型发现](#-智能路由负载与远程模型拉取) **·** [快速开始](#-快速开始) **·** [工程质量门禁](#-工程验证与开发命令) **]**
@@ -161,6 +161,7 @@ sequenceDiagram
 - **基线/候选对照评测**：课程选择器从冻结样本中选取最弱类别；基线与候选在隔离评测模式下逐案回放，仅允许候选覆盖 `personality` / `rules` / `temperature`，并持久化逐案 `EvolutionEvaluation` 证据。
 - **质量安全预算门禁**：最小样本数、目标得分相对基线提升、历史回归与高风险安全样本 100% 通过、延迟/Token 回退上限、模型调用与时间窗口预算、策略守卫与基线漂移检测共同决定候选是否可进入审批。
 - **审批发布与回滚**：门禁通过仅生成 `pending_approval` 发布项；管理员审批后创建完整 `AgentVersion` 快照，支持一键回滚、失败补偿与操作人审计备注。详细设计、API 与论文依据见 [`docs/RSI.md`](./docs/RSI.md)。
+- **结果驱动的记忆学习**：执行轨迹仅保存实际注入提示词的记忆 ID、来源、排名和归一化归因权重；用户“有用 / 有问题 / 已纠正”反馈按权重更新 `helpfulCredits` / `harmfulCredits`，经 Beta 平滑后温和影响后续混合排序、强化、降权与遗忘保护。反馈可修改且不会重复累加，共享记忆与跨智能体证据不能越权修改；明确纠正会脱敏并按轨迹幂等沉淀为偏好。详见 [`docs/MEMORY_LEARNING.md`](./docs/MEMORY_LEARNING.md)。
 
 ---
 
@@ -169,11 +170,11 @@ sequenceDiagram
 | 能力域 | 核心指标与技术实现 |
 | :--- | :--- |
 | **前端工作台** | **13 大核心视图**（仪表盘、智能体管理、流式对话、DAG 工作流画布、任务中心、技能中心、知识库、独立工作空间、记忆与梦境、AI 资讯流、数据中心、用户管理、平台设置） |
-| **记忆与认知治理** | **5 类记忆**（短期 / 长期 / 情景 / 语义 / 偏好）+ **前瞻记忆（Prospective Memory）** + **4 种离线梦境**（巩固 / 洞察 / 演练 / 噩梦对抗）+ Jaccard 自动去重 + 遗忘衰减曲线 |
+| **记忆与认知治理** | **5 类记忆** + **前瞻记忆** + **4 种离线梦境** + Jaccard 去重 + 遗忘曲线 + **反馈归因效用排序 / 幂等审计 / 正向证据遗忘保护** |
 | **开放协议与工具链** | **8 大内置工具** + **19 个预置 MCP 服务器** + **54+ 技能生态** + **7 种 CLI 运行时适配**（Hermes / OpenClaw / Kimi-Code / MiniMax-Code / MiMo-Code / Atom-Code） |
 | **全链路可观测与计费** | OpenTelemetry 标准 Span 树 + SLO 去重告警与定时巡检 + Token 预算压缩审计 + **网关分位延迟/错误归因/熔断监控与模型级成本账单** |
 | **企业级安全防线** | Session + TOTP 两步验证 · Double Submit CSRF · AES-256-GCM 密钥加密 · SSRF 内网防护 · 19 类高危 Shell 拦截 · ToolGuard 规则引擎 · `agentId` 行级数据隔离 |
-| **自动化测试覆盖** | **56 个 Vitest 测试套件（438 项测试）+ 9 项 MoonBit 内核测试全部通过；TypeScript 与生产构建通过** |
+| **自动化测试覆盖** | **58 个 Vitest 测试套件（451 项测试）+ 9 项 MoonBit 内核测试全部通过；TypeScript 与生产构建通过** |
 
 ---
 
@@ -247,7 +248,7 @@ T-agent/
 │       └── llm.ts                  # 统一多模型路由、自动 Failover 与 SSE 流式网关
 ├── prisma/schema.prisma            # 30+ 领域数据模型 (SQLite / PostgreSQL)
 ├── docs/RSI.md                     # 受约束 RSI 闭环设计、门禁、API 与论文依据
-├── tests/                          # 56 个测试文件 / 438 项自动化单元测试
+├── tests/                          # 58 个测试文件 / 451 项自动化单元测试
 └── ARCHITECTURE.md                 # 深度架构设计文档
 ```
 
@@ -263,7 +264,7 @@ npm run moonbit:build    # 编译生成 MoonBit JS Release 产物
 
 # 全栈开发与验证
 npm run dev              # 启动开发服务器 (0.0.0.0:19981)
-npm test                 # 编译 MoonBit 并运行全部 438 项 Vitest 测试
+npm test                 # 编译 MoonBit 并运行全部 451 项 Vitest 测试
 npx tsc --noEmit         # TypeScript 严格类型检查
 npm run build            # 生产环境构建
 ```
@@ -282,6 +283,7 @@ npm run build            # 生产环境构建
 | **v8.1** | **MoonBit 确定性验证内核 + 四阶段执行管道 + 波前并行 DAG + 智能路由负载均衡 + 远程模型拉取** |
 | **v8.1.2** | **混合检索与中文召回优化 · 配置/定价/密钥派生缓存 · 成本聚合提速 · 工具风险分析与 HTTP 观测补全** |
 | **v8.1.3** | **受约束、可审计、可回滚的 RSI 闭环 · 反馈数据集与隔离对照评测 · 质量/安全/预算门禁 · 审批发布与完整回滚 · 权限与可靠性加固** |
+| **v8.1.4** | **越用越智能的结果驱动记忆学习 · 检索证据归因 · 反馈幂等冲销 · Beta 平滑效用排序 · 纠正偏好沉淀 · 遗忘保护与界面可观测性** |
 
 ---
 
@@ -294,6 +296,7 @@ npm run build            # 生产环境构建
 | [`CONTRIBUTING.md`](./CONTRIBUTING.md) | 研发规范、门禁要求与贡献指南 |
 | [`DEPLOY.md`](./DEPLOY.md) | 生产环境与容器化部署指南 |
 | [`docs/RSI.md`](./docs/RSI.md) | 受约束、可审计、可回滚的 RSI 闭环：数据模型、门禁、API、安全边界与论文依据 |
+| [`docs/MEMORY_LEARNING.md`](./docs/MEMORY_LEARNING.md) | 记忆反馈归因、信用分配、效用公式、幂等审计、隐私隔离与运维升级说明 |
 
 ---
 

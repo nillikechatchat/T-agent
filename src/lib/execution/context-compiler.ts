@@ -12,6 +12,7 @@ import { initAgentConfigFiles } from '@/lib/agent-config'
 import { getAgenticRAGEngine } from '@/lib/agentic-rag'
 import { getTraceManager, type OtelHerTrace } from '@/lib/otel-exporter'
 import { loadSkillsContext } from '@/lib/skills'
+import type { MemoryEvidence } from '@/lib/memory-learning'
 import { ensureWorkspace, readFile } from '@/lib/workspace'
 import {
   parseWorkflowMentions,
@@ -35,6 +36,7 @@ export interface CompiledContext {
   workflowsExecuted: WorkflowExecutionResult[]
   sources: CompiledContextSource[]
   totalContextBytes: number
+  retrievalEvidence: MemoryEvidence[]
 }
 
 export interface CompileContextOptions {
@@ -58,6 +60,8 @@ export async function compileExecutionContext(
   const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user')
   const lastUserContent = lastUserMessage?.content || ''
   const workflowsExecuted: WorkflowExecutionResult[] = []
+  let directMemoryEvidence: MemoryEvidence[] = []
+  let ragMemoryEvidence: MemoryEvidence[] = []
 
   const timed = async (
     name: CompiledContextSource['name'],
@@ -100,14 +104,21 @@ export async function compileExecutionContext(
     memoryBlocksRes,
   ] = await Promise.all([
     agentId && conversationId
-      ? timed('memory', () =>
-          localRuntime.memory.buildContext(agentId, lastUserContent.slice(0, 200))
-        )
+      ? timed('memory', async () => {
+          const query = lastUserContent.slice(0, 200)
+          if (typeof localRuntime.memory.buildContextWithEvidence === 'function') {
+            const result = await localRuntime.memory.buildContextWithEvidence(agentId, query)
+            directMemoryEvidence = result.evidence
+            return result.context
+          }
+          return localRuntime.memory.buildContext(agentId, query)
+        })
       : Promise.resolve(null),
     agentId && conversationId
       ? timed('rag', async () => {
           const startedAt = Date.now()
-          const context = await getAgenticRAGEngine().buildFullContext({
+          const engine = getAgenticRAGEngine()
+          const options = {
             agentId,
             query: lastUserContent.slice(0, 500),
             sources: ['knowledge_base', 'memory'],
@@ -116,7 +127,15 @@ export async function compileExecutionContext(
             enableCrossValidation: true,
             maxRounds: 2,
             confidenceThreshold: 0.6,
-          })
+          }
+          let context = ''
+          if (typeof engine.buildFullContextWithDetails === 'function') {
+            const result = await engine.buildFullContextWithDetails(options)
+            context = result.context
+            ragMemoryEvidence = result.memoryEvidence
+          } else {
+            context = await engine.buildFullContext(options)
+          }
           if (context && trace) {
             getTraceManager()
               .traceRagRetrieve(
@@ -237,12 +256,14 @@ export async function compileExecutionContext(
   }
 
   const systemPrompt = [...staticSections, ...dynamicSections].filter(Boolean).join('\n\n')
+  const retrievalEvidence = ragContext ? ragMemoryEvidence : directMemoryEvidence
   return {
     systemPrompt,
     stablePrefix,
     workflowsExecuted,
     sources,
     totalContextBytes: systemPrompt.length,
+    retrievalEvidence,
   }
 }
 

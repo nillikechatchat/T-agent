@@ -181,6 +181,7 @@ export async function hermesChat(
     stablePrefix,
     workflowsExecuted,
     sources: contextSources,
+    retrievalEvidence,
   } =
     await compileExecutionContext({
       agentId,
@@ -351,6 +352,7 @@ export async function hermesChat(
       reply,
       messages,
       contextSources,
+      retrievalEvidence,
     })
   }
 
@@ -420,6 +422,7 @@ export async function* hermesChatStream(
     stablePrefix,
     workflowsExecuted,
     sources: contextSources,
+    retrievalEvidence,
   } = await compileExecutionContext({
     agentId,
     conversationId,
@@ -964,6 +967,7 @@ export async function* hermesChatStream(
       toolCalls: allToolCalls,
       messages,
       contextSources,
+      retrievalEvidence,
       validation,
       runPostMessageHook: true,
     })
