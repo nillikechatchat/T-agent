@@ -34,6 +34,7 @@ vi.mock('@/lib/personal-connector-history', () => ({
 
 import { decryptApiKey, encryptApiKey } from '@/lib/crypto'
 import {
+  connectorRetryDelayMs,
   createPersonalConnector,
   needsTokenRefresh,
   parseICalendar,
@@ -223,8 +224,129 @@ describe('personal connectors', () => {
     expect(results).toHaveLength(1)
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ enabled: true, type: { in: ['ical', 'email', 'mcp'] } }),
-      take: 5,
+      take: 20,
     }))
+    vi.unstubAllGlobals()
+  })
+
+  it('computes exponential retry delays capped at six hours', () => {
+    expect(connectorRetryDelayMs(1)).toBe(15 * 60_000)
+    expect(connectorRetryDelayMs(2)).toBe(30 * 60_000)
+    expect(connectorRetryDelayMs(3)).toBe(60 * 60_000)
+    expect(connectorRetryDelayMs(6)).toBe(6 * 60 * 60_000)
+    expect(connectorRetryDelayMs(40)).toBe(6 * 60 * 60_000)
+  })
+
+  it('uses the stored cursor for incremental MCP pulls and advances it', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'connector-mcp',
+      agentId: 'personal-1',
+      name: 'MCP 邮箱',
+      type: 'mcp',
+      enabled: true,
+      configEnc: encryptApiKey(JSON.stringify({
+        url: 'https://mcp.example.com/mcp',
+        token: '',
+        mcpTool: 'list_inbox',
+        cursor: '2026-12-29T08:00:00.000Z',
+      })),
+    })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(
+        JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      ))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        result: {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              messages: [{
+                id: 'mcp-msg-2',
+                subject: '增量邮件',
+                date: '2026-12-30T08:30:00.000Z',
+              }],
+            }),
+          }],
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await syncPersonalConnector('connector-mcp', NOW)
+
+    expect(result).toEqual({ status: 'ok', imported: 1 })
+    const toolCall = JSON.parse(fetchMock.mock.calls[2][1].body)
+    expect(toolCall.params).toEqual({
+      name: 'list_inbox',
+      arguments: { since: '2026-12-29T08:00:00.000Z' },
+    })
+    const persistedCall = mocks.update.mock.calls.find((call) => call[0].data?.configEnc)
+    expect(persistedCall).toBeDefined()
+    const persisted = JSON.parse(decryptApiKey(persistedCall![0].data.configEnc))
+    expect(persisted.cursor).toBe('2026-12-30T08:30:00.000Z')
+    expect(persisted.syncFailures).toBe(0)
+    expect(persisted.nextRetryAt).toBe('')
+    vi.unstubAllGlobals()
+  })
+
+  it('records failure backoff and skips connectors until the retry time', async () => {
+    const failingConfig = encryptApiKey(JSON.stringify({
+      url: 'https://mail-gateway.example.com/messages',
+    }))
+    mocks.findUnique.mockResolvedValue({
+      id: 'connector-email',
+      agentId: 'personal-1',
+      name: '工作邮箱',
+      type: 'email',
+      enabled: true,
+      configEnc: failingConfig,
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }))
+
+    const result = await syncPersonalConnector('connector-email', NOW)
+
+    expect(result.status).toBe('error')
+    const persistedCall = mocks.update.mock.calls.find((call) => call[0].data?.configEnc)
+    expect(persistedCall).toBeDefined()
+    const persisted = JSON.parse(decryptApiKey(persistedCall![0].data.configEnc))
+    expect(persisted.syncFailures).toBe(1)
+    expect(persisted.nextRetryAt).toBe(new Date(NOW.getTime() + 15 * 60_000).toISOString())
+
+    mocks.findMany.mockResolvedValue([{ id: 'connector-email', configEnc: persistedCall![0].data.configEnc }])
+    const skipped = await syncDuePersonalConnectors(NOW)
+    expect(skipped).toEqual([])
+    vi.unstubAllGlobals()
+  })
+
+  it('clears backoff state after a successful sync', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'connector-email',
+      agentId: 'personal-1',
+      name: '工作邮箱',
+      type: 'email',
+      enabled: true,
+      configEnc: encryptApiKey(JSON.stringify({
+        url: 'https://mail-gateway.example.com/messages',
+        syncFailures: 2,
+        nextRetryAt: '2026-12-30T10:00:00.000Z',
+      })),
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ messages: [] }),
+    }))
+
+    const result = await syncPersonalConnector('connector-email', NOW)
+
+    expect(result).toEqual({ status: 'ok', imported: 0 })
+    const persistedCall = mocks.update.mock.calls.find((call) => call[0].data?.configEnc)
+    expect(persistedCall).toBeDefined()
+    const persisted = JSON.parse(decryptApiKey(persistedCall![0].data.configEnc))
+    expect(persisted.syncFailures).toBe(0)
+    expect(persisted.nextRetryAt).toBe('')
     vi.unstubAllGlobals()
   })
 
@@ -342,6 +464,9 @@ describe('personal connectors', () => {
       clientSecret: 'client-secret',
       expiresAt: '2026-12-30T08:00:00.000Z',
       mcpTool: '',
+      cursor: '',
+      syncFailures: 0,
+      nextRetryAt: '',
       ...overrides,
     }
   }
@@ -445,7 +570,10 @@ describe('personal connectors', () => {
       data: expect.objectContaining({ status: 'error', lastError: 'tokenEndpoint 返回 401' }),
     }))
     const persistedCall = mocks.update.mock.calls.find((call) => call[0].data?.configEnc)
-    expect(persistedCall).toBeUndefined()
+    expect(persistedCall).toBeDefined()
+    const persisted = JSON.parse(decryptApiKey(persistedCall![0].data.configEnc))
+    expect(persisted.token).toBe('old-token')
+    expect(persisted.syncFailures).toBe(1)
     vi.unstubAllGlobals()
   })
 

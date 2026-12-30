@@ -5,9 +5,18 @@ import { upsertInboxItem } from '@/lib/personal-inbox'
 import { recordConnectorSyncHistory } from '@/lib/personal-connector-history'
 
 export const CONNECTOR_SYNC_INTERVAL_MS = 15 * 60_000
+export const CONNECTOR_RETRY_MAX_MS = 6 * 60 * 60_000
 export const CONNECTOR_TYPES = ['ical', 'email', 'mcp'] as const
 export type ConnectorType = (typeof CONNECTOR_TYPES)[number]
 export const DEFAULT_MCP_EMAIL_TOOL = 'list_messages'
+
+/**
+ * 同步失败后的指数退避：15 分钟起步，每次翻倍，最长 6 小时。
+ */
+export function connectorRetryDelayMs(failures: number): number {
+  const exponent = Math.min(8, Math.max(0, Math.floor(failures) - 1))
+  return Math.min(CONNECTOR_RETRY_MAX_MS, CONNECTOR_SYNC_INTERVAL_MS * 2 ** exponent)
+}
 
 export interface ICalEvent {
   uid: string
@@ -187,6 +196,7 @@ export async function listPersonalConnectors(agentId: string) {
       lastError: connector.lastError,
       authMode: config.refreshToken && config.tokenEndpoint ? 'oauth_refresh' as const : 'static_token' as const,
       tokenExpiresAt: config.expiresAt || '',
+      nextRetryAt: config.nextRetryAt || '',
     }
   })
 }
@@ -224,11 +234,14 @@ export interface ConnectorConfig {
   clientSecret: string
   expiresAt: string
   mcpTool: string
+  cursor: string
+  syncFailures: number
+  nextRetryAt: string
 }
 
-function readConfig(configEnc: string): ConnectorConfig {
+function readConfig(configEnc: string | null | undefined): ConnectorConfig {
   try {
-    const parsed = JSON.parse(decryptApiKey(configEnc)) as Record<string, unknown>
+    const parsed = JSON.parse(decryptApiKey(configEnc || '')) as Record<string, unknown>
     return {
       url: typeof parsed.url === 'string' ? parsed.url : '',
       token: typeof parsed.token === 'string' ? parsed.token : '',
@@ -238,12 +251,27 @@ function readConfig(configEnc: string): ConnectorConfig {
       clientSecret: typeof parsed.clientSecret === 'string' ? parsed.clientSecret : '',
       expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : '',
       mcpTool: typeof parsed.mcpTool === 'string' ? parsed.mcpTool : '',
+      cursor: typeof parsed.cursor === 'string' ? parsed.cursor : '',
+      syncFailures: typeof parsed.syncFailures === 'number' && Number.isFinite(parsed.syncFailures)
+        ? Math.max(0, Math.floor(parsed.syncFailures))
+        : 0,
+      nextRetryAt: typeof parsed.nextRetryAt === 'string' ? parsed.nextRetryAt : '',
     }
   } catch {
     return {
       url: '', token: '', refreshToken: '', tokenEndpoint: '',
       clientId: '', clientSecret: '', expiresAt: '', mcpTool: '',
+      cursor: '', syncFailures: 0, nextRetryAt: '',
     }
+  }
+}
+
+function withFailureBackoff(config: ConnectorConfig, now: Date): ConnectorConfig {
+  const syncFailures = Math.min(50, config.syncFailures + 1)
+  return {
+    ...config,
+    syncFailures,
+    nextRetryAt: new Date(now.getTime() + connectorRetryDelayMs(syncFailures)).toISOString(),
   }
 }
 
@@ -416,6 +444,7 @@ async function syncEmailConnector(
 
 /**
  * 通过 MCP 工具拉取邮箱变更：工具返回的文本需为邮件 JSON（数组或 { messages: [...] }）。
+ * 配置里保存最近一封邮件的时间作为游标，下次同步以 since 参数做增量拉取。
  */
 async function syncMcpEmailConnector(
   connector: { id: string; agentId: string; name: string },
@@ -425,8 +454,18 @@ async function syncMcpEmailConnector(
   const tool = config.mcpTool || DEFAULT_MCP_EMAIL_TOOL
   const client = new McpEmailClient({ url: config.url, token: config.token })
   try {
-    const text = await client.callTool(tool, {})
-    return await importEmailMessages(connector, parseEmailFeed(text), now)
+    const args = config.cursor ? { since: config.cursor } : {}
+    const text = await client.callTool(tool, args)
+    const messages = parseEmailFeed(text)
+    const imported = await importEmailMessages(connector, messages, now)
+    const previousCursorMs = config.cursor ? new Date(config.cursor).getTime() : 0
+    let latestMs = Number.isFinite(previousCursorMs) ? previousCursorMs : 0
+    for (const message of messages) {
+      const time = message.date?.getTime() ?? 0
+      if (Number.isFinite(time) && time > latestMs) latestMs = time
+    }
+    const cursor = latestMs > 0 ? new Date(latestMs).toISOString() : config.cursor
+    return { imported, cursor }
   } finally {
     await client.close()
   }
@@ -467,14 +506,27 @@ export async function syncPersonalConnector(connectorId: string, now = new Date(
         where: { id: connector.id },
         data: { status: 'idle', lastSyncAt: now, lastError: '' },
       })
+      if (config.syncFailures > 0 || config.nextRetryAt) {
+        await db.personalConnector.update({
+          where: { id: connector.id },
+          data: { configEnc: encryptApiKey(JSON.stringify({ ...config, syncFailures: 0, nextRetryAt: '' })) },
+        }).catch(() => {})
+      }
       await recordSyncHistory(connector, { status: 'ok', imported }, now)
       return { status: 'ok' as const, imported }
     }
     if (connector.type === 'mcp') {
-      const imported = await syncMcpEmailConnector(connector, config, now)
+      const { imported, cursor } = await syncMcpEmailConnector(connector, config, now)
+      const configChanged = cursor !== config.cursor || config.syncFailures > 0 || Boolean(config.nextRetryAt)
+      const nextConfig: ConnectorConfig = { ...config, cursor, syncFailures: 0, nextRetryAt: '' }
       await db.personalConnector.update({
         where: { id: connector.id },
-        data: { status: 'idle', lastSyncAt: now, lastError: '' },
+        data: {
+          status: 'idle',
+          lastSyncAt: now,
+          lastError: '',
+          ...(configChanged ? { configEnc: encryptApiKey(JSON.stringify(nextConfig)) } : {}),
+        },
       })
       await recordSyncHistory(connector, { status: 'ok', imported }, now)
       return { status: 'ok' as const, imported }
@@ -520,13 +572,25 @@ export async function syncPersonalConnector(connectorId: string, now = new Date(
       where: { id: connector.id },
       data: { status: 'idle', lastSyncAt: now, lastError: '' },
     })
+    if (config.syncFailures > 0 || config.nextRetryAt) {
+      await db.personalConnector.update({
+        where: { id: connector.id },
+        data: { configEnc: encryptApiKey(JSON.stringify({ ...config, syncFailures: 0, nextRetryAt: '' })) },
+      }).catch(() => {})
+    }
     await recordSyncHistory(connector, { status: 'ok', imported }, now)
     return { status: 'ok' as const, imported }
   } catch (error) {
     const message = (error as Error).message.slice(0, 500)
+    const failedConfig = withFailureBackoff(config, now)
     await db.personalConnector.update({
       where: { id: connector.id },
-      data: { status: 'error', lastSyncAt: now, lastError: message },
+      data: {
+        status: 'error',
+        lastSyncAt: now,
+        lastError: message,
+        configEnc: encryptApiKey(JSON.stringify(failedConfig)),
+      },
     }).catch(() => {})
     await recordSyncHistory(connector, { status: 'error', imported: 0, error: message }, now)
     return { status: 'error' as const, imported: 0, error: message }
@@ -573,11 +637,17 @@ export async function syncDuePersonalConnectors(now = new Date()) {
       ],
     },
     orderBy: { lastSyncAt: 'asc' },
-    select: { id: true },
-    take: 5,
+    select: { id: true, configEnc: true },
+    take: 20,
   })
   const results: Array<{ connectorId: string; status: string; imported?: number; error?: string }> = []
   for (const connector of due) {
+    if (results.length >= 5) break
+    const config = readConfig(connector.configEnc)
+    if (config.nextRetryAt) {
+      const retryAt = new Date(config.nextRetryAt).getTime()
+      if (Number.isFinite(retryAt) && retryAt > now.getTime()) continue
+    }
     const result = await syncPersonalConnector(connector.id, now)
     results.push({ connectorId: connector.id, ...result })
   }

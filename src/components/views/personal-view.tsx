@@ -172,6 +172,7 @@ interface PersonalConnector {
   lastError: string
   authMode?: 'oauth_refresh' | 'static_token'
   tokenExpiresAt?: string
+  nextRetryAt?: string
 }
 
 interface ConnectorSyncHistoryEntry {
@@ -2555,6 +2556,11 @@ export function PersonalView() {
                     </span>
                   </div>
                   {connector.lastError && <p className="mt-1 text-[10px] text-red-500">{connector.lastError}</p>}
+                  {connector.status === 'error' && connector.nextRetryAt && (
+                    <p className="mt-0.5 text-[10px] text-muted-foreground">
+                      下次自动重试 {formatTime(connector.nextRetryAt)}
+                    </p>
+                  )}
                   <div className="mt-2 flex flex-wrap items-center gap-1">
                     <Button
                       size="sm"
