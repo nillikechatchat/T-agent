@@ -304,7 +304,10 @@ let schedulerTimer: ReturnType<typeof setInterval> | null =
 let running = false
 let lastSloEvaluationAt = 0
 let lastFlywheelEvaluationAt = 0
+let lastGoalReviewAt = 0
+let lastWeeklyReviewPushKey = ''
 const FLYWHEEL_INTERVAL_MS = 5 * 60_000
+const GOAL_REVIEW_INTERVAL_MS = 60_000
 
 export async function recoverInterruptedScheduledTasks(): Promise<number> {
   const result = await db.task.updateMany({
@@ -394,6 +397,38 @@ async function tick() {
       await evaluateEvolutionFlywheelForAgents()
     } catch (error) {
       logger.warn('RSI 数据飞轮巡检失败', { error: (error as Error).message })
+    }
+  }
+
+  if (now.getTime() - lastGoalReviewAt >= GOAL_REVIEW_INTERVAL_MS) {
+    lastGoalReviewAt = now.getTime()
+    try {
+      const { reviewPersonalGoals } = await import('@/lib/personal-goals')
+      await reviewPersonalGoals(now)
+    } catch (error) {
+      logger.warn('Personal Agent 目标巡检失败', { error: (error as Error).message })
+    }
+    try {
+      const { wakeSnoozedInboxItems } = await import('@/lib/personal-inbox')
+      await wakeSnoozedInboxItems(now)
+    } catch (error) {
+      logger.warn('Personal Agent 收件箱唤醒失败', { error: (error as Error).message })
+    }
+    try {
+      const { syncDuePersonalConnectors } = await import('@/lib/personal-connectors')
+      await syncDuePersonalConnectors(now)
+    } catch (error) {
+      logger.warn('Personal Agent 连接器同步失败', { error: (error as Error).message })
+    }
+    const weeklyKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}-${now.getHours()}`
+    if (weeklyKey !== lastWeeklyReviewPushKey) {
+      lastWeeklyReviewPushKey = weeklyKey
+      try {
+        const { pushWeeklyReviews } = await import('@/lib/personal-review')
+        await pushWeeklyReviews(now)
+      } catch (error) {
+        logger.warn('Personal Agent 周复盘投递失败', { error: (error as Error).message })
+      }
     }
   }
 }

@@ -85,6 +85,7 @@ const DashboardView = dyn(() => import('@/components/views/dashboard-view'), 'Da
 const AgentsView = dyn(() => import('@/components/views/agents-view'), 'AgentsView')
 const ChatView = dyn(() => import('@/components/views/chat-view'), 'ChatView')
 const TasksView = dyn(() => import('@/components/views/tasks-view'), 'TasksView')
+const PersonalView = dyn(() => import('@/components/views/personal-view'), 'PersonalView')
 const SettingsView = dyn(() => import('@/components/views/settings-view'), 'SettingsView')
 const SkillsView = dyn(() => import('@/components/views/skills-view'), 'SkillsView')
 const AnalyticsView = dyn(() => import('@/components/views/analytics-view'), 'AnalyticsView')
@@ -128,6 +129,7 @@ export default function Home() {
                 {view === 'dashboard' && <DashboardView />}
                 {view === 'agents' && <AgentsView />}
                 {view === 'tasks' && <TasksView />}
+                {view === 'personal' && <PersonalView />}
                 {view === 'skills' && <SkillsView />}
                 {view === 'knowledge' && <KnowledgeView />}
                 {view === 'workspace' && <WorkspaceView />}

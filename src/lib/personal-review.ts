@@ -1,0 +1,198 @@
+import { db } from '@/lib/db'
+
+export interface PersonalReview {
+  agentId: string
+  generatedAt: string
+  windowDays: number
+  rangeStart: string
+  rangeEnd: string
+  metrics: {
+    completedGoals: number
+    activeGoals: number
+    completedTasks: number
+    failedTasks: number
+    positiveFeedback: number
+    negativeFeedback: number
+    corrections: number
+    pendingApprovals: number
+  }
+  highlights: string[]
+  risks: string[]
+  nextWeekFocus: string[]
+}
+
+const PRIORITY_RANK: Record<string, number> = {
+  urgent: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+}
+
+export async function buildPersonalReview(
+  agentId: string,
+  options: { now?: Date; days?: number } = {}
+): Promise<PersonalReview> {
+  const now = options.now ?? new Date()
+  const windowDays = Math.min(30, Math.max(1, Math.floor(options.days ?? 7)))
+  const start = new Date(now.getTime() - windowDays * 86_400_000)
+
+  const [goals, tasks, traces, pendingApprovals] = await Promise.all([
+    db.personalGoal.findMany({
+      where: { agentId },
+      orderBy: [{ updatedAt: 'desc' }],
+      include: {
+        steps: {
+          orderBy: { position: 'asc' },
+          select: { id: true, title: true, status: true },
+        },
+      },
+      take: 100,
+    }),
+    db.task.findMany({
+      where: { agentId, updatedAt: { gte: start } },
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, title: true, status: true, priority: true, updatedAt: true },
+      take: 200,
+    }),
+    db.executionTrace.findMany({
+      where: { agentId, createdAt: { gte: start } },
+      select: { feedback: true, correctionText: true, category: true },
+      take: 200,
+    }),
+    db.approvalSnapshot.count({
+      where: { agentId, status: 'pending', expiresAt: { gt: now } },
+    }),
+  ])
+
+  const completedGoals = goals.filter((goal) => goal.status === 'completed' && goal.updatedAt >= start)
+  const activeGoals = goals.filter((goal) => ['active', 'waiting_user', 'paused'].includes(goal.status))
+  const completedTasks = tasks.filter((task) => task.status === 'completed')
+  const failedTasks = tasks.filter((task) => task.status === 'failed')
+  const positiveFeedback = traces.filter((trace) => trace.feedback === 'positive').length
+  const negativeFeedback = traces.filter((trace) => trace.feedback === 'negative').length
+  const corrections = traces.filter((trace) => trace.feedback === 'corrected').length
+
+  const highlights: string[] = []
+  if (completedGoals.length > 0) highlights.push(`完成 ${completedGoals.length} 个长期目标`)
+  if (completedTasks.length > 0) highlights.push(`闭环 ${completedTasks.length} 个任务`)
+  if (positiveFeedback > 0) highlights.push(`收到 ${positiveFeedback} 条正向反馈`)
+  if (highlights.length === 0) highlights.push('本周尚未形成可量化成果，下周优先把一个目标推进到可验证里程碑')
+
+  const risks: string[] = []
+  if (failedTasks.length > 0) risks.push(`${failedTasks.length} 个任务执行失败，需要复盘阻塞原因`)
+  if (pendingApprovals > 0) risks.push(`${pendingApprovals} 个高风险操作仍在等待确认`)
+  const overdueGoals = activeGoals.filter((goal) => goal.deadline && goal.deadline < now)
+  if (overdueGoals.length > 0) risks.push(`${overdueGoals.length} 个长期目标已超过截止时间`)
+  const failedGoalSteps = activeGoals.flatMap((goal) => goal.steps
+    .filter((step) => step.status === 'failed')
+    .map((step) => ({ goal, step })))
+  if (failedGoalSteps.length > 0) risks.push(`${failedGoalSteps.length} 个目标步骤失败，等待重试或调整方案`)
+  if (negativeFeedback > 0 || corrections > 0) {
+    risks.push(`出现 ${negativeFeedback} 条负反馈和 ${corrections} 条纠正，需要更新工作方式`)
+  }
+
+  const nextWeekFocus: string[] = []
+  if (failedGoalSteps.length > 0) {
+    nextWeekFocus.push(`优先重试“${failedGoalSteps[0].goal.title}”中的“${failedGoalSteps[0].step.title}”`)
+  }
+  if (overdueGoals.length > 0) {
+    nextWeekFocus.push(`重新评估逾期目标“${overdueGoals[0].title}”的截止时间或执行范围`)
+  }
+  const rankedActiveGoals = [...activeGoals].sort((left, right) =>
+    (PRIORITY_RANK[right.priority] || 0) - (PRIORITY_RANK[left.priority] || 0)
+    || right.updatedAt.getTime() - left.updatedAt.getTime()
+  )
+  if (rankedActiveGoals.length > 0) {
+    nextWeekFocus.push(`继续推进“${rankedActiveGoals[0].title}”的下一步可验证结果`)
+  }
+  if (corrections > 0 || negativeFeedback > 0) {
+    nextWeekFocus.push('把本周纠正沉淀为偏好或检查项，减少同类问题重复出现')
+  }
+  if (nextWeekFocus.length === 0) {
+    nextWeekFocus.push('安排一项重要但不紧急的长期目标，并设定本周可验证结果')
+  }
+
+  return {
+    agentId,
+    generatedAt: now.toISOString(),
+    windowDays,
+    rangeStart: start.toISOString(),
+    rangeEnd: now.toISOString(),
+    metrics: {
+      completedGoals: completedGoals.length,
+      activeGoals: activeGoals.length,
+      completedTasks: completedTasks.length,
+      failedTasks: failedTasks.length,
+      positiveFeedback,
+      negativeFeedback,
+      corrections,
+      pendingApprovals,
+    },
+    highlights,
+    risks,
+    nextWeekFocus: nextWeekFocus.slice(0, 5),
+  }
+}
+
+/**
+ * 每周一 08:00 把周复盘投递到每位 Personal Agent 的收件箱。
+ * 以日期生成 externalId，调度器每分钟重入也不会重复投递。
+ */
+export async function pushWeeklyReviews(now = new Date()): Promise<number> {
+  if (now.getDay() !== 1 || now.getHours() !== 8) return 0
+  const agents = await db.agent.findMany({
+    where: { type: 'personal', status: 'active' },
+    select: { id: true },
+  })
+  const endOfDay = new Date(now)
+  endOfDay.setHours(23, 59, 0, 0)
+  const dateKey = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-')
+  let delivered = 0
+  for (const agent of agents) {
+    try {
+      const review = await buildPersonalReview(agent.id, { now, days: 7 })
+      const summary = [
+        review.highlights[0],
+        review.risks[0],
+        review.nextWeekFocus[0] ? `下周重点：${review.nextWeekFocus[0]}` : '',
+      ].filter(Boolean).join('；')
+      await db.personalInboxItem.upsert({
+        where: {
+          agentId_source_externalId: {
+            agentId: agent.id,
+            source: 'manual',
+            externalId: `weekly-review:${dateKey}`,
+          },
+        },
+        create: {
+          agentId: agent.id,
+          source: 'manual',
+          externalId: `weekly-review:${dateKey}`,
+          kind: 'task',
+          title: `本周复盘 · ${dateKey}`,
+          summary,
+          content: JSON.stringify(review),
+          status: 'unread',
+          priority: review.risks.length > 0 ? 'high' : 'medium',
+          dueAt: endOfDay,
+          metadata: JSON.stringify({ type: 'weekly_review', windowDays: review.windowDays }),
+        },
+        update: {
+          title: `本周复盘 · ${dateKey}`,
+          summary,
+          content: JSON.stringify(review),
+          dueAt: endOfDay,
+          priority: review.risks.length > 0 ? 'high' : 'medium',
+        },
+      })
+      delivered++
+    } catch {
+      // 单个智能体失败不影响其他智能体
+    }
+  }
+  return delivered
+}

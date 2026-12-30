@@ -6,7 +6,7 @@ import {
   DEFAULT_MEMORY_BLOCK_LABELS,
 } from '@/lib/memory-blocks'
 import { requireSession } from '@/lib/session-guard'
-import { requireAgentAccess } from '@/lib/agent-access'
+import { requireAgentAccess, requireAgentWriteAccess } from '@/lib/agent-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,8 +29,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!session.ok) return session.response
 
   const { id } = await params
-  if (!await requireAgentAccess(id, session)) {
-    return NextResponse.json({ error: '未找到' }, { status: 404 })
+  if (!await requireAgentWriteAccess(id, session)) {
+    return NextResponse.json({ error: '无权修改该智能体的记忆' }, { status: 403 })
   }
   const body = await req.json().catch(() => ({}))
   if (typeof body.label !== 'string' || !body.label.trim()) {
@@ -56,8 +56,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!session.ok) return session.response
 
   const { id } = await params
-  if (!await requireAgentAccess(id, session)) {
-    return NextResponse.json({ error: '未找到' }, { status: 404 })
+  if (!await requireAgentWriteAccess(id, session)) {
+    return NextResponse.json({ error: '无权修改该智能体的记忆' }, { status: 403 })
   }
   const label = new URL(req.url).searchParams.get('label') || ''
   if (!label) {

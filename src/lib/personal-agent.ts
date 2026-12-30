@@ -2,7 +2,7 @@ import { db } from '@/lib/db'
 
 export interface PersonalBriefItem {
   id: string
-  kind: 'task' | 'reminder' | 'approval' | 'task_loop'
+  kind: 'task' | 'reminder' | 'approval' | 'task_loop' | 'goal' | 'inbox'
   title: string
   detail: string
   priority: 'urgent' | 'high' | 'medium' | 'low'
@@ -26,6 +26,9 @@ export interface PersonalBrief {
     upcomingReminders: number
     pendingApprovals: number
     activeTaskLoops: number
+    activeGoals: number
+    inboxItems: number
+    urgentInbox: number
   }
   nextActions: string[]
 }
@@ -45,7 +48,7 @@ export async function buildPersonalBrief(
   const windowHours = Math.min(72, Math.max(1, Math.floor(options.windowHours ?? 24)))
   const horizon = new Date(now.getTime() + windowHours * 60 * 60 * 1000)
 
-  const [tasks, reminders, approvals, taskLoops, blocks] = await Promise.all([
+  const [tasks, reminders, approvals, taskLoops, blocks, goals, inboxItems] = await Promise.all([
     db.task.findMany({
       where: { agentId, status: { in: ['pending', 'in_progress'] } },
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
@@ -81,6 +84,16 @@ export async function buildPersonalBrief(
       where: { agentId, pinned: true },
       orderBy: [{ updatedAt: 'desc' }],
       take: 10,
+    }),
+    db.personalGoal.findMany({
+      where: { agentId, status: { in: ['active', 'waiting_user', 'paused'] } },
+      orderBy: [{ priority: 'desc' }, { updatedAt: 'desc' }],
+      take: 10,
+    }),
+    db.personalInboxItem.findMany({
+      where: { agentId, status: { in: ['unread', 'reading'] } },
+      orderBy: [{ priority: 'desc' }, { dueAt: 'asc' }, { occurredAt: 'desc' }],
+      take: 15,
     }),
   ])
 
@@ -134,6 +147,29 @@ export async function buildPersonalBrief(
       overdue: false,
     })
   }
+  for (const goal of goals) {
+    attention.push({
+      id: goal.id,
+      kind: 'goal',
+      title: `长期目标：${goal.title}`,
+      detail: `${goal.progress}% · ${goal.lastSummary || goal.description || '等待下一步推进'}`,
+      priority: (goal.priority as PersonalBriefItem['priority']) || 'medium',
+      dueAt: goal.deadline ? new Date(goal.deadline).toISOString() : null,
+      overdue: Boolean(goal.deadline && new Date(goal.deadline).getTime() < now.getTime() && goal.status !== 'completed'),
+    })
+  }
+  for (const item of inboxItems) {
+    const dueAt = item.dueAt ? new Date(item.dueAt) : item.occurredAt ? new Date(item.occurredAt) : null
+    attention.push({
+      id: item.id,
+      kind: 'inbox',
+      title: item.title,
+      detail: [item.sender, item.summary || item.content.slice(0, 200)].filter(Boolean).join(' · '),
+      priority: (item.priority as PersonalBriefItem['priority']) || 'medium',
+      dueAt: dueAt?.toISOString() ?? null,
+      overdue: Boolean(item.dueAt && new Date(item.dueAt).getTime() < now.getTime()),
+    })
+  }
   attention.sort((left, right) => {
     if (left.overdue !== right.overdue) return left.overdue ? -1 : 1
     const priority = PRIORITY_ORDER[left.priority] - PRIORITY_ORDER[right.priority]
@@ -148,12 +184,17 @@ export async function buildPersonalBrief(
     upcomingReminders: reminders.filter((reminder) => reminder.triggerType === 'time').length,
     pendingApprovals: approvals.length,
     activeTaskLoops: taskLoops.length,
+    activeGoals: goals.length,
+    inboxItems: inboxItems.length,
+    urgentInbox: inboxItems.filter((item) => item.priority === 'urgent' || item.priority === 'high').length,
   }
   const nextActions: string[] = []
   if (counts.pendingApprovals > 0) nextActions.push('先处理即将过期的待审批操作')
   if (counts.overdueTasks > 0) nextActions.push(`优先处理 ${counts.overdueTasks} 个已逾期任务`)
   if (counts.upcomingReminders > 0) nextActions.push(`确认未来 ${windowHours} 小时内的 ${counts.upcomingReminders} 条提醒`)
   if (counts.activeTaskLoops > 0) nextActions.push(`检查 ${counts.activeTaskLoops} 个持续任务的进度`)
+  if (counts.activeGoals > 0) nextActions.push(`查看 ${counts.activeGoals} 个长期目标的下一步行动`)
+  if (counts.urgentInbox > 0) nextActions.push(`先处理 ${counts.urgentInbox} 条高优先级收件箱事件`)
   if (nextActions.length === 0) nextActions.push('当前没有紧急事项，可安排一项重要但不紧急的长期目标')
 
   return {

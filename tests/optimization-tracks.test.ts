@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   memoryBlockFindUnique: vi.fn(),
   memoryBlockUpsert: vi.fn(),
   memoryBlockDeleteMany: vi.fn(),
+  memoryBlockRevisionCreate: vi.fn(),
+  memoryBlockRevisionFindMany: vi.fn(),
   evaluationCaseFindMany: vi.fn(),
   knowledgeBaseFindMany: vi.fn(),
 }))
@@ -39,6 +41,10 @@ vi.mock('@/lib/db', () => ({
       findUnique: mocks.memoryBlockFindUnique,
       upsert: mocks.memoryBlockUpsert,
       deleteMany: mocks.memoryBlockDeleteMany,
+    },
+    memoryBlockRevision: {
+      create: mocks.memoryBlockRevisionCreate,
+      findMany: mocks.memoryBlockRevisionFindMany,
     },
     evaluationCase: {
       findMany: mocks.evaluationCaseFindMany,

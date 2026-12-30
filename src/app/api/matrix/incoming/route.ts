@@ -5,6 +5,7 @@ import { hermesChat, HERMES_SYSTEM_PROMPT } from '@/lib/hermes'
 import { callBridge } from '@/lib/matrix-proxy'
 import { resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
+import { upsertInboxItem } from '@/lib/personal-inbox'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -143,9 +144,12 @@ export async function POST(req: NextRequest) {
 async function processIncomingMessage(msg: {
   roomId: string
   body: string
+  eventId?: string
+  bridgeEventId?: string
+  originServerTs?: number
+  roomAlias?: string | null
   sender?: string
   senderDisplayName?: string | null
-  roomAlias?: string | null
 }): Promise<void> {
   const { roomId, body: messageText, sender, senderDisplayName } = msg
 
@@ -190,6 +194,33 @@ async function processIncomingMessage(msg: {
       agentModel = await resolveModel(defaultAgent.model)
       agentTemperature = defaultAgent.temperature
       agentSystemPrompt = defaultAgent.systemPrompt
+    }
+  }
+
+  // 4.2.1 汇入 Personal Agent 统一收件箱（幂等）
+  if (agentId) {
+    const externalId = msg.eventId || msg.bridgeEventId
+      || `${roomId}:${msg.originServerTs || Date.now()}`
+    try {
+      await upsertInboxItem({
+        agentId,
+        source: 'matrix',
+        externalId,
+        kind: 'message',
+        title: messageText.slice(0, 160) || 'Matrix 消息',
+        summary: messageText.slice(0, 500),
+        content: messageText.slice(0, 20000),
+        sender: senderDisplayName || sender || '外部用户',
+        priority: 'medium',
+        occurredAt: msg.originServerTs ? new Date(msg.originServerTs) : new Date(),
+        metadata: {
+          roomId,
+          roomAlias: msg.roomAlias || '',
+          matrixSender: sender || '',
+        },
+      })
+    } catch (e) {
+      console.warn('[matrix/incoming] 写入收件箱失败:', (e as Error).message)
     }
   }
 

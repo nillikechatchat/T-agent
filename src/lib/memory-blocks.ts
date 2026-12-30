@@ -46,7 +46,8 @@ export async function upsertMemoryBlock(input: {
   const label = input.label.trim().slice(0, 64)
   if (!label) throw new Error('label 不能为空')
   const content = input.content.slice(0, MAX_BLOCK_CHARS)
-  return (await db.memoryBlock.upsert({
+  const before = await getMemoryBlock(input.agentId, label)
+  const block = (await db.memoryBlock.upsert({
     where: { agentId_label: { agentId: input.agentId, label } },
     create: {
       agentId: input.agentId,
@@ -62,13 +63,46 @@ export async function upsertMemoryBlock(input: {
       version: { increment: 1 },
     },
   })) as MemoryBlockRecord
+  await db.memoryBlockRevision.create({
+    data: {
+      agentId: input.agentId,
+      label,
+      action: before ? 'update' : 'create',
+      contentBefore: before?.content || '',
+      contentAfter: block.content,
+      version: block.version,
+      changedBy: input.updatedBy || '',
+    },
+  })
+  return block
 }
 
 export async function deleteMemoryBlock(agentId: string, label: string): Promise<boolean> {
+  const before = await getMemoryBlock(agentId, label)
   const result = await db.memoryBlock.deleteMany({
     where: { agentId, label },
   })
+  if (result.count > 0 && before) {
+    await db.memoryBlockRevision.create({
+      data: {
+        agentId,
+        label,
+        action: 'delete',
+        contentBefore: before.content,
+        contentAfter: '',
+        version: before.version,
+      },
+    })
+  }
   return result.count > 0
+}
+
+export async function listMemoryBlockRevisions(agentId: string, limit = 100) {
+  return db.memoryBlockRevision.findMany({
+    where: { agentId },
+    orderBy: { createdAt: 'desc' },
+    take: Math.min(500, Math.max(1, Math.floor(limit))),
+  })
 }
 
 /** 将常驻记忆块渲染为稳定前缀片段，供 Context Compiler 注入 */

@@ -1,0 +1,1269 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  Clock3,
+  Inbox,
+  ExternalLink,
+  Download,
+  History,
+  Wand2,
+  Cable,
+  Loader2,
+  MessageSquare,
+  Moon,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Target,
+  Trash2,
+  UserRound,
+  X,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { api } from '@/lib/api'
+import { useAppStore } from '@/lib/store'
+import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Progress } from '@/components/ui/progress'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Textarea } from '@/components/ui/textarea'
+
+interface AgentOption {
+  id: string
+  name: string
+  type: string
+  description: string
+}
+
+interface BriefItem {
+  id: string
+  kind: 'task' | 'reminder' | 'approval' | 'task_loop' | 'goal' | 'inbox'
+  title: string
+  detail: string
+  priority: 'urgent' | 'high' | 'medium' | 'low'
+  dueAt: string | null
+  overdue: boolean
+}
+
+interface PersonalBrief {
+  generatedAt: string
+  windowHours: number
+  profile: Array<{ label: string; content: string; version: number }>
+  attention: BriefItem[]
+  counts: {
+    overdueTasks: number
+    openTasks: number
+    upcomingReminders: number
+    pendingApprovals: number
+    activeTaskLoops: number
+    activeGoals: number
+    inboxItems: number
+    urgentInbox: number
+  }
+  nextActions: string[]
+}
+
+interface InboxItem {
+  id: string
+  source: 'email' | 'matrix' | 'calendar' | 'document' | 'manual' | 'webhook'
+  kind: 'message' | 'event' | 'document' | 'mention' | 'task'
+  title: string
+  summary: string
+  content: string
+  sender: string
+  url: string
+  status: 'unread' | 'reading' | 'done' | 'archived' | 'snoozed'
+  priority: 'low' | 'medium' | 'high' | 'urgent'
+  occurredAt: string | null
+  dueAt: string | null
+  snoozedUntil: string | null
+}
+
+interface PersonalConnector {
+  id: string
+  type: string
+  name: string
+  enabled: boolean
+  status: 'idle' | 'syncing' | 'error'
+  lastSyncAt: string | null
+  lastError: string
+}
+
+interface MemoryRevision {
+  id: string
+  label: string
+  action: 'create' | 'update' | 'delete'
+  contentBefore: string
+  contentAfter: string
+  version: number
+  createdAt: string
+}
+
+interface ProfileSuggestion {
+  label: string
+  content: string
+  reason: string
+  confidence: number
+  evidenceCount: number
+}
+
+interface PersonalReview {
+  generatedAt: string
+  windowDays: number
+  metrics: {
+    completedGoals: number
+    activeGoals: number
+    completedTasks: number
+    failedTasks: number
+    positiveFeedback: number
+    negativeFeedback: number
+    corrections: number
+    pendingApprovals: number
+  }
+  highlights: string[]
+  risks: string[]
+  nextWeekFocus: string[]
+}
+
+interface GoalStep {
+  id: string
+  position: number
+  title: string
+  description: string
+  status: 'pending' | 'running' | 'completed' | 'failed'
+  result: string
+}
+
+interface PersonalGoal {
+  id: string
+  title: string
+  description: string
+  successCriteria: string
+  status: 'active' | 'waiting_user' | 'paused' | 'completed' | 'cancelled'
+  priority: 'low' | 'medium' | 'high' | 'urgent'
+  autonomyLevel: 'suggest' | 'confirm' | 'autonomous'
+  progress: number
+  deadline: string | null
+  lastSummary: string
+  steps: GoalStep[]
+}
+
+const KIND_META: Record<BriefItem['kind'], { label: string; icon: typeof Target; color: string }> = {
+  task: { label: '任务', icon: CheckCircle2, color: 'text-emerald-500' },
+  reminder: { label: '提醒', icon: Clock3, color: 'text-blue-500' },
+  approval: { label: '待审批', icon: AlertTriangle, color: 'text-amber-500' },
+  task_loop: { label: '持续任务', icon: RefreshCw, color: 'text-violet-500' },
+  goal: { label: '长期目标', icon: Target, color: 'text-cyan-500' },
+  inbox: { label: '收件箱', icon: Inbox, color: 'text-orange-500' },
+}
+
+const INBOX_SOURCE_LABEL: Record<InboxItem['source'], string> = {
+  email: '邮件',
+  matrix: 'Matrix',
+  calendar: '日历',
+  document: '文档',
+  manual: '手动',
+  webhook: 'Webhook',
+}
+
+const GOAL_STATUS: Record<PersonalGoal['status'], { label: string; className: string }> = {
+  active: { label: '推进中', className: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' },
+  waiting_user: { label: '等待确认', className: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' },
+  paused: { label: '已暂停', className: 'bg-slate-500/10 text-slate-600 dark:text-slate-300' },
+  completed: { label: '已完成', className: 'bg-blue-500/10 text-blue-600 dark:text-blue-400' },
+  cancelled: { label: '已取消', className: 'bg-red-500/10 text-red-600 dark:text-red-400' },
+}
+
+const PRIORITY_LABEL = { urgent: '紧急', high: '高', medium: '中', low: '低' }
+const AUTONOMY_LABEL = { suggest: '只建议', confirm: '确认后推进', autonomous: '后台自主推进' }
+
+function formatTime(value: string | null): string {
+  if (!value) return '未设置'
+  return new Date(value).toLocaleString('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+export function PersonalView() {
+  const { selectedAgentId, setSelectedAgentId, setView } = useAppStore()
+  const [agents, setAgents] = useState<AgentOption[]>([])
+  const [agentId, setAgentId] = useState('')
+  const [brief, setBrief] = useState<PersonalBrief | null>(null)
+  const [review, setReview] = useState<PersonalReview | null>(null)
+  const [goals, setGoals] = useState<PersonalGoal[]>([])
+  const [inboxItems, setInboxItems] = useState<InboxItem[]>([])
+  const [connectors, setConnectors] = useState<PersonalConnector[]>([])
+  const [showConnectorForm, setShowConnectorForm] = useState(false)
+  const [connectorForm, setConnectorForm] = useState({ name: '', url: '' })
+  const [revisions, setRevisions] = useState<MemoryRevision[]>([])
+  const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState('')
+  const [showGoalForm, setShowGoalForm] = useState(false)
+  const [editingBlock, setEditingBlock] = useState<string | null>(null)
+  const [blockDraft, setBlockDraft] = useState('')
+  const [showBlockForm, setShowBlockForm] = useState(false)
+  const [blockForm, setBlockForm] = useState({ label: '', content: '' })
+  const [profileSuggestions, setProfileSuggestions] = useState<ProfileSuggestion[]>([])
+  const [profileSuggestionNote, setProfileSuggestionNote] = useState('')
+  const [profileBusy, setProfileBusy] = useState(false)
+  const [goalForm, setGoalForm] = useState({
+    title: '',
+    description: '',
+    successCriteria: '',
+    priority: 'medium',
+    autonomyLevel: 'confirm',
+    deadline: '',
+  })
+
+  useEffect(() => {
+    api<{ agents: AgentOption[] }>('/api/agents')
+      .then((result) => {
+        const sorted = [...result.agents].sort((left, right) => {
+          if (left.type === 'personal' && right.type !== 'personal') return -1
+          if (left.type !== 'personal' && right.type === 'personal') return 1
+          return left.name.localeCompare(right.name)
+        })
+        setAgents(sorted)
+        const preferred = sorted.find((agent) => agent.id === selectedAgentId)
+          || sorted.find((agent) => agent.type === 'personal')
+          || sorted[0]
+        if (preferred) {
+          setAgentId(preferred.id)
+          setSelectedAgentId(preferred.id)
+        }
+      })
+      .catch((error) => toast.error('加载智能体失败', { description: (error as Error).message }))
+      .finally(() => setLoading(false))
+  }, [selectedAgentId, setSelectedAgentId])
+
+  const loadData = useCallback(async (targetAgentId: string) => {
+    if (!targetAgentId) return
+    try {
+      const [briefResult, goalsResult, reviewResult, inboxResult, privacyResult, connectorsResult] = await Promise.all([
+        api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
+        api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
+        api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
+        api<{ items: InboxItem[] }>(`/api/agents/${targetAgentId}/personal/inbox`),
+        api<{ revisions: MemoryRevision[] }>(`/api/agents/${targetAgentId}/personal/privacy?limit=50`),
+        api<{ connectors: PersonalConnector[] }>(`/api/agents/${targetAgentId}/personal/connectors`),
+      ])
+      setBrief(briefResult)
+      setGoals(goalsResult.goals)
+      setReview(reviewResult)
+      setInboxItems(inboxResult.items)
+      setRevisions(privacyResult.revisions)
+      setConnectors(connectorsResult.connectors)
+    } catch (error) {
+      toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!agentId) return
+    const timer = window.setTimeout(() => {
+      void loadData(agentId)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [agentId, loadData])
+
+  const currentAgent = useMemo(() => agents.find((agent) => agent.id === agentId), [agents, agentId])
+
+  const changeAgent = (nextId: string) => {
+    setLoading(true)
+    setAgentId(nextId)
+    setSelectedAgentId(nextId)
+  }
+
+  const createGoal = async () => {
+    if (!agentId || !goalForm.title.trim()) {
+      toast.error('请填写目标标题')
+      return
+    }
+    setBusy('create-goal')
+    try {
+      await api(`/api/agents/${agentId}/personal/goals`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...goalForm,
+          deadline: goalForm.deadline ? new Date(goalForm.deadline).toISOString() : null,
+        }),
+      })
+      toast.success('长期目标已创建', { description: 'Personal Agent 将在后台按步骤推进。' })
+      setShowGoalForm(false)
+      setGoalForm({ title: '', description: '', successCriteria: '', priority: 'medium', autonomyLevel: 'confirm', deadline: '' })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('创建目标失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const goalAction = async (goal: PersonalGoal, action: 'advance' | 'pause' | 'resume' | 'cancel') => {
+    if (!agentId) return
+    setBusy(`${action}-${goal.id}`)
+    try {
+      if (action === 'advance') {
+        await api(`/api/agents/${agentId}/personal/goals/${goal.id}/advance`, { method: 'POST' })
+        toast.success('已触发下一步推进')
+      } else {
+        const status = action === 'pause' ? 'paused' : action === 'resume' ? 'active' : 'cancelled'
+        await api(`/api/agents/${agentId}/personal/goals/${goal.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status }),
+        })
+        toast.success(action === 'pause' ? '目标已暂停' : action === 'resume' ? '目标已恢复' : '目标已取消')
+      }
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('目标操作失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const retryGoalStep = async (goal: PersonalGoal, stepId: string) => {
+    if (!agentId) return
+    setBusy(`retry-${goal.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/goals/${goal.id}/retry`, {
+        method: 'POST',
+        body: JSON.stringify({ stepId }),
+      })
+      toast.success('已重置失败步骤', { description: 'Personal Agent 会在下一轮巡检中重新尝试。' })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('重试失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const saveMemoryBlock = async (label: string, content: string) => {
+    if (!agentId || !label.trim()) {
+      toast.error('记忆块名称不能为空')
+      return
+    }
+    setBusy(`memory-${label}`)
+    try {
+      await api(`/api/agents/${agentId}/memory-blocks`, {
+        method: 'PUT',
+        body: JSON.stringify({ label, content, pinned: true }),
+      })
+      toast.success('记忆已更新', { description: '后续对话会优先使用这条常驻记忆。' })
+      setEditingBlock(null)
+      setBlockDraft('')
+      setShowBlockForm(false)
+      setBlockForm({ label: '', content: '' })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('保存记忆失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const deleteMemoryBlock = async (label: string) => {
+    if (!agentId) return
+    setBusy(`memory-${label}`)
+    try {
+      await api(`/api/agents/${agentId}/memory-blocks?label=${encodeURIComponent(label)}`, {
+        method: 'DELETE',
+      })
+      toast.success('已忘记这条记忆')
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('删除记忆失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const discoverProfileSuggestions = async () => {
+    if (!agentId) return
+    setProfileBusy(true)
+    try {
+      const result = await api<{
+        suggestions: ProfileSuggestion[]
+        evidenceCount: number
+        reason: string
+      }>(`/api/agents/${agentId}/personal/profile/suggestions`, { method: 'POST' })
+      setProfileSuggestions(result.suggestions)
+      setProfileSuggestionNote(result.reason)
+    } catch (error) {
+      toast.error('提炼画像失败', { description: (error as Error).message })
+    } finally {
+      setProfileBusy(false)
+    }
+  }
+
+  const applyProfileSuggestion = async (suggestion: ProfileSuggestion) => {
+    const existing = brief?.profile.find((block) => block.label === suggestion.label)?.content || ''
+    const merged = existing
+      ? `${existing}\n- ${suggestion.content}`
+      : suggestion.content
+    await saveMemoryBlock(suggestion.label, merged)
+    setProfileSuggestions((items) => items.filter((item) => item !== suggestion))
+  }
+
+  const inboxAction = async (item: InboxItem, action: 'done' | 'archive' | 'snooze' | 'reading') => {
+    if (!agentId) return
+    setBusy(`inbox-${item.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/inbox/${item.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(
+          action === 'snooze'
+            ? { status: 'snoozed', snoozeHours: 4 }
+            : action === 'archive'
+              ? { status: 'archived' }
+              : { status: action === 'done' ? 'done' : 'reading' }
+        ),
+      })
+      toast.success(
+        action === 'snooze' ? '已静音 4 小时'
+          : action === 'archive' ? '事件已归档'
+            : action === 'done' ? '事件已完成'
+              : '已标记为处理中'
+      )
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('收件箱操作失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const convertInboxToTask = async (item: InboxItem) => {
+    if (!agentId) return
+    setBusy(`inbox-${item.id}`)
+    try {
+      const result = await api<{ task: { id: string } }>(
+        `/api/agents/${agentId}/personal/inbox/${item.id}/convert`,
+        { method: 'POST' }
+      )
+      toast.success('已转为任务', { description: `任务 ${result.task.id} 已进入执行队列。` })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('转为任务失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const addConnector = async () => {
+    if (!agentId || !connectorForm.name.trim() || !connectorForm.url.trim()) {
+      toast.error('请填写连接器名称和 iCal 地址')
+      return
+    }
+    setBusy('add-connector')
+    try {
+      await api(`/api/agents/${agentId}/personal/connectors`, {
+        method: 'POST',
+        body: JSON.stringify(connectorForm),
+      })
+      toast.success('连接器已添加', { description: '日历事件会在下一轮同步进入收件箱。' })
+      setShowConnectorForm(false)
+      setConnectorForm({ name: '', url: '' })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('添加连接器失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const connectorAction = async (connector: PersonalConnector, action: 'sync' | 'toggle' | 'delete') => {
+    if (!agentId) return
+    setBusy(`connector-${connector.id}`)
+    try {
+      if (action === 'sync') {
+        const result = await api<{ imported?: number; error?: string }>(
+          `/api/agents/${agentId}/personal/connectors/${connector.id}/sync`,
+          { method: 'POST' }
+        )
+        if (result.error) toast.error('同步失败', { description: result.error })
+        else toast.success('同步完成', { description: `导入 ${result.imported || 0} 个日历事件。` })
+      } else if (action === 'toggle') {
+        await api(`/api/agents/${agentId}/personal/connectors/${connector.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ enabled: !connector.enabled }),
+        })
+      } else {
+        await api(`/api/agents/${agentId}/personal/connectors/${connector.id}`, { method: 'DELETE' })
+        toast.success('连接器已删除')
+      }
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('连接器操作失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  if (loading && agents.length === 0) {
+    return <div className="grid gap-4 lg:grid-cols-3">{[0, 1, 2].map((item) => <Skeleton key={item} className="h-40" />)}</div>
+  }
+
+  return (
+    <div className="space-y-6">
+      <section className="relative overflow-hidden rounded-2xl border border-blue-500/20 bg-gradient-to-br from-blue-500/10 via-cyan-500/5 to-transparent p-5 sm:p-6">
+        <div className="absolute right-6 top-4 h-32 w-32 rounded-full bg-cyan-400/10 blur-3xl" />
+        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-cyan-500 text-white shadow-lg shadow-blue-500/20">
+              <UserRound className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-semibold">Personal Agent 工作台</h2>
+                <Badge variant="secondary" className="bg-blue-500/10 text-blue-600 dark:text-blue-400">持续运行</Badge>
+              </div>
+              <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+                汇总今天最值得处理的事，并把跨天目标拆成可验证步骤在后台推进。重要动作仍由你确认。
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={agentId}
+              onChange={(event) => changeAgent(event.target.value)}
+              className="h-9 rounded-md border border-border bg-background px-3 text-sm"
+              aria-label="选择 Personal Agent"
+            >
+              {agents.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name}{agent.type === 'personal' ? ' · Personal' : ''}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setLoading(true)
+                void loadData(agentId)
+              }}
+              disabled={!agentId || loading}
+            >
+              <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', loading && 'animate-spin')} />
+              刷新
+            </Button>
+            <Button size="sm" onClick={() => setView('chat')} disabled={!agentId}>
+              <MessageSquare className="mr-1.5 h-3.5 w-3.5" />
+              和 {currentAgent?.name || '助理'} 对话
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+        {[
+          { label: '逾期任务', value: brief?.counts.overdueTasks || 0, icon: AlertTriangle, tone: 'text-red-500' },
+          { label: '待审批', value: brief?.counts.pendingApprovals || 0, icon: CheckCircle2, tone: 'text-amber-500' },
+          { label: '24h 提醒', value: brief?.counts.upcomingReminders || 0, icon: Clock3, tone: 'text-blue-500' },
+          { label: '持续任务', value: brief?.counts.activeTaskLoops || 0, icon: RefreshCw, tone: 'text-violet-500' },
+          { label: '长期目标', value: brief?.counts.activeGoals || 0, icon: Target, tone: 'text-cyan-500' },
+          { label: '收件箱', value: brief?.counts.inboxItems || 0, icon: Inbox, tone: 'text-orange-500' },
+        ].map((item) => (
+          <Card key={item.label} className="shadow-none">
+            <CardContent className="flex items-center justify-between p-4">
+              <div>
+                <div className="text-xs text-muted-foreground">{item.label}</div>
+                <div className="mt-1 text-2xl font-semibold">{item.value}</div>
+              </div>
+              <item.icon className={cn('h-5 w-5', item.tone)} />
+            </CardContent>
+          </Card>
+        ))}
+      </section>
+
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="space-y-5">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Sparkles className="h-4 w-4 text-blue-500" />
+                今日简报
+              </CardTitle>
+              <CardDescription>
+                {brief ? `未来 ${brief.windowHours} 小时 · ${new Date(brief.generatedAt).toLocaleString('zh-CN')}` : '正在生成'}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {brief?.nextActions.map((action) => (
+                <div key={action} className="flex items-start gap-2 rounded-lg border border-blue-500/15 bg-blue-500/5 p-3 text-sm">
+                  <Target className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
+                  <span>{action}</span>
+                </div>
+              ))}
+              <div className="space-y-2">
+                {(brief?.attention || []).map((item) => {
+                  const meta = KIND_META[item.kind]
+                  return (
+                    <div key={`${item.kind}-${item.id}`} className="flex items-start gap-3 rounded-lg border border-border/60 p-3">
+                      <meta.icon className={cn('mt-0.5 h-4 w-4 shrink-0', meta.color)} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium">{item.title}</span>
+                          {item.overdue && <Badge variant="destructive" className="h-4 px-1.5 text-[9px]">已逾期</Badge>}
+                          <Badge variant="outline" className="h-4 px-1.5 text-[9px]">{meta.label}</Badge>
+                        </div>
+                        {item.detail && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{item.detail}</p>}
+                        <div className="mt-1.5 flex items-center gap-1 text-[10px] text-muted-foreground">
+                          <CalendarClock className="h-3 w-3" />
+                          {formatTime(item.dueAt)} · {PRIORITY_LABEL[item.priority]}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+                {brief && brief.attention.length === 0 && (
+                  <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+                    今天没有紧急事项，可以专注长期目标。
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Inbox className="h-4 w-4 text-orange-500" />
+                统一收件箱
+              </CardTitle>
+              <CardDescription>邮件、IM、日历、文档和人工事件汇入同一处待处理队列</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex gap-1">
+                {[
+                  { key: 'pending' as const, label: '待处理' },
+                  { key: 'done' as const, label: '已完成' },
+                  { key: 'archived' as const, label: '已归档' },
+                ].map((tab) => (
+                  <Button
+                    key={tab.key}
+                    variant={inboxFilter === tab.key ? 'secondary' : 'ghost'}
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() => setInboxFilter(tab.key)}
+                  >
+                    {tab.label}
+                  </Button>
+                ))}
+              </div>
+              <div className="space-y-2">
+                {inboxItems
+                  .filter((item) => inboxFilter === 'pending'
+                    ? ['unread', 'reading', 'snoozed'].includes(item.status)
+                    : item.status === inboxFilter)
+                  .map((item) => (
+                    <div key={item.id} className="rounded-lg border border-border/60 p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium">{item.title}</span>
+                        <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                          {INBOX_SOURCE_LABEL[item.source]}
+                        </Badge>
+                        <Badge
+                          variant="secondary"
+                          className={cn(
+                            'h-4 px-1.5 text-[9px]',
+                            item.priority === 'urgent' && 'bg-red-500/10 text-red-600 dark:text-red-400',
+                            item.priority === 'high' && 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                          )}
+                        >
+                          {PRIORITY_LABEL[item.priority]}
+                        </Badge>
+                        {item.status === 'snoozed' && (
+                          <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                            静音至 {formatTime(item.snoozedUntil)}
+                          </Badge>
+                        )}
+                      </div>
+                      {(item.sender || item.summary) && (
+                        <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                          {[item.sender, item.summary].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
+                      <div className="mt-2 flex flex-wrap items-center gap-1">
+                        <span className="mr-auto text-[10px] text-muted-foreground">
+                          <CalendarClock className="mr-0.5 inline h-3 w-3" />
+                          {formatTime(item.dueAt || item.occurredAt)}
+                        </span>
+                        {item.url && (
+                          <Button size="sm" variant="ghost" className="h-6 text-[10px]" asChild>
+                            <a href={item.url} target="_blank" rel="noreferrer">
+                              <ExternalLink className="mr-1 h-3 w-3" />打开
+                            </a>
+                          </Button>
+                        )}
+                        {item.status === 'unread' && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 text-[10px]"
+                            onClick={() => inboxAction(item, 'reading')}
+                            disabled={busy === `inbox-${item.id}`}
+                          >
+                            处理中
+                          </Button>
+                        )}
+                        {inboxFilter === 'pending' && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-6 text-[10px]"
+                              onClick={() => convertInboxToTask(item)}
+                              disabled={busy === `inbox-${item.id}`}
+                            >
+                              <Play className="mr-1 h-3 w-3" />转为任务
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 text-[10px]"
+                              onClick={() => inboxAction(item, 'snooze')}
+                              disabled={busy === `inbox-${item.id}`}
+                            >
+                              <Moon className="mr-1 h-3 w-3" />静音
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-6 text-[10px]"
+                              onClick={() => inboxAction(item, 'done')}
+                              disabled={busy === `inbox-${item.id}`}
+                            >
+                              <CheckCircle2 className="mr-1 h-3 w-3" />完成
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 text-[10px]"
+                              onClick={() => inboxAction(item, 'archive')}
+                              disabled={busy === `inbox-${item.id}`}
+                            >
+                              归档
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                {inboxItems.filter((item) => inboxFilter === 'pending'
+                  ? ['unread', 'reading', 'snoozed'].includes(item.status)
+                  : item.status === inboxFilter).length === 0 && (
+                  <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+                    {inboxFilter === 'pending' ? '收件箱已清空，可以专注重要事项。' : '这里还没有记录。'}
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Cable className="h-4 w-4 text-teal-500" />
+                  连接器
+                </CardTitle>
+                <CardDescription>定时同步 iCal 日历，事件自动进入统一收件箱</CardDescription>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setShowConnectorForm((value) => !value)}>
+                <Plus className="mr-1 h-3 w-3" />添加
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {showConnectorForm && (
+                <div className="space-y-2 rounded-lg border border-teal-500/20 bg-teal-500/5 p-3">
+                  <Input
+                    placeholder="连接器名称，例如 工作日历"
+                    value={connectorForm.name}
+                    onChange={(event) => setConnectorForm((form) => ({ ...form, name: event.target.value }))}
+                  />
+                  <Input
+                    placeholder="https://example.com/calendar.ics"
+                    value={connectorForm.url}
+                    onChange={(event) => setConnectorForm((form) => ({ ...form, url: event.target.value }))}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => setShowConnectorForm(false)}>取消</Button>
+                    <Button size="sm" onClick={addConnector} disabled={busy === 'add-connector'}>
+                      <Plus className="mr-1 h-3 w-3" />保存连接器
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {connectors.map((connector) => (
+                <div key={connector.id} className="rounded-lg border border-border/60 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">{connector.name}</span>
+                    <Badge variant="outline" className="h-4 px-1.5 text-[9px]">iCal</Badge>
+                    <Badge
+                      variant="secondary"
+                      className={cn(
+                        'h-4 px-1.5 text-[9px]',
+                        connector.status === 'error' && 'bg-red-500/10 text-red-600 dark:text-red-400',
+                        connector.status === 'syncing' && 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                      )}
+                    >
+                      {connector.status === 'error' ? '同步失败' : connector.status === 'syncing' ? '同步中' : '正常'}
+                    </Badge>
+                    <span className="ml-auto text-[10px] text-muted-foreground">
+                      上次同步 {formatTime(connector.lastSyncAt)}
+                    </span>
+                  </div>
+                  {connector.lastError && <p className="mt-1 text-[10px] text-red-500">{connector.lastError}</p>}
+                  <div className="mt-2 flex flex-wrap items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 text-[10px]"
+                      onClick={() => connectorAction(connector, 'sync')}
+                      disabled={busy === `connector-${connector.id}`}
+                    >
+                      <RefreshCw className="mr-1 h-3 w-3" />立即同步
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 text-[10px]"
+                      onClick={() => connectorAction(connector, 'toggle')}
+                      disabled={busy === `connector-${connector.id}`}
+                    >
+                      {connector.enabled ? '暂停' : '启用'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 text-[10px] text-red-500"
+                      onClick={() => connectorAction(connector, 'delete')}
+                      disabled={busy === `connector-${connector.id}`}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                </div>
+              ))}
+              {connectors.length === 0 && !showConnectorForm && (
+                <p className="text-sm text-muted-foreground">还没有连接器。添加 iCal 地址后可自动同步日历。</p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <RefreshCw className="h-4 w-4 text-cyan-500" />
+                近 {review?.windowDays || 7} 天复盘
+              </CardTitle>
+              <CardDescription>从目标、任务和反馈中提炼成果、风险与下周重点</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[
+                  { label: '完成目标', value: review?.metrics.completedGoals || 0 },
+                  { label: '完成任务', value: review?.metrics.completedTasks || 0 },
+                  { label: '正向反馈', value: review?.metrics.positiveFeedback || 0 },
+                  { label: '需复盘', value: (review?.metrics.failedTasks || 0) + (review?.metrics.negativeFeedback || 0) },
+                ].map((item) => (
+                  <div key={item.label} className="rounded-lg bg-muted/40 p-2.5">
+                    <div className="text-lg font-semibold">{item.value}</div>
+                    <div className="text-[10px] text-muted-foreground">{item.label}</div>
+                  </div>
+                ))}
+              </div>
+              <div>
+                <div className="mb-1.5 text-xs font-medium">本周成果</div>
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  {(review?.highlights || []).map((item) => <li key={item}>• {item}</li>)}
+                </ul>
+              </div>
+              {review && review.risks.length > 0 && (
+                <div>
+                  <div className="mb-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">需要关注</div>
+                  <ul className="space-y-1 text-xs text-muted-foreground">
+                    {review.risks.map((item) => <li key={item}>• {item}</li>)}
+                  </ul>
+                </div>
+              )}
+              <div className="rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-3">
+                <div className="mb-1.5 text-xs font-medium text-cyan-700 dark:text-cyan-300">下周重点</div>
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  {(review?.nextWeekFocus || []).map((item) => <li key={item}>• {item}</li>)}
+                </ul>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="text-base">用户画像与偏好</CardTitle>
+                <CardDescription>来自常驻记忆块，可随时记住、纠正或忘记</CardDescription>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={discoverProfileSuggestions} disabled={profileBusy}>
+                  <Wand2 className={cn('mr-1 h-3 w-3', profileBusy && 'animate-spin')} />提炼
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setShowBlockForm((value) => !value)}>
+                  <Plus className="mr-1 h-3 w-3" />新增
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {(profileSuggestionNote || profileSuggestions.length > 0) && (
+                <div className="space-y-2 rounded-lg border border-violet-500/20 bg-violet-500/5 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium">画像建议</span>
+                    <span className="text-[10px] text-muted-foreground">{profileSuggestionNote}</span>
+                  </div>
+                  {profileSuggestions.map((suggestion) => (
+                    <div key={`${suggestion.label}-${suggestion.content}`} className="rounded-md bg-background/60 p-2">
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant="outline" className="h-4 px-1.5 text-[9px]">{suggestion.label}</Badge>
+                        <span className="text-[10px] text-muted-foreground">
+                          置信度 {Math.round(suggestion.confidence * 100)}%
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs">{suggestion.content}</p>
+                      {suggestion.reason && <p className="mt-0.5 text-[10px] text-muted-foreground">{suggestion.reason}</p>}
+                      <div className="mt-1.5 flex justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 text-[10px]"
+                          onClick={() => setProfileSuggestions((items) => items.filter((item) => item !== suggestion))}
+                        >
+                          忽略
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="h-6 text-[10px]"
+                          onClick={() => applyProfileSuggestion(suggestion)}
+                          disabled={busy === `memory-${suggestion.label}`}
+                        >
+                          <Save className="mr-1 h-3 w-3" />记住
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                  {profileSuggestions.length === 0 && (
+                    <p className="text-[11px] text-muted-foreground">暂无可应用的稳定偏好建议。</p>
+                  )}
+                </div>
+              )}
+              {showBlockForm && (
+                <div className="space-y-2 rounded-lg border border-blue-500/20 bg-blue-500/5 p-3">
+                  <Input
+                    placeholder="记忆名称，例如 communication_style"
+                    value={blockForm.label}
+                    onChange={(event) => setBlockForm((form) => ({ ...form, label: event.target.value }))}
+                  />
+                  <Textarea
+                    placeholder="写下希望助理长期记住的事实、偏好或边界"
+                    value={blockForm.content}
+                    onChange={(event) => setBlockForm((form) => ({ ...form, content: event.target.value }))}
+                    rows={3}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => setShowBlockForm(false)}>取消</Button>
+                    <Button
+                      size="sm"
+                      onClick={() => saveMemoryBlock(blockForm.label, blockForm.content)}
+                      disabled={busy === `memory-${blockForm.label}`}
+                    >
+                      <Save className="mr-1 h-3 w-3" />保存
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {(brief?.profile || []).map((block) => (
+                <div key={block.label} className="rounded-lg border border-border/60 p-3">
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="text-xs font-medium">{block.label}</span>
+                    <div className="flex items-center gap-1">
+                      <Badge variant="secondary" className="h-4 px-1.5 text-[9px]">v{block.version}</Badge>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-6 w-6"
+                        aria-label={`编辑 ${block.label}`}
+                        onClick={() => {
+                          setEditingBlock(block.label)
+                          setBlockDraft(block.content)
+                        }}
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-6 w-6 text-red-500"
+                        aria-label={`忘记 ${block.label}`}
+                        onClick={() => deleteMemoryBlock(block.label)}
+                        disabled={busy === `memory-${block.label}`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </Button>
+                    </div>
+                  </div>
+                  {editingBlock === block.label ? (
+                    <div className="mt-2 space-y-2">
+                      <Textarea
+                        value={blockDraft}
+                        onChange={(event) => setBlockDraft(event.target.value)}
+                        rows={3}
+                        aria-label={`编辑 ${block.label} 内容`}
+                      />
+                      <div className="flex justify-end gap-2">
+                        <Button variant="ghost" size="sm" onClick={() => setEditingBlock(null)}>取消</Button>
+                        <Button
+                          size="sm"
+                          onClick={() => saveMemoryBlock(block.label, blockDraft)}
+                          disabled={busy === `memory-${block.label}`}
+                        >
+                          <Save className="mr-1 h-3 w-3" />保存
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="whitespace-pre-wrap text-xs text-muted-foreground">{block.content || '暂无内容'}</p>
+                  )}
+                </div>
+              ))}
+              {brief?.profile.length === 0 && <p className="text-sm text-muted-foreground">还没有固定偏好，可在对话中明确告诉助理。</p>}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <History className="h-4 w-4 text-slate-500" />
+                  隐私与记忆审计
+                </CardTitle>
+                <CardDescription>查看每条画像的变更来源，并导出助理掌握的个人数据</CardDescription>
+              </div>
+              <Button size="sm" variant="outline" asChild disabled={!agentId}>
+                <a href={`/api/agents/${agentId}/personal/export`} download>
+                  <Download className="mr-1 h-3 w-3" />导出数据
+                </a>
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {revisions.slice(0, 8).map((revision) => (
+                <div key={revision.id} className="flex items-start gap-2 rounded-lg border border-border/60 p-2.5">
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      'mt-0.5 h-4 shrink-0 px-1.5 text-[9px]',
+                      revision.action === 'delete' && 'border-red-500/30 text-red-600 dark:text-red-400',
+                      revision.action === 'create' && 'border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
+                    )}
+                  >
+                    {revision.action === 'create' ? '新增' : revision.action === 'delete' ? '忘记' : '纠正'}
+                  </Badge>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-medium">{revision.label}</span>
+                      <span className="text-[10px] text-muted-foreground">v{revision.version}</span>
+                    </div>
+                    <p className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">
+                      {revision.action === 'delete'
+                        ? revision.contentBefore
+                        : revision.contentAfter}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-muted-foreground">{formatTime(revision.createdAt)}</p>
+                  </div>
+                </div>
+              ))}
+              {revisions.length === 0 && (
+                <p className="text-sm text-muted-foreground">还没有记忆变更记录。新增或纠正偏好后会显示在这里。</p>
+              )}
+              <p className="text-[10px] text-muted-foreground">
+                导出包含画像、记忆、目标、收件箱、任务、提醒和最近对话，不包含密钥、令牌或内部执行轨迹。
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+
+        <Card>
+          <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Target className="h-4 w-4 text-cyan-500" />
+                长期目标
+              </CardTitle>
+              <CardDescription>目标会在后台逐步推进，失败、完成或需要授权时回来找你</CardDescription>
+            </div>
+            <Button size="sm" onClick={() => setShowGoalForm((value) => !value)}>
+              <Plus className="mr-1.5 h-3.5 w-3.5" />
+              新目标
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {showGoalForm && (
+              <div className="space-y-3 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
+                <Input
+                  placeholder="目标标题，例如：三个月内建立个人知识管理系统"
+                  value={goalForm.title}
+                  onChange={(event) => setGoalForm((form) => ({ ...form, title: event.target.value }))}
+                />
+                <Textarea
+                  placeholder="补充背景、约束和已有资源"
+                  value={goalForm.description}
+                  onChange={(event) => setGoalForm((form) => ({ ...form, description: event.target.value }))}
+                  rows={3}
+                />
+                <Textarea
+                  placeholder="怎样算完成？写下可验证的成功标准"
+                  value={goalForm.successCriteria}
+                  onChange={(event) => setGoalForm((form) => ({ ...form, successCriteria: event.target.value }))}
+                  rows={2}
+                />
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <select
+                    value={goalForm.priority}
+                    onChange={(event) => setGoalForm((form) => ({ ...form, priority: event.target.value }))}
+                    className="h-9 rounded-md border border-border bg-background px-2 text-xs"
+                  >
+                    <option value="low">低优先级</option>
+                    <option value="medium">中优先级</option>
+                    <option value="high">高优先级</option>
+                    <option value="urgent">紧急</option>
+                  </select>
+                  <select
+                    value={goalForm.autonomyLevel}
+                    onChange={(event) => setGoalForm((form) => ({ ...form, autonomyLevel: event.target.value }))}
+                    className="h-9 rounded-md border border-border bg-background px-2 text-xs"
+                  >
+                    <option value="suggest">只建议</option>
+                    <option value="confirm">确认后推进</option>
+                    <option value="autonomous">后台自主推进</option>
+                  </select>
+                  <Input
+                    type="datetime-local"
+                    value={goalForm.deadline}
+                    onChange={(event) => setGoalForm((form) => ({ ...form, deadline: event.target.value }))}
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button variant="ghost" size="sm" onClick={() => setShowGoalForm(false)}>取消</Button>
+                  <Button size="sm" onClick={createGoal} disabled={busy === 'create-goal'}>
+                    {busy === 'create-goal' && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                    创建并规划步骤
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {goals.map((goal) => {
+              const status = GOAL_STATUS[goal.status]
+              const failedStep = goal.steps.find((step) => step.status === 'failed')
+              return (
+                <div key={goal.id} className="rounded-xl border border-border/70 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-medium">{goal.title}</h3>
+                        <Badge className={cn('border-0 text-[10px]', status.className)}>{status.label}</Badge>
+                        <Badge variant="outline" className="text-[10px]">{PRIORITY_LABEL[goal.priority]}</Badge>
+                      </div>
+                      {goal.description && <p className="mt-1 text-xs text-muted-foreground">{goal.description}</p>}
+                    </div>
+                    <span className="text-sm font-semibold">{goal.progress}%</span>
+                  </div>
+                  <Progress value={goal.progress} className="mt-3 h-1.5" />
+                  <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
+                    {goal.steps.map((step) => (
+                      <div key={step.id} className="flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-xs">
+                        {step.status === 'completed' ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                        ) : step.status === 'running' ? (
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" />
+                        ) : step.status === 'failed' ? (
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                        ) : (
+                          <Clock3 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        )}
+                        <span className={cn('truncate', step.status === 'completed' && 'text-muted-foreground line-through')}>{step.title}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <span className="mr-auto text-[11px] text-muted-foreground">
+                      {AUTONOMY_LABEL[goal.autonomyLevel]} · {formatTime(goal.deadline)}
+                    </span>
+                    {goal.status === 'active' && (
+                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => goalAction(goal, 'advance')} disabled={busy === `advance-${goal.id}`}>
+                        <Play className="mr-1 h-3 w-3" />推进
+                      </Button>
+                    )}
+                    {goal.status === 'waiting_user' && (
+                      <Button size="sm" className="h-7 text-xs" onClick={() => goalAction(goal, 'resume')} disabled={busy === `resume-${goal.id}`}>
+                        <Play className="mr-1 h-3 w-3" />确认并启动
+                      </Button>
+                    )}
+                    {failedStep && goal.status !== 'completed' && goal.status !== 'cancelled' && (
+                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => retryGoalStep(goal, failedStep.id)} disabled={busy === `retry-${goal.id}`}>
+                        <RotateCcw className="mr-1 h-3 w-3" />重试失败步骤
+                      </Button>
+                    )}
+                    {(goal.status === 'active' || goal.status === 'waiting_user') && (
+                      <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => goalAction(goal, 'pause')} disabled={busy === `pause-${goal.id}`}>
+                        <Pause className="mr-1 h-3 w-3" />暂停
+                      </Button>
+                    )}
+                    {goal.status === 'paused' && (
+                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => goalAction(goal, 'resume')} disabled={busy === `resume-${goal.id}`}>
+                        <Play className="mr-1 h-3 w-3" />恢复
+                      </Button>
+                    )}
+                    {goal.status !== 'completed' && goal.status !== 'cancelled' && (
+                      <Button size="sm" variant="ghost" className="h-7 text-xs text-red-500" onClick={() => goalAction(goal, 'cancel')} disabled={busy === `cancel-${goal.id}`}>
+                        <X className="mr-1 h-3 w-3" />取消
+                      </Button>
+                    )}
+                  </div>
+                  {goal.lastSummary && <p className="mt-2 text-[11px] text-muted-foreground">最近进展：{goal.lastSummary}</p>}
+                </div>
+              )
+            })}
+            {goals.length === 0 && !showGoalForm && (
+              <div className="rounded-xl border border-dashed p-8 text-center">
+                <Target className="mx-auto h-8 w-8 text-muted-foreground/50" />
+                <p className="mt-2 text-sm font-medium">还没有长期目标</p>
+                <p className="mt-1 text-xs text-muted-foreground">告诉助理你想完成什么，它会拆成步骤并持续推进。</p>
+                <Button size="sm" className="mt-3" onClick={() => setShowGoalForm(true)}>
+                  <Plus className="mr-1.5 h-3.5 w-3.5" />创建第一个目标
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  )
+}

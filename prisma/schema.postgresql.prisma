@@ -95,6 +95,10 @@ model Agent {
   memoryRebalanceLogs  MemoryRebalanceLog[]
   memoryFeedbacks      MemoryFeedback[]
   metaSkillConfig      MetaSkillConfig?
+  personalGoals        PersonalGoal[]
+  personalInboxItems   PersonalInboxItem[]
+  memoryBlockRevisions MemoryBlockRevision[]
+  personalConnectors   PersonalConnector[]
   parentSubagentTasks SubagentTask[] @relation("ParentSubagentTasks")
   childSubagentTasks  SubagentTask[] @relation("ChildSubagentTasks")
 
@@ -723,4 +727,108 @@ model MetaSkillConfig {
   controlEvolutionEnabled    Boolean  @default(false)
   updatedAt                  DateTime @updatedAt
   agent                      Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+}
+
+model PersonalGoal {
+  id              String   @id @default(cuid())
+  agentId         String
+  createdBy       String   @default("")
+  title           String
+  description     String   @default("")
+  successCriteria String   @default("")
+  status          String   @default("active")
+  priority        String   @default("medium")
+  autonomyLevel   String   @default("confirm")
+  progress        Int      @default(0)
+  deadline        DateTime?
+  nextReviewAt    DateTime @default(now())
+  lastReviewAt    DateTime?
+  leaseExpiresAt  DateTime?
+  lastSummary     String   @default("")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  steps           PersonalGoalStep[]
+
+  @@index([agentId, status, nextReviewAt])
+  @@index([agentId, createdAt])
+}
+
+model PersonalGoalStep {
+  id          String    @id @default(cuid())
+  goalId      String
+  position    Int
+  title       String
+  description String    @default("")
+  status      String    @default("pending")
+  taskId      String    @default("")
+  result      String    @default("")
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  goal        PersonalGoal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@unique([goalId, position])
+  @@index([goalId, status])
+}
+
+model PersonalInboxItem {
+  id           String    @id @default(cuid())
+  agentId      String
+  source       String    @default("manual")
+  externalId   String?
+  kind         String    @default("message")
+  title        String
+  summary      String    @default("")
+  content      String    @default("")
+  sender       String    @default("")
+  url          String    @default("")
+  status       String    @default("unread")
+  priority     String    @default("medium")
+  occurredAt   DateTime?
+  dueAt        DateTime?
+  snoozedUntil DateTime?
+  metadata     String    @default("{}")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  agent        Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, source, externalId])
+  @@index([agentId, status, dueAt])
+  @@index([agentId, source, occurredAt])
+}
+
+model MemoryBlockRevision {
+  id            String   @id @default(cuid())
+  agentId       String
+  label         String
+  action        String
+  contentBefore String   @default("")
+  contentAfter  String   @default("")
+  version       Int      @default(0)
+  changedBy     String   @default("")
+  createdAt     DateTime @default(now())
+  agent         Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, createdAt])
+  @@index([agentId, label, createdAt])
+}
+
+model PersonalConnector {
+  id         String    @id @default(cuid())
+  agentId    String
+  type       String    @default("ical")
+  name       String
+  configEnc  String    @default("")
+  enabled    Boolean   @default(true)
+  status     String    @default("idle")
+  lastSyncAt DateTime?
+  lastError  String    @default("")
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  agent      Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, enabled])
+  @@index([enabled, lastSyncAt])
 }

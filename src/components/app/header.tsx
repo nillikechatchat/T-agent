@@ -13,6 +13,7 @@ const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
   agents: { title: '智能体管理', subtitle: '创建、配置与编排智能体' },
   chat: { title: '智能体对话', subtitle: '与智能体进行多轮交互' },
   tasks: { title: '任务编排', subtitle: '任务分配、跟踪与执行' },
+  personal: { title: 'Personal Agent', subtitle: '今日简报、长期目标与后台推进' },
   workflows: { title: '工作流编排', subtitle: '多智能体协作画布' },
   skills: { title: '技能管理', subtitle: '技能与模板管理' },
   knowledge: { title: '知识库', subtitle: '文档管理与智能体调用' },

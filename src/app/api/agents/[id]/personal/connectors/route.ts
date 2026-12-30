@@ -1,0 +1,41 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { requireAgentAccess, requireAgentWriteAccess } from '@/lib/agent-access'
+import { createPersonalConnector, listPersonalConnectors } from '@/lib/personal-connectors'
+import { requireSession } from '@/lib/session-guard'
+
+export const dynamic = 'force-dynamic'
+
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  const { id } = await params
+  if (!await requireAgentAccess(id, session)) return NextResponse.json({ error: '未找到' }, { status: 404 })
+  return NextResponse.json({ connectors: await listPersonalConnectors(id) })
+}
+
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  const { id } = await params
+  if (!await requireAgentWriteAccess(id, session)) {
+    return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
+  }
+  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  if (typeof body.name !== 'string' || !body.name.trim()) {
+    return NextResponse.json({ error: 'name 必填' }, { status: 400 })
+  }
+  if (typeof body.url !== 'string' || !body.url.trim()) {
+    return NextResponse.json({ error: 'url 必填' }, { status: 400 })
+  }
+  try {
+    const connector = await createPersonalConnector({
+      agentId: id,
+      name: body.name,
+      url: body.url,
+      type: 'ical',
+    })
+    return NextResponse.json({ connector }, { status: 201 })
+  } catch (error) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 400 })
+  }
+}

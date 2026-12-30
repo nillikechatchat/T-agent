@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   approvalFindMany: vi.fn(),
   taskLoopFindMany: vi.fn(),
   memoryBlockFindMany: vi.fn(),
+  personalGoalFindMany: vi.fn(),
+  personalInboxFindMany: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -15,6 +17,8 @@ vi.mock('@/lib/db', () => ({
     approvalSnapshot: { findMany: mocks.approvalFindMany },
     taskLoop: { findMany: mocks.taskLoopFindMany },
     memoryBlock: { findMany: mocks.memoryBlockFindMany },
+    personalGoal: { findMany: mocks.personalGoalFindMany },
+    personalInboxItem: { findMany: mocks.personalInboxFindMany },
   },
 }))
 
@@ -73,6 +77,31 @@ describe('personal agent brief', () => {
     mocks.memoryBlockFindMany.mockResolvedValue([
       { label: 'user_prefs', content: '偏好简洁直接的回复', version: 3 },
     ])
+    mocks.personalGoalFindMany.mockResolvedValue([
+      {
+        id: 'goal-1',
+        title: '完成个人知识库',
+        description: '整理长期资料',
+        progress: 40,
+        priority: 'high',
+        status: 'active',
+        deadline: new Date('2026-12-20T00:00:00.000Z'),
+        lastSummary: '已完成资料盘点',
+      },
+    ])
+    mocks.personalInboxFindMany.mockResolvedValue([
+      {
+        id: 'inbox-1',
+        title: '投资人邮件：Q4 数据',
+        summary: '需要 48 小时内有初步回复',
+        content: '请确认以上数据',
+        sender: 'investor@example.com',
+        priority: 'urgent',
+        status: 'unread',
+        dueAt: new Date('2026-12-12T07:00:00.000Z'),
+        occurredAt: new Date('2026-12-12T06:30:00.000Z'),
+      },
+    ])
   })
 
   it('builds a prioritized personal brief from isolated agent data', async () => {
@@ -85,14 +114,23 @@ describe('personal agent brief', () => {
       upcomingReminders: 1,
       pendingApprovals: 1,
       activeTaskLoops: 1,
+      activeGoals: 1,
+      inboxItems: 1,
+      urgentInbox: 1,
     })
     expect(brief.attention[0]).toEqual(expect.objectContaining({
-      id: 'task-overdue',
+      id: 'inbox-1',
+      kind: 'inbox',
+      priority: 'urgent',
       overdue: true,
     }))
-    expect(brief.attention[1].kind).toBe('approval')
+    expect(brief.attention.some((item) => item.id === 'task-overdue' && item.overdue)).toBe(true)
+    expect(brief.attention.some((item) => item.kind === 'approval')).toBe(true)
     expect(brief.profile[0].label).toBe('user_prefs')
     expect(brief.nextActions[0]).toContain('待审批')
+    expect(brief.nextActions.some((action) => action.includes('高优先级收件箱事件'))).toBe(true)
+    expect(brief.attention.some((item) => item.kind === 'goal')).toBe(true)
+    expect(brief.attention.some((item) => item.kind === 'inbox' && item.overdue)).toBe(true)
     expect(mocks.taskFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ agentId: 'personal-1' }),
     }))

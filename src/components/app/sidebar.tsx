@@ -24,6 +24,7 @@ import {
   Brain,
   Newspaper,
   FileText,
+  UserRound,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -55,6 +56,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'agents', label: '智能体', icon: Bot, desc: '创建与管理智能体', group: '核心' },
   { key: 'chat', label: '对话', icon: MessageSquare, desc: '与智能体实时对话', group: '核心' },
   { key: 'tasks', label: '任务', icon: CheckSquare, desc: '任务跟踪与待办', group: '核心' },
+  { key: 'personal', label: 'Personal', icon: UserRound, desc: '个人简报、长期目标与主动推进', group: '核心', isNew: true },
   // 编排区
   { key: 'workflows', label: '工作流', icon: Workflow, desc: '多智能体协作画布', group: '编排' },
   // 生态区

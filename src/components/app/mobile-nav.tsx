@@ -28,6 +28,7 @@ export function MobileNav() {
   const [showMore, setShowMore] = useState(false)
 
   const moreItems: Array<{ key: ViewKey; label: string }> = [
+    { key: 'personal', label: 'Personal' },
     { key: 'workflows', label: '工作流' },
   { key: 'skills',    label: '技能管理' },
     { key: 'knowledge', label: '知识库' },

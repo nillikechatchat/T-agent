@@ -89,6 +89,10 @@ model Agent {
   collabModeConfig     CollabModeConfig?
   memoryGrowthLogs     MemoryGrowthLog[]
   prospectiveMemories  ProspectiveMemory[]
+  personalGoals        PersonalGoal[]
+  personalInboxItems   PersonalInboxItem[]
+  memoryBlockRevisions MemoryBlockRevision[]
+  personalConnectors   PersonalConnector[]
   parentSubagentTasks  SubagentTask[] @relation("ParentSubagentTasks")
   childSubagentTasks   SubagentTask[] @relation("ChildSubagentTasks")
 
@@ -1273,4 +1277,121 @@ model MemoryGrowthLog {
   createdAt       DateTime @default(now())
 
   @@index([agentId, createdAt])
+}
+
+// ====================================================
+// Personal Agent：持久目标与后台推进
+// ====================================================
+model PersonalGoal {
+  id              String   @id @default(cuid())
+  agentId         String
+  createdBy       String   @default("")
+  title           String
+  description     String   @default("")
+  successCriteria String   @default("")
+  status          String   @default("active") // active, waiting_user, paused, completed, cancelled
+  priority        String   @default("medium") // low, medium, high, urgent
+  autonomyLevel   String   @default("confirm") // suggest, confirm, autonomous
+  progress        Int      @default(0)
+  deadline        DateTime?
+  nextReviewAt    DateTime @default(now())
+  lastReviewAt    DateTime?
+  leaseExpiresAt  DateTime?
+  lastSummary     String   @default("")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  steps           PersonalGoalStep[]
+
+  @@index([agentId, status, nextReviewAt])
+  @@index([agentId, createdAt])
+}
+
+model PersonalGoalStep {
+  id          String    @id @default(cuid())
+  goalId      String
+  position    Int
+  title       String
+  description String    @default("")
+  status      String    @default("pending") // pending, running, completed, failed
+  taskId      String    @default("")
+  result      String    @default("")
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  goal        PersonalGoal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@unique([goalId, position])
+  @@index([goalId, status])
+}
+
+// ====================================================
+// Personal Agent：统一收件箱
+// 把邮件、IM、日历、文档与人工事件统一为待处理事件
+// ====================================================
+model PersonalInboxItem {
+  id           String    @id @default(cuid())
+  agentId      String
+  source       String    @default("manual") // email, matrix, calendar, document, manual, webhook
+  externalId   String?
+  kind         String    @default("message") // message, event, document, mention, task
+  title        String
+  summary      String    @default("")
+  content      String    @default("")
+  sender       String    @default("")
+  url          String    @default("")
+  status       String    @default("unread") // unread, reading, done, archived, snoozed
+  priority     String    @default("medium") // low, medium, high, urgent
+  occurredAt   DateTime?
+  dueAt        DateTime?
+  snoozedUntil DateTime?
+  metadata     String    @default("{}")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  agent        Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, source, externalId])
+  @@index([agentId, status, dueAt])
+  @@index([agentId, source, occurredAt])
+}
+
+// ====================================================
+// Personal Agent：常驻记忆变更审计
+// ====================================================
+model MemoryBlockRevision {
+  id            String   @id @default(cuid())
+  agentId       String
+  label         String
+  action        String   // create, update, delete
+  contentBefore String   @default("")
+  contentAfter  String   @default("")
+  version       Int      @default(0)
+  changedBy     String   @default("")
+  createdAt     DateTime @default(now())
+  agent         Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, createdAt])
+  @@index([agentId, label, createdAt])
+}
+
+// ====================================================
+// Personal Agent：外部连接器
+// ====================================================
+model PersonalConnector {
+  id         String    @id @default(cuid())
+  agentId    String
+  type       String    @default("ical") // ical
+  name       String
+  configEnc  String    @default("") // 加密后的连接配置（URL 可能含私密 token）
+  enabled    Boolean   @default(true)
+  status     String    @default("idle") // idle, syncing, error
+  lastSyncAt DateTime?
+  lastError  String    @default("")
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  agent      Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, enabled])
+  @@index([enabled, lastSyncAt])
 }

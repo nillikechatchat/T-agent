@@ -5,6 +5,7 @@ export type ViewKey =
   | 'agents'
   | 'chat'
   | 'tasks'
+  | 'personal'    // Personal Agent 工作台（简报、长期目标与主动推进）
   | 'workflows'
   | 'skills'      // 合并原 templates（技能市场 + 模板）
   | 'knowledge'   // 知识库（文档管理 + 智能体调用）
