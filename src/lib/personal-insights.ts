@@ -40,6 +40,13 @@ export interface PersonalInsights {
   flywheel: {
     pendingCandidates: number
     byCategory: Array<{ category: string; count: number }>
+    recent: Array<{
+      id: string
+      category: string
+      source: string
+      summary: string
+      createdAt: string
+    }>
   }
   insights: string[]
 }
@@ -122,7 +129,7 @@ export async function buildPersonalInsights(
     todayKeys.push(localDateKey(day))
   }
 
-  const [planItems, pendingInbox, doneInbox, archivedInbox, activeGoals, completedSteps, acceptedBlocks, mutes, pendingCandidates, groupedCandidates] = await Promise.all([
+  const [planItems, pendingInbox, doneInbox, archivedInbox, activeGoals, completedSteps, acceptedBlocks, mutes, pendingCandidates, groupedCandidates, pendingList] = await Promise.all([
     db.personalInboxItem.findMany({
       where: {
         agentId,
@@ -153,6 +160,18 @@ export async function buildPersonalInsights(
       where: { agentId, status: 'pending' },
       _count: { _all: true },
     }).catch(() => [] as Array<{ category: string; _count: { _all: number } }>),
+    db.evaluationCandidate.findMany({
+      where: { agentId, status: 'pending' },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      select: { id: true, category: true, source: true, inputSummary: true, createdAt: true },
+    }).catch(() => [] as Array<{
+      id: string
+      category: string
+      source: string
+      inputSummary: string
+      createdAt: Date
+    }>),
   ])
 
   const planByDate = new Map<string, DailyPlanTrendEntry>()
@@ -219,6 +238,13 @@ export async function buildPersonalInsights(
       .map((row) => ({ category: row.category, count: row._count._all }))
       .sort((left, right) => right.count - left.count)
       .slice(0, 6),
+    recent: pendingList.map((candidate) => ({
+      id: candidate.id,
+      category: candidate.category,
+      source: candidate.source,
+      summary: candidate.inputSummary.slice(0, 160),
+      createdAt: candidate.createdAt.toISOString(),
+    })),
   }
 
   return {

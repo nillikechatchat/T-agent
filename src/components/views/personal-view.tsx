@@ -297,7 +297,11 @@ interface PersonalInsights {
   inbox: { pending: number; done: number; archived: number; convertedToTasks: number }
   goals: { active: number; stepsCompleted: number }
   schedule: { acceptedBlocks: number; activeMutes: number }
-  flywheel: { pendingCandidates: number; byCategory: Array<{ category: string; count: number }> }
+  flywheel: {
+    pendingCandidates: number
+    byCategory: Array<{ category: string; count: number }>
+    recent: Array<{ id: string; category: string; source: string; summary: string; createdAt: string }>
+  }
   insights: string[]
 }
 
@@ -882,6 +886,31 @@ export function PersonalView() {
     }
   }
 
+  const reviewFlywheelCandidate = async (candidateId: string, action: 'accept' | 'reject') => {
+    if (!agentId) return
+    setBusy(`candidate-${candidateId}-${action}`)
+    try {
+      const result = await api<{ advanced?: boolean; datasetVersion?: number }>(
+        `/api/agents/${agentId}/personal/insights/candidates/${candidateId}`,
+        { method: 'POST', body: JSON.stringify({ action }) }
+      )
+      if (action === 'accept') {
+        toast.success(`候选已进入评测集 v${result.datasetVersion ?? ''}`, {
+          description: result.advanced ? '已触发进化飞轮推进。' : '下次评估会纳入该样本。',
+        })
+      } else {
+        toast.success('候选已拒绝', { description: '不会进入评测集。' })
+      }
+      await loadData(agentId)
+    } catch (error) {
+      toast.error(action === 'accept' ? '接受候选失败' : '拒绝候选失败', {
+        description: (error as Error).message,
+      })
+    } finally {
+      setBusy('')
+    }
+  }
+
   const runInboxBatchTriage = async () => {
     if (!agentId) return
     setBatchBusy(true)
@@ -1334,6 +1363,34 @@ export function PersonalView() {
                     <Badge key={row.category} variant="outline" className="h-4 px-1.5 text-[9px]">
                       {row.category} · {row.count}
                     </Badge>
+                  ))}
+                </div>
+              )}
+              {insights.flywheel.recent.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-medium text-muted-foreground">待确认候选</p>
+                  {insights.flywheel.recent.map((candidate) => (
+                    <div key={candidate.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5 text-[11px]">
+                      <Badge variant="outline" className="h-4 px-1.5 text-[9px]">{candidate.category}</Badge>
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">{candidate.summary}</span>
+                      <Button
+                        size="sm"
+                        className="h-6 text-[10px]"
+                        onClick={() => void reviewFlywheelCandidate(candidate.id, 'accept')}
+                        disabled={busy === `candidate-${candidate.id}-accept`}
+                      >
+                        接受
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 text-[10px]"
+                        onClick={() => void reviewFlywheelCandidate(candidate.id, 'reject')}
+                        disabled={busy === `candidate-${candidate.id}-reject`}
+                      >
+                        拒绝
+                      </Button>
+                    </div>
                   ))}
                 </div>
               )}

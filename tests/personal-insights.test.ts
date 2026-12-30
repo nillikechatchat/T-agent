@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   taskCount: vi.fn(),
   candidateCount: vi.fn(),
   candidateGroupBy: vi.fn(),
+  candidateFindMany: vi.fn(),
   resolveActiveScheduleMutes: vi.fn(),
 }))
 
@@ -17,7 +18,11 @@ vi.mock('@/lib/db', () => ({
     personalGoal: { count: mocks.goalCount },
     personalGoalStep: { count: mocks.stepCount },
     task: { count: mocks.taskCount },
-    evaluationCandidate: { count: mocks.candidateCount, groupBy: mocks.candidateGroupBy },
+    evaluationCandidate: {
+      count: mocks.candidateCount,
+      groupBy: mocks.candidateGroupBy,
+      findMany: mocks.candidateFindMany,
+    },
   },
 }))
 vi.mock('@/lib/personal-schedule-mutes', () => ({
@@ -67,6 +72,22 @@ describe('personal insights', () => {
       { category: 'personal_daily_plan', _count: { _all: 3 } },
       { category: 'general', _count: { _all: 1 } },
     ])
+    mocks.candidateFindMany.mockResolvedValue([
+      {
+        id: 'cand-1',
+        category: 'personal_daily_plan',
+        source: 'execution_trace',
+        inputSummary: '每日计划 2026-12-29 已完成',
+        createdAt: new Date('2026-12-29T09:00:00.000Z'),
+      },
+      {
+        id: 'cand-2',
+        category: 'personal_inbox_email',
+        source: 'execution_trace',
+        inputSummary: '邮件转任务',
+        createdAt: new Date('2026-12-28T09:00:00.000Z'),
+      },
+    ])
     mocks.resolveActiveScheduleMutes.mockResolvedValue([
       { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T00:00:00.000Z' },
     ])
@@ -105,6 +126,26 @@ describe('personal insights', () => {
       { category: 'personal_daily_plan', count: 3 },
       { category: 'general', count: 1 },
     ])
+    expect(insights.flywheel.recent).toEqual([
+      {
+        id: 'cand-1',
+        category: 'personal_daily_plan',
+        source: 'execution_trace',
+        summary: '每日计划 2026-12-29 已完成',
+        createdAt: '2026-12-29T09:00:00.000Z',
+      },
+      {
+        id: 'cand-2',
+        category: 'personal_inbox_email',
+        source: 'execution_trace',
+        summary: '邮件转任务',
+        createdAt: '2026-12-28T09:00:00.000Z',
+      },
+    ])
+    expect(mocks.candidateFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { agentId: 'agent-1', status: 'pending' },
+      take: 5,
+    }))
     expect(mocks.inboxFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         agentId: 'agent-1',
@@ -123,12 +164,14 @@ describe('personal insights', () => {
   it('falls back gracefully when auxiliary queries fail', async () => {
     mocks.stepCount.mockRejectedValue(new Error('no relation'))
     mocks.candidateGroupBy.mockRejectedValue(new Error('db down'))
+    mocks.candidateFindMany.mockRejectedValue(new Error('db down'))
     mocks.resolveActiveScheduleMutes.mockRejectedValue(new Error('down'))
 
     const insights = await buildPersonalInsights('agent-1', { now, windowDays: 14 })
 
     expect(insights.goals.stepsCompleted).toBe(0)
     expect(insights.flywheel.byCategory).toEqual([])
+    expect(insights.flywheel.recent).toEqual([])
     expect(insights.schedule.activeMutes).toBe(0)
   })
 
@@ -141,7 +184,7 @@ describe('personal insights', () => {
       inbox: { total: 0, pending: 0, done: 0, archived: 0, convertedToTasks: 0 },
       goals: { active: 0, stepsCompleted: 0 },
       schedule: { acceptedBlocks: 0, activeMutes: 0 },
-      flywheel: { pendingCandidates: 0, byCategory: [] },
+      flywheel: { pendingCandidates: 0, byCategory: [], recent: [] },
     })
     expect(lines).toEqual(['每日计划已投递但还没有反馈，完成或跳过会回流到数据飞轮'])
 
@@ -150,7 +193,7 @@ describe('personal insights', () => {
       inbox: { total: 0, pending: 0, done: 0, archived: 0, convertedToTasks: 0 },
       goals: { active: 0, stepsCompleted: 0 },
       schedule: { acceptedBlocks: 0, activeMutes: 0 },
-      flywheel: { pendingCandidates: 0, byCategory: [] },
+      flywheel: { pendingCandidates: 0, byCategory: [], recent: [] },
     })
     expect(empty[0]).toContain('数据飞轮还在收集样本')
   })
