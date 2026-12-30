@@ -13,6 +13,7 @@ import {
   updatePersonalGoalStatus,
 } from '@/lib/personal-goals'
 import { convertInboxItemToTask } from '@/lib/personal-inbox'
+import { runInboxPatrolForAgent } from '@/lib/personal-inbox-patrol'
 import { buildPersonalInsights } from '@/lib/personal-insights'
 import { acceptScheduleBlock, buildPersonalSchedule } from '@/lib/personal-schedule'
 import { rankPersonalActionsWithMoonBit } from '@/lib/constraint/moonbit-runtime'
@@ -25,6 +26,7 @@ export type PersonalActionKind =
   | 'goal_advance'
   | 'goal_retry'
   | 'goal_confirm'
+  | 'patrol_run'
   | 'schedule_accept'
   | 'inbox_convert'
 
@@ -181,6 +183,21 @@ export async function buildPersonalActions(
         target: {},
       })
     }
+  }
+
+  if (insights.patrol.deliveryPending > 0) {
+    push({
+      id: 'patrol:deliver-pending',
+      key: `patrol_run:${insights.patrol.lastRunAt || 'pending'}`,
+      kind: 'patrol_run',
+      title: '重试巡检摘要投递',
+      detail: `上次巡检有 ${insights.patrol.deliveryPending} 条待确认建议，但推送通道未完成投递；重试会生成最新摘要并再次推送。`,
+      priority: 'high',
+      method: 'POST',
+      endpoint: `/api/agents/${agentId}/personal/inbox/patrol`,
+      body: {},
+      target: {},
+    })
   }
 
   if (dailyConfig && insights.weekly.riskLevel === 'risk') {
@@ -369,6 +386,22 @@ export async function executePersonalAction(
       return executionFailure(`投递未完成：${delivery.reason || 'unknown'}`)
     }
     return { ok: true, actionId, kind: action.kind, result: { delivered: true } }
+  }
+
+  if (action.kind === 'patrol_run') {
+    const digest = await runInboxPatrolForAgent(agentId, { now })
+    return {
+      ok: true,
+      actionId,
+      kind: action.kind,
+      result: {
+        dateKey: digest.dateKey,
+        scanned: digest.scanned,
+        triaged: digest.triaged,
+        pendingConfirm: digest.pendingConfirm.length,
+        pushed: digest.pushed,
+      },
+    }
   }
 
   if (action.kind === 'daily_plan_density') {

@@ -238,12 +238,12 @@ describe('personal inbox daily patrol', () => {
     mocks.inboxFindMany.mockResolvedValue([])
 
     const tooEarly = await runInboxPatrols(new Date(2026, 11, 30, 7, 30, 0))
-    expect(tooEarly).toEqual({ agents: 1, ran: 0, triaged: 0, pushed: 0 })
+    expect(tooEarly).toEqual({ agents: 1, ran: 0, triaged: 0, pushed: 0, deliveryPending: 0 })
     expect(mocks.inboxFindMany).not.toHaveBeenCalled()
 
     const morning = new Date(2026, 11, 30, 9, 0, 0)
     const first = await runInboxPatrols(morning)
-    expect(first).toEqual({ agents: 1, ran: 1, triaged: 0, pushed: 0 })
+    expect(first).toEqual({ agents: 1, ran: 1, triaged: 0, pushed: 0, deliveryPending: 0 })
 
     mocks.prefFindUnique.mockResolvedValue({
       value: JSON.stringify({
@@ -252,7 +252,7 @@ describe('personal inbox daily patrol', () => {
     })
     mocks.inboxFindMany.mockClear()
     const second = await runInboxPatrols(new Date(2026, 11, 30, 10, 0, 0))
-    expect(second).toEqual({ agents: 1, ran: 0, triaged: 0, pushed: 0 })
+    expect(second).toEqual({ agents: 1, ran: 0, triaged: 0, pushed: 0, deliveryPending: 0 })
     expect(mocks.inboxFindMany).not.toHaveBeenCalled()
   })
 
@@ -279,6 +279,36 @@ describe('personal inbox daily patrol', () => {
     expect(digest.counts.archive).toBe(1)
     expect(digest.pushed).toBe(false)
     expect(mocks.dispatchPersonalPush).not.toHaveBeenCalled()
+  })
+
+  it('marks the sweep as delivery pending when a pending digest cannot be pushed', async () => {
+    mocks.agentFindMany.mockResolvedValue([{ id: 'agent-1', createdBy: 'user-1' }])
+    mocks.inboxFindMany.mockResolvedValue([
+      inboxRow({
+        id: 'inbox-task',
+        title: '待确认任务',
+        priority: 'high',
+        metadata: JSON.stringify({
+          triage: {
+            actionType: 'task',
+            priority: 'high',
+            summary: '转任务',
+            generatedAt: NOW.toISOString(),
+          },
+        }),
+      }),
+    ])
+    mocks.dispatchPersonalPush.mockResolvedValue({ delivered: 0, failed: 0, skipped: 1 })
+
+    const result = await runInboxPatrols(NOW)
+
+    expect(result).toEqual({
+      agents: 1,
+      ran: 1,
+      triaged: 0,
+      pushed: 0,
+      deliveryPending: 1,
+    })
   })
 
   it('isolates per-item triage failures and still persists the digest', async () => {

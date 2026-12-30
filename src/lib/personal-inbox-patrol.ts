@@ -95,6 +95,7 @@ export interface InboxPatrolSweepResult {
   ran: number
   triaged: number
   pushed: number
+  deliveryPending: number
 }
 
 interface InboxPatrolState {
@@ -904,12 +905,13 @@ export async function runInboxPatrols(now = new Date()): Promise<InboxPatrolSwee
     createdBy: string | null
   }>
   if (now.getHours() < INBOX_PATROL_HOUR) {
-    return { agents: agents.length, ran: 0, triaged: 0, pushed: 0 }
+    return { agents: agents.length, ran: 0, triaged: 0, pushed: 0, deliveryPending: 0 }
   }
   const dateKey = inboxPatrolDateKey(now)
   let ran = 0
   let triaged = 0
   let pushed = 0
+  let deliveryPending = 0
   for (const agent of agents) {
     if (!agent.createdBy) continue
     try {
@@ -919,9 +921,10 @@ export async function runInboxPatrols(now = new Date()): Promise<InboxPatrolSwee
       ran += 1
       triaged += digest.triaged
       if (digest.pushed) pushed += 1
+      if (digest.pendingConfirm.length > 0 && !digest.pushed) deliveryPending += 1
     } catch {
       // 单个智能体巡检失败不影响其他智能体
     }
   }
-  return { agents: agents.length, ran, triaged, pushed }
+  return { agents: agents.length, ran, triaged, pushed, deliveryPending }
 }

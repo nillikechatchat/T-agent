@@ -446,6 +446,7 @@ interface PersonalInsights {
     waiting: number
     autoApplyRate: number
     lastRunAt: string
+    deliveryPending: number
     byAction: {
       archive: { applied: number; waiting: number; adoptionRate: number }
       task: { applied: number; waiting: number; adoptionRate: number }

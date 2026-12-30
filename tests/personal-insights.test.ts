@@ -209,6 +209,7 @@ describe('personal insights', () => {
       waiting: 3,
       autoApplyRate: 50,
       lastRunAt: '2026-12-29T09:00:00.000Z',
+      deliveryPending: 1,
       byAction: {
         archive: { applied: 2, waiting: 1, adoptionRate: 67 },
         task: { applied: 1, waiting: 1, adoptionRate: 50 },

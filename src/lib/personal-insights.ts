@@ -73,6 +73,7 @@ export interface PersonalInsights {
     waiting: number
     autoApplyRate: number
     lastRunAt: string
+    deliveryPending: number
     byAction: {
       archive: { applied: number; waiting: number; adoptionRate: number }
       task: { applied: number; waiting: number; adoptionRate: number }
@@ -449,6 +450,7 @@ export async function buildPersonalInsights(
       ? 0
       : Math.round((autoApplied / (autoApplied + waitingPatrol)) * 100),
     lastRunAt: latestPatrol?.ranAt ?? '',
+    deliveryPending: pendingPatrol > 0 && !latestPatrol?.pushed ? 1 : 0,
     byAction: {
       archive: {
         applied: appliedArchive,

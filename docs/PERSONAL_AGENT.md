@@ -253,6 +253,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 返回每日计划投递数、完成/跳过数、完成率、最近 7 天逐日趋势（按 `dateKey` 去重）与自适应调整记录；反馈读取 `metadata.dailyPlanFeedback`，状态兜底 `done`/`archived`。
 - 返回收件箱总量/待处理/完成/归档、转为任务的事件数（`personal_inbox_*` 评估候选分类）、活跃长期目标与窗口内完成步骤数、已接受时间块任务数与当前静音步骤数。
 - 返回窗口内巡检次数、扫描/分诊总数、自动应用条数、最新待确认/可应用/去重待处理条数、自动应用采用率与最近巡检时间；采用率按 `autoApplied / (autoApplied + latestWaiting)` 计算，用于观察自动策略的实际覆盖情况。
+- 最新摘要仍有待确认建议但 `pushed=false` 时标记 `deliveryPending=1`；下一步行动中心据此建议重新巡检并补投摘要，避免免打扰或通道失败导致的漏推被误当成已处理。
 - 返回待进入下一轮进化的评估候选数与按分类的前 6 名分布（`EvaluationCandidate` 按 `agentId + status=pending` 分组）。
 - 返回最近 5 条待确认候选（id、分类、来源、摘要截断 160 字、创建时间）。
 - 返回按周对比 `weekly`：最近 7 天与之前 7 天的投递/完成/跳过数与完成率、`completionRateDelta`、`riskLevel`（`none`/`watch`/`risk`）与提示文案；阈值判定由 MoonBit 组件 `moonbit/constraint/personal.mbt` 的 `assessPersonalWeeklyRisk()` 统一执行，TypeScript 只负责输入编排、结果校验与中文文案；两周样本均 ≥2 时完成率下降 ≥20 个百分点判为 `risk`、小幅下降为 `watch`，本周判定 ≥3 且完成率 <50% 也判为 `risk`；风险提示会置顶到 `insights`。
@@ -275,7 +276,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - `GET /api/agents/[id]/personal/actions` 读取当前智能体的可执行下一步建议；所有查询按 `agentId` 隔离，接口需要智能体读权限。
 - 建议完全由本地状态确定性推导，不调用模型；每条建议包含 `kind`、标题、说明、优先级、`method`、`endpoint` 与请求体，直接对应一个已有写接口。
 - 每条建议带稳定的 `key` 与 `target`（目标/步骤/收件箱事件 ID），用于跨刷新识别同一类建议。
-- 覆盖 7 类行动：投递今日计划、按周风险降低每日计划密度与专注时长、重试失败步骤、确认等待中的目标、推进到期目标步骤、接受优先级最高的建议专注时间块、把高优先级收件箱事件转为任务。
+- 覆盖 8 类行动：投递今日计划、按周风险降低每日计划密度与专注时长、重试失败步骤、确认等待中的目标、推进到期目标步骤、接受优先级最高的建议专注时间块、把高优先级收件箱事件转为任务、重试未完成投递的巡检摘要。
 - 目标步骤正在运行时不会重复建议推进；`suggest` 自主级别不会自动推进，只在 `waiting_user` 时建议用户确认；周风险调整会合并现有偏好后整体写回，不会重置时间窗口。
 - 建议按 `urgent → high → medium → low` 排序，排序决策由 MoonBit 组件 `moonbit/constraint/personal.mbt` 的 `rankPersonalActions()` 统一执行；最多返回 6 条；排期查询失败时降级跳过时间块建议，不影响其他行动。
 - 用户偏好键 `personal.actionStates` 保存延后状态（最多 200 条，自动清理过期项）；`POST /api/agents/[id]/personal/actions/snooze` 接收 `{ key, hours? }`，默认 24 小时、限制在 1–168 小时，延后期间建议被过滤并返回 `snoozed` 计数。

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   updatePersonalGoalStatus: vi.fn(),
   acceptScheduleBlock: vi.fn(),
   convertInboxItemToTask: vi.fn(),
+  runInboxPatrolForAgent: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -49,6 +50,9 @@ vi.mock('@/lib/personal-goals', () => ({
 vi.mock('@/lib/personal-inbox', () => ({
   convertInboxItemToTask: mocks.convertInboxItemToTask,
 }))
+vi.mock('@/lib/personal-inbox-patrol', () => ({
+  runInboxPatrolForAgent: mocks.runInboxPatrolForAgent,
+}))
 
 import { buildPersonalActions, executePersonalAction } from '@/lib/personal-actions'
 
@@ -74,6 +78,28 @@ function mockInsights(options: {
     weekly: {
       riskLevel: options.riskLevel ?? 'none',
       message: options.message ?? '',
+    },
+    patrol: {
+      runs: 0,
+      scanned: 0,
+      triaged: 0,
+      autoApplied: 0,
+      pendingConfirm: 0,
+      applyCandidates: 0,
+      waiting: 0,
+      autoApplyRate: 0,
+      lastRunAt: '',
+      byAction: {
+        archive: { applied: 0, waiting: 0, adoptionRate: 0 },
+        task: { applied: 0, waiting: 0, adoptionRate: 0 },
+      },
+      bySource: [],
+      recommendation: {
+        minPriority: 'high',
+        reasonCode: 'policy_disabled',
+        confidence: 0,
+        currentMinPriority: 'high',
+      },
     },
   })
 }
@@ -141,6 +167,13 @@ describe('personal next actions', () => {
     mocks.updatePersonalGoalStatus.mockResolvedValue({ status: 'active' })
     mocks.acceptScheduleBlock.mockResolvedValue({ ok: true, task: { id: 'task-block' }, reused: false })
     mocks.convertInboxItemToTask.mockResolvedValue({ item: {}, task: { id: 'task-inbox' }, reused: false })
+    mocks.runInboxPatrolForAgent.mockResolvedValue({
+      dateKey: TODAY,
+      scanned: 1,
+      triaged: 1,
+      pendingConfirm: [{ itemId: 'inbox-1' }],
+      pushed: true,
+    })
     mockInsights()
   })
 
@@ -327,6 +360,71 @@ describe('personal next actions', () => {
         endpoint: '/api/agents/agent-1/personal/inbox/inbox-urgent/convert',
       })
     )
+  })
+
+  it('suggests and executes retrying an undelivered patrol digest', async () => {
+    mockInsights()
+    mocks.buildPersonalInsights.mockImplementation(async () => {
+      return {
+        dailyPlan: {
+          trend: [{
+            dateKey: TODAY,
+            delivered: true,
+            outcome: 'pending',
+            density: 'standard',
+            focusMinutes: 50,
+            adaptationReason: '',
+          }],
+        },
+        weekly: { riskLevel: 'none', message: '' },
+        patrol: {
+          runs: 1,
+          scanned: 2,
+          triaged: 1,
+          autoApplied: 0,
+          pendingConfirm: 1,
+          applyCandidates: 0,
+          waiting: 1,
+          autoApplyRate: 0,
+          lastRunAt: now.toISOString(),
+          deliveryPending: 1,
+          byAction: {
+            archive: { applied: 0, waiting: 0, adoptionRate: 0 },
+            task: { applied: 0, waiting: 1, adoptionRate: 0 },
+          },
+          bySource: [],
+          recommendation: {
+            minPriority: 'high',
+            reasonCode: 'balanced',
+            confidence: 20,
+            currentMinPriority: 'high',
+          },
+        },
+      }
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'patrol_run')
+    expect(action).toEqual(expect.objectContaining({
+      priority: 'high',
+      method: 'POST',
+      endpoint: '/api/agents/agent-1/personal/inbox/patrol',
+    }))
+
+    const outcome = await executePersonalAction('agent-1', action!.id, { now })
+    expect(outcome).toEqual({
+      ok: true,
+      actionId: action!.id,
+      kind: 'patrol_run',
+      result: {
+        dateKey: TODAY,
+        scanned: 1,
+        triaged: 1,
+        pendingConfirm: 1,
+        pushed: true,
+      },
+    })
+    expect(mocks.runInboxPatrolForAgent).toHaveBeenCalledWith('agent-1', { now })
   })
 
   it('degrades when schedule planning fails and keeps other actions', async () => {
