@@ -26,7 +26,12 @@ vi.mock('@/lib/db', () => ({
   },
 }))
 
-import { buildPersonalReview, pushWeeklyReviews, submitReviewFeedback } from '@/lib/personal-review'
+import {
+  buildPersonalReview,
+  pushWeeklyReviews,
+  resolveReviewDeliveryPolicy,
+  submitReviewFeedback,
+} from '@/lib/personal-review'
 
 describe('personal review', () => {
   const now = new Date('2026-12-30T10:00:00.000Z')
@@ -155,5 +160,46 @@ describe('personal review', () => {
   it('rejects malformed review feedback date keys', async () => {
     await expect(submitReviewFeedback('personal-1', 'not-a-date', true)).rejects.toThrow('reviewDateKey')
     expect(mocks.feedbackUpsert).not.toHaveBeenCalled()
+  })
+
+  it('resolves delivery policy from recent feedback', () => {
+    expect(resolveReviewDeliveryPolicy([])).toEqual(expect.objectContaining({ cadenceWeeks: 1, priority: 'medium' }))
+    expect(resolveReviewDeliveryPolicy([
+      { reviewDateKey: '2026-12-21', helpfull: true, note: '' },
+      { reviewDateKey: '2026-12-14', helpfull: true, note: '' },
+    ])).toEqual(expect.objectContaining({ cadenceWeeks: 1, priority: 'high' }))
+    expect(resolveReviewDeliveryPolicy([
+      { reviewDateKey: '2026-12-21', helpfull: false, note: '' },
+    ])).toEqual(expect.objectContaining({ cadenceWeeks: 2, priority: 'low' }))
+    expect(resolveReviewDeliveryPolicy([
+      { reviewDateKey: '2026-12-21', helpfull: true, note: '太频繁了，别每周都发' },
+    ])).toEqual(expect.objectContaining({ cadenceWeeks: 2, priority: 'low' }))
+  })
+
+  it('lowers weekly review priority after negative feedback', async () => {
+    mocks.feedbackFindMany.mockResolvedValue([
+      { reviewDateKey: '2026-12-21', helpfull: false, note: '' },
+    ])
+    const mondayWeek52 = new Date(2026, 11, 21, 8, 0, 0)
+    const delivered = await pushWeeklyReviews(mondayWeek52)
+
+    expect(delivered).toBe(1)
+    expect(mocks.inboxUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        priority: 'medium',
+        metadata: expect.stringContaining('"cadenceWeeks":2'),
+      }),
+    }))
+  })
+
+  it('skips delivery on off-weeks when the cadence is two weeks', async () => {
+    mocks.feedbackFindMany.mockResolvedValue([
+      { reviewDateKey: '2026-12-21', helpfull: false, note: '' },
+    ])
+    const mondayWeek53 = new Date(2026, 11, 28, 8, 0, 0)
+    const delivered = await pushWeeklyReviews(mondayWeek53)
+
+    expect(delivered).toBe(0)
+    expect(mocks.inboxUpsert).not.toHaveBeenCalled()
   })
 })

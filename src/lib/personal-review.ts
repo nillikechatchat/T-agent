@@ -33,6 +33,48 @@ const PRIORITY_RANK: Record<string, number> = {
   low: 1,
 }
 
+export interface ReviewDeliveryPolicy {
+  cadenceWeeks: number
+  priority: 'high' | 'medium' | 'low'
+  reason: string
+}
+
+const LOW_FREQUENCY_PATTERN = /太频繁|别每周|减少频率|降低频率|少一点|太多|不用每周|隔周/
+
+/**
+ * 根据最近反馈决定周复盘投递频率与基础优先级。
+ * 连续负反馈会降频降优先级，连续正向反馈保持每周投递。
+ */
+export function resolveReviewDeliveryPolicy(
+  recentFeedback: Array<{ reviewDateKey: string; helpfull: boolean; note: string }>
+): ReviewDeliveryPolicy {
+  const negativeCount = recentFeedback.filter((item) => !item.helpfull).length
+  const latestNote = recentFeedback[0]?.note || ''
+  if (negativeCount >= 2 || LOW_FREQUENCY_PATTERN.test(latestNote)) {
+    return { cadenceWeeks: 2, priority: 'low', reason: '连续负反馈或明确要求降频，改为隔周投递并降低优先级' }
+  }
+  if (negativeCount === 1) {
+    return { cadenceWeeks: 2, priority: 'low', reason: '上次复盘帮助有限，改为隔周投递并降低优先级' }
+  }
+  if (recentFeedback.length >= 2 && recentFeedback.every((item) => item.helpfull)) {
+    return { cadenceWeeks: 1, priority: 'high', reason: '连续正向反馈，保持每周投递' }
+  }
+  return { cadenceWeeks: 1, priority: 'medium', reason: '默认每周投递' }
+}
+
+function isoWeekNumber(date: Date): number {
+  const target = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
+  const dayNumber = target.getUTCDay() || 7
+  target.setUTCDate(target.getUTCDate() + 4 - dayNumber)
+  const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1))
+  return Math.ceil(((target.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7)
+}
+
+function resolveDeliveryPriority(riskCount: number, policy: ReviewDeliveryPolicy): 'high' | 'medium' | 'low' {
+  if (riskCount > 0) return policy.priority === 'low' ? 'medium' : 'high'
+  return policy.priority
+}
+
 export async function buildPersonalReview(
   agentId: string,
   options: { now?: Date; days?: number } = {}
@@ -189,11 +231,23 @@ export async function pushWeeklyReviews(now = new Date()): Promise<number> {
   let delivered = 0
   for (const agent of agents) {
     try {
+      const recentFeedback = await db.personalReviewFeedback.findMany({
+        where: { agentId: agent.id },
+        orderBy: { createdAt: 'desc' },
+        select: { reviewDateKey: true, helpfull: true, note: true },
+        take: 5,
+      })
+      const policy = resolveReviewDeliveryPolicy(recentFeedback)
+      if (policy.cadenceWeeks > 1 && isoWeekNumber(now) % policy.cadenceWeeks !== 0) {
+        continue
+      }
       const review = await buildPersonalReview(agent.id, { now, days: 7 })
+      const priority = resolveDeliveryPriority(review.risks.length, policy)
       const summary = [
         review.highlights[0],
         review.risks[0],
         review.nextWeekFocus[0] ? `下周重点：${review.nextWeekFocus[0]}` : '',
+        policy.cadenceWeeks > 1 ? `投递策略：${policy.reason}` : '',
       ].filter(Boolean).join('；')
       await db.personalInboxItem.upsert({
         where: {
@@ -212,16 +266,21 @@ export async function pushWeeklyReviews(now = new Date()): Promise<number> {
           summary,
           content: JSON.stringify(review),
           status: 'unread',
-          priority: review.risks.length > 0 ? 'high' : 'medium',
+          priority,
           dueAt: endOfDay,
-          metadata: JSON.stringify({ type: 'weekly_review', windowDays: review.windowDays }),
+          metadata: JSON.stringify({
+            type: 'weekly_review',
+            windowDays: review.windowDays,
+            cadenceWeeks: policy.cadenceWeeks,
+            policyReason: policy.reason,
+          }),
         },
         update: {
           title: `本周复盘 · ${dateKey}`,
           summary,
           content: JSON.stringify(review),
           dueAt: endOfDay,
-          priority: review.risks.length > 0 ? 'high' : 'medium',
+          priority,
         },
       })
       delivered++
