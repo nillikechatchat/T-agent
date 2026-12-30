@@ -9,12 +9,21 @@ export const PROFILE_BLOCK_LABELS = [
   'relationships',
 ] as const
 
+export interface ProfileEvidence {
+  traceId: string
+  userInput: string
+  assistantReply: string
+  correction: string
+  createdAt: string
+}
+
 export interface ProfileSuggestion {
   label: string
   content: string
   reason: string
   confidence: number
   evidenceCount: number
+  evidence: ProfileEvidence[]
 }
 
 export interface ProfileSuggestionResult {
@@ -23,7 +32,11 @@ export interface ProfileSuggestionResult {
   reason: string
 }
 
-function parseSuggestions(content: string, evidenceCount: number): ProfileSuggestion[] {
+function parseSuggestions(
+  content: string,
+  evidenceCount: number,
+  evidence: ProfileEvidence[]
+): ProfileSuggestion[] {
   try {
     const cleaned = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '')
     const parsed = JSON.parse(cleaned) as unknown
@@ -47,6 +60,7 @@ function parseSuggestions(content: string, evidenceCount: number): ProfileSugges
           ? Math.min(1, Math.max(0, record.confidence))
           : 0.5,
         evidenceCount,
+        evidence,
       }
     }).filter((item): item is ProfileSuggestion => Boolean(item)).slice(0, 4)
   } catch {
@@ -68,6 +82,7 @@ export async function suggestProfileUpdates(agentId: string): Promise<ProfileSug
     orderBy: { createdAt: 'desc' },
     take: 30,
     select: {
+      id: true,
       userInput: true,
       finalReply: true,
       correctionText: true,
@@ -75,6 +90,13 @@ export async function suggestProfileUpdates(agentId: string): Promise<ProfileSug
     },
   })
   const evidence = traces.filter((trace) => trace.correctionText?.trim())
+  const evidenceRefs: ProfileEvidence[] = evidence.slice(0, 5).map((trace) => ({
+    traceId: trace.id,
+    userInput: trace.userInput.slice(0, 300),
+    assistantReply: trace.finalReply.slice(0, 300),
+    correction: trace.correctionText?.slice(0, 500) || '',
+    createdAt: trace.createdAt.toISOString(),
+  }))
   if (evidence.length < 3) {
     return {
       suggestions: [],
@@ -112,7 +134,7 @@ export async function suggestProfileUpdates(agentId: string): Promise<ProfileSug
         }),
       },
     ], { model, temperature: 0.2, agentId, taskType: 'analysis' })
-    const suggestions = parseSuggestions(result.content || '', evidence.length)
+    const suggestions = parseSuggestions(result.content || '', evidence.length, evidenceRefs)
       .filter((suggestion) => !current?.content.includes(suggestion.content))
     return {
       suggestions,

@@ -134,6 +134,13 @@ interface ProfileSuggestion {
   reason: string
   confidence: number
   evidenceCount: number
+  evidence: Array<{
+    traceId: string
+    userInput: string
+    assistantReply: string
+    correction: string
+    createdAt: string
+  }>
 }
 
 interface PersonalReview {
@@ -1169,9 +1176,29 @@ export function PersonalView() {
                         <span className="text-[10px] text-muted-foreground">
                           置信度 {Math.round(suggestion.confidence * 100)}%
                         </span>
+                        <span className="text-[10px] text-muted-foreground">
+                          证据 {suggestion.evidenceCount} 条
+                        </span>
                       </div>
                       <p className="mt-1 text-xs">{suggestion.content}</p>
                       {suggestion.reason && <p className="mt-0.5 text-[10px] text-muted-foreground">{suggestion.reason}</p>}
+                      {suggestion.evidence?.length > 0 && (
+                        <details className="mt-1.5 rounded bg-muted/40 p-1.5">
+                          <summary className="cursor-pointer text-[10px] text-muted-foreground">
+                            查看来源纠正（{suggestion.evidence.length} 条）
+                          </summary>
+                          <div className="mt-1 space-y-1">
+                            {suggestion.evidence.map((item) => (
+                              <div key={item.traceId} className="text-[10px] leading-relaxed text-muted-foreground">
+                                <div className="text-foreground/80">纠正：{item.correction}</div>
+                                {item.userInput && <div>原始请求：{item.userInput}</div>}
+                                {item.assistantReply && <div>原回复：{item.assistantReply}</div>}
+                                <div>{formatTime(item.createdAt)}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
                       <div className="mt-1.5 flex justify-end gap-1">
                         <Button
                           size="sm"

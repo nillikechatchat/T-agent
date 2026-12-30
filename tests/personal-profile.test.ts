@@ -25,6 +25,7 @@ import { suggestProfileUpdates } from '@/lib/personal-profile'
 
 function correction(content: string) {
   return {
+    id: `trace-${content}`,
     userInput: '帮我写一封邮件',
     finalReply: '好的',
     correctionText: content,
@@ -82,6 +83,14 @@ describe('personal profile suggestions', () => {
       evidenceCount: 3,
     }))
     expect(result.suggestions[0].content).toContain('先给结论')
+    expect(result.suggestions[0].evidence).toHaveLength(3)
+    expect(result.suggestions[0].evidence[0]).toEqual(expect.objectContaining({
+      traceId: 'trace-回复更简洁',
+      userInput: '帮我写一封邮件',
+      assistantReply: '好的',
+      correction: '回复更简洁',
+      createdAt: '2026-12-29T08:00:00.000Z',
+    }))
   })
 
   it('returns no suggestions when the model output is invalid', async () => {
