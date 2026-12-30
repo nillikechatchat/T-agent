@@ -1289,6 +1289,7 @@ pub(all) struct PersonalPatrolExperimentSelection {
   remainingDays : Int32
   expired : Bool
   earlyConverged : Bool
+  explorationBudgetPercent : Int32
   currentCandidateId : String
   selectedCandidateId : String
   recommendedCandidateId : String
@@ -1526,7 +1527,7 @@ fn patrolCandidateHistoryFor(
 pub fn selectPersonalPatrolExperimentCandidate(
   input : PersonalPatrolExperimentSelectionInput,
 ) -> PersonalPatrolExperimentSelection {
-  selectPersonalPatrolExperimentCandidateWithHistory(input, [])
+  selectPersonalPatrolExperimentCandidateWithBudget(input, [], 100)
 }
 
 ///|
@@ -1534,6 +1535,16 @@ pub fn selectPersonalPatrolExperimentCandidateWithHistory(
   input : PersonalPatrolExperimentSelectionInput,
   history : Array[PersonalPatrolCandidateHistory],
 ) -> PersonalPatrolExperimentSelection {
+  selectPersonalPatrolExperimentCandidateWithBudget(input, history, 100)
+}
+
+///|
+pub fn selectPersonalPatrolExperimentCandidateWithBudget(
+  input : PersonalPatrolExperimentSelectionInput,
+  history : Array[PersonalPatrolCandidateHistory],
+  explorationBudgetPercent : Int32,
+) -> PersonalPatrolExperimentSelection {
+  let budgetPercent = clampInt(explorationBudgetPercent, 50, 150)
   let calibration = calibratePersonalPatrolBanditHistory(history)
   let controlAuto = clampInt(input.control.autoApplied, 0, 1_000_000)
   let controlManual = clampInt(input.control.manualApplied, 0, 1_000_000)
@@ -1582,13 +1593,14 @@ pub fn selectPersonalPatrolExperimentCandidateWithHistory(
         qualityScore
       }
       let historyAdjustedDelta = blendedQuality - controlQuality
-      let explorationBonus = if candidateHistory.status == "adopted" && candidateHistory.sample >= 4 && candidateHistory.qualityScore >= 60 {
+      let rawExplorationBonus = if candidateHistory.status == "adopted" && candidateHistory.sample >= 4 && candidateHistory.qualityScore >= 60 {
         800 / (evidence + 2)
       } else if candidateHistory.rejected {
         1200 / (evidence + 2)
       } else {
         4000 / (evidence + 2)
       }
+      let explorationBonus = rawExplorationBonus * budgetPercent / 100
       evaluations.push({
         candidateId: raw.candidateId,
         runs,
@@ -1878,6 +1890,7 @@ pub fn selectPersonalPatrolExperimentCandidateWithHistory(
     remainingDays,
     expired,
     earlyConverged,
+    explorationBudgetPercent: budgetPercent,
     currentCandidateId: input.currentCandidateId,
     selectedCandidateId,
     recommendedCandidateId,
@@ -1903,6 +1916,77 @@ pub fn selectPersonalPatrolExperimentCandidateWithHistory(
     calibrationStatus: calibration.status,
     calibrationReasonCode: calibration.reasonCode,
     evaluations,
+  }
+}
+
+///|
+pub(all) struct PersonalExplorationBudgetInput {
+  preferenceHold : Int32
+  preferencePromising : Int32
+  preferenceClarify : Int32
+  goalSuppressed : Int32
+  goalPromising : Int32
+  goalConfirm : Int32
+}
+
+///|
+pub(all) struct PersonalExplorationBudgetDecision {
+  percent : Int32
+  status : String
+  reasonCode : String
+  negativeSignals : Int32
+  positiveSignals : Int32
+  uncertainSignals : Int32
+}
+
+///|
+pub fn derivePersonalExplorationBudget(
+  input : PersonalExplorationBudgetInput,
+) -> PersonalExplorationBudgetDecision {
+  let preferenceHold = clampInt(input.preferenceHold, 0, 100)
+  let preferencePromising = clampInt(input.preferencePromising, 0, 100)
+  let preferenceClarify = clampInt(input.preferenceClarify, 0, 100)
+  let goalSuppressed = clampInt(input.goalSuppressed, 0, 100)
+  let goalPromising = clampInt(input.goalPromising, 0, 100)
+  let goalConfirm = clampInt(input.goalConfirm, 0, 100)
+  let negativeSignals = preferenceHold + goalSuppressed
+  let positiveSignals = preferencePromising + goalPromising
+  let uncertainSignals = preferenceClarify + goalConfirm
+  let mut percent = 100
+  let mut status = "neutral"
+  let mut reasonCode = "replay_insufficient"
+  if negativeSignals >= 2 {
+    percent = 60
+    status = "cautious"
+    reasonCode = "replay_negative_strong"
+  } else if negativeSignals == 1 && positiveSignals == 0 {
+    percent = 75
+    status = "cautious"
+    reasonCode = "replay_negative"
+  } else if negativeSignals >= 1 && positiveSignals >= 1 {
+    percent = 95
+    status = "neutral"
+    reasonCode = "replay_mixed"
+  } else if positiveSignals >= 2 {
+    percent = 130
+    status = "exploratory"
+    reasonCode = "replay_positive_strong"
+  } else if positiveSignals == 1 {
+    percent = 115
+    status = "exploratory"
+    reasonCode = "replay_positive"
+  } else if uncertainSignals > 0 {
+    percent = 100
+    status = "neutral"
+    reasonCode = "replay_uncertain"
+  }
+  {
+    percent,
+    status,
+    reasonCode,
+    negativeSignals,
+    positiveSignals,
+    uncertainSignals,
   }
 }
 

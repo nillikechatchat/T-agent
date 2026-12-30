@@ -31,6 +31,7 @@ import {
   type InboxPatrolPolicyExperimentStatus,
   type InboxPatrolPolicyActor,
   type InboxPatrolPolicyChangeContext,
+  type InboxPatrolExplorationBudgetSummary,
   type InboxPatrolPolicy,
   type InboxPatrolPolicyRevision,
 } from '@/lib/personal-patrol-policy'
@@ -44,6 +45,10 @@ import {
 } from '@/lib/personal-inbox'
 import { recordPersonalOutcome } from '@/lib/personal-flywheel'
 import { dispatchPersonalPush, resolveAgentPushOwner } from '@/lib/personal-push'
+import {
+  resolvePersonalExplorationBudget,
+  summarizeExplorationBudget,
+} from '@/lib/personal-exploration-budget'
 
 export const PERSONAL_INBOX_PATROL_PREF_KEY = 'personal.inboxPatrol'
 export const INBOX_PATROL_HOUR = 8
@@ -109,6 +114,7 @@ export interface InboxPatrolDigest {
   counts: InboxPatrolActionCounts
   pushed: boolean
   policyVersion?: number
+  explorationBudget?: InboxPatrolExplorationBudgetSummary
   policyExperiment?: {
     id: string
     arm: InboxPatrolPolicyExperimentArm
@@ -393,6 +399,26 @@ function parseExperimentCandidates(
     : undefined
 }
 
+function parseExplorationBudget(
+  value: unknown
+): InboxPatrolExplorationBudgetSummary | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const percent = Number(record.percent)
+  if (
+    !Number.isFinite(percent)
+    || percent < 50
+    || percent > 150
+    || typeof record.status !== 'string'
+    || typeof record.reasonCode !== 'string'
+  ) return undefined
+  return {
+    percent: Math.round(percent),
+    status: record.status.slice(0, 20),
+    reasonCode: record.reasonCode.slice(0, 60),
+  }
+}
+
 function parsePolicyExperiment(value: unknown): InboxPatrolPolicyExperiment | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
@@ -418,6 +444,7 @@ function parsePolicyExperiment(value: unknown): InboxPatrolPolicyExperiment | nu
     && candidates?.some((candidate) => candidate.id === adoptedCandidateIdRaw)
     ? adoptedCandidateIdRaw
     : undefined
+  const explorationBudget = parseExplorationBudget(record.explorationBudget)
   return {
     id: record.id.slice(0, 80),
     status,
@@ -430,6 +457,7 @@ function parsePolicyExperiment(value: unknown): InboxPatrolPolicyExperiment | nu
       ? record.candidateFingerprint.slice(0, 1000)
       : inboxPatrolExperimentCandidateFingerprint(candidatePolicy),
     ...(candidates ? { candidates } : {}),
+    ...(explorationBudget ? { explorationBudget } : {}),
     ...(typeof record.decidedAt === 'string' ? { decidedAt: record.decidedAt } : {}),
     ...(typeof record.decisionReasonCode === 'string'
       ? { decisionReasonCode: record.decisionReasonCode.slice(0, 80) }
@@ -492,6 +520,7 @@ function parseDigest(agentId: string, value: unknown): InboxPatrolDigest | null 
   const record = value as Record<string, unknown>
   if (typeof record.dateKey !== 'string' || typeof record.ranAt !== 'string') return null
   const autoApplied = parseAutoApplied(record.autoApplied)
+  const explorationBudget = parseExplorationBudget(record.explorationBudget)
   return {
     agentId,
     dateKey: record.dateKey,
@@ -550,6 +579,7 @@ function parseDigest(agentId: string, value: unknown): InboxPatrolDigest | null 
         : {}),
     },
     pushed: record.pushed === true,
+    ...(explorationBudget ? { explorationBudget } : {}),
     ...(Number.isFinite(Number(record.policyVersion)) && Number(record.policyVersion) >= 1
       ? { policyVersion: Math.floor(Number(record.policyVersion)) }
       : {}),
@@ -953,6 +983,9 @@ export async function startInboxPatrolExperimentSeries(
     })
   }
   const now = options.now ?? new Date()
+  const explorationBudget = summarizeExplorationBudget(
+    await resolvePersonalExplorationBudget(agentId, { now })
+  )
   const first = candidates[0]
   const experiment: InboxPatrolPolicyExperiment = {
     id: `patrol-exp-${randomUUID().slice(0, 8)}`,
@@ -964,6 +997,7 @@ export async function startInboxPatrolExperimentSeries(
     candidatePolicy: first.policy,
     candidateFingerprint: first.fingerprint,
     candidates,
+    ...(explorationBudget ? { explorationBudget } : {}),
   }
   state.experiments = {
     ...state.experiments,
@@ -1162,6 +1196,9 @@ async function recordPatrolApplyOutcome(input: {
             },
           }
         : {}),
+      ...(input.digest.explorationBudget
+        ? { explorationBudget: input.digest.explorationBudget }
+        : {}),
       processed: input.applied.processed,
       archived: input.applied.archived,
       tasksCreated: input.applied.tasksCreated,
@@ -1218,6 +1255,12 @@ async function recordPatrolExperimentOutcome(input: {
         : {}),
       ...(input.experiment.adoptedVersion !== undefined
         ? { adoptedVersion: input.experiment.adoptedVersion }
+        : {}),
+      ...(input.evaluation?.series?.explorationBudget || input.experiment.explorationBudget
+        ? {
+            explorationBudget: input.evaluation?.series?.explorationBudget
+              ?? input.experiment.explorationBudget,
+          }
         : {}),
       ...(input.evaluation
         ? {
@@ -1529,6 +1572,8 @@ export async function runInboxPatrolForAgent(
     counts,
     pushed: false,
   }
+  const explorationBudget = await resolvePersonalExplorationBudget(agentId, { now })
+  digest.explorationBudget = summarizeExplorationBudget(explorationBudget)
 
   if (ownerId) {
     const overview = await getInboxPatrolOverview(agentId).catch(() => ({
@@ -1569,6 +1614,7 @@ export async function runInboxPatrolForAgent(
           experimentId: activeExperiment.id,
           ...inboxPatrolExperimentTimeState(activeExperiment, now),
           minRunsPerCandidate: 4,
+          explorationBudgetPercent: explorationBudget.percent,
           currentCandidateId: summary.currentCandidateId,
           control: summary.control,
           candidates: summary.candidates.map((candidate) => ({

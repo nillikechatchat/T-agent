@@ -236,6 +236,29 @@ export type MoonBitGoalAdvanceGateDecision = {
   suppressed: boolean
 }
 
+export type MoonBitExplorationBudgetStatus =
+  | 'cautious'
+  | 'neutral'
+  | 'exploratory'
+
+export type MoonBitExplorationBudgetInput = {
+  preferenceHold: number
+  preferencePromising: number
+  preferenceClarify: number
+  goalSuppressed: number
+  goalPromising: number
+  goalConfirm: number
+}
+
+export type MoonBitExplorationBudgetDecision = {
+  percent: number
+  status: MoonBitExplorationBudgetStatus
+  reasonCode: string
+  negativeSignals: number
+  positiveSignals: number
+  uncertainSignals: number
+}
+
 export type MoonBitInboxPushCandidate = {
   id: string
   priority: string
@@ -334,6 +357,7 @@ type MoonBitConstraintBridge = {
   scorePreferenceEvidence: (inputJson: string) => string
   evaluatePreferenceReplay: (inputJson: string) => string
   selectGoalAdvanceGate: (inputJson: string) => string
+  deriveExplorationBudget: (inputJson: string) => string
 }
 
 declare global {
@@ -974,6 +998,7 @@ export type MoonBitPatrolExperimentSelectionInput = {
   }
   candidates: MoonBitPatrolExperimentCandidateInput[]
   history?: MoonBitPatrolCandidateHistoryInput[]
+  explorationBudgetPercent?: number
 }
 
 export type MoonBitPatrolCandidateHistoryInput = {
@@ -995,6 +1020,7 @@ export function selectPatrolPolicyExperimentCandidateWithMoonBit(
       minRunsPerCandidate: input.minRunsPerCandidate ?? 4,
       currentCandidateId: input.currentCandidateId ?? '',
       history: input.history ?? [],
+      explorationBudgetPercent: input.explorationBudgetPercent ?? 100,
     })
   )
   const parsed: unknown = JSON.parse(output)
@@ -1019,6 +1045,7 @@ export function selectPatrolPolicyExperimentCandidateWithMoonBit(
     'recommendedQualityDelta',
     'exploredCandidates',
     'totalCandidates',
+    'explorationBudgetPercent',
     'calibrationFingerprints',
     'calibrationKnownFingerprints',
     'calibrationAdopted',
@@ -1114,6 +1141,10 @@ export function selectPatrolPolicyExperimentCandidateWithMoonBit(
     qualityDelta: focus?.qualityDelta ?? Math.round(Number(record.selectedQualityDelta)),
     action,
     earlyConverged: record.earlyConverged,
+    explorationBudgetPercent: Math.min(
+      150,
+      Math.max(50, Math.round(Number(record.explorationBudgetPercent)))
+    ),
     currentCandidateId: record.currentCandidateId,
     selectedCandidateId,
     recommendedCandidateId,
@@ -1272,6 +1303,44 @@ export function selectPersonalGoalAdvanceGateWithMoonBit(
     reasonCode: record.reasonCode,
     confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
     suppressed: record.suppressed === true,
+  }
+}
+
+const EXPLORATION_BUDGET_STATUSES: readonly MoonBitExplorationBudgetStatus[] = [
+  'cautious',
+  'neutral',
+  'exploratory',
+]
+
+export function derivePersonalExplorationBudgetWithMoonBit(
+  input: MoonBitExplorationBudgetInput
+): MoonBitExplorationBudgetDecision {
+  const output = getMoonBitBridge().deriveExplorationBudget(JSON.stringify(input))
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('MoonBit personal runtime returned invalid exploration budget decision')
+  }
+  const record = parsed as Record<string, unknown>
+  const numericFields = [
+    'percent',
+    'negativeSignals',
+    'positiveSignals',
+    'uncertainSignals',
+  ] as const
+  if (
+    !(EXPLORATION_BUDGET_STATUSES as readonly string[]).includes(String(record.status))
+    || typeof record.reasonCode !== 'string'
+    || numericFields.some((field) => !Number.isFinite(Number(record[field])))
+  ) {
+    throw new Error('MoonBit personal runtime returned invalid exploration budget fields')
+  }
+  return {
+    percent: Math.min(150, Math.max(50, Math.round(Number(record.percent)))),
+    status: record.status as MoonBitExplorationBudgetStatus,
+    reasonCode: record.reasonCode,
+    negativeSignals: Math.max(0, Math.round(Number(record.negativeSignals))),
+    positiveSignals: Math.max(0, Math.round(Number(record.positiveSignals))),
+    uncertainSignals: Math.max(0, Math.round(Number(record.uncertainSignals))),
   }
 }
 

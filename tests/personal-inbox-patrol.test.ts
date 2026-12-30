@@ -1275,10 +1275,20 @@ describe('personal inbox patrol policy experiments', () => {
       started.experiment.candidates?.[0].fingerprint
     )
     expect(started.experiment.candidates?.[1].policy.minPriority).toBe('low')
+    expect(started.experiment.explorationBudget).toEqual({
+      percent: 100,
+      status: 'neutral',
+      reasonCode: 'replay_insufficient',
+    })
 
     const persisted = await getInboxPatrolExperiments('agent-1')
     expect(persisted[0]?.candidates).toHaveLength(2)
     expect(persisted[0]?.candidates?.[1].policy.maxPerRun).toBe(5)
+    expect(persisted[0]?.explorationBudget).toEqual({
+      percent: 100,
+      status: 'neutral',
+      reasonCode: 'replay_insufficient',
+    })
 
     const duplicateSeries = await startInboxPatrolExperimentSeries(
       'agent-1',
@@ -1397,6 +1407,11 @@ describe('personal inbox patrol policy experiments', () => {
       archived: 1,
       policyVersion: 2,
     }))
+    expect(digest.explorationBudget).toEqual({
+      percent: 100,
+      status: 'neutral',
+      reasonCode: 'replay_insufficient',
+    })
     expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
       source: 'inbox_patrol_applied',
       outcome: expect.objectContaining({
@@ -1405,6 +1420,11 @@ describe('personal inbox patrol policy experiments', () => {
           arm: 'candidate',
           controlVersion: 2,
           candidateId: 'candidate-1',
+        },
+        explorationBudget: {
+          percent: 100,
+          status: 'neutral',
+          reasonCode: 'replay_insufficient',
         },
       }),
     }))

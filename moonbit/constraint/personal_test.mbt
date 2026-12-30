@@ -1278,6 +1278,193 @@ test "personal patrol bandit history calibrates confidence and exploration" {
 }
 
 ///|
+test "personal exploration budget derives from replay signals" {
+  let negative = @constraint.derivePersonalExplorationBudget({
+    preferenceHold: 1,
+    preferencePromising: 0,
+    preferenceClarify: 0,
+    goalSuppressed: 0,
+    goalPromising: 0,
+    goalConfirm: 0,
+  })
+  assert_eq(negative.percent, 75)
+  assert_eq(negative.status, "cautious")
+  assert_eq(negative.reasonCode, "replay_negative")
+  assert_eq(negative.negativeSignals, 1)
+
+  let strongNegative = @constraint.derivePersonalExplorationBudget({
+    preferenceHold: 1,
+    preferencePromising: 1,
+    preferenceClarify: 0,
+    goalSuppressed: 1,
+    goalPromising: 0,
+    goalConfirm: 0,
+  })
+  assert_eq(strongNegative.percent, 60)
+  assert_eq(strongNegative.status, "cautious")
+  assert_eq(strongNegative.reasonCode, "replay_negative_strong")
+  assert_eq(strongNegative.positiveSignals, 1)
+
+  let mixed = @constraint.derivePersonalExplorationBudget({
+    preferenceHold: 1,
+    preferencePromising: 1,
+    preferenceClarify: 0,
+    goalSuppressed: 0,
+    goalPromising: 0,
+    goalConfirm: 0,
+  })
+  assert_eq(mixed.percent, 95)
+  assert_eq(mixed.status, "neutral")
+  assert_eq(mixed.reasonCode, "replay_mixed")
+
+  let positive = @constraint.derivePersonalExplorationBudget({
+    preferenceHold: 0,
+    preferencePromising: 1,
+    preferenceClarify: 0,
+    goalSuppressed: 0,
+    goalPromising: 1,
+    goalConfirm: 0,
+  })
+  assert_eq(positive.percent, 130)
+  assert_eq(positive.status, "exploratory")
+  assert_eq(positive.reasonCode, "replay_positive_strong")
+
+  let singlePositive = @constraint.derivePersonalExplorationBudget({
+    preferenceHold: 0,
+    preferencePromising: 0,
+    preferenceClarify: 0,
+    goalSuppressed: 0,
+    goalPromising: 1,
+    goalConfirm: 0,
+  })
+  assert_eq(singlePositive.percent, 115)
+  assert_eq(singlePositive.status, "exploratory")
+  assert_eq(singlePositive.reasonCode, "replay_positive")
+
+  let uncertain = @constraint.derivePersonalExplorationBudget({
+    preferenceHold: 0,
+    preferencePromising: 0,
+    preferenceClarify: 1,
+    goalSuppressed: 0,
+    goalPromising: 0,
+    goalConfirm: 2,
+  })
+  assert_eq(uncertain.percent, 100)
+  assert_eq(uncertain.reasonCode, "replay_uncertain")
+  assert_eq(uncertain.uncertainSignals, 3)
+
+  let none = @constraint.derivePersonalExplorationBudget({
+    preferenceHold: 0,
+    preferencePromising: 0,
+    preferenceClarify: 0,
+    goalSuppressed: 0,
+    goalPromising: 0,
+    goalConfirm: 0,
+  })
+  assert_eq(none.percent, 100)
+  assert_eq(none.reasonCode, "replay_insufficient")
+}
+
+///|
+test "personal patrol selection scales exploration bonus by budget" {
+  let input : @constraint.PersonalPatrolExperimentSelectionInput = {
+    experimentId: "series-budget",
+    elapsedDays: 2,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "candidate-1",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 5,
+      manualApplied: 0,
+      waiting: 5,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 2,
+        autoApplied: 7,
+        manualApplied: 0,
+        waiting: 3,
+        failed: 0,
+      },
+      {
+        candidateId: "candidate-2",
+        runs: 0,
+        autoApplied: 0,
+        manualApplied: 0,
+        waiting: 0,
+        failed: 0,
+      },
+    ],
+  }
+  let history : Array[@constraint.PersonalPatrolCandidateHistory] = [
+    {
+      candidateId: "candidate-1",
+      fingerprint: "fp-1",
+      status: "adopted",
+      adoptedVersion: 5,
+      rejected: false,
+      sample: 8,
+      qualityScore: 90,
+    },
+    {
+      candidateId: "candidate-2",
+      fingerprint: "fp-2",
+      status: "discarded",
+      adoptedVersion: 0,
+      rejected: true,
+      sample: 0,
+      qualityScore: 0,
+    },
+  ]
+  let normal = @constraint.selectPersonalPatrolExperimentCandidateWithHistory(
+    input,
+    history,
+  )
+  let cautious = @constraint.selectPersonalPatrolExperimentCandidateWithBudget(
+    input,
+    history,
+    50,
+  )
+  let exploratory = @constraint.selectPersonalPatrolExperimentCandidateWithBudget(
+    input,
+    history,
+    150,
+  )
+  let clampedLow = @constraint.selectPersonalPatrolExperimentCandidateWithBudget(
+    input,
+    history,
+    10,
+  )
+  let clampedHigh = @constraint.selectPersonalPatrolExperimentCandidateWithBudget(
+    input,
+    history,
+    400,
+  )
+  assert_eq(normal.explorationBudgetPercent, 100)
+  assert_eq(cautious.explorationBudgetPercent, 50)
+  assert_eq(exploratory.explorationBudgetPercent, 150)
+  assert_eq(clampedLow.explorationBudgetPercent, 50)
+  assert_eq(clampedHigh.explorationBudgetPercent, 150)
+  assert_eq(normal.evaluations[0].banditScore, 2857)
+  assert_eq(cautious.evaluations[0].banditScore, 2828)
+  assert_eq(exploratory.evaluations[0].banditScore, 2885)
+  assert_eq(clampedLow.evaluations[0].banditScore, 2828)
+  assert_eq(clampedHigh.evaluations[0].banditScore, 2885)
+  assert_eq(
+    cautious.evaluations[0].qualityDelta,
+    normal.evaluations[0].qualityDelta,
+  )
+  assert_eq(
+    cautious.evaluations[0].adoptionDelta,
+    normal.evaluations[0].adoptionDelta,
+  )
+}
+
+///|
 test "personal preference replay requires enough samples and contrast days" {
   let sparse = @constraint.evaluatePersonalPreferenceReplay({
     policyKind: "density",

@@ -17,6 +17,8 @@ pub fn calibratePersonalPatrolBanditHistory(Array[PersonalPatrolCandidateHistory
 
 pub fn classifyTrajectoryCategory(String, String, Array[String]) -> String
 
+pub fn derivePersonalExplorationBudget(PersonalExplorationBudgetInput) -> PersonalExplorationBudgetDecision
+
 pub fn detectBruteForce(Array[RunHistoryEntry]) -> DetectionResult
 
 pub fn detectContextLoss(Array[RunHistoryEntry]) -> DetectionResult
@@ -78,6 +80,8 @@ pub fn selectPersonalInboxPushAlerts(Array[PersonalInboxPushCandidate], Int32) -
 pub fn selectPersonalPatrolAutoApply(Array[PersonalPatrolPendingItem], String, String, Array[PersonalPatrolSourceThreshold], Bool, Bool, Int32) -> Array[String]
 
 pub fn selectPersonalPatrolExperimentCandidate(PersonalPatrolExperimentSelectionInput) -> PersonalPatrolExperimentSelection
+
+pub fn selectPersonalPatrolExperimentCandidateWithBudget(PersonalPatrolExperimentSelectionInput, Array[PersonalPatrolCandidateHistory], Int32) -> PersonalPatrolExperimentSelection
 
 pub fn selectPersonalPatrolExperimentCandidateWithHistory(PersonalPatrolExperimentSelectionInput, Array[PersonalPatrolCandidateHistory]) -> PersonalPatrolExperimentSelection
 
@@ -222,6 +226,24 @@ pub(all) struct PersonalDailyPlanInput {
   skipCount : Int32
 }
 
+pub(all) struct PersonalExplorationBudgetDecision {
+  percent : Int32
+  status : String
+  reasonCode : String
+  negativeSignals : Int32
+  positiveSignals : Int32
+  uncertainSignals : Int32
+}
+
+pub(all) struct PersonalExplorationBudgetInput {
+  preferenceHold : Int32
+  preferencePromising : Int32
+  preferenceClarify : Int32
+  goalSuppressed : Int32
+  goalPromising : Int32
+  goalConfirm : Int32
+}
+
 pub(all) struct PersonalGoalAdvanceGateDecision {
   goalId : String
   gate : String
@@ -343,6 +365,7 @@ pub(all) struct PersonalPatrolExperimentSelection {
   remainingDays : Int32
   expired : Bool
   earlyConverged : Bool
+  explorationBudgetPercent : Int32
   currentCandidateId : String
   selectedCandidateId : String
   recommendedCandidateId : String

@@ -422,8 +422,16 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 个人洞察报告 `goalReplay`（`generatedAt/windowDays/totalGoals/replays/summary`）与工作台“目标推进离线回放”卡片展示每个目标的判定次数、覆盖率、实际成功率、一致/不一致样本、95% 区间、门控结论与置信度；目标列表对被暂缓自动推进的目标显示“自动推进暂缓”标记，洞察摘要同步提示。
 - 所有回放查询失败或样本不足都会降级为空报告，不影响目标推进、洞察与行动中心主流程；旧的单步骤重试/重规划路径完全不变。
 
+### 35. 回放结果驱动的探索预算与长期效果归因
+
+- 新增 MoonBit 组件 `derivePersonalExplorationBudget()`：汇总偏好回放 `hold` / `promising` / `clarify` 与目标回放暂缓（`suppressed`）/ `promising` / `confirm` 计数，输出 50%–150% 的探索预算、状态（`cautious / neutral / exploratory`）、原因码与信号计数。规则顺序：负向信号 ≥2 或偏好 `hold` 与目标暂缓同时出现 → 60%（`replay_negative_strong`）；仅 1 个负向且无正向 → 75%（`replay_negative`）；正负并存 → 95%（`replay_mixed`）；正向 ≥2 → 130%（`replay_positive_strong`）；正向 1 个 → 115%（`replay_positive`）；仅有 `clarify/confirm` → 100%（`replay_uncertain`）；无回放证据 → 100%（`replay_insufficient`）。
+- MoonBit 选择器新增 `selectPersonalPatrolExperimentCandidateWithBudget()`：在既有上下文 bandit 公式上按 `explorationBudgetPercent / 100` 缩放 `explorationBonus`（adopted 800/…、rejected 1200/…、未知 4000/…），并在结果中返回 `explorationBudgetPercent`（钳制 50–150）；原有 `selectPersonalPatrolExperimentCandidate()` 与 `WithHistory()` 固定使用 100%，既有行为完全不变。
+- 新增 TS 模块 `derivePersonalExplorationBudget()` / `resolvePersonalExplorationBudget()`：个人洞察直接复用已构建的偏好回放与目标回放；巡检运行时按智能体以动态导入解析两份回放，任何查询或构建失败都降级为 100% 中性预算，不影响既有巡检主流程。
+- 探索预算接入两个选择入口：个人洞察的系列实验展示/采纳建议与每日巡检的真实候选选择都携带同一个 `explorationBudgetPercent`；系列明细 `series.explorationBudget` 与洞察根字段 `explorationBudget` 同步输出 `{ percent, status, reasonCode, statement, signals }`，工作台实验卡片展示“探索预算 x% · 状态 · 原因码”，洞察摘要生成“巡检实验收紧/扩大探索…”提示。
+- 长期效果归因：巡检实验启动时把当时的探索预算快照写入实验记录（`explorationBudget`），巡检摘要 `digest.explorationBudget` 随历史持久化并在读取时校验；巡检应用回流 `inbox_patrol_applied` 与实验决策回流 `patrol_experiment_decided` 的 RSI outcome 都附带当时的 `explorationBudget`，配合既有候选/实验字段可回看“某一轮探索预算下采纳的候选，长期应用效果如何”；实验决策与候选采纳行动详情附带回放探索预算，便于人工审阅。
+
 ## 下一阶段
 
 1. 将多候选实验扩展到跨策略族/跨任务的序列化调度，并按策略族聚合指纹先验，进一步校准提前收敛阈值。
-2. 把离线回放门控扩展到提醒频率维度，并加入回放结果驱动的探索预算与长期效果归因。
+2. 把离线回放门控扩展到提醒频率维度（周复盘投递频率）。
 3. 在已有“在线暂存升级 + 启动校验 + 重启切换”（见 `docs/ONLINE_UPDATE.md`）基础上，演进为双进程蓝绿/滚动切换，在不中断活跃会话的前提下完成版本替换与自动回退。

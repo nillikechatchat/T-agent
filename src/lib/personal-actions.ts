@@ -247,6 +247,7 @@ export async function buildPersonalActions(
   const activeExperiment = insights.patrol.experiment?.active ?? null
   const recommendedCandidateId = activeExperiment?.evaluation.series?.recommendedCandidateId ?? ''
   const patrolCalibration = activeExperiment?.evaluation.series?.calibration
+  const patrolExplorationBudget = activeExperiment?.evaluation.series?.explorationBudget
   if (activeExperiment?.evaluation.decision === 'adopt') {
     const evaluation = activeExperiment.evaluation
     push({
@@ -256,7 +257,7 @@ export async function buildPersonalActions(
       title: activeExperiment.evaluation.series
         ? '采纳巡检策略多候选实验推荐候选'
         : '采纳巡检策略 A/B 实验候选',
-        detail: `候选${recommendedCandidateId ? ` ${recommendedCandidateId}` : '组'}质量分 ${evaluation.candidateQualityScore}（自动覆盖率 ${evaluation.candidateAdoptionRate}%），控制组 ${evaluation.controlQualityScore}（${evaluation.controlAdoptionRate}%），质量分提升 ${evaluation.qualityDelta} 分${activeExperiment.evaluation.series?.earlyConverged ? '，已提前收敛' : ''}${patrolCalibration ? `，已校准 ${patrolCalibration.knownFingerprints} 个历史指纹` : ''}（置信度 ${evaluation.confidence}%）。采纳后会生成新的策略版本。`,
+        detail: `候选${recommendedCandidateId ? ` ${recommendedCandidateId}` : '组'}质量分 ${evaluation.candidateQualityScore}（自动覆盖率 ${evaluation.candidateAdoptionRate}%），控制组 ${evaluation.controlQualityScore}（${evaluation.controlAdoptionRate}%），质量分提升 ${evaluation.qualityDelta} 分${activeExperiment.evaluation.series?.earlyConverged ? '，已提前收敛' : ''}${patrolCalibration ? `，已校准 ${patrolCalibration.knownFingerprints} 个历史指纹` : ''}${patrolExplorationBudget ? `，回放探索预算 ${patrolExplorationBudget.percent}%` : ''}（置信度 ${evaluation.confidence}%）。采纳后会生成新的策略版本。`,
       priority: 'high',
       method: 'POST',
       endpoint: `/api/agents/${agentId}/personal/inbox/patrol/experiment`,
@@ -345,7 +346,7 @@ export async function buildPersonalActions(
           key: `patrol_experiment_start:${experimentSignature}`,
           kind: 'patrol_experiment_start',
           title: '启动巡检策略多候选实验',
-          detail: `控制组继续运行 v${policyEffect?.currentVersion ?? insights.patrol.policyVersion}，候选组从完整推荐、阈值优先与全局简化变体中自动去重生成 2–4 个候选；按实验 ID 与日期稳定分流，并用 MoonBit 上下文 bandit 序列化分配、在收益阈值满足时提前收敛，最长运行 ${INBOX_PATROL_EXPERIMENT_DEFAULT_MAX_DURATION_DAYS} 天（置信度 ${policyRecommendationConfidence}%）。`,
+          detail: `控制组继续运行 v${policyEffect?.currentVersion ?? insights.patrol.policyVersion}，候选组从完整推荐、阈值优先与全局简化变体中自动去重生成 2–4 个候选；按实验 ID 与日期稳定分流，并用 MoonBit 上下文 bandit 序列化分配、在收益阈值满足时提前收敛，最长运行 ${INBOX_PATROL_EXPERIMENT_DEFAULT_MAX_DURATION_DAYS} 天；回放探索预算 ${insights.explorationBudget?.percent ?? 100}%（置信度 ${policyRecommendationConfidence}%）。`,
           priority: 'medium',
           method: 'POST',
           endpoint: `/api/agents/${agentId}/personal/inbox/patrol/experiment`,
@@ -770,6 +771,9 @@ export async function executePersonalAction(
         candidatePolicy: started.experiment.candidatePolicy,
         ...(started.experiment.candidates
           ? { candidateCount: started.experiment.candidates.length }
+          : {}),
+        ...(started.experiment.explorationBudget
+          ? { explorationBudget: started.experiment.explorationBudget }
           : {}),
       },
     }

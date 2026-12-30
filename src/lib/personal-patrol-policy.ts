@@ -202,11 +202,18 @@ export interface InboxPatrolPolicyExperiment {
   candidatePolicy: InboxPatrolPolicy
   candidateFingerprint: string
   candidates?: InboxPatrolPolicyExperimentCandidate[]
+  explorationBudget?: InboxPatrolExplorationBudgetSummary
   decidedAt?: string
   decisionReasonCode?: string
   decisionConfidence?: number
   adoptedVersion?: number
   adoptedCandidateId?: string
+}
+
+export interface InboxPatrolExplorationBudgetSummary {
+  percent: number
+  status: string
+  reasonCode: string
 }
 
 export interface InboxPatrolPolicyExperimentRunInput
@@ -273,6 +280,7 @@ export interface InboxPatrolPolicyExperimentSelection
   extends InboxPatrolPolicyExperimentSignal {
   action: InboxPatrolPolicyExperimentSeriesAction
   earlyConverged: boolean
+  explorationBudgetPercent: number
   currentCandidateId: string
   selectedCandidateId: string
   recommendedCandidateId: string
@@ -307,6 +315,7 @@ export interface InboxPatrolPolicyExperimentSeriesDetail {
   controlQualityScore: number
   candidates: InboxPatrolPolicyExperimentSeriesCandidate[]
   calibration?: InboxPatrolPolicyBanditCalibration
+  explorationBudget?: InboxPatrolExplorationBudgetSummary
 }
 
 export interface InboxPatrolPolicyExperimentEvaluation

@@ -454,6 +454,17 @@ describe('personal insights', () => {
     }))
     expect(replay?.statement).toContain('已暂缓自动推进')
     expect(insights.insights.join('\n')).toContain('自动推进被离线回放暂缓')
+    expect(insights.explorationBudget).toEqual(expect.objectContaining({
+      percent: 75,
+      status: 'cautious',
+      reasonCode: 'replay_negative',
+      signals: expect.objectContaining({
+        goalSuppressed: 1,
+        preferenceHold: 0,
+      }),
+    }))
+    expect(insights.explorationBudget?.statement).toContain('收紧探索')
+    expect(insights.insights.join('\n')).toContain('收紧探索')
   })
 
   it('explains when there is not enough feedback yet', () => {
@@ -1010,6 +1021,16 @@ describe('personal insights', () => {
         qualityDelta: -50,
       }),
     ])
+    expect(insights.explorationBudget).toEqual(expect.objectContaining({
+      percent: 100,
+      status: 'neutral',
+      reasonCode: 'replay_insufficient',
+    }))
+    expect(active?.evaluation.series?.explorationBudget).toEqual({
+      percent: 100,
+      status: 'neutral',
+      reasonCode: 'replay_insufficient',
+    })
     expect(insights.patrol.policyEffect.metrics[0]).toEqual(expect.objectContaining({
       version: 2,
       runs: 2,

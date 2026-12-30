@@ -592,6 +592,20 @@ interface PersonalInsights {
       statement: string
     }>
   }
+  explorationBudget?: {
+    percent: number
+    status: 'cautious' | 'neutral' | 'exploratory'
+    reasonCode: string
+    statement: string
+    signals: {
+      preferenceHold: number
+      preferencePromising: number
+      preferenceClarify: number
+      goalSuppressed: number
+      goalPromising: number
+      goalConfirm: number
+    }
+  }
   insights: string[]
 }
 
@@ -2903,6 +2917,18 @@ export function PersonalView() {
                             历史校准 {activePatrolSeries.calibration.knownFingerprints} 指纹 ·{' '}
                             {activePatrolSeries.calibration.status} · 先验权重{' '}
                             {activePatrolSeries.calibration.priorWeight}%
+                          </span>
+                        )}
+                        {activePatrolSeries?.explorationBudget && (
+                          <span
+                            className="text-muted-foreground"
+                            title={insights?.explorationBudget?.statement}
+                          >
+                            探索预算 {activePatrolSeries.explorationBudget.percent}% ·{' '}
+                            {activePatrolSeries.explorationBudget.status}
+                            {activePatrolSeries.explorationBudget.reasonCode
+                              ? ` · ${activePatrolSeries.explorationBudget.reasonCode}`
+                              : ''}
                           </span>
                         )}
                         <span className="text-muted-foreground">

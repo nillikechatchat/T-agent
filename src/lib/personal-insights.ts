@@ -11,6 +11,11 @@ import {
   getInboxPatrolOverview,
 } from '@/lib/personal-inbox-patrol'
 import {
+  derivePersonalExplorationBudget,
+  summarizeExplorationBudget,
+  type PersonalExplorationBudget,
+} from '@/lib/personal-exploration-budget'
+import {
   inboxPatrolExperimentTimeState,
   inboxPatrolRecommendationConfidence,
   summarizeInboxPatrolPolicyExperiment,
@@ -136,6 +141,7 @@ export interface PersonalInsights {
   preferenceMemory?: PersonalPreferenceMemory
   preferenceReplay?: PreferenceReplayReport
   goalReplay?: GoalReplayReport
+  explorationBudget?: PersonalExplorationBudget
   insights: string[]
 }
 
@@ -175,6 +181,7 @@ export function derivePersonalInsights(input: {
   flywheel: PersonalInsights['flywheel']
   weeklyMessage?: string
   goalReplay?: GoalReplayReport
+  explorationBudget?: PersonalExplorationBudget
 }): string[] {
   const lines: string[] = []
   if (input.weeklyMessage) lines.push(input.weeklyMessage)
@@ -195,6 +202,9 @@ export function derivePersonalInsights(input: {
   }
   if (input.inbox.convertedToTasks > 0) {
     lines.push(`${input.inbox.convertedToTasks} 条收件箱事件已转为任务并进入执行队列`)
+  }
+  if (input.explorationBudget && input.explorationBudget.percent !== 100) {
+    lines.push(`巡检实验${input.explorationBudget.statement}`)
   }
   if (input.goalReplay && input.goalReplay.replays.length > 0) {
     const held = input.goalReplay.replays.filter((entry) => entry.suppressed)
@@ -528,6 +538,10 @@ export async function buildPersonalInsights(
       startedAt: step.startedAt,
     })),
   }).catch(() => null)
+  const explorationBudget = derivePersonalExplorationBudget({
+    preferenceReplay,
+    goalReplay,
+  })
   const patrolPolicy = patrolOverview?.policy ?? { ...DEFAULT_INBOX_PATROL_POLICY }
   const policyHistory = patrolOverview?.policyHistory ?? []
   const patrolRuns = patrolHistory.filter((entry) => {
@@ -686,6 +700,7 @@ export async function buildPersonalInsights(
         experimentId: experiment.id,
         ...inboxPatrolExperimentTimeState(experiment, now),
         minRunsPerCandidate: 4,
+        explorationBudgetPercent: explorationBudget.percent,
         currentCandidateId: summary.currentCandidateId,
         control: summary.control,
         candidates: summary.candidates.map((candidate) => ({
@@ -753,6 +768,7 @@ export async function buildPersonalInsights(
           controlQualityScore: summary.controlQualityScore,
           candidates,
           calibration: selection.calibration,
+          explorationBudget: summarizeExplorationBudget(explorationBudget),
         },
       }
       return { experiment, evaluation }
@@ -894,6 +910,7 @@ export async function buildPersonalInsights(
     ...(goalReplay && (goalReplay.replays.length > 0 || activeGoals > 0)
       ? { goalReplay }
       : {}),
+    explorationBudget,
     insights: derivePersonalInsights({
       dailyPlan: trend,
       inbox,
@@ -903,6 +920,7 @@ export async function buildPersonalInsights(
       flywheel,
       weeklyMessage: weekly.riskLevel === 'none' ? undefined : weekly.message,
       goalReplay: goalReplay ?? undefined,
+      explorationBudget,
     }),
   }
 }

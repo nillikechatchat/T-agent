@@ -10,6 +10,8 @@ pub fn assessPersonalWeeklyRiskJson(String) -> String
 
 pub fn computeRiskScoreJson(String) -> Double
 
+pub fn derivePersonalExplorationBudgetJson(String) -> String
+
 pub fn evaluateEvolutionFlywheelJson(String) -> String
 
 pub fn evaluateEvolutionGatesJson(String) -> String
