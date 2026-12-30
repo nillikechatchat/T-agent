@@ -112,6 +112,18 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
   - `PATCH/DELETE /api/agents/[id]/personal/connectors/[connectorId]`
   - `POST /api/agents/[id]/personal/connectors/[connectorId]/sync`
 
+### 12. 签名 Webhook 收件入口
+
+- `POST /api/agents/[id]/personal/webhooks` 生成 `whsec_` 前缀的密钥，密文加密保存，列表只返回前缀与掩码。
+- 外部系统向 `POST /api/agents/[id]/personal/webhooks/receive` 推送事件，必须携带 `X-Tagent-Signature` 或 `X-Webhook-Signature`，值为请求体原始文本的 HMAC-SHA256（支持 `sha256=` 前缀）。
+- 单次请求体上限 256KB、最多 20 条事件；同一智能体每分钟最多 60 个批次，批次表保留 30 天并由调度器清理。
+- 请求体支持单事件对象、数组或 `{ batchId, items: [...] }`；`batchId` 相同视为同一批次，重复投递不会再次入库。
+- 事件按 `webhook` 来源写入统一收件箱，`externalId = batch:<batchId>:<externalId>`，无 `externalId` 时每次创建新事件。
+- 接口：
+  - `GET/POST /api/agents/[id]/personal/webhooks`
+  - `DELETE /api/agents/[id]/personal/webhooks/[secretId]`
+  - `POST /api/agents/[id]/personal/webhooks/receive`
+
 ## 下一阶段
 
 1. 增加 Email MCP 常驻同步适配器，把邮件自动送入统一收件箱。

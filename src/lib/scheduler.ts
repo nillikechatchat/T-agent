@@ -420,6 +420,12 @@ async function tick() {
     } catch (error) {
       logger.warn('Personal Agent 连接器同步失败', { error: (error as Error).message })
     }
+    try {
+      const { pruneWebhookBatches } = await import('@/lib/personal-webhooks')
+      await pruneWebhookBatches(now)
+    } catch (error) {
+      logger.warn('Personal Agent Webhook 批次清理失败', { error: (error as Error).message })
+    }
     const weeklyKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}-${now.getHours()}`
     if (weeklyKey !== lastWeeklyReviewPushKey) {
       lastWeeklyReviewPushKey = weeklyKey

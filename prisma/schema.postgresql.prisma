@@ -100,6 +100,8 @@ model Agent {
   memoryBlockRevisions MemoryBlockRevision[]
   personalConnectors   PersonalConnector[]
   reviewFeedbacks      PersonalReviewFeedback[]
+  webhookSecrets       PersonalWebhookSecret[]
+  webhookBatches       PersonalWebhookBatch[]
   parentSubagentTasks SubagentTask[] @relation("ParentSubagentTasks")
   childSubagentTasks  SubagentTask[] @relation("ChildSubagentTasks")
 
@@ -846,4 +848,33 @@ model PersonalReviewFeedback {
 
   @@unique([agentId, reviewDateKey])
   @@index([agentId, createdAt])
+}
+
+model PersonalWebhookSecret {
+  id         String    @id @default(cuid())
+  agentId    String
+  label      String    @default("Webhook")
+  prefix     String    @default("")
+  secretEnc  String
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+  agent      Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, createdAt])
+  @@index([prefix])
+}
+
+model PersonalWebhookBatch {
+  id         String   @id @default(cuid())
+  agentId    String
+  externalId String
+  secretId   String   @default("")
+  imported   Int      @default(0)
+  skipped    Int      @default(0)
+  metadata   String   @default("{}")
+  receivedAt DateTime @default(now())
+  agent      Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, externalId])
+  @@index([agentId, receivedAt])
 }
