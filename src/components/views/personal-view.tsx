@@ -665,6 +665,23 @@ export function PersonalView() {
     }
   }
 
+  const mergeInboxItem = async (item: InboxItem, target: InboxItem) => {
+    if (!agentId) return
+    setBusy(`merge-${item.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/inbox/${item.id}/merge`, {
+        method: 'POST',
+        body: JSON.stringify({ targetId: target.id }),
+      })
+      toast.success('重复事件已归并', { description: '原事件已归档保留，摘要与来源已合并到目标事件。' })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('归并失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
   const addConnector = async () => {
     if (!agentId || !connectorForm.name.trim() || !connectorForm.url.trim()) {
       toast.error('请填写连接器名称和地址')
@@ -1000,9 +1017,20 @@ export function PersonalView() {
                             <p className="mt-1 text-foreground">{triaged.summary}</p>
                           )}
                           {dupeItem && (
-                            <p className="mt-1 text-amber-600 dark:text-amber-400">
-                              疑似与“{dupeItem.title}”重复
-                            </p>
+                            <div className="mt-1 flex items-center justify-between gap-2">
+                              <span className="text-amber-600 dark:text-amber-400">
+                                疑似与“{dupeItem.title}”重复
+                              </span>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-5 shrink-0 text-[10px]"
+                                onClick={() => mergeInboxItem(item, dupeItem)}
+                                disabled={busy === `merge-${item.id}`}
+                              >
+                                合并到这条
+                              </Button>
+                            </div>
                           )}
                           {triaged.replyDraft && (
                             <p className="mt-1 whitespace-pre-wrap rounded bg-background/70 p-1.5 text-muted-foreground">

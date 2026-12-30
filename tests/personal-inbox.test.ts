@@ -33,6 +33,7 @@ vi.mock('@/lib/db', () => ({
     personalGoal: {
       findMany: mocks.goalFindMany,
     },
+    $transaction: (ops: Promise<unknown>[]) => Promise.all(ops),
   },
 }))
 vi.mock('@/lib/personal-flywheel', () => ({
@@ -62,6 +63,7 @@ import {
   listInboxItems,
   updateInboxItem,
   upsertInboxItem,
+  mergeInboxItems,
   triageInboxItem,
   wakeSnoozedInboxItems,
 } from '@/lib/personal-inbox'
@@ -360,5 +362,96 @@ describe('personal inbox', () => {
       replyDraft: '',
       reasons: ['模型不可用，按来源与时间规则生成建议'],
     }))
+  })
+
+  it('merges a duplicate item while preserving both source records', async () => {
+    const source = {
+      id: 'inbox-2',
+      agentId: 'personal-1',
+      source: 'matrix',
+      externalId: 'matrix-1',
+      title: '投资人更新',
+      summary: 'Matrix 摘要',
+      content: '来自 Matrix 的消息',
+      sender: 'investor@example.com',
+      url: '',
+      status: 'unread',
+      priority: 'urgent',
+      occurrredAt: new Date('2026-12-30T09:00:00.000Z'),
+      metadata: JSON.stringify({ triage: { duplicateOf: 'inbox-1' } }),
+    }
+    const target = {
+      id: 'inbox-1',
+      agentId: 'personal-1',
+      source: 'email',
+      externalId: 'email-1',
+      title: '投资人更新',
+      summary: '邮件摘要',
+      content: '来自邮件的正文',
+      sender: 'investor@example.com',
+      url: 'https://example.com/mail',
+      status: 'unread',
+      priority: 'medium',
+      occurrredAt: new Date('2026-12-30T08:00:00.000Z'),
+      metadata: JSON.stringify({ triage: { duplicateOf: 'inbox-2' }, kept: true }),
+    }
+    mocks.findFirst
+      .mockResolvedValueOnce(source)
+      .mockResolvedValueOnce(target)
+    mocks.update
+      .mockResolvedValueOnce({ ...target, priority: 'urgent' })
+      .mockResolvedValueOnce({ ...source, status: 'archived' })
+
+    const result = await mergeInboxItems('personal-1', 'inbox-2', 'inbox-1')
+
+    expect(result.ok).toBe(true)
+    expect(result.reused).toBe(false)
+    expect(mocks.findFirst).toHaveBeenCalledWith({
+      where: { id: 'inbox-2', agentId: 'personal-1' },
+    })
+    expect(mocks.findFirst).toHaveBeenCalledWith({
+      where: { id: 'inbox-1', agentId: 'personal-1' },
+    })
+    const targetCall = mocks.update.mock.calls[0][0]
+    expect(targetCall.where).toEqual({ id: 'inbox-1' })
+    expect(targetCall.data.priority).toBe('urgent')
+    expect(targetCall.data.summary).toBe('邮件摘要\n\nMatrix 摘要')
+    expect(targetCall.data.content).toContain('[合并自 matrix]\n来自 Matrix 的消息')
+    expect(targetCall.data.metadata).toContain('"mergedSources"')
+    expect(targetCall.data.metadata).not.toContain('"triage"')
+    const sourceCall = mocks.update.mock.calls[1][0]
+    expect(sourceCall.where).toEqual({ id: 'inbox-2' })
+    expect(sourceCall.data.status).toBe('archived')
+    expect(sourceCall.data.snoozedUntil).toBeNull()
+    expect(sourceCall.data.metadata).toContain('"mergedIntoId":"inbox-1"')
+  })
+
+  it('returns the previous merge result idempotently', async () => {
+    mocks.findFirst
+      .mockResolvedValueOnce({
+        id: 'inbox-2',
+        status: 'archived',
+        metadata: JSON.stringify({ mergedIntoId: 'inbox-1' }),
+      })
+      .mockResolvedValueOnce({ id: 'inbox-1', status: 'unread', metadata: '{}' })
+
+    const result = await mergeInboxItems('personal-1', 'inbox-2', 'inbox-1')
+
+    expect(result.ok).toBe(true)
+    expect(result.reused).toBe(true)
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('refuses to merge into a closed or same item', async () => {
+    const same = await mergeInboxItems('personal-1', 'inbox-1', 'inbox-1')
+    expect(same).toEqual({ ok: false, reason: 'invalid' })
+    expect(mocks.findFirst).not.toHaveBeenCalled()
+
+    mocks.findFirst
+      .mockResolvedValueOnce({ id: 'inbox-2', status: 'unread', metadata: '{}' })
+      .mockResolvedValueOnce({ id: 'inbox-1', status: 'done', metadata: '{}' })
+    const closed = await mergeInboxItems('personal-1', 'inbox-2', 'inbox-1')
+    expect(closed).toEqual({ ok: false, reason: 'target_closed' })
+    expect(mocks.update).not.toHaveBeenCalled()
   })
 })

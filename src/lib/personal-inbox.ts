@@ -168,6 +168,23 @@ function parseModelTriage(content: string | undefined): Record<string, unknown> 
   }
 }
 
+const INBOX_PRIORITY_RANK: Record<InboxPriority, number> = {
+  low: 0,
+  medium: 1,
+  high: 2,
+  urgent: 3,
+}
+
+function mergeText(primary: string, secondary: string, max: number, label = ''): string {
+  const left = (primary || '').trim()
+  const right = (secondary || '').trim()
+  if (!right) return left.slice(0, max)
+  if (!left) return right.slice(0, max)
+  if (left.includes(right)) return left.slice(0, max)
+  const block = label ? `[合并自 ${label}]\n${right}` : right
+  return `${left}\n\n${block}`.slice(0, max)
+}
+
 /**
  * 幂等写入收件箱事件。source + externalId 相同的事件会更新而不是重复创建，
  * 允许邮件轮询、Matrix 回调和日历同步安全重放。
@@ -338,6 +355,81 @@ export async function triageInboxItem(agentId: string, itemId: string) {
     data: { metadata: JSON.stringify({ ...metadata, triage }) },
   })
   return { item: updated, triage }
+}
+
+/**
+ * 将一条疑似重复事件安全归并到目标事件。
+ * 两条原始记录都会保留：目标记录吸收摘要/正文/优先级，重复记录归档并写入 mergedIntoId。
+ */
+export async function mergeInboxItems(agentId: string, itemId: string, targetId: string) {
+  if (!itemId || !targetId || itemId === targetId) {
+    return { ok: false as const, reason: 'invalid' as const }
+  }
+  const [source, target] = await Promise.all([
+    db.personalInboxItem.findFirst({ where: { id: itemId, agentId } }),
+    db.personalInboxItem.findFirst({ where: { id: targetId, agentId } }),
+  ])
+  if (!source || !target) return { ok: false as const, reason: 'not_found' as const }
+  if (!['unread', 'reading', 'snoozed'].includes(target.status)) {
+    return { ok: false as const, reason: 'target_closed' as const }
+  }
+  const sourceMeta = readMetadata(source.metadata)
+  if (source.status === 'archived' && sourceMeta.mergedIntoId === targetId) {
+    return { ok: true as const, target, source, reused: true }
+  }
+  const targetMeta = readMetadata(target.metadata)
+  const existingMerged = Array.isArray(targetMeta.mergedSources)
+    ? targetMeta.mergedSources.filter((entry): entry is Record<string, unknown> => (
+        Boolean(entry) && typeof entry === 'object'
+      ))
+    : []
+  const mergedEntry = {
+    id: source.id,
+    source: source.source,
+    externalId: source.externalId,
+    title: source.title,
+    sender: source.sender,
+    url: source.url,
+    occurredAt: source.occurredAt?.toISOString() || null,
+  }
+  const mergedSources = [
+    ...existingMerged.filter((entry) => entry.id !== source.id),
+    mergedEntry,
+  ].slice(-10)
+  const nextTargetMeta: Record<string, unknown> = {
+    ...targetMeta,
+    mergedSources,
+  }
+  delete nextTargetMeta.triage
+  const targetPriority = pick(target.priority, INBOX_PRIORITIES, 'medium')
+  const sourcePriority = pick(source.priority, INBOX_PRIORITIES, 'medium')
+  const priority = INBOX_PRIORITY_RANK[sourcePriority] > INBOX_PRIORITY_RANK[targetPriority]
+    ? sourcePriority
+    : targetPriority
+  const [updatedTarget, updatedSource] = await db.$transaction([
+    db.personalInboxItem.update({
+      where: { id: target.id },
+      data: {
+        priority,
+        summary: mergeText(target.summary, source.summary, 2000),
+        content: mergeText(target.content, source.content, 20000, source.source),
+        metadata: JSON.stringify(nextTargetMeta),
+      },
+    }),
+    db.personalInboxItem.update({
+      where: { id: source.id },
+      data: {
+        status: 'archived',
+        snoozedUntil: null,
+        metadata: JSON.stringify({
+          ...sourceMeta,
+          mergedIntoId: target.id,
+          mergedAt: new Date().toISOString(),
+        }),
+      },
+    }),
+  ])
+  return { ok: true as const, target: updatedTarget, source: updatedSource, reused: false }
 }
 
 /** 把收件箱事件转为普通任务，并记录来源关系，重复转换会复用已有任务 */
