@@ -701,6 +701,34 @@ export function PersonalView() {
     }
   }
 
+  const acceptScheduleBlock = async (block: ScheduleBlock) => {
+    if (!agentId || !block.goalId || !block.stepId) return
+    setBusy(`schedule-${block.id}`)
+    try {
+      const result = await api<{ task: { id: string }; reused: boolean }>(
+        `/api/agents/${agentId}/personal/schedule/accept`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            goalId: block.goalId,
+            stepId: block.stepId,
+            startAt: block.startAt,
+            endAt: block.endAt,
+          }),
+        }
+      )
+      toast.success(
+        result.reused ? '时间块已存在' : '已接受时间块',
+        { description: `任务 ${result.task.id} 已加入计划。` }
+      )
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('接受时间块失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
   const mergeInboxItem = async (item: InboxItem, target: InboxItem) => {
     if (!agentId) return
     setBusy(`merge-${item.id}`)
@@ -1181,13 +1209,22 @@ export function PersonalView() {
                   按优先级与截止时间，把目标步骤排入避让日历和免打扰时段后的空闲时间
                 </CardDescription>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => agentId && void loadData(agentId)}
-              >
-                <RefreshCw className="mr-1 h-3 w-3" />重新规划
-              </Button>
+              <div className="flex gap-2">
+                {agentId && (
+                  <Button size="sm" variant="outline" asChild>
+                    <a href={`/api/agents/${agentId}/personal/schedule/ical?days=5&focusMinutes=50`} download>
+                      <Download className="mr-1 h-3 w-3" />导出 .ics
+                    </a>
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => agentId && void loadData(agentId)}
+                >
+                  <RefreshCw className="mr-1 h-3 w-3" />重新规划
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
               {schedule ? (
@@ -1222,6 +1259,17 @@ export function PersonalView() {
                           </span>
                           {block.detail && (
                             <span className="truncate text-muted-foreground">· {block.detail}</span>
+                          )}
+                          {block.kind === 'focus' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="ml-auto h-6 shrink-0 text-[10px]"
+                              onClick={() => acceptScheduleBlock(block)}
+                              disabled={busy === `schedule-${block.id}`}
+                            >
+                              接受
+                            </Button>
                           )}
                         </div>
                       ))}

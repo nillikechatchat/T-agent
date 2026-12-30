@@ -2,14 +2,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   goalFindMany: vi.fn(),
+  goalFindFirst: vi.fn(),
   inboxFindMany: vi.fn(),
+  taskFindFirst: vi.fn(),
+  taskCreate: vi.fn(),
   resolveAgentQuietHours: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
   db: {
-    personalGoal: { findMany: mocks.goalFindMany },
+    personalGoal: { findMany: mocks.goalFindMany, findFirst: mocks.goalFindFirst },
     personalInboxItem: { findMany: mocks.inboxFindMany },
+    task: { findFirst: mocks.taskFindFirst, create: mocks.taskCreate },
   },
 }))
 vi.mock('@/lib/personal-quiet-hours', () => ({
@@ -17,7 +21,11 @@ vi.mock('@/lib/personal-quiet-hours', () => ({
   resolveAgentQuietHours: mocks.resolveAgentQuietHours,
 }))
 
-import { buildPersonalSchedule } from '@/lib/personal-schedule'
+import {
+  acceptScheduleBlock,
+  buildPersonalSchedule,
+  buildScheduleIcal,
+} from '@/lib/personal-schedule'
 
 describe('personal schedule planning', () => {
   beforeEach(() => {
@@ -53,6 +61,20 @@ describe('personal schedule planning', () => {
       end: '07:00',
       timezone: 'UTC',
     })
+    mocks.goalFindFirst.mockResolvedValue({
+      id: 'goal-1',
+      agentId: 'agent-1',
+      createdBy: 'user-1',
+      title: '完成个人知识库',
+      description: '整理资料',
+      successCriteria: '资料可检索',
+      priority: 'high',
+      steps: [
+        { id: 'step-1', title: '盘点资料', description: '列出已有资料', status: 'pending' },
+      ],
+    })
+    mocks.taskFindFirst.mockResolvedValue(null)
+    mocks.taskCreate.mockResolvedValue({ id: 'task-1' })
   })
 
   it('plans focus blocks around busy calendar events', async () => {
@@ -182,5 +204,113 @@ describe('personal schedule planning', () => {
     const focusBlocks = plan.blocks.filter((block) => block.kind === 'focus')
     expect(focusBlocks[0]?.goalId).toBe('goal-urgent')
     expect(focusBlocks.map((block) => block.goalId)).toEqual(['goal-urgent', 'goal-low'])
+  })
+
+  it('accepts a focus block as an idempotent pending task', async () => {
+    const start = new Date(Date.now() + 86_400_000)
+    start.setUTCMinutes(0, 0, 0)
+    const end = new Date(start.getTime() + 50 * 60_000)
+    mocks.inboxFindMany.mockResolvedValue([])
+
+    const first = await acceptScheduleBlock('agent-1', {
+      goalId: 'goal-1',
+      stepId: 'step-1',
+      startAt: start.toISOString(),
+      endAt: end.toISOString(),
+    })
+
+    expect(first.ok).toBe(true)
+    expect(first.reused).toBe(false)
+    expect(mocks.goalFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'goal-1', agentId: 'agent-1' },
+    }))
+    expect(mocks.taskCreate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        agentId: 'agent-1',
+        title: '[时间块] 盘点资料',
+        status: 'pending',
+        priority: 'high',
+        dueDate: end,
+        scheduleEnabled: false,
+      }),
+    }))
+    const taskData = mocks.taskCreate.mock.calls[0][0].data
+    expect(taskData.description).toContain('[schedule-block:goal-1:step-1:')
+    expect(taskData.prompt).toContain('先请求用户确认')
+
+    mocks.taskFindFirst.mockResolvedValue({ id: 'task-existing' })
+    const second = await acceptScheduleBlock('agent-1', {
+      goalId: 'goal-1',
+      stepId: 'step-1',
+      startAt: start.toISOString(),
+      endAt: end.toISOString(),
+    })
+    expect(second).toEqual({ ok: true, task: { id: 'task-existing' }, reused: true })
+    expect(mocks.taskCreate).toHaveBeenCalledOnce()
+  })
+
+  it('rejects accepting a block that overlaps a calendar event', async () => {
+    const start = new Date(Date.now() + 86_400_000)
+    start.setUTCMinutes(0, 0, 0)
+    const end = new Date(start.getTime() + 50 * 60_000)
+    mocks.inboxFindMany.mockResolvedValue([
+      {
+        occurredAt: new Date(start.getTime() - 10 * 60_000),
+        dueAt: new Date(end.getTime() + 10 * 60_000),
+      },
+    ])
+
+    const result = await acceptScheduleBlock('agent-1', {
+      goalId: 'goal-1',
+      stepId: 'step-1',
+      startAt: start.toISOString(),
+      endAt: end.toISOString(),
+    })
+
+    expect(result).toEqual({ ok: false, reason: 'calendar_conflict' })
+    expect(mocks.taskCreate).not.toHaveBeenCalled()
+  })
+
+  it('rejects completed steps and invalid durations', async () => {
+    mocks.goalFindFirst.mockResolvedValue({
+      id: 'goal-1',
+      agentId: 'agent-1',
+      steps: [{ id: 'step-1', title: '盘点资料', status: 'completed' }],
+    })
+    const start = new Date(Date.now() + 86_400_000)
+    const end = new Date(start.getTime() + 50 * 60_000)
+
+    const closed = await acceptScheduleBlock('agent-1', {
+      goalId: 'goal-1',
+      stepId: 'step-1',
+      startAt: start.toISOString(),
+      endAt: end.toISOString(),
+    })
+    expect(closed).toEqual({ ok: false, reason: 'closed' })
+
+    const invalid = await acceptScheduleBlock('agent-1', {
+      goalId: 'goal-1',
+      stepId: 'step-1',
+      startAt: start.toISOString(),
+      endAt: new Date(start.getTime() + 5 * 60_000).toISOString(),
+    })
+    expect(invalid).toEqual({ ok: false, reason: 'invalid' })
+  })
+
+  it('exports only suggested focus blocks as tentative iCalendar events', async () => {
+    const plan = await buildPersonalSchedule('agent-1', {
+      now: new Date('2026-12-30T00:00:00.000Z'),
+      days: 1,
+      focusMinutes: 50,
+    })
+
+    const ics = buildScheduleIcal(plan)
+
+    expect(ics).toContain('BEGIN:VCALENDAR\r\n')
+    expect(ics).toContain('BEGIN:VEVENT\r\n')
+    expect(ics).toContain('SUMMARY:[专注] 盘点资料\r\n')
+    expect(ics).toContain('STATUS:TENTATIVE\r\n')
+    expect(ics).toContain('END:VCALENDAR\r\n')
+    expect(ics).not.toContain('SUMMARY:产品评审')
   })
 })
