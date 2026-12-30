@@ -81,6 +81,13 @@ export interface InboxPatrolDigest {
   counts: InboxPatrolActionCounts
   pushed: boolean
   autoApplied?: InboxPatrolAutoApplySummary
+  appliedItems?: Array<{
+    itemId: string
+    action: 'archived' | 'snoozed' | 'task_created'
+    mode: 'automatic' | 'manual'
+    at: string
+    error?: string
+  }>
 }
 
 export interface InboxPatrolSweepResult {
@@ -314,6 +321,24 @@ function parseDigest(agentId: string, value: unknown): InboxPatrolDigest | null 
     },
     pushed: record.pushed === true,
     ...(autoApplied ? { autoApplied } : {}),
+    ...(Array.isArray(record.appliedItems)
+      ? {
+          appliedItems: (record.appliedItems as unknown[])
+            .filter((item): item is Record<string, unknown> => (
+              Boolean(item) && typeof item === 'object' && typeof (item as Record<string, unknown>).itemId === 'string'
+            ))
+            .slice(-30)
+            .map((item) => ({
+              itemId: item.itemId as string,
+              action: ['archived', 'snoozed', 'task_created'].includes(item.action as string)
+                ? item.action as 'archived' | 'snoozed' | 'task_created'
+                : 'task_created',
+              mode: item.mode === 'manual' ? 'manual' as const : 'automatic' as const,
+              at: typeof item.at === 'string' ? item.at : String(record.ranAt ?? ''),
+              ...(typeof item.error === 'string' && item.error ? { error: item.error.slice(0, 200) } : {}),
+            })),
+        }
+      : {}),
   }
 }
 
@@ -507,6 +532,7 @@ async function recordPatrolApplyOutcome(input: {
         itemId: action.itemId,
         action: action.action,
       })),
+      auditItems: input.digest.appliedItems?.slice(-10) ?? [],
     },
   }).catch(() => {})
 }
@@ -518,6 +544,8 @@ async function applyPatrolPendingItems(input: {
   options: InboxPatrolApplyOptions
   automatic: boolean
 }): Promise<ApplyInboxTriageResult> {
+  const mode = input.automatic ? 'automatic' : 'manual'
+  const at = new Date().toISOString()
   const applied = await applyInboxTriageBatch(input.agentId, {
     itemIds: input.itemIds,
     applyArchive: input.options.applyArchive !== false,
@@ -526,6 +554,28 @@ async function applyPatrolPendingItems(input: {
     snoozeHours: input.options.snoozeHours,
   })
   const processedIds = new Set(applied.actions.map((action) => action.itemId))
+  const modeValue = mode as 'automatic' | 'manual'
+  const auditItems: InboxPatrolDigest['appliedItems'] = [
+    ...applied.actions.map((action) => ({
+      itemId: action.itemId,
+      action: action.action,
+      mode: modeValue,
+      at,
+    })),
+    ...applied.errors.map((error) => ({
+      itemId: error.itemId,
+      action: 'task_created' as const,
+      mode: modeValue,
+      at,
+      error: error.message,
+    })),
+  ]
+  input.digest.appliedItems = [
+    ...(input.digest.appliedItems ?? []),
+    ...auditItems.filter((item, index, entries) => entries.findIndex((entry) => (
+      entry.itemId === item.itemId && entry.mode === item.mode
+    )) === index),
+  ].slice(-30)
   if (processedIds.size > 0) {
     input.digest.pendingConfirm = input.digest.pendingConfirm
       .filter((item) => !processedIds.has(item.itemId))

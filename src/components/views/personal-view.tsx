@@ -136,7 +136,16 @@ interface InboxPatrolDigest {
     tasksCreated: number
     skipped: number
     failed: number
+    byAction?: { archive: number; task: number }
+    bySource?: Record<string, number>
   }
+  appliedItems?: Array<{
+    itemId: string
+    action: 'archived' | 'snoozed' | 'task_created'
+    mode: 'automatic' | 'manual'
+    at: string
+    error?: string
+  }>
 }
 
 interface InboxPatrolPolicy {
@@ -2271,6 +2280,34 @@ export function PersonalView() {
                             <span>可应用 {entry.applyCandidates.length}</span>
                             {entry.autoApplied && <span>自动应用 {entry.autoApplied.processed}</span>}
                             {entry.pushed && <span>已推送</span>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {(inboxPatrol.appliedItems?.length ?? 0) > 0 && (
+                      <div className="space-y-1 border-t border-border/60 pt-1.5">
+                        <p className="text-[10px] text-muted-foreground">最近应用轨迹</p>
+                        {[...(inboxPatrol.appliedItems ?? [])].slice(-3).reverse().map((item) => (
+                          <div
+                            key={`${item.itemId}-${item.mode}-${item.at}`}
+                            className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground"
+                          >
+                            <Badge
+                              variant={item.error ? 'destructive' : 'secondary'}
+                              className="h-4 px-1.5 text-[9px]"
+                            >
+                              {item.error ? '失败' : item.mode === 'automatic' ? '自动' : '手动'}
+                            </Badge>
+                            <span>{item.itemId}</span>
+                            <span>
+                              {item.action === 'archived'
+                                ? '归档'
+                                : item.action === 'snoozed'
+                                  ? '静音'
+                                  : '转任务'}
+                            </span>
+                            <span>{formatTime(item.at)}</span>
+                            {item.error && <span className="truncate">{item.error}</span>}
                           </div>
                         ))}
                       </div>

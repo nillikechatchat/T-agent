@@ -423,14 +423,28 @@ describe('personal inbox daily patrol', () => {
     expect(result.digest?.pendingConfirm.map((item) => item.itemId)).toEqual(['inbox-reply'])
 
     const saved = JSON.parse(mocks.prefUpsert.mock.calls[0][0].update.value) as {
-      agents: Record<string, { pendingConfirm: Array<{ itemId: string }> }>
+      agents: Record<string, {
+        pendingConfirm: Array<{ itemId: string }>
+        appliedItems: Array<{ itemId: string; action: string; mode: string }>
+      }>
       history: Record<string, Array<{ pendingConfirm: Array<{ itemId: string }> }>>
     }
     expect(saved.agents['agent-1'].pendingConfirm.map((item) => item.itemId)).toEqual(['inbox-reply'])
     expect(saved.history['agent-1'][0].pendingConfirm.map((item) => item.itemId)).toEqual(['inbox-reply'])
+    expect(saved.agents['agent-1'].appliedItems).toEqual([
+      expect.objectContaining({
+        itemId: 'inbox-task',
+        action: 'task_created',
+        mode: 'manual',
+      }),
+    ])
     expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
       source: 'inbox_patrol_applied',
-      outcome: expect.objectContaining({ mode: 'manual', tasksCreated: 1 }),
+      outcome: expect.objectContaining({
+        mode: 'manual',
+        tasksCreated: 1,
+        auditItems: [expect.objectContaining({ itemId: 'inbox-task', mode: 'manual' })],
+      }),
     }))
   })
 
@@ -589,6 +603,13 @@ describe('personal inbox daily patrol', () => {
       byAction: { archive: 1, task: 0 },
       bySource: { email: 1 },
     })
+    expect(result.appliedItems).toEqual([
+      expect.objectContaining({
+        itemId: 'inbox-archive',
+        action: 'archived',
+        mode: 'automatic',
+      }),
+    ])
     expect(result.applyCandidates).toEqual([])
     expect(result.pendingConfirm.map((item) => item.itemId)).toEqual([
       'inbox-reply',
