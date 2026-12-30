@@ -1301,6 +1301,7 @@ model PersonalGoal {
   lastReviewAt    DateTime?
   leaseExpiresAt  DateTime?
   lastSummary     String   @default("")
+  replanCount     Int      @default(0)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   agent           Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
@@ -1319,6 +1320,7 @@ model PersonalGoalStep {
   status      String    @default("pending") // pending, running, completed, failed
   taskId      String    @default("")
   result      String    @default("")
+  verificationNote String @default("")
   startedAt   DateTime?
   completedAt DateTime?
   createdAt   DateTime  @default(now())

@@ -188,6 +188,7 @@ interface GoalStep {
   description: string
   status: 'pending' | 'running' | 'completed' | 'failed'
   result: string
+  verificationNote?: string
 }
 
 interface PersonalGoal {
@@ -201,6 +202,7 @@ interface PersonalGoal {
   progress: number
   deadline: string | null
   lastSummary: string
+  replanCount?: number
   steps: GoalStep[]
 }
 
@@ -418,6 +420,23 @@ export function PersonalView() {
       await loadData(agentId)
     } catch (error) {
       toast.error('重试失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const replanGoal = async (goal: PersonalGoal) => {
+    if (!agentId) return
+    setBusy(`replan-${goal.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/goals/${goal.id}/replan`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      })
+      toast.success('已重规划剩余步骤', { description: '已保留完成记录，并针对失败原因调整后续计划。' })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('重规划失败', { description: (error as Error).message })
     } finally {
       setBusy('')
     }
@@ -1652,7 +1671,11 @@ export function PersonalView() {
                   <Progress value={goal.progress} className="mt-3 h-1.5" />
                   <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
                     {goal.steps.map((step) => (
-                      <div key={step.id} className="flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-xs">
+                      <div
+                        key={step.id}
+                        className="flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-xs"
+                        title={step.verificationNote || step.title}
+                      >
                         {step.status === 'completed' ? (
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
                         ) : step.status === 'running' ? (
@@ -1669,6 +1692,7 @@ export function PersonalView() {
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <span className="mr-auto text-[11px] text-muted-foreground">
                       {AUTONOMY_LABEL[goal.autonomyLevel]} · {formatTime(goal.deadline)}
+                      {goal.replanCount ? ` · 已调整 ${goal.replanCount} 次计划` : ''}
                     </span>
                     {goal.status === 'active' && (
                       <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => goalAction(goal, 'advance')} disabled={busy === `advance-${goal.id}`}>
@@ -1681,9 +1705,14 @@ export function PersonalView() {
                       </Button>
                     )}
                     {failedStep && goal.status !== 'completed' && goal.status !== 'cancelled' && (
-                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => retryGoalStep(goal, failedStep.id)} disabled={busy === `retry-${goal.id}`}>
-                        <RotateCcw className="mr-1 h-3 w-3" />重试失败步骤
-                      </Button>
+                      <>
+                        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => retryGoalStep(goal, failedStep.id)} disabled={busy === `retry-${goal.id}`}>
+                          <RotateCcw className="mr-1 h-3 w-3" />重试失败步骤
+                        </Button>
+                        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => replanGoal(goal)} disabled={busy === `replan-${goal.id}`}>
+                          <RefreshCw className="mr-1 h-3 w-3" />调整剩余计划
+                        </Button>
+                      </>
                     )}
                     {(goal.status === 'active' || goal.status === 'waiting_user') && (
                       <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => goalAction(goal, 'pause')} disabled={busy === `pause-${goal.id}`}>

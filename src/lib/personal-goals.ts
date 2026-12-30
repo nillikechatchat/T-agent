@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
+import { logger } from '@/lib/logger'
 import { executeScheduledTask } from '@/lib/scheduler'
 import { recordPersonalOutcome } from '@/lib/personal-flywheel'
 
@@ -26,6 +27,14 @@ export interface CreatePersonalGoalInput {
 const GOAL_LEASE_MS = 10 * 60_000
 const GOAL_REVIEW_INTERVAL_MS = 5 * 60_000
 const MAX_STEPS = 12
+export const MAX_GOAL_REPLANS = 3
+
+export interface GoalStepVerification {
+  passed: boolean
+  reason: string
+}
+
+const EXPLICIT_FAILURE_PATTERN = /(?:无法完成|未能完成|未能实际完成|无法执行该步骤|步骤未完成|目标未达成|执行失败|中止执行|抱歉[，,]?\s*(?:我)?无法|unable to (?:complete|perform)|i (?:could not|couldn't) (?:complete|finish)|failed to complete)/i
 
 export function normalizeGoalSteps(
   steps: PersonalGoalStepInput[] | undefined,
@@ -96,6 +105,197 @@ export async function generatePersonalGoalPlan(input: CreatePersonalGoalInput): 
   } catch {
     return normalizeGoalSteps(undefined, input.title)
   }
+}
+
+function parseStepPayload(content: string): PersonalGoalStepInput[] | null {
+  try {
+    const cleaned = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '')
+    const parsed = JSON.parse(cleaned) as unknown
+    const candidate = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { steps?: unknown }).steps)
+        ? (parsed as { steps: unknown[] }).steps
+        : []
+    const steps = candidate.map((item) => {
+      if (typeof item === 'string') return { title: item }
+      if (!item || typeof item !== 'object') return null
+      const record = item as Record<string, unknown>
+      if (typeof record.title !== 'string') return null
+      return {
+        title: record.title,
+        description: typeof record.description === 'string' ? record.description : '',
+      }
+    }).filter((step): step is PersonalGoalStepInput => Boolean(step))
+    return steps.length > 0 ? steps : null
+  } catch {
+    return null
+  }
+}
+
+function fallbackReplanSteps(
+  goalTitle: string,
+  failedStepTitle: string,
+  feedback: string
+): PersonalGoalStepInput[] {
+  return normalizeGoalSteps([
+    {
+      title: `诊断阻塞并调整策略：${failedStepTitle}`.slice(0, 160),
+      description: `复盘失败原因：${feedback.slice(0, 300) || '执行未通过验证'}。选择更低风险、可验证的替代路径，不重复无效操作。`,
+    },
+    {
+      title: `执行调整后的关键行动：${goalTitle}`.slice(0, 160),
+      description: '完成最小可验证结果；涉及发送、购买、删除或权限变更时仍先请求用户确认。',
+    },
+    {
+      title: '对照成功标准完成验证与收尾',
+      description: '逐项核验实际产出，记录证据、剩余风险和仍需用户决定的事项。',
+    },
+  ], goalTitle)
+}
+
+async function generateReplanSteps(
+  goal: {
+    agentId: string
+    title: string
+    description: string
+    successCriteria: string
+    steps: Array<{ title: string; status: string; result: string }>
+  },
+  failedStepTitle: string,
+  feedback: string
+): Promise<PersonalGoalStepInput[]> {
+  const completed = goal.steps
+    .filter((step) => step.status === 'completed')
+    .map((step) => ({ title: step.title, result: step.result.slice(0, 500) }))
+  try {
+    const model = await resolveModel()
+    const result = await chatCompletion([
+      {
+        role: 'system',
+        content: '你是 Personal Agent 的恢复规划器。根据已完成步骤、失败反馈和成功标准，重写尚未完成的步骤。只输出 JSON：{"steps":[{"title":"...","description":"..."}]}。给出 1-6 个可执行、可验证的步骤；先处理阻塞，再换用不同策略；不要重复已知失败做法，不要假设未提供的用户事实，涉及发送、购买、删除或权限变更时必须要求用户确认。',
+      },
+      {
+        role: 'user',
+        content: JSON.stringify({
+          goal: goal.title,
+          description: goal.description,
+          successCriteria: goal.successCriteria,
+          completed,
+          failedStep: failedStepTitle,
+          failureFeedback: feedback.slice(0, 1500),
+        }),
+      },
+    ], { model, temperature: 0.2, agentId: goal.agentId, taskType: 'analysis' })
+    const parsed = typeof result?.content === 'string' ? parseStepPayload(result.content) : null
+    if (parsed) return normalizeGoalSteps(parsed.slice(0, 6), goal.title)
+  } catch {
+    return fallbackReplanSteps(goal.title, failedStepTitle, feedback)
+  }
+  return fallbackReplanSteps(goal.title, failedStepTitle, feedback)
+}
+
+function parseVerification(content: string | undefined): GoalStepVerification | null {
+  if (!content) return null
+  try {
+    const cleaned = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '')
+    const parsed = JSON.parse(cleaned) as unknown
+    if (!parsed || typeof parsed !== 'object') return null
+    const record = parsed as Record<string, unknown>
+    if (typeof record.passed !== 'boolean') return null
+    return {
+      passed: record.passed,
+      reason: typeof record.reason === 'string' && record.reason.trim()
+        ? record.reason.trim().slice(0, 400)
+        : record.passed ? '结果通过验证' : '结果未通过验证',
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function verifyGoalStepResult(input: {
+  agentId: string
+  goalTitle: string
+  successCriteria: string
+  stepTitle: string
+  stepDescription: string
+  reply: string
+}): Promise<GoalStepVerification> {
+  const reply = input.reply.trim()
+  if (!reply) {
+    return { passed: false, reason: '执行结果为空，无法证明步骤已完成' }
+  }
+  if (EXPLICIT_FAILURE_PATTERN.test(reply.slice(0, 4000))) {
+    return { passed: false, reason: '执行结果明确表示步骤未完成或执行失败' }
+  }
+  try {
+    const model = await resolveModel()
+    const result = await chatCompletion([
+      {
+        role: 'system',
+        content: '你是 Personal Agent 的结果验收器。只输出 JSON：{"passed":true|false,"reason":"简短理由"}。根据步骤目标和成功标准判断执行结果是否真的完成了当前步骤。只有计划、承诺、建议或“无法完成/尚未完成”不算完成；不要要求外部系统凭证，但如果结果没有可核验的产出，应判为 false。',
+      },
+      {
+        role: 'user',
+        content: JSON.stringify({
+          goal: input.goalTitle,
+          successCriteria: input.successCriteria,
+          step: input.stepTitle,
+          stepDescription: input.stepDescription,
+          result: reply.slice(0, 6000),
+        }),
+      },
+    ], { model, temperature: 0, agentId: input.agentId, taskType: 'analysis' })
+    const parsed = parseVerification(result?.content)
+    if (parsed) return parsed
+  } catch {
+    return { passed: true, reason: '未发现明确失败信号，按执行结果继续' }
+  }
+  return { passed: true, reason: '未发现明确失败信号，按执行结果继续' }
+}
+
+async function applyGoalReplan(
+  goal: {
+    id: string
+    agentId: string
+    title: string
+    description: string
+    successCriteria: string
+    replanCount?: number
+    steps: Array<{ title: string; status: string; result: string }>
+  },
+  failedStepTitle: string,
+  feedback: string,
+  now: Date
+) {
+  const completedCount = goal.steps.filter((step) => step.status === 'completed').length
+  const steps = await generateReplanSteps(goal, failedStepTitle, feedback)
+  await db.personalGoalStep.deleteMany({
+    where: { goalId: goal.id, status: { not: 'completed' } },
+  })
+  await db.personalGoalStep.createMany({
+    data: steps.map((step, index) => ({
+      goalId: goal.id,
+      position: completedCount + index,
+      title: step.title,
+      description: step.description || '',
+    })),
+  })
+  const replanCount = (goal.replanCount ?? 0) + 1
+  const progress = Math.round((completedCount / Math.max(1, completedCount + steps.length)) * 100)
+  const lastSummary = `已根据失败反馈重规划剩余 ${steps.length} 个步骤（第 ${replanCount}/${MAX_GOAL_REPLANS} 次）`
+  await db.personalGoal.update({
+    where: { id: goal.id },
+    data: {
+      progress,
+      status: 'active',
+      leaseExpiresAt: null,
+      nextReviewAt: now,
+      replanCount: { increment: 1 },
+      lastSummary,
+    },
+  })
+  return { steps, replanCount, progress, lastSummary }
 }
 
 export async function createPersonalGoal(input: CreatePersonalGoalInput) {
@@ -221,12 +421,13 @@ async function rememberCompletedGoal(
 async function recordGoalOutcome(
   goal: { id: string; agentId: string; title: string },
   source: 'goal_completed' | 'goal_failed',
-  steps: Array<{ title: string; status: string; result: string }>
+  steps: Array<{ title: string; status: string; result: string }>,
+  failureReason = ''
 ) {
   const summary = steps
-    .filter((step) => step.result.trim())
+    .filter((step) => (step.result || '').trim())
     .slice(-3)
-    .map((step) => `${step.title}：${step.result.trim().slice(0, 200)}`)
+    .map((step) => `${step.title || '步骤'}：${(step.result || '').trim().slice(0, 200)}`)
     .join('\n')
   return recordPersonalOutcome({
     agentId: goal.agentId,
@@ -239,6 +440,7 @@ async function recordGoalOutcome(
       status: source === 'goal_completed' ? 'completed' : 'failed',
       completedSteps: steps.filter((step) => step.status === 'completed').length,
       totalSteps: steps.length,
+      ...(failureReason ? { failureReason: failureReason.slice(0, 300) } : {}),
     },
   })
 }
@@ -271,6 +473,24 @@ export async function retryPersonalGoal(goalId: string, stepId?: string) {
       lastSummary: `已重置失败步骤“${failedStep.title}”，等待重新推进`,
     },
   })
+  return db.personalGoal.findUnique({
+    where: { id: goal.id },
+    include: { steps: { orderBy: { position: 'asc' } } },
+  })
+}
+
+export async function replanPersonalGoal(goalId: string, feedback = '', now = new Date()) {
+  const goal = await db.personalGoal.findUnique({
+    where: { id: goalId },
+    include: { steps: { orderBy: { position: 'asc' } } },
+  })
+  if (!goal || goal.status === 'completed' || goal.status === 'cancelled') return null
+  if ((goal.replanCount ?? 0) >= MAX_GOAL_REPLANS) return null
+  if (goal.steps.some((step) => step.status === 'running')) return null
+  const failedStep = goal.steps.find((step) => step.status === 'failed')
+    || goal.steps.find((step) => step.status !== 'completed')
+  const effectiveFeedback = (feedback || failedStep?.result || '用户请求重新规划剩余步骤').trim().slice(0, 1500)
+  await applyGoalReplan(goal, failedStep?.title || goal.title, effectiveFeedback, now)
   return db.personalGoal.findUnique({
     where: { id: goal.id },
     include: { steps: { orderBy: { position: 'asc' } } },
@@ -401,37 +621,104 @@ export async function advancePersonalGoal(goalId: string, now = new Date()) {
       data: { status: 'running', taskId: task.id, startedAt: new Date() },
     })
     const execution = await executeScheduledTask(task.id)
+    const verification: GoalStepVerification = execution.success
+      ? await verifyGoalStepResult({
+          agentId: goal.agentId,
+          goalTitle: goal.title,
+          successCriteria: goal.successCriteria,
+          stepTitle: nextStep.title,
+          stepDescription: nextStep.description,
+          reply: execution.reply,
+        })
+      : {
+          passed: false,
+          reason: execution.error || execution.reply || '任务执行失败',
+        }
+    const stepSucceeded = execution.success && verification.passed
+    const stepResult = (stepSucceeded ? execution.reply : execution.reply || execution.error || verification.reason).slice(0, 4000)
     await db.personalGoalStep.update({
       where: { id: nextStep.id },
       data: {
-        status: execution.success ? 'completed' : 'failed',
-        result: (execution.success ? execution.reply : execution.error || execution.reply).slice(0, 4000),
-        completedAt: execution.success ? new Date() : null,
+        status: stepSucceeded ? 'completed' : 'failed',
+        result: stepResult,
+        verificationNote: verification.reason.slice(0, 1000),
+        completedAt: stepSucceeded ? new Date() : null,
       },
     })
+    if (!stepSucceeded) {
+      await db.task.update({
+        where: { id: task.id },
+        data: {
+          status: 'failed',
+          result: `验收未通过：${verification.reason}`.slice(0, 4000),
+        },
+      }).catch(() => {})
+    }
     const steps = await db.personalGoalStep.findMany({ where: { goalId: goal.id } })
     const completedCount = steps.filter((step) => step.status === 'completed').length
     const progress = Math.round((completedCount / Math.max(1, steps.length)) * 100)
     const allCompleted = completedCount === steps.length
+
+    if (!stepSucceeded) {
+      const failureReason = verification.reason || execution.error || '执行失败'
+      await recordGoalOutcome(goal, 'goal_failed', steps, failureReason).catch(() => {})
+      const canAutoReplan = goal.autonomyLevel === 'autonomous'
+        && (goal.replanCount ?? 0) < MAX_GOAL_REPLANS
+      if (canAutoReplan) {
+        try {
+          const failedSnapshot = {
+            ...refreshed,
+            steps: refreshed.steps.map((step) => (
+              step.id === nextStep.id
+                ? { ...step, status: 'failed', result: stepResult }
+                : step
+            )),
+          }
+          const replanned = await applyGoalReplan(failedSnapshot, nextStep.title, failureReason, now)
+          return {
+            status: 'replanned' as const,
+            goal,
+            step: nextStep,
+            taskId: task.id,
+            replanCount: replanned.replanCount,
+          }
+        } catch {
+          logger.warn('Personal Agent 目标重规划失败，保留失败步骤等待用户处理', { goalId, stepId: nextStep.id })
+        }
+      }
+      await db.personalGoal.update({
+        where: { id: goal.id },
+        data: {
+          progress,
+          status: 'active',
+          leaseExpiresAt: null,
+          nextReviewAt: new Date(now.getTime() + 30 * 60_000),
+          lastSummary: `步骤“${nextStep.title}”未通过验收：${failureReason.slice(0, 160)}`,
+        },
+      })
+      return {
+        status: 'failed' as const,
+        goal,
+        step: nextStep,
+        taskId: task.id,
+      }
+    }
+
     await db.personalGoal.update({
       where: { id: goal.id },
       data: {
         progress,
         status: allCompleted ? 'completed' : 'active',
         leaseExpiresAt: null,
-        nextReviewAt: new Date(now.getTime() + (execution.success ? GOAL_REVIEW_INTERVAL_MS : 30 * 60_000)),
-        lastSummary: execution.success
-          ? `已完成步骤“${nextStep.title}”`
-          : `步骤“${nextStep.title}”执行失败`,
+        nextReviewAt: new Date(now.getTime() + GOAL_REVIEW_INTERVAL_MS),
+        lastSummary: `已完成步骤“${nextStep.title}”`,
       },
     })
     if (allCompleted) {
       await rememberCompletedGoal(goal, steps).catch(() => {})
-    } else if (!execution.success) {
-      await recordGoalOutcome(goal, 'goal_failed', steps).catch(() => {})
     }
     return {
-      status: execution.success ? (allCompleted ? 'completed' as const : 'advanced' as const) : 'failed' as const,
+      status: allCompleted ? 'completed' as const : 'advanced' as const,
       goal,
       step: nextStep,
       taskId: task.id,

@@ -11,9 +11,12 @@ const mocks = vi.hoisted(() => ({
   stepCreateMany: vi.fn(),
   stepUpdate: vi.fn(),
   stepFindMany: vi.fn(),
+  stepDeleteMany: vi.fn(),
   taskCreate: vi.fn(),
+  taskUpdate: vi.fn(),
   taskFindUnique: vi.fn(),
   executeScheduledTask: vi.fn(),
+  chatCompletion: vi.fn(),
   memoryFindFirst: vi.fn(),
   memoryCreate: vi.fn(),
   memoryUpdate: vi.fn(),
@@ -35,9 +38,11 @@ vi.mock('@/lib/db', () => ({
       createMany: mocks.stepCreateMany,
       update: mocks.stepUpdate,
       findMany: mocks.stepFindMany,
+      deleteMany: mocks.stepDeleteMany,
     },
     task: {
       create: mocks.taskCreate,
+      update: mocks.taskUpdate,
       findUnique: mocks.taskFindUnique,
     },
     memory: {
@@ -48,7 +53,7 @@ vi.mock('@/lib/db', () => ({
   },
 }))
 vi.mock('@/lib/llm', () => ({
-  chatCompletion: vi.fn(),
+  chatCompletion: mocks.chatCompletion,
   resolveModel: vi.fn().mockResolvedValue('test-model'),
 }))
 vi.mock('@/lib/scheduler', () => ({
@@ -62,6 +67,7 @@ import {
   advancePersonalGoal,
   createPersonalGoal,
   normalizeGoalSteps,
+  replanPersonalGoal,
   retryPersonalGoal,
   updatePersonalGoalStatus,
 } from '@/lib/personal-goals'
@@ -90,7 +96,12 @@ describe('personal goals', () => {
     mocks.goalUpdateMany.mockResolvedValue({ count: 1 })
     mocks.goalUpdate.mockResolvedValue({ id: 'goal-1' })
     mocks.taskCreate.mockResolvedValue({ id: 'task-1' })
+    mocks.taskUpdate.mockResolvedValue({ id: 'task-1' })
     mocks.executeScheduledTask.mockResolvedValue({ success: true, reply: '资料已盘点' })
+    mocks.chatCompletion.mockResolvedValue({
+      content: '{"passed":true,"reason":"结果满足步骤要求"}',
+    })
+    mocks.stepDeleteMany.mockResolvedValue({ count: 1 })
     mocks.memoryFindFirst.mockResolvedValue(null)
     mocks.memoryCreate.mockResolvedValue({ id: 'memory-1' })
     mocks.recordPersonalOutcome.mockResolvedValue({ id: 'candidate-1' })
@@ -267,5 +278,176 @@ describe('personal goals', () => {
       where: { id: 'goal-1', leaseExpiresAt: new Date(now.getTime() + 10 * 60_000) },
       data: { leaseExpiresAt: null },
     })
+  })
+
+  it('fails a step when the result verifier rejects a plausible reply', async () => {
+    mocks.chatCompletion.mockResolvedValueOnce({
+      content: '{"passed":false,"reason":"结果只有计划，没有实际产出"}',
+    })
+    mocks.executeScheduledTask.mockResolvedValue({
+      success: true,
+      reply: '我会先整理资料，再建立索引。',
+    })
+    mocks.stepFindMany.mockResolvedValue([
+      { id: 'step-1', title: '盘点资料', status: 'failed', result: '结果只有计划' },
+      { id: 'step-2', title: '建立索引', status: 'pending', result: '' },
+    ])
+
+    const result = await advancePersonalGoal('goal-1')
+
+    expect(result.status).toBe('failed')
+    expect(mocks.stepUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'failed',
+        verificationNote: '结果只有计划，没有实际产出',
+      }),
+    }))
+    expect(mocks.taskUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'failed' }),
+    }))
+    expect(mocks.goalUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        lastSummary: expect.stringContaining('未通过验收'),
+      }),
+    }))
+    expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'goal_failed',
+      outcome: expect.objectContaining({
+        status: 'failed',
+      }),
+    }))
+    expect(mocks.stepDeleteMany).not.toHaveBeenCalled()
+  })
+
+  it('automatically replans remaining steps for an autonomous goal', async () => {
+    mocks.goalFindUnique.mockResolvedValue({
+      id: 'goal-1',
+      agentId: 'personal-1',
+      createdBy: 'user-1',
+      title: '完成个人知识库',
+      description: '整理长期资料',
+      successCriteria: '资料可检索',
+      priority: 'high',
+      autonomyLevel: 'autonomous',
+      replanCount: 0,
+      status: 'active',
+      deadline: null,
+      steps: [
+        { id: 'step-1', position: 0, title: '盘点资料', description: '', status: 'pending', taskId: '' },
+        { id: 'step-2', position: 1, title: '建立索引', description: '', status: 'pending', taskId: '' },
+      ],
+    })
+    mocks.executeScheduledTask.mockResolvedValue({
+      success: false,
+      reply: '',
+      error: 'MCP 服务超时',
+    })
+    mocks.chatCompletion.mockResolvedValue({
+      content: '{"steps":[{"title":"改用本地缓存","description":"避免远程超时"},{"title":"验证本地索引","description":"抽查结果"}]}',
+    })
+    mocks.stepFindMany.mockResolvedValue([
+      { id: 'step-1', title: '盘点资料', status: 'failed', result: 'MCP 服务超时' },
+      { id: 'step-2', title: '建立索引', status: 'pending', result: '' },
+    ])
+
+    const result = await advancePersonalGoal('goal-1')
+
+    expect(result.status).toBe('replanned')
+    expect(mocks.stepDeleteMany).toHaveBeenCalledWith({
+      where: { goalId: 'goal-1', status: { not: 'completed' } },
+    })
+    expect(mocks.stepCreateMany).toHaveBeenLastCalledWith({
+      data: [
+        { goalId: 'goal-1', position: 0, title: '改用本地缓存', description: '避免远程超时' },
+        { goalId: 'goal-1', position: 1, title: '验证本地索引', description: '抽查结果' },
+      ],
+    })
+    expect(mocks.goalUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'active',
+        replanCount: { increment: 1 },
+      }),
+    }))
+  })
+
+  it('stops automatic replanning after reaching the limit', async () => {
+    mocks.goalFindUnique.mockResolvedValue({
+      id: 'goal-1',
+      agentId: 'personal-1',
+      createdBy: 'user-1',
+      title: '完成个人知识库',
+      description: '整理长期资料',
+      successCriteria: '资料可检索',
+      priority: 'high',
+      autonomyLevel: 'autonomous',
+      replanCount: 3,
+      status: 'active',
+      deadline: null,
+      steps: [
+        { id: 'step-1', position: 0, title: '盘点资料', description: '', status: 'pending', taskId: '' },
+      ],
+    })
+    mocks.executeScheduledTask.mockResolvedValue({
+      success: false,
+      reply: '',
+      error: '依赖服务不可用',
+    })
+    mocks.stepFindMany.mockResolvedValue([{ id: 'step-1', status: 'failed' }])
+
+    const result = await advancePersonalGoal('goal-1')
+
+    expect(result.status).toBe('failed')
+    expect(mocks.stepDeleteMany).not.toHaveBeenCalled()
+    expect(mocks.goalUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'active' }),
+    }))
+  })
+
+  it('manually replans without deleting completed steps', async () => {
+    const goalWithFailure = {
+      id: 'goal-1',
+      agentId: 'personal-1',
+      title: '完成个人知识库',
+      description: '整理长期资料',
+      successCriteria: '资料可检索',
+      autonomyLevel: 'confirm',
+      replanCount: 1,
+      status: 'active',
+      steps: [
+        { id: 'step-1', position: 0, title: '盘点资料', description: '', status: 'completed', result: '已完成盘点' },
+        { id: 'step-2', position: 1, title: '建立索引', description: '', status: 'failed', result: '索引服务超时' },
+      ],
+    }
+    mocks.goalFindUnique
+      .mockResolvedValueOnce(goalWithFailure)
+      .mockResolvedValueOnce({
+        ...goalWithFailure,
+        replanCount: 2,
+        steps: [
+          goalWithFailure.steps[0],
+          { id: 'step-3', position: 1, title: '改用本地索引', description: '离线完成', status: 'pending', result: '' },
+        ],
+      })
+    mocks.chatCompletion.mockResolvedValue({
+      content: '{"steps":[{"title":"改用本地索引","description":"离线完成"}]}',
+    })
+
+    const replanned = await replanPersonalGoal('goal-1', '远程索引服务不可用')
+
+    expect(mocks.stepDeleteMany).toHaveBeenCalledWith({
+      where: { goalId: 'goal-1', status: { not: 'completed' } },
+    })
+    expect(mocks.stepCreateMany).toHaveBeenLastCalledWith({
+      data: [
+        { goalId: 'goal-1', position: 1, title: '改用本地索引', description: '离线完成' },
+      ],
+    })
+    expect(mocks.goalUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        progress: 50,
+        replanCount: { increment: 1 },
+      }),
+    }))
+    expect(replanned?.replanCount).toBe(2)
   })
 })
