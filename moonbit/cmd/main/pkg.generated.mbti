@@ -6,11 +6,17 @@ pub fn analyzeToolCallJson(String, String) -> String
 
 pub fn computeRiskScoreJson(String) -> Double
 
+pub fn evaluateEvolutionFlywheelJson(String) -> String
+
+pub fn evaluateEvolutionGatesJson(String) -> String
+
 pub fn evaluateHarnessTrajectoryJson(String, String, String, Double, Bool) -> String
 
 pub fn evaluateLoopProgressJson(String, Int32, Int32) -> String
 
 pub fn isLegalTransitionJson(String, String) -> Bool
+
+pub fn planEvolutionBudgetJson(Int32, Int32, Int32, Int32, Int32) -> String
 
 pub fn planWorkflowLayersJson(String, String) -> String
 

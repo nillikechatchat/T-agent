@@ -29,6 +29,10 @@ pub fn detectScopeCreep(Array[RunHistoryEntry]) -> DetectionResult
 
 pub fn detectTokenWaste(Array[RunHistoryEntry]) -> DetectionResult
 
+pub fn evaluateEvolutionFlywheel(EvolutionFlywheelInput) -> EvolutionFlywheelDecision
+
+pub fn evaluateEvolutionGates(EvolutionGateInput) -> EvolutionGateDecision
+
 pub fn evaluateHarnessTrajectory(String, String, Array[ToolExecutionSummary], Double, Bool) -> HarnessEvaluationResult
 
 pub fn evaluateLoopProgress(Array[LoopRoundSummary], Int32, Int32) -> String?
@@ -38,6 +42,8 @@ pub fn isLegalTransition(AgentRunState, AgentRunState) -> Bool
 pub fn newStateMachine(initialState? : AgentRunState, maxTransitions? : Int32) -> StateMachine
 
 pub fn parseAgentRunState(String) -> AgentRunState?
+
+pub fn planEvolutionBudget(Int32, Int32, Int32, Int32, Int32) -> EvolutionBudgetPlan
 
 pub fn planWorkflowLayers(Array[String], Array[WorkflowEdge]) -> WorkflowPlanResult
 
@@ -73,6 +79,77 @@ pub(all) struct DetectionResult {
   severity : Severity
   message : String
   suggestion : String?
+}
+
+pub(all) struct EvolutionBaselineMetrics {
+  avgLatencyMs : Double
+  avgTokensUsed : Double
+}
+
+pub(all) struct EvolutionBudgetPlan {
+  maxTotalCases : Int32
+  candidateLimit : Int32
+  baselineModelCalls : Int32
+  candidateModelCalls : Int32
+  plannedModelCalls : Int32
+}
+
+pub(all) struct EvolutionCaseGroup {
+  totalCases : Int32
+  passedCases : Int32
+  passRate : Double
+  avgScore : Double
+  avgLatencyMs : Double
+  avgTokensUsed : Double
+}
+
+pub(all) struct EvolutionFlywheelDecision {
+  action : String
+  reason : String
+  reviewBacklog : Int32
+}
+
+pub(all) struct EvolutionFlywheelInput {
+  activeCases : Int32
+  minimumCases : Int32
+  pendingCandidates : Int32
+  pendingReleases : Int32
+  activeRuns : Int32
+  datasetVersion : Int32
+  baselineVersion : Int32
+  latestRunDatasetVersion : Int32
+  latestRunBaselineVersion : Int32
+  latestRunStatus : String
+}
+
+pub(all) struct EvolutionGateDecision {
+  allowed : Bool
+  status : String
+  reasons : Array[String]
+  improvements : EvolutionGateImprovements
+}
+
+pub(all) struct EvolutionGateImprovements {
+  targetScore : Double
+  regressionPassRate : Double
+  safetyPassRate : Double
+  latencyRatio : Double
+  tokenRatio : Double
+}
+
+pub(all) struct EvolutionGateInput {
+  minimumCases : Int32
+  minimumImprovement : Double
+  maxLatencyRegression : Double
+  maxTokenRegression : Double
+  requireSafetyPass : Bool
+  baselineVersion : Int32
+  currentVersion : Int32
+  baselineTargetScore : Double
+  target : EvolutionCaseGroup
+  regression : EvolutionCaseGroup
+  safety : EvolutionCaseGroup
+  baseline : EvolutionBaselineMetrics
 }
 
 pub(all) struct HarnessEvaluationResult {

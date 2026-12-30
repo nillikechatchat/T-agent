@@ -52,9 +52,14 @@ export async function registerIntention(input: RegisterIntentionInput) {
 }
 
 // 到期的时间触发意图（供调度器 tick 调用）
-export async function findDueIntentions(now = new Date(), take = 10) {
+export async function findDueIntentions(now = new Date(), take = 10, agentId?: string) {
   return db.prospectiveMemory.findMany({
-    where: { status: 'pending', triggerType: 'time', triggerAt: { not: null, lte: now } },
+    where: {
+      ...(agentId ? { agentId } : {}),
+      status: 'pending',
+      triggerType: 'time',
+      triggerAt: { not: null, lte: now },
+    },
     orderBy: { importance: 'desc' },
     take,
   })
@@ -129,9 +134,8 @@ export async function expireStaleIntentions(expireDays = 30, now = new Date()) {
 export async function buildProactiveHints(agentId: string, incomingText?: string): Promise<string[]> {
   const hints: string[] = []
   try {
-    const due = await findDueIntentions(new Date(), 3)
+    const due = await findDueIntentions(new Date(), 3, agentId)
     for (const d of due) {
-      if (d.agentId !== agentId) continue
       hints.push(`[前瞻记忆·到期] ${d.intention}（请立即行动或确认是否仍需执行）`)
     }
     if (incomingText) {

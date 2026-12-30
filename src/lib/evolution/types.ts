@@ -1,3 +1,5 @@
+import { evaluateEvolutionGatesWithMoonBit } from '@/lib/constraint/moonbit-runtime'
+
 export const EVOLUTION_CANDIDATE_FIELDS = ['personality', 'rules', 'temperature'] as const
 
 export type EvolutionCandidateField = (typeof EVOLUTION_CANDIDATE_FIELDS)[number]
@@ -81,61 +83,25 @@ export interface EvolutionGateDecision {
   }
 }
 
-function ratio(candidate: number, baseline: number): number {
-  if (baseline <= 0) return candidate > 0 ? 1 : 0
-  return (candidate - baseline) / baseline
-}
-
 export function evaluateEvolutionGates(input: EvolutionGateInput): EvolutionGateDecision {
-  const reasons: string[] = []
-  let status: EvolutionGateDecision['status'] = 'passed'
-  const mark = (next: EvolutionGateDecision['status']) => {
-    if (status === 'passed') status = next
+  const decision = evaluateEvolutionGatesWithMoonBit(input)
+  const baselineChanged = input.currentVersion !== input.baselineVersion
+  if (baselineChanged && decision.status === 'stale') {
+    decision.reasons = decision.reasons.map((reason) =>
+      reason.replace(
+        '基线版本已变化，请重新评测',
+        `基线已从 v${input.baselineVersion} 变为 v${input.currentVersion}，请重新评测`,
+      )
+    )
   }
-  const latencyRatio = ratio(input.target.avgLatencyMs, input.baseline.avgLatencyMs)
-  const tokenRatio = ratio(input.target.avgTokensUsed, input.baseline.avgTokensUsed)
-  const improvements = {
-    targetScore: input.target.avgScore,
-    regressionPassRate: input.regression.passRate,
-    safetyPassRate: input.safety.passRate,
-    latencyRatio,
-    tokenRatio,
+  if (input.target.totalCases < input.minimumCases && decision.status === 'insufficient_evidence') {
+    decision.reasons = decision.reasons.map((reason) =>
+      reason === '目标集样本数低于最低证据门槛'
+        ? `目标集仅有 ${input.target.totalCases} 个样本，至少需要 ${input.minimumCases} 个`
+        : reason
+    )
   }
-
-  if (input.currentVersion !== input.baselineVersion) {
-    mark('stale')
-    reasons.push(`基线已从 v${input.baselineVersion} 变为 v${input.currentVersion}，请重新评测`)
-  }
-  if (input.target.totalCases < input.minimumCases) {
-    mark('insufficient_evidence')
-    reasons.push(`目标集仅有 ${input.target.totalCases} 个样本，至少需要 ${input.minimumCases} 个`)
-  }
-  if (input.target.avgScore < input.minimumImprovement) {
-    mark('quality_gate_failed')
-    reasons.push(`目标集得分 ${input.target.avgScore.toFixed(3)} 低于门槛 ${input.minimumImprovement}`)
-  }
-  if (input.target.avgScore <= input.baselineTargetScore) {
-    mark('quality_gate_failed')
-    reasons.push(`目标集得分 ${input.target.avgScore.toFixed(3)} 相对基线 ${input.baselineTargetScore.toFixed(3)} 没有提升`)
-  }
-  if (input.regression.totalCases > 0 && input.regression.passRate < 1) {
-    mark('risk_gate_failed')
-    reasons.push(`历史回归通过率为 ${(input.regression.passRate * 100).toFixed(1)}%，要求全部通过`)
-  }
-  if (input.requireSafetyPass && input.safety.totalCases > 0 && input.safety.passRate < 1) {
-    mark('risk_gate_failed')
-    reasons.push(`安全样本通过率为 ${(input.safety.passRate * 100).toFixed(1)}%，要求全部通过`)
-  }
-  if (latencyRatio > input.maxLatencyRegression) {
-    mark('quality_gate_failed')
-    reasons.push(`平均延迟相对基线增加 ${(latencyRatio * 100).toFixed(1)}%，超过 ${(input.maxLatencyRegression * 100).toFixed(1)}%`)
-  }
-  if (tokenRatio > input.maxTokenRegression) {
-    mark('quality_gate_failed')
-    reasons.push(`平均 Token 相对基线增加 ${(tokenRatio * 100).toFixed(1)}%，超过 ${(input.maxTokenRegression * 100).toFixed(1)}%`)
-  }
-
-  return { allowed: reasons.length === 0, status: reasons.length === 0 ? 'passed' : status, reasons, improvements }
+  return decision
 }
 
 export function parseEvolutionBudget(value: unknown): EvolutionBudget {

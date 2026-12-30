@@ -42,6 +42,7 @@ function buildPersonalityContent(agent: {
     creative: '富有想象力、大胆、有感染力',
     coordinator: '系统化、全局视角、协调能力强',
     supervisor: '具备长期记忆、全局视角、主动追问',
+    personal: '长期陪伴、主动跟进、尊重边界、行动导向',
     pi: '自我进化、持续优化、真诚有温度',
   }
   const trait = traits[agent.type] || traits.assistant

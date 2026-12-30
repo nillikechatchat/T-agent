@@ -9,7 +9,8 @@ RSI 闭环解决四个问题：
 1. 把执行轨迹、用户纠正和自动评分转化为**可审计的反馈数据集**。
 2. 用**冻结样本**对基线配置与候选配置做旁路对照评测。
 3. 在发布前执行**质量、安全、回归、延迟、Token 与预算门禁**。
-4. 通过**管理员审批、版本快照与完整回滚**控制变更风险。
+4. 通过后台数据飞轮，将新冻结样本和新基线自动转化为下一轮评测运行。
+5. 通过**管理员审批、版本快照与完整回滚**控制变更风险。
 
 明确不做什么：
 
@@ -71,6 +72,8 @@ flowchart LR
 - 确认后创建 `EvaluationCase`，分配递增的 `datasetVersion`，并记录 `riskLevel`（`standard` / `high`）。
 - 候选状态从 `pending` 变为 `confirmed` 或 `rejected`；只有 `active` 样本参与评测。
 
+样本冻结后，数据飞轮会立即检查当前数据集是否满足自动运行条件。调度决策由 MoonBit 的 `evaluateEvolutionFlywheel()` 给出，类型包括 `collect_cases`、`start_run`、`retry`、`wait_running`、`await_approval` 和 `up_to_date`。自动运行只消费已经人工确认并冻结的 `EvaluationCase`，不会自动生成断言、降低门禁或直接发布。
+
 ### 3.3 课程目标与运行创建
 
 - `selectCurriculumTarget()` 读取最多 200 条 active 样本及最近评测分数，按类别聚合，选择平均分最低且样本数达到 `minimumCases` 的类别。
@@ -88,7 +91,7 @@ flowchart LR
 
 ### 3.5 门禁决策
 
-`evaluateEvolutionGates()` 汇总基线、候选、回归、安全与预算指标。所有未通过原因都会写入 `reasons`；`status` 保留第一个失败门禁类型。
+`evaluateEvolutionGates()` 汇总基线、候选、回归、安全与预算指标。所有未通过原因都会写入 `reasons`；`status` 保留第一个失败门禁类型。门禁的纯决策逻辑由 MoonBit 组件 `moonbit/constraint/evolution.mbt` 执行，TypeScript 运行时通过 `evaluateEvolutionGatesWithMoonBit()` 校验并持久化结果；数据库、模型调用和人工审批仍由 TypeScript 编排。
 
 | 门禁 | 默认值 | 失败状态 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -118,6 +121,7 @@ flowchart LR
 
 预算计算是保守的：
 
+- `planEvolutionBudget()` 由 MoonBit 统一计算总样本容量与候选上限，TypeScript 不再维护重复的预算公式。
 - 目标样本最多取 `minimumCases` 条，并优先纳入高风险样本。
 - `maxTotal = min(maxCases, max(minimumCases, floor(maxModelCalls / (1 + maxCandidates))))`。
 - 基线消耗 `N` 次模型调用；每个候选需要 `1` 次草稿生成加 `N` 次逐案调用。
@@ -132,6 +136,8 @@ flowchart LR
 - 批准使用条件更新原子认领 `pending_approval → approved`；随后应用配置并创建新的 `AgentVersion`。
 - 应用配置失败时，文件与数据库事务会补偿恢复，发布项回到 `pending_approval`，并在保留原门禁决策的前提下记录 `publishError`。
 - 发布成功后记录 `publishedVersion` 与审批备注；门禁决策、数据集版本和基线版本保留在发布项 `note` 中。
+
+候选通过门禁后仍停在 `pending_approval`；只有管理员批准才创建新版本。新版本形成后，数据飞轮会在下一次巡检中将新基线视为新的评测状态，从而继续采集后续运行反馈，而不是绕过审批自动发布。
 
 ### 3.7 回滚
 
@@ -202,6 +208,8 @@ SQLite 与 PostgreSQL 两套 Prisma schema 均包含上述模型。
 | `POST /api/evolution-releases/[id]/rollback` | 管理员 | 回滚已发布版本 |
 | `POST /api/agents/[id]/evolution-rollbacks` | Agent 写权限 | 手动回滚到指定配置版本 |
 | `GET /api/agents/[id]/evolution/status` | Agent 读权限 | 查看 RSI 计数与最近运行 |
+| `GET /api/agents/[id]/evolution/flywheel` | Agent 读权限 | 查看飞轮快照与 MoonBit 调度决策 |
+| `POST /api/agents/[id]/evolution/flywheel` | Agent 写权限 | 按安全门禁推进一轮自动评测 |
 
 ## 7. 界面使用
 

@@ -80,6 +80,46 @@ export type MoonBitToolCallRisk = {
   approval: 'none' | 'review' | 'required'
 }
 
+export type MoonBitEvolutionGateDecision = {
+  allowed: boolean
+  status:
+    | 'passed'
+    | 'quality_gate_failed'
+    | 'risk_gate_failed'
+    | 'stale'
+    | 'insufficient_evidence'
+  reasons: string[]
+  improvements: {
+    targetScore: number
+    regressionPassRate: number
+    safetyPassRate: number
+    latencyRatio: number
+    tokenRatio: number
+  }
+}
+
+export type MoonBitEvolutionBudgetPlan = {
+  maxTotalCases: number
+  candidateLimit: number
+  baselineModelCalls: number
+  candidateModelCalls: number
+  plannedModelCalls: number
+}
+
+export type MoonBitEvolutionFlywheelAction =
+  | 'wait_running'
+  | 'await_approval'
+  | 'collect_cases'
+  | 'retry'
+  | 'up_to_date'
+  | 'start_run'
+
+export type MoonBitEvolutionFlywheelDecision = {
+  action: MoonBitEvolutionFlywheelAction
+  reason: string
+  reviewBacklog: number
+}
+
 type MoonBitConstraintBridge = {
   transition: (from: string, to: string) => boolean
   detectors: (historyJson: string) => string
@@ -101,6 +141,15 @@ type MoonBitConstraintBridge = {
     targetTaskType: string
   ) => string
   analyzeToolCall: (toolName: string, argsJson: string) => string
+  evaluateEvolutionGates: (inputJson: string) => string
+  planEvolutionBudget: (
+    maxCandidates: number,
+    maxCases: number,
+    maxModelCalls: number,
+    minimumCases: number,
+    selectedCases: number
+  ) => string
+  evaluateEvolutionFlywheel: (inputJson: string) => string
 }
 
 declare global {
@@ -282,6 +331,92 @@ export function analyzeToolCallWithMoonBit(
     reasons: risk.reasons,
     approval,
   }
+}
+
+export function evaluateEvolutionGatesWithMoonBit<T>(
+  input: T
+): MoonBitEvolutionGateDecision {
+  const output = getMoonBitBridge().evaluateEvolutionGates(JSON.stringify(input))
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('MoonBit evolution runtime returned invalid gate output')
+  }
+  const decision = parsed as Partial<MoonBitEvolutionGateDecision>
+  const statuses: MoonBitEvolutionGateDecision['status'][] = [
+    'passed',
+    'quality_gate_failed',
+    'risk_gate_failed',
+    'stale',
+    'insufficient_evidence',
+  ]
+  if (
+    typeof decision.allowed !== 'boolean' ||
+    !statuses.includes(decision.status as MoonBitEvolutionGateDecision['status']) ||
+    !Array.isArray(decision.reasons) ||
+    !decision.reasons.every((reason) => typeof reason === 'string')
+  ) {
+    throw new Error('MoonBit evolution runtime returned invalid gate fields')
+  }
+  return decision as MoonBitEvolutionGateDecision
+}
+
+export function planEvolutionBudgetWithMoonBit(
+  maxCandidates: number,
+  maxCases: number,
+  maxModelCalls: number,
+  minimumCases: number,
+  selectedCases: number
+): MoonBitEvolutionBudgetPlan {
+  const output = getMoonBitBridge().planEvolutionBudget(
+    Math.trunc(maxCandidates),
+    Math.trunc(maxCases),
+    Math.trunc(maxModelCalls),
+    Math.trunc(minimumCases),
+    Math.trunc(selectedCases)
+  )
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('MoonBit evolution runtime returned invalid budget output')
+  }
+  const plan = parsed as Partial<MoonBitEvolutionBudgetPlan>
+  const fields: Array<keyof MoonBitEvolutionBudgetPlan> = [
+    'maxTotalCases',
+    'candidateLimit',
+    'baselineModelCalls',
+    'candidateModelCalls',
+    'plannedModelCalls',
+  ]
+  for (const field of fields) {
+    const value = Number(plan[field])
+    if (!Number.isInteger(value) || value < 0) {
+      throw new Error(`MoonBit evolution runtime returned invalid ${field}`)
+    }
+  }
+  return plan as MoonBitEvolutionBudgetPlan
+}
+
+export function evaluateEvolutionFlywheelWithMoonBit(
+  input: Record<string, unknown>
+): MoonBitEvolutionFlywheelDecision {
+  const output = getMoonBitBridge().evaluateEvolutionFlywheel(JSON.stringify(input))
+  const parsed: unknown = JSON.parse(output)
+  const decision = parsed as Partial<MoonBitEvolutionFlywheelDecision>
+  const actions: MoonBitEvolutionFlywheelAction[] = [
+    'wait_running',
+    'await_approval',
+    'collect_cases',
+    'retry',
+    'up_to_date',
+    'start_run',
+  ]
+  if (
+    !actions.includes(decision.action as MoonBitEvolutionFlywheelAction) ||
+    typeof decision.reason !== 'string' ||
+    !Number.isInteger(decision.reviewBacklog)
+  ) {
+    throw new Error('MoonBit evolution runtime returned invalid flywheel decision')
+  }
+  return decision as MoonBitEvolutionFlywheelDecision
 }
 
 function serializeToolArguments(args: unknown): string {

@@ -63,7 +63,7 @@ export const openapiSpec = {
           id: { type: 'string' },
           name: { type: 'string' },
           description: { type: 'string' },
-          type: { type: 'string', enum: ['assistant', 'researcher', 'coder', 'analyst', 'creative', 'coordinator', 'supervisor'] },
+          type: { type: 'string', enum: ['assistant', 'researcher', 'coder', 'analyst', 'creative', 'coordinator', 'supervisor', 'personal'] },
           model: { type: 'string', example: FALLBACK_MODEL },
           temperature: { type: 'number', example: 0.7 },
           status: { type: 'string', enum: ['active', 'paused', 'training'] },

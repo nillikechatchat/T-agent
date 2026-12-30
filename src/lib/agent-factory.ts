@@ -12,7 +12,7 @@ export { DOMAIN_SUGGESTIONS, SCENARIO_SUGGESTIONS } from './agent-factory-shared
 export type { AgentDesign, AgentFactoryInput } from './agent-factory-shared'
 
 const logger = createNamedLogger('agent-factory')
-const allowedTypes: AgentType[] = ['assistant', 'researcher', 'coder', 'analyst', 'creative', 'coordinator', 'supervisor']
+const allowedTypes: AgentType[] = ['assistant', 'researcher', 'coder', 'analyst', 'creative', 'coordinator', 'supervisor', 'personal']
 const recommendableSkills = ['deep-research', 'code-review', 'creative-writing', 'task-planning', 'summarizer', 'remember', 'fact-checker', 'doc-writer', 'data-scientist']
 
 const systemPrompt = `你是 AI 智能体人格设计师。根据用户的想法、领域和场景，只输出 JSON。

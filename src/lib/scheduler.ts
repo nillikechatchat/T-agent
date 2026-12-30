@@ -303,6 +303,8 @@ let schedulerTimer: ReturnType<typeof setInterval> | null =
   globalForScheduler.__tagentSchedulerTimer ?? null
 let running = false
 let lastSloEvaluationAt = 0
+let lastFlywheelEvaluationAt = 0
+const FLYWHEEL_INTERVAL_MS = 5 * 60_000
 
 export async function recoverInterruptedScheduledTasks(): Promise<number> {
   const result = await db.task.updateMany({
@@ -382,6 +384,16 @@ async function tick() {
       await evaluateSloAlerts(now.getTime())
     } catch (e) {
       logger.warn('SLO 告警巡检失败', { error: (e as Error).message })
+    }
+  }
+
+  if (now.getTime() - lastFlywheelEvaluationAt >= FLYWHEEL_INTERVAL_MS) {
+    lastFlywheelEvaluationAt = now.getTime()
+    try {
+      const { evaluateEvolutionFlywheelForAgents } = await import('@/lib/evolution/flywheel')
+      await evaluateEvolutionFlywheelForAgents()
+    } catch (error) {
+      logger.warn('RSI 数据飞轮巡检失败', { error: (error as Error).message })
     }
   }
 }

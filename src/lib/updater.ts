@@ -100,6 +100,12 @@ function getPkgManager(): { bin: string; installArgs: string[] } {
   return { bin: 'npm', installArgs: ['install'] }
 }
 
+function resolvePlatformCommand(bin: string): string {
+  if (process.platform !== 'win32') return bin
+  if (bin === 'npm' || bin === 'npx') return `${bin}.cmd`
+  return bin
+}
+
 function execPkg(args: string[], opts: { timeout?: number } = {}): Promise<{ stdout: string; stderr: string; code: number }> {
   const root = getProjectRoot()
   const pkg = getPkgManager()
@@ -110,7 +116,7 @@ function execPkg(args: string[], opts: { timeout?: number } = {}): Promise<{ std
   return new Promise((resolve) => {
     let proc
     try {
-      proc = spawn(pkg.bin, args, {
+      proc = spawn(resolvePlatformCommand(pkg.bin), args, {
         cwd: root,
         env: { ...process.env, FORCE_COLOR: '0' },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -170,7 +176,7 @@ function execCommand(bin: string, args: string[], opts: { timeout?: number } = {
   return new Promise((resolve) => {
     let proc
     try {
-      proc = spawn(bin, args, {
+      proc = spawn(resolvePlatformCommand(bin), args, {
         cwd: root,
         env: { ...process.env, FORCE_COLOR: '0' },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -365,6 +371,106 @@ export interface UpdateProgress {
   error?: string
 }
 
+export type UpdatePreflightCode =
+  | 'allowed'
+  | 'up_to_date'
+  | 'branch_mismatch'
+  | 'dirty_worktree'
+  | 'diverged_history'
+  | 'database_changes'
+
+export interface UpdatePreflightInput {
+  branch: string
+  dirtyPaths: string[]
+  aheadCount: number
+  behindCount: number
+  schemaChanged: boolean
+}
+
+export interface UpdatePreflightDecision {
+  allowed: boolean
+  code: UpdatePreflightCode
+  message: string
+}
+
+export function evaluateUpdatePreflight(input: UpdatePreflightInput): UpdatePreflightDecision {
+  if (input.branch !== 'main') {
+    return {
+      allowed: false,
+      code: 'branch_mismatch',
+      message: `当前分支为 ${input.branch || 'detached HEAD'}，在线升级仅允许在 main 分支执行`,
+    }
+  }
+  if (input.dirtyPaths.length > 0) {
+    return {
+      allowed: false,
+      code: 'dirty_worktree',
+      message: `工作区存在 ${input.dirtyPaths.length} 个未提交变更，已拒绝在线升级以避免覆盖本地工作`,
+    }
+  }
+  if (input.behindCount === 0) {
+    return {
+      allowed: false,
+      code: 'up_to_date',
+      message: input.aheadCount > 0
+        ? `本地领先远程 ${input.aheadCount} 个提交，没有可拉取的更新`
+        : '当前已是最新版本',
+    }
+  }
+  if (input.aheadCount > 0) {
+    return {
+      allowed: false,
+      code: 'diverged_history',
+      message: `本地与远程已分叉（领先 ${input.aheadCount}、落后 ${input.behindCount}），请先人工合并`,
+    }
+  }
+  if (input.schemaChanged) {
+    return {
+      allowed: false,
+      code: 'database_changes',
+      message: '目标版本包含 Prisma schema 变更，已拒绝无人值守升级；请备份数据库后按发布说明迁移',
+    }
+  }
+  return {
+    allowed: true,
+    code: 'allowed',
+    message: `准备更新 ${input.behindCount} 个提交`,
+  }
+}
+
+async function backupBuildDirectory(root: string): Promise<string | null> {
+  const buildDir = path.join(root, '.next')
+  const backupDir = path.join(root, `.next.update-backup-${Date.now()}`)
+  try {
+    await fs.cp(buildDir, backupDir, { recursive: true })
+    return backupDir
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+async function restoreBuildDirectory(root: string, backupDir: string | null): Promise<void> {
+  const buildDir = path.join(root, '.next')
+  await fs.rm(buildDir, { recursive: true, force: true }).catch(() => {})
+  if (!backupDir) return
+  try {
+    await fs.rename(backupDir, buildDir)
+  } catch {
+    await fs.cp(backupDir, buildDir, { recursive: true })
+    await fs.rm(backupDir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+async function readWorkspaceVersion(root: string): Promise<string> {
+  try {
+    const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')) as { version?: unknown }
+    return typeof pkg.version === 'string' ? pkg.version : APP_VERSION
+  } catch {
+    return APP_VERSION
+  }
+}
+
 /**
  * 执行更新：pull → install → build → migrate → 提示重启
  * 通过回调推送进度，便于 SSE 推送
@@ -391,111 +497,106 @@ export async function performUpdate(
     })
   }
 
+  const root = getProjectRoot()
+  let previousCommit = ''
+  let buildBackup: string | null = null
+  let buildTouched = false
+  let committed = false
   try {
-    // 步骤 1：更新前检查
-    emit({ step: 'check', message: '正在检查工作区状态…', progress: 5 })
+    emit({ step: 'check', message: '正在检查工作区与分支状态…', progress: 5 })
     const statusResult = await execGit(['status', '--porcelain'])
-    if (statusResult.code !== 0) {
-      emit({ step: 'error', message: '检查工作区失败', progress: 0, error: statusResult.stderr, done: true })
-      return { success: false, error: statusResult.stderr }
-    }
-    // 有未提交改动时给出警告但不强制阻止（仅本地未提交文件，git pull 会自动 merge）
-    if (statusResult.stdout.trim().length > 0) {
-      logger.warn('工作区有未提交改动，将尝试 pull', { changes: statusResult.stdout.trim().slice(0, 200) })
-    }
+    if (statusResult.code !== 0) throw new Error(`检查工作区失败：${statusResult.stderr}`)
+    const branchResult = await execGit(['rev-parse', '--abbrev-ref', 'HEAD'])
+    if (branchResult.code !== 0) throw new Error(`读取当前分支失败：${branchResult.stderr}`)
 
-    // 步骤 2：git fetch + reset（避免 git pull 分支分叉问题）
-    emit({ step: 'pull', message: '正在拉取远程最新代码…', progress: 20 })
+    emit({ step: 'pull', message: '正在获取远程版本信息…', progress: 12 })
     const fetchResult = await execGit(['fetch', 'origin', 'main'], { timeout: 120_000 })
-    if (fetchResult.code !== 0) {
-      const err = `git fetch 失败：${fetchResult.stderr || fetchResult.stdout}`
-      emit({ step: 'error', message: err, progress: 0, error: err, done: true })
-      return { success: false, error: err }
-    }
-    const resetResult = await execGit(['reset', '--hard', 'origin/main'], { timeout: 30_000 })
-    if (resetResult.code !== 0) {
-      const err = `git reset 失败：${resetResult.stderr || resetResult.stdout}`
-      emit({ step: 'error', message: err, progress: 0, error: err, done: true })
-      return { success: false, error: err }
-    }
-    logger.info('代码同步成功', { stdout: resetResult.stdout.slice(0, 200) })
-
-    // 步骤 2.5：检查是否有数据库变更
-    const schemaChanged = await execGit(['diff', '--name-only', 'HEAD~1', 'HEAD', '--', 'prisma/schema.prisma'])
-    const hasDbChanges = schemaChanged.code === 0 && schemaChanged.stdout.trim().length > 0
-    
-    if (hasDbChanges) {
-      logger.info('检测到数据库 schema 变更，需要手动执行迁移')
-      emit({ 
-        step: 'error', 
-        message: '检测到数据库变更，请在服务器手动执行更新：\n1. git pull\n2. npm install\n3. npx prisma db push\n4. npm run build\n5. 重启服务', 
-        progress: 0, 
-        error: 'database_changes',
-        done: true 
-      })
-      return { success: false, error: 'database_changes' }
+    if (fetchResult.code !== 0) throw new Error(`git fetch 失败：${fetchResult.stderr || fetchResult.stdout}`)
+    const countResult = await execGit(['rev-list', '--left-right', '--count', 'HEAD...origin/main'])
+    if (countResult.code !== 0) throw new Error(`比较本地与远程提交失败：${countResult.stderr}`)
+    const [aheadCount, behindCount] = countResult.stdout.trim().split(/\s+/).map((value) => Number(value) || 0)
+    const schemaResult = await execGit([
+      'diff', '--name-only', 'HEAD', 'origin/main', '--',
+      'prisma/schema.prisma', 'prisma/schema.postgresql.prisma', 'prisma/migrations',
+    ])
+    if (schemaResult.code !== 0) throw new Error(`检查数据库变更失败：${schemaResult.stderr}`)
+    const dirtyPaths = statusResult.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+    const preflight = evaluateUpdatePreflight({
+      branch: branchResult.stdout.trim(),
+      dirtyPaths,
+      aheadCount,
+      behindCount,
+      schemaChanged: schemaResult.stdout.trim().length > 0,
+    })
+    if (!preflight.allowed) {
+      if (preflight.code === 'up_to_date') {
+        const currentCommit = (await execGit(['rev-parse', '--short', 'HEAD'])).stdout.trim()
+        const currentVersion = await readWorkspaceVersion(root)
+        emit({ step: 'done', message: preflight.message, progress: 100 })
+        return { success: true, newCommit: currentCommit, newVersion: currentVersion }
+      }
+      throw new Error(`${preflight.code}: ${preflight.message}`)
     }
 
-    // 步骤 3：安装依赖（自动检测 bun > npm）
+    previousCommit = (await execGit(['rev-parse', 'HEAD'])).stdout.trim()
+    emit({ step: 'check', message: '正在备份当前构建产物…', progress: 16 })
+    buildBackup = await backupBuildDirectory(root)
+
+    emit({ step: 'pull', message: '正在同步远程最新代码…', progress: 20 })
+    const mergeResult = await execGit(['merge', '--ff-only', 'origin/main'], { timeout: 30_000 })
+    if (mergeResult.code !== 0) throw new Error(`git merge --ff-only 失败：${mergeResult.stderr || mergeResult.stdout}`)
+    logger.info('代码同步成功', { stdout: mergeResult.stdout.slice(0, 200) })
+
     emit({ step: 'install', message: '正在安装依赖…', progress: 40 })
     const pkg = getPkgManager()
     const installResult = await execPkg(pkg.installArgs, { timeout: 300_000 })
     if (installResult.code !== 0) {
-      const err = `依赖安装失败（${pkg.bin}）：${installResult.stderr.slice(0, 500)}`
-      emit({ step: 'error', message: err, progress: 0, error: err, done: true })
-      return { success: false, error: err }
+      throw new Error(`依赖安装失败（${pkg.bin}）：${installResult.stderr.slice(0, 500)}`)
     }
 
-    // 步骤 4：构建项目（分步执行，避免复杂脚本兼容性问题）
-    // 注意：无数据库变更时跳过迁移步骤，加快更新速度
-    emit({ step: 'build', message: '正在构建项目（可能需要几分钟）…', progress: 70 })
-    
-    // 5.1 prisma generate
     emit({ step: 'build', message: '正在生成 Prisma Client…', progress: 72 })
     const prismaResult = await execCommand('npx', ['prisma', 'generate'], { timeout: 60_000 })
     if (prismaResult.code !== 0) {
-      logger.warn('prisma generate 警告', { stderr: prismaResult.stderr.slice(0, 200) })
+      throw new Error(`prisma generate 失败：${prismaResult.stderr.slice(0, 500)}`)
     }
-    
-    // 5.2 清理旧构建
-    emit({ step: 'build', message: '正在清理旧构建…', progress: 74 })
-    await fs.rm(path.join(getProjectRoot(), '.next'), { recursive: true, force: true }).catch(() => {})
-    
-    // 5.3 next build
-    emit({ step: 'build', message: '正在执行 next build…', progress: 76 })
+
+    emit({ step: 'build', message: '正在构建新版本…', progress: 76 })
+    buildTouched = true
+    await fs.rm(path.join(root, '.next'), { recursive: true, force: true }).catch(() => {})
     const buildResult = await execCommand('npx', ['next', 'build', '--webpack'], { timeout: 600_000 })
     if (buildResult.code !== 0) {
-      const err = `next build 失败：${buildResult.stderr.slice(0, 500)}`
-      emit({ step: 'error', message: err, progress: 0, error: err, done: true })
-      return { success: false, error: err }
+      throw new Error(`next build 失败：${buildResult.stderr.slice(0, 500)}`)
     }
-    
-    // 5.4 复制 standalone 文件
-    emit({ step: 'build', message: '正在复制构建产物…', progress: 90 })
+
+    emit({ step: 'build', message: '正在整理 standalone 产物…', progress: 90 })
     const copyScript = "const fs=require('fs');try{fs.cpSync('.next/static','.next/standalone/.next/static',{recursive:true});fs.cpSync('public','.next/standalone/public',{recursive:true})}catch(e){console.log('standalone copy skipped:',e.message)}"
-    await execCommand('node', ['-e', copyScript], { timeout: 30_000 })
+    const copyResult = await execCommand('node', ['-e', copyScript], { timeout: 30_000 })
+    if (copyResult.code !== 0) throw new Error(`复制 standalone 产物失败：${copyResult.stderr.slice(0, 500)}`)
 
-    // 步骤 6：完成（重启由进程管理器或用户手动执行）
-    const newRev = await execGit(['rev-parse', 'HEAD'])
-    const newCommit = newRev.stdout.trim().slice(0, 7)
-
-    // 读取新版本号
-    let newVersion = APP_VERSION
-    try {
-      delete require.cache[require.resolve('@/lib/constants')]
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const newConstants = require('@/lib/constants')
-      if (newConstants.APP_VERSION) newVersion = newConstants.APP_VERSION
-    } catch {}
-
-    emit({ step: 'done', message: `更新完成！新版本 ${newVersion}（commit ${newCommit}）。请重启服务以应用更改。`, progress: 100 })
+    const newCommit = (await execGit(['rev-parse', '--short', 'HEAD'])).stdout.trim()
+    const newVersion = await readWorkspaceVersion(root)
+    committed = true
+    if (buildBackup) await fs.rm(buildBackup, { recursive: true, force: true }).catch(() => {})
+    emit({ step: 'done', message: `新版本 ${newVersion}（commit ${newCommit}）已完成构建并暂存。请重启服务以切换到新版本。`, progress: 100 })
     return { success: true, newCommit, newVersion }
   } catch (e) {
     const err = `更新异常：${(e as Error).message}`
+    if (!committed) {
+      if (previousCommit) {
+        const rollback = await execGit(['reset', '--hard', previousCommit], { timeout: 30_000 })
+        if (rollback.code !== 0) logger.error('更新失败后回滚代码失败', { stderr: rollback.stderr })
+      }
+      if (buildTouched) {
+        await restoreBuildDirectory(root, buildBackup).catch((rollbackError) => {
+          logger.error('更新失败后恢复旧构建失败', { error: (rollbackError as Error).message })
+        })
+      } else if (buildBackup) {
+        await fs.rm(buildBackup, { recursive: true, force: true }).catch(() => {})
+      }
+    }
     emit({ step: 'error', message: err, progress: 0, error: err, done: true })
     return { success: false, error: err }
   } finally {
-    // 释放更新锁
     globalForUpdater.__tagentUpdateInProgress = false
   }
 }

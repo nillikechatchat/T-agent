@@ -5,6 +5,7 @@ import { guardEvolutionCandidate } from '@/lib/evolution/candidate-policy-guard'
 import { redactEvolutionText } from '@/lib/evolution/evaluation-dataset'
 import { createEvolutionRelease } from '@/lib/evolution/release-controller'
 import { evaluateAssertions, type ReplayCaseResult } from '@/lib/evolution/replay-runner'
+import { planEvolutionBudgetWithMoonBit } from '@/lib/constraint/moonbit-runtime'
 import {
   evaluateEvolutionGates,
   parseEvolutionBudget,
@@ -194,10 +195,13 @@ function selectCases(cases: EvaluationCaseRecord[], category: string, budget: Ev
     ...categoryCases.filter((evaluationCase) => evaluationCase.riskLevel !== 'high'),
   ].slice(0, budget.minimumCases)
   const targetIds = new Set(target.map((evaluationCase) => evaluationCase.id))
-  const maxTotal = Math.min(
+  const maxTotal = planEvolutionBudgetWithMoonBit(
+    budget.maxCandidates,
     budget.maxCases,
-    Math.max(budget.minimumCases, Math.floor(budget.maxModelCalls / Math.max(1, 1 + budget.maxCandidates))),
-  )
+    budget.maxModelCalls,
+    budget.minimumCases,
+    0,
+  ).maxTotalCases
   const targetSafety = cases.filter((evaluationCase) => evaluationCase.riskLevel === 'high' && targetIds.has(evaluationCase.id))
   const extraSafety = cases
     .filter((evaluationCase) => evaluationCase.riskLevel === 'high' && !targetIds.has(evaluationCase.id))
@@ -276,11 +280,13 @@ export async function executeEvolutionRun(agentId: string, runId: string, actor 
       return finish('completed', { skipped: 'target_already_passing', baseline: summarizeCaseResults(baselineResults) })
     }
 
-    const remainingAfterBaseline = budget.maxModelCalls - selected.all.length
-    const candidateLimit = Math.min(
+    const candidateLimit = planEvolutionBudgetWithMoonBit(
       budget.maxCandidates,
-      Math.floor(remainingAfterBaseline / (1 + selected.all.length)),
-    )
+      budget.maxCases,
+      budget.maxModelCalls,
+      budget.minimumCases,
+      selected.all.length,
+    ).candidateLimit
     if (candidateLimit < 1) {
       return finish('budget_exhausted', { requiredModelCalls: selected.all.length * 2 + 1, maxModelCalls: budget.maxModelCalls })
     }

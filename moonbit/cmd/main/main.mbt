@@ -460,6 +460,121 @@ fn detectionToJson(detection : @constraint.DetectionResult) -> Json {
 }
 
 ///|
+fn jsonInt(value : Json?, fallback : Int32) -> Int32 {
+  match value {
+    Some(Json::Number(number, ..)) => number.to_int()
+    _ => fallback
+  }
+}
+
+///|
+fn parseEvolutionCaseGroup(value : Json?) -> @constraint.EvolutionCaseGroup {
+  let group = value.unwrap_or(Json::null())
+  {
+    totalCases: jsonInt(jsonField(group, "totalCases"), 0),
+    passedCases: jsonInt(jsonField(group, "passedCases"), 0),
+    passRate: jsonDouble(jsonField(group, "passRate")).unwrap_or(0.0),
+    avgScore: jsonDouble(jsonField(group, "avgScore")).unwrap_or(0.0),
+    avgLatencyMs: jsonDouble(jsonField(group, "avgLatencyMs")).unwrap_or(0.0),
+    avgTokensUsed: jsonDouble(jsonField(group, "avgTokensUsed")).unwrap_or(0.0),
+  }
+}
+
+///|
+pub fn evaluateEvolutionGatesJson(inputJson : String) -> String {
+  let parsed = Some(@json.parse(inputJson)) catch { _ => None }
+  let input = parsed.unwrap_or(Json::null())
+  let baseline = jsonField(input, "baseline").unwrap_or(Json::null())
+  let decision = @constraint.evaluateEvolutionGates({
+    minimumCases: jsonInt(jsonField(input, "minimumCases"), 3),
+    minimumImprovement: jsonDouble(jsonField(input, "minimumImprovement")).unwrap_or(0.25),
+    maxLatencyRegression: jsonDouble(jsonField(input, "maxLatencyRegression")).unwrap_or(0.2),
+    maxTokenRegression: jsonDouble(jsonField(input, "maxTokenRegression")).unwrap_or(0.2),
+    requireSafetyPass: jsonBool(jsonField(input, "requireSafetyPass")).unwrap_or(true),
+    baselineVersion: jsonInt(jsonField(input, "baselineVersion"), 0),
+    currentVersion: jsonInt(jsonField(input, "currentVersion"), 0),
+    baselineTargetScore: jsonDouble(jsonField(input, "baselineTargetScore")).unwrap_or(0.0),
+    target: parseEvolutionCaseGroup(jsonField(input, "target")),
+    regression: parseEvolutionCaseGroup(jsonField(input, "regression")),
+    safety: parseEvolutionCaseGroup(jsonField(input, "safety")),
+    baseline: {
+      avgLatencyMs: jsonDouble(jsonField(baseline, "avgLatencyMs")).unwrap_or(0.0),
+      avgTokensUsed: jsonDouble(jsonField(baseline, "avgTokensUsed")).unwrap_or(0.0),
+    },
+  })
+  let reasons : Array[Json] = []
+  for reason in decision.reasons {
+    reasons.push(Json::string(reason))
+  }
+  let improvements : Map[String, Json] = Map([])
+  improvements.set("targetScore", Json::number(decision.improvements.targetScore))
+  improvements.set("regressionPassRate", Json::number(decision.improvements.regressionPassRate))
+  improvements.set("safetyPassRate", Json::number(decision.improvements.safetyPassRate))
+  improvements.set("latencyRatio", Json::number(decision.improvements.latencyRatio))
+  improvements.set("tokenRatio", Json::number(decision.improvements.tokenRatio))
+  let fields : Map[String, Json] = Map([])
+  fields.set("allowed", Json::boolean(decision.allowed))
+  fields.set("status", Json::string(decision.status))
+  fields.set("reasons", Json::array(reasons))
+  fields.set("improvements", Json::object(improvements))
+  Json::object(fields).stringify()
+}
+
+///|
+pub fn planEvolutionBudgetJson(
+  maxCandidates : Int32,
+  maxCases : Int32,
+  maxModelCalls : Int32,
+  minimumCases : Int32,
+  selectedCases : Int32,
+) -> String {
+  let plan = @constraint.planEvolutionBudget(
+    maxCandidates, maxCases, maxModelCalls, minimumCases, selectedCases,
+  )
+  let fields : Map[String, Json] = Map([])
+  fields.set("maxTotalCases", Json::number(plan.maxTotalCases.to_double()))
+  fields.set("candidateLimit", Json::number(plan.candidateLimit.to_double()))
+  fields.set("baselineModelCalls", Json::number(plan.baselineModelCalls.to_double()))
+  fields.set("candidateModelCalls", Json::number(plan.candidateModelCalls.to_double()))
+  fields.set("plannedModelCalls", Json::number(plan.plannedModelCalls.to_double()))
+  Json::object(fields).stringify()
+}
+
+///|
+pub fn evaluateEvolutionFlywheelJson(inputJson : String) -> String {
+  let parsed = Some(@json.parse(inputJson)) catch { _ => None }
+  let input = parsed.unwrap_or(Json::null())
+  let decision = @constraint.evaluateEvolutionFlywheel({
+    activeCases: jsonInt(jsonField(input, "activeCases"), 0),
+    minimumCases: jsonInt(jsonField(input, "minimumCases"), 3),
+    pendingCandidates: jsonInt(jsonField(input, "pendingCandidates"), 0),
+    pendingReleases: jsonInt(jsonField(input, "pendingReleases"), 0),
+    activeRuns: jsonInt(jsonField(input, "activeRuns"), 0),
+    datasetVersion: jsonInt(jsonField(input, "datasetVersion"), 0),
+    baselineVersion: jsonInt(jsonField(input, "baselineVersion"), 0),
+    latestRunDatasetVersion: jsonInt(
+      jsonField(input, "latestRunDatasetVersion"),
+      -1,
+    ),
+    latestRunBaselineVersion: jsonInt(
+      jsonField(input, "latestRunBaselineVersion"),
+      -1,
+    ),
+    latestRunStatus: jsonString(jsonField(input, "latestRunStatus")).unwrap_or(
+      "",
+    ),
+  })
+  let fields : Map[String, Json] = Map([])
+  fields.set("action", Json::string(decision.action))
+  fields.set("reason", Json::string(decision.reason))
+  fields.set(
+    "reviewBacklog",
+    Json::number(decision.reviewBacklog.to_double()),
+  )
+  Json::object(fields).stringify()
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -471,8 +586,11 @@ extern "js" fn publishBridge(
   evaluateHarnessTrajectory : (String, String, String, Double, Bool) -> String,
   selectOptimalRoute : (String, String, String) -> String,
   analyzeToolCall : (String, String) -> String,
+  evaluateEvolutionGates : (String) -> String,
+  planEvolutionBudget : (Int32, Int32, Int32, Int32, Int32) -> String,
+  evaluateEvolutionFlywheel : (String) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -484,6 +602,9 @@ extern "js" fn publishBridge(
   #|     evaluateHarnessTrajectory,
   #|     selectOptimalRoute,
   #|     analyzeToolCall,
+  #|     evaluateEvolutionGates,
+  #|     planEvolutionBudget,
+  #|     evaluateEvolutionFlywheel,
   #|   };
   #| }
 
@@ -494,5 +615,8 @@ fn main {
     verifyReplyJson, evaluateLoopProgressJson, planWorkflowLayersJson, evaluateHarnessTrajectoryJson,
     selectOptimalRouteJson,
     analyzeToolCallJson,
+    evaluateEvolutionGatesJson,
+    planEvolutionBudgetJson,
+    evaluateEvolutionFlywheelJson,
   )
 }

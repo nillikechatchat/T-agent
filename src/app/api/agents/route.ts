@@ -7,7 +7,7 @@ import { FALLBACK_MODEL } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 
-// 默认智能体模板（9 个，覆盖所有类型，含 pi-agent 自我进化体 + AI 捕手）
+// 默认智能体模板（10 个，覆盖所有类型，含 Personal Agent、pi-agent 与 AI 捕手）
 const DEFAULT_AGENTS = [
   { name: 'Atlas', description: '全能型智能助手，擅长日常问答、任务规划和信息整理', type: 'assistant', temperature: 0.7 },
   { name: 'Scholar', description: 'AI 领域研究员，专注前沿技术调研、论文解读和知识图谱构建', type: 'researcher', temperature: 0.3 },
@@ -16,6 +16,7 @@ const DEFAULT_AGENTS = [
   { name: 'Muse', description: '创意设计师，专注品牌文案、内容创作和创意策划', type: 'creative', temperature: 0.9 },
   { name: 'Nexus', description: '多智能体协调器，负责任务拆解、分发和跨智能体协作', type: 'coordinator', temperature: 0.4 },
   { name: 'Hermes', description: '主管智能体，具备记忆系统、任务追踪和全局协调能力', type: 'supervisor', temperature: 0.4 },
+  { name: 'Nova', description: '长期 Personal Agent，维护用户偏好、每日简报、主动提醒与任务跟进', type: 'personal', temperature: 0.5 },
   { name: 'Pi', description: '自我进化型智能体，携带达尔文/女娲技能，持续迭代人格与规则', type: 'pi', temperature: 0.6 },
   { name: 'AI捕手', description: '每日追踪 AI 前沿资讯与 arxiv 论文，生成深度日报并沉淀到知识库 AI进化论', type: 'hunter', temperature: 0.4 },
 ]
@@ -163,6 +164,41 @@ async function ensureDefaultAgents() {
       }
     } catch (e) {
       console.error('为 AI捕手 创建定时任务失败:', e)
+    }
+  }
+
+  // 为 Personal Agent 创建每日 07:30 晨间简报任务
+  const personalAgent = createdAgents.find((a) => a.type === 'personal')
+  if (personalAgent) {
+    try {
+      const existingTask = await db.task.findFirst({
+        where: { agentId: personalAgent.id, scheduleEnabled: true, title: '每日个人简报' },
+      })
+      if (!existingTask) {
+        const nextRunAt = new Date()
+        nextRunAt.setDate(nextRunAt.getDate() + 1)
+        nextRunAt.setHours(7, 30, 0, 0)
+        await db.task.create({
+          data: {
+            agentId: personalAgent.id,
+            title: '每日个人简报',
+            description: '汇总今日任务、到期提醒、待审批事项和持续任务，给出优先级建议',
+            status: 'pending',
+            priority: 'medium',
+            scheduleType: 'daily',
+            scheduleEnabled: true,
+            nextRunAt,
+            prompt: `请生成今天的个人简报：
+1. 先列出已经逾期或今天到期的事项
+2. 汇总未来 24 小时的前瞻提醒和待审批操作
+3. 检查持续任务进度
+4. 结合用户偏好，给出今天最重要的 3 个下一步行动
+5. 没有重要事项时明确说明，不要制造紧迫感`,
+          },
+        })
+      }
+    } catch (e) {
+      console.error('为 Personal Agent 创建每日简报任务失败:', e)
     }
   }
 }

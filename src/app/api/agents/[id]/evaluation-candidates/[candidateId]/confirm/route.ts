@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAgentWriteAccess } from '@/lib/agent-access'
 import { confirmEvaluationCandidate, validateEvaluationAssertions } from '@/lib/evolution/evaluation-dataset'
+import { advanceEvolutionFlywheel } from '@/lib/evolution/flywheel'
+import type { FlywheelAdvanceResult } from '@/lib/evolution/flywheel'
 import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
@@ -25,5 +27,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     riskLevel,
   })
   if (!evaluationCase) return NextResponse.json({ error: '候选不存在或已处理' }, { status: 409 })
-  return NextResponse.json({ evaluationCase }, { status: 201 })
+  let flywheel: FlywheelAdvanceResult | null = null
+  try {
+    flywheel = await advanceEvolutionFlywheel(id, session.userId)
+  } catch {
+    flywheel = null
+  }
+  return NextResponse.json({ evaluationCase, flywheel }, { status: 201 })
 }

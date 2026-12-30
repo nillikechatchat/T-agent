@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic'
 
 // 执行更新：SSE 流式推送进度
 // 仅 admin 可执行
-export async function GET(req: NextRequest) {
+export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
 

@@ -98,6 +98,7 @@ export function SystemUpdateSection() {
 
     try {
       const response = await fetch('/api/system/update/perform', {
+        method: 'POST',
         signal: abortRef.current.signal,
         credentials: 'include',
       })
