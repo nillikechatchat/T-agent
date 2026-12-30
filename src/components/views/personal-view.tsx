@@ -523,6 +523,7 @@ export function PersonalView() {
   const [scheduleRulesBusy, setScheduleRulesBusy] = useState(false)
   const [scheduleMutes, setScheduleMutes] = useState<ScheduleMuteEntry[]>([])
   const [connectorHistory, setConnectorHistory] = useState<ConnectorSyncHistoryEntry[]>([])
+  const [connectorHistoryArchived, setConnectorHistoryArchived] = useState(false)
   const [insights, setInsights] = useState<PersonalInsights | null>(null)
   const [nextActions, setNextActions] = useState<PersonalNextAction[]>([])
   const [snoozedActions, setSnoozedActions] = useState(0)
@@ -609,6 +610,7 @@ export function PersonalView() {
       setScheduleRules(scheduleRulesResult.config)
       setInsights(insightsResult)
       setScheduleMutes(mutesResult.mutes)
+      setConnectorHistoryArchived(false)
       setConnectorHistory(connectorHistoryResult.entries)
       setNextActions(actionsResult.actions)
       setSnoozedActions(actionsResult.snoozed ?? 0)
@@ -1305,6 +1307,23 @@ export function PersonalView() {
       await loadData(agentId)
     } catch (error) {
       toast.error('连接器操作失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const toggleConnectorHistoryArchive = async () => {
+    if (!agentId) return
+    const nextArchived = !connectorHistoryArchived
+    setBusy('connector-history')
+    try {
+      const result = await api<{ entries: ConnectorSyncHistoryEntry[] }>(
+        `/api/agents/${agentId}/personal/connectors/history?limit=10${nextArchived ? '&archived=1' : ''}`
+      )
+      setConnectorHistoryArchived(nextArchived)
+      setConnectorHistory(result.entries)
+    } catch (error) {
+      toast.error('加载归档记录失败', { description: (error as Error).message })
     } finally {
       setBusy('')
     }
@@ -2543,9 +2562,25 @@ export function PersonalView() {
               {connectors.length === 0 && !showConnectorForm && (
                 <p className="text-sm text-muted-foreground">还没有连接器。添加 iCal 地址或邮件源后可自动同步。</p>
               )}
-              {connectorHistory.length > 0 && (
+              {(connectorHistory.length > 0 || connectorHistoryArchived) && (
                 <div className="space-y-1 rounded-md border border-border/60 bg-muted/20 p-2">
-                  <p className="text-[11px] font-medium text-muted-foreground">最近同步记录</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-medium text-muted-foreground">
+                      {connectorHistoryArchived ? '归档同步记录（按连接器保留最近 30 条）' : '最近同步记录'}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-5 px-1.5 text-[10px]"
+                      onClick={toggleConnectorHistoryArchive}
+                      disabled={busy === 'connector-history'}
+                    >
+                      {connectorHistoryArchived ? '返回最近记录' : '查看归档'}
+                    </Button>
+                  </div>
+                  {connectorHistory.length === 0 && (
+                    <p className="text-[10px] text-muted-foreground">暂无可显示的归档记录。</p>
+                  )}
                   {connectorHistory.map((entry, index) => (
                     <div
                       key={`${entry.connectorId}-${entry.at}-${index}`}

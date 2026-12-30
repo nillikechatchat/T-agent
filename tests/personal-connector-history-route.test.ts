@@ -5,6 +5,7 @@ const sessionGuard = vi.hoisted(() => ({ requireSession: vi.fn() }))
 const agentAccess = vi.hoisted(() => ({ requireAgentAccess: vi.fn() }))
 const historyLib = vi.hoisted(() => ({
   resolveAgentConnectorSyncHistory: vi.fn(),
+  resolveAgentConnectorSyncHistoryArchive: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => sessionGuard)
@@ -27,6 +28,7 @@ describe('personal connector sync history route', () => {
     sessionGuard.requireSession.mockResolvedValue({ ok: true, userId: 'user-1' })
     agentAccess.requireAgentAccess.mockResolvedValue(true)
     historyLib.resolveAgentConnectorSyncHistory.mockResolvedValue([])
+    historyLib.resolveAgentConnectorSyncHistoryArchive.mockResolvedValue([])
   })
 
   it('rejects anonymous requests', async () => {
@@ -105,6 +107,34 @@ describe('personal connector sync history route', () => {
     expect(historyLib.resolveAgentConnectorSyncHistory).toHaveBeenLastCalledWith('agent-1', {
       limit: 20,
       connectorId: undefined,
+    })
+  })
+
+  it('serves archived history when archived is requested', async () => {
+    historyLib.resolveAgentConnectorSyncHistoryArchive.mockResolvedValue([
+      {
+        agentId: 'agent-1',
+        connectorId: 'conn-1',
+        connectorName: '工作邮箱',
+        connectorType: 'email',
+        status: 'ok',
+        imported: 2,
+        error: '',
+        at: '2026-11-01T09:00:00.000Z',
+      },
+    ])
+    const response = await GET(
+      request('/api/agents/agent-1/personal/connectors/history?archived=1&limit=5&connectorId=conn-1'),
+      params()
+    )
+    expect(response.status).toBe(200)
+    expect(historyLib.resolveAgentConnectorSyncHistoryArchive).toHaveBeenCalledWith('agent-1', {
+      limit: 5,
+      connectorId: 'conn-1',
+    })
+    expect(historyLib.resolveAgentConnectorSyncHistory).not.toHaveBeenCalled()
+    await expect(response.json()).resolves.toEqual({
+      entries: [expect.objectContaining({ imported: 2 })],
     })
   })
 })

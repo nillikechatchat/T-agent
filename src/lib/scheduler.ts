@@ -309,8 +309,10 @@ let lastInboxRulesAt = 0
 let lastScheduleRulesAt = 0
 let lastWeeklyReviewPushKey = ''
 let lastDailyPlanAttemptAt = 0
+let lastConnectorHistoryPruneAt = 0
 const FLYWHEEL_INTERVAL_MS = 5 * 60_000
 const GOAL_REVIEW_INTERVAL_MS = 60_000
+const CONNECTOR_HISTORY_PRUNE_INTERVAL_MS = 6 * 60 * 60_000
 
 export async function recoverInterruptedScheduledTasks(): Promise<number> {
   const result = await db.task.updateMany({
@@ -428,6 +430,15 @@ async function tick() {
       await pruneWebhookBatches(now)
     } catch (error) {
       logger.warn('Personal Agent Webhook 批次清理失败', { error: (error as Error).message })
+    }
+    if (now.getTime() - lastConnectorHistoryPruneAt >= CONNECTOR_HISTORY_PRUNE_INTERVAL_MS) {
+      lastConnectorHistoryPruneAt = now.getTime()
+      try {
+        const { pruneConnectorSyncHistory } = await import('@/lib/personal-connector-history')
+        await pruneConnectorSyncHistory(now)
+      } catch (error) {
+        logger.warn('Personal Agent 连接器同步历史清理失败', { error: (error as Error).message })
+      }
     }
     if (now.getTime() - lastInboxRulesAt >= 5 * 60_000) {
       lastInboxRulesAt = now.getTime()
