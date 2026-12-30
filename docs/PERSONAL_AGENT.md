@@ -249,8 +249,16 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 工作台顶部新增“个人数据飞轮”卡片：5 个指标、7 天趋势色块、洞察列表与候选分类 Badge。
 - `POST /api/agents/[id]/personal/insights/candidates/[candidateId]` 支持 `{ action: "accept" | "reject" }` 一键处理候选：接受会用默认断言（`max_latency_ms=120000`、`max_tokens=4000`）生成评测集样本，并尽力推进进化飞轮（推进失败不影响样本落库）；拒绝只改状态。重复或已处理的候选返回 409，工作台列表中可直接操作。
 
+### 23. 偏好导入导出
+
+- `GET /api/personal/preferences` 导出当前用户全部个人偏好：`quietHours`、`triageRules`、`dailyPlan`、`scheduleRules`、`scheduleMutes`，带 `version` 与 `exportedAt`，不包含令牌、密钥或收件箱内容。
+- `PUT /api/personal/preferences` 同时接受导出文件结构（含 `preferences` 字段）或裸偏好对象；未知字段忽略，各字段经过与运行时一致的归一化，坏值回退安全默认。
+- 导入按字段覆盖写入 `UserPreference`，未提供的键保持不变；只有显式提供空 `scheduleMutes` 才会清空静音。
+- 静音导入会校验智能体属于当前用户，并过滤已过期条目；被跳过的无权智能体数量通过 `skipped` 返回。
+- 工作台“偏好同步”卡片提供导出 JSON 下载与文件导入，导入成功后自动刷新工作台。
+
 ## 下一阶段
 
 1. 增加 Email MCP 常驻同步适配器，把 MCP 工具产出的邮箱变更自动送入统一收件箱。
-2. 增加静音规则与投递偏好的批量导入导出，支持跨设备同步。
-3. 增加按周对比的飞轮趋势预测，提前提示完成率下降风险。
+2. 增加按周对比的飞轮趋势预测，提前提示完成率下降风险。
+3. 增加连接器同步历史的最近批次视图，便于排查授权与限流问题。

@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import {
   AlertTriangle,
   CalendarClock,
@@ -1275,6 +1275,47 @@ export function PersonalView() {
       toast.error('保存每日计划设置失败', { description: (error as Error).message })
     } finally {
       setDailyPlanConfigBusy(false)
+    }
+  }
+
+  const exportPersonalPreferences = async () => {
+    setBusy('export-preferences')
+    try {
+      const data = await api<unknown>('/api/personal/preferences')
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `tagent-personal-preferences-${new Date().toISOString().slice(0, 10)}.json`
+      anchor.click()
+      URL.revokeObjectURL(url)
+      toast.success('偏好已导出', { description: '可在其他设备导入该 JSON 恢复设置。' })
+    } catch (error) {
+      toast.error('导出偏好失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const importPersonalPreferences = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setBusy('import-preferences')
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown
+      const result = await api<{ imported: string[]; skipped: string[] }>('/api/personal/preferences', {
+        method: 'PUT',
+        body: JSON.stringify(parsed),
+      })
+      toast.success('偏好已导入', {
+        description: `写入 ${result.imported.length} 项${result.skipped.length > 0 ? `，跳过 ${result.skipped.length} 项无权智能体的静音` : ''}`,
+      })
+      if (agentId) await loadData(agentId)
+    } catch (error) {
+      toast.error('导入偏好失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
     }
   }
 
@@ -2732,6 +2773,44 @@ export function PersonalView() {
               )}
               <p className="text-[10px] text-muted-foreground">
                 导出包含画像、记忆、目标、收件箱、任务、提醒和最近对话，不包含密钥、令牌或内部执行轨迹。
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Download className="h-4 w-4 text-slate-500" />
+                  偏好同步
+                </CardTitle>
+                <CardDescription>导出/导入免打扰、分诊规则、每日计划、时间块规则与静音步骤</CardDescription>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void exportPersonalPreferences()}
+                  disabled={busy === 'export-preferences'}
+                >
+                  <Download className="mr-1 h-3 w-3" />导出偏好
+                </Button>
+                <Button size="sm" variant="outline" asChild disabled={busy === 'import-preferences'}>
+                  <label className="cursor-pointer">
+                    <Plus className="mr-1 h-3 w-3" />导入偏好
+                    <input
+                      type="file"
+                      accept="application/json,.json"
+                      className="hidden"
+                      onChange={(event) => void importPersonalPreferences(event)}
+                    />
+                  </label>
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <p className="text-[10px] text-muted-foreground">
+                导出的 JSON 只包含上述偏好键，不含令牌、密钥或收件箱内容；导入会覆盖同名偏好，并跳过不属于你的智能体的静音条目。
               </p>
             </CardContent>
           </Card>
