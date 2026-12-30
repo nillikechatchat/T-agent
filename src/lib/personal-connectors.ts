@@ -1,6 +1,7 @@
 import { decryptApiKey, encryptApiKey, isSSRFSafe } from '@/lib/crypto'
 import { db } from '@/lib/db'
 import { upsertInboxItem } from '@/lib/personal-inbox'
+import { recordConnectorSyncHistory } from '@/lib/personal-connector-history'
 
 export const CONNECTOR_SYNC_INTERVAL_MS = 15 * 60_000
 export const CONNECTOR_TYPES = ['ical', 'email'] as const
@@ -411,6 +412,11 @@ export async function syncPersonalConnector(connectorId: string, now = new Date(
       where: { id: connector.id },
       data: { status: 'error', lastError: '连接配置无效或 URL 指向内网地址' },
     }).catch(() => {})
+    await recordSyncHistory(
+      connector,
+      { status: 'error', imported: 0, error: '连接配置无效或 URL 指向内网地址' },
+      now
+    )
     return { status: 'error' as const, imported: 0, error: '连接配置无效或 URL 指向内网地址' }
   }
   await db.personalConnector.update({ where: { id: connector.id }, data: { status: 'syncing', lastError: '' } }).catch(() => {})
@@ -428,6 +434,7 @@ export async function syncPersonalConnector(connectorId: string, now = new Date(
         where: { id: connector.id },
         data: { status: 'idle', lastSyncAt: now, lastError: '' },
       })
+      await recordSyncHistory(connector, { status: 'ok', imported }, now)
       return { status: 'ok' as const, imported }
     }
     const response = await fetch(url, {
@@ -471,6 +478,7 @@ export async function syncPersonalConnector(connectorId: string, now = new Date(
       where: { id: connector.id },
       data: { status: 'idle', lastSyncAt: now, lastError: '' },
     })
+    await recordSyncHistory(connector, { status: 'ok', imported }, now)
     return { status: 'ok' as const, imported }
   } catch (error) {
     const message = (error as Error).message.slice(0, 500)
@@ -478,7 +486,37 @@ export async function syncPersonalConnector(connectorId: string, now = new Date(
       where: { id: connector.id },
       data: { status: 'error', lastSyncAt: now, lastError: message },
     }).catch(() => {})
+    await recordSyncHistory(connector, { status: 'error', imported: 0, error: message }, now)
     return { status: 'error' as const, imported: 0, error: message }
+  }
+}
+
+/**
+ * 把最近一次同步结果写入用户级历史（扣留异常，不影响同步返回）。
+ */
+async function recordSyncHistory(
+  connector: { id: string; agentId: string; name: string; type: string },
+  result: { status: string; imported?: number; error?: string },
+  at: Date
+) {
+  try {
+    const agent = await db.agent.findUnique({
+      where: { id: connector.agentId },
+      select: { createdBy: true },
+    })
+    if (!agent?.createdBy) return
+    await recordConnectorSyncHistory(agent.createdBy, {
+      agentId: connector.agentId,
+      connectorId: connector.id,
+      connectorName: connector.name,
+      connectorType: connector.type,
+      status: result.status,
+      imported: result.imported ?? 0,
+      error: result.error ?? '',
+      at: at.toISOString(),
+    })
+  } catch {
+    // 历史记录失败不影响同步结果
   }
 }
 

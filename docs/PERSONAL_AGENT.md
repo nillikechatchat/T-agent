@@ -121,12 +121,15 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 调度器每 15 分钟同步一次到期连接器，解析 `VEVENT` 中的 UID、标题、描述、地点、开始/结束时间。
 - 事件以 `calendar` 来源幂等写入统一收件箱，`externalId = connectorId:eventUID`，重复同步不会产生重复待办。
 - 同步使用 15 秒超时、禁止重定向、2MB 内容上限和未来 60 天窗口；单条坏事件不会中断整个同步。
+- 每次同步（成功、失败或配置无效）会追加一条同步历史到用户偏好键 `personal.connectorSyncHistory`（最多保留 200 条），记录智能体、连接器、状态、导入数量、错误与时间；历史写入失败会被吞掉，不影响同步结果。
 - 工作台支持添加、启用/暂停、立即同步和删除连接器。
 - 工作台连接器表单可选择 iCal 日历或 Email 邮件源，Email 类型可填写访问令牌。
+- 工作台连接器卡片底部展示最近 10 条同步记录，便于排查授权过期、限流与源站错误。
 - 接口：
   - `GET/POST /api/agents/[id]/personal/connectors`
   - `PATCH/DELETE /api/agents/[id]/personal/connectors/[connectorId]`
   - `POST /api/agents/[id]/personal/connectors/[connectorId]/sync`
+  - `GET /api/agents/[id]/personal/connectors/history?limit=20&connectorId=...`（`limit` 限制在 1–100，按时间倒序，需要智能体读权限）
 
 ### 12. 签名 Webhook 收件入口
 
@@ -261,5 +264,5 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 ## 下一阶段
 
 1. 增加 Email MCP 常驻同步适配器，把 MCP 工具产出的邮箱变更自动送入统一收件箱。
-2. 增加按周对比的飞轮趋势预测，提前提示完成率下降风险。
-3. 增加连接器同步历史的最近批次视图，便于排查授权与限流问题。
+2. 增加连接器同步历史的保留与清理策略，支持按连接器归档旧批次。
+3. 增加 Personal Agent 的主动下一步建议，把飞轮洞察转成可一键执行的行动。

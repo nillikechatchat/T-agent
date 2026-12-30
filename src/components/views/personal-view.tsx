@@ -174,6 +174,16 @@ interface PersonalConnector {
   tokenExpiresAt?: string
 }
 
+interface ConnectorSyncHistoryEntry {
+  connectorId: string
+  connectorName: string
+  connectorType: string
+  status: string
+  imported: number
+  error: string
+  at: string
+}
+
 interface WebhookSecret {
   id: string
   label: string
@@ -499,6 +509,7 @@ export function PersonalView() {
   })
   const [scheduleRulesBusy, setScheduleRulesBusy] = useState(false)
   const [scheduleMutes, setScheduleMutes] = useState<ScheduleMuteEntry[]>([])
+  const [connectorHistory, setConnectorHistory] = useState<ConnectorSyncHistoryEntry[]>([])
   const [insights, setInsights] = useState<PersonalInsights | null>(null)
   const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
   const [loading, setLoading] = useState(true)
@@ -547,7 +558,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult, connectorHistoryResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -563,6 +574,7 @@ export function PersonalView() {
         api<{ config: ScheduleRulesConfig }>(`/api/agents/${targetAgentId}/personal/schedule/rules`),
         api<PersonalInsights>(`/api/agents/${targetAgentId}/personal/insights?days=14`),
         api<{ mutes: ScheduleMuteEntry[] }>(`/api/agents/${targetAgentId}/personal/schedule/mutes`),
+        api<{ entries: ConnectorSyncHistoryEntry[] }>(`/api/agents/${targetAgentId}/personal/connectors/history?limit=10`),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -580,6 +592,7 @@ export function PersonalView() {
       setScheduleRules(scheduleRulesResult.config)
       setInsights(insightsResult)
       setScheduleMutes(mutesResult.mutes)
+      setConnectorHistory(connectorHistoryResult.entries)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -2395,6 +2408,32 @@ export function PersonalView() {
               ))}
               {connectors.length === 0 && !showConnectorForm && (
                 <p className="text-sm text-muted-foreground">还没有连接器。添加 iCal 地址或邮件源后可自动同步。</p>
+              )}
+              {connectorHistory.length > 0 && (
+                <div className="space-y-1 rounded-md border border-border/60 bg-muted/20 p-2">
+                  <p className="text-[11px] font-medium text-muted-foreground">最近同步记录</p>
+                  {connectorHistory.map((entry, index) => (
+                    <div
+                      key={`${entry.connectorId}-${entry.at}-${index}`}
+                      className="flex flex-wrap items-center gap-2 text-[10px]"
+                    >
+                      <span className="text-muted-foreground">{formatTime(entry.at)}</span>
+                      <span className="font-medium">{entry.connectorName || entry.connectorId}</span>
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          'h-4 px-1.5 text-[9px]',
+                          entry.status === 'error' && 'border-red-500/40 text-red-600 dark:text-red-400'
+                        )}
+                      >
+                        {entry.status === 'ok' ? `成功 · 导入 ${entry.imported}` : '失败'}
+                      </Badge>
+                      {entry.error && (
+                        <span className="truncate text-red-500">{entry.error}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
               )}
             </CardContent>
           </Card>

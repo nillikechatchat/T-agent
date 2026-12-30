@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   delete: vi.fn(),
   upsertInboxItem: vi.fn(),
+  agentFindUnique: vi.fn(),
+  recordConnectorSyncHistory: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -20,10 +22,14 @@ vi.mock('@/lib/db', () => ({
       update: mocks.update,
       delete: mocks.delete,
     },
+    agent: { findUnique: mocks.agentFindUnique },
   },
 }))
 vi.mock('@/lib/personal-inbox', () => ({
   upsertInboxItem: mocks.upsertInboxItem,
+}))
+vi.mock('@/lib/personal-connector-history', () => ({
+  recordConnectorSyncHistory: mocks.recordConnectorSyncHistory,
 }))
 
 import { decryptApiKey, encryptApiKey } from '@/lib/crypto'
@@ -73,6 +79,8 @@ describe('personal connectors', () => {
     mocks.update.mockResolvedValue({ id: 'connector-1' })
     mocks.delete.mockResolvedValue({ id: 'connector-1' })
     mocks.upsertInboxItem.mockResolvedValue({ id: 'inbox-1' })
+    mocks.agentFindUnique.mockResolvedValue({ createdBy: 'user-1' })
+    mocks.recordConnectorSyncHistory.mockResolvedValue(undefined)
   })
 
   it('parses VEVENTs, unescapes text, and filters the time window', () => {
@@ -136,6 +144,20 @@ describe('personal connectors', () => {
     expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: 'idle', lastSyncAt: NOW }),
     }))
+    expect(mocks.agentFindUnique).toHaveBeenCalledWith({
+      where: { id: 'personal-1' },
+      select: { createdBy: true },
+    })
+    expect(mocks.recordConnectorSyncHistory).toHaveBeenCalledWith('user-1', expect.objectContaining({
+      agentId: 'personal-1',
+      connectorId: 'connector-1',
+      connectorName: '工作日历',
+      connectorType: 'ical',
+      status: 'ok',
+      imported: 2,
+      error: '',
+      at: NOW.toISOString(),
+    }))
     vi.unstubAllGlobals()
   })
 
@@ -156,6 +178,31 @@ describe('personal connectors', () => {
     expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: 'error', lastError: '日历服务器返回 500' }),
     }))
+    expect(mocks.recordConnectorSyncHistory).toHaveBeenCalledWith('user-1', expect.objectContaining({
+      connectorId: 'connector-1',
+      status: 'error',
+      imported: 0,
+      error: '日历服务器返回 500',
+      at: NOW.toISOString(),
+    }))
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps sync successful when history recording fails', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'connector-1',
+      agentId: 'personal-1',
+      name: '工作日历',
+      type: 'ical',
+      enabled: true,
+      configEnc: encryptApiKey(JSON.stringify({ url: 'https://calendar.example.com/feed.ics' })),
+    })
+    mocks.recordConnectorSyncHistory.mockRejectedValue(new Error('preference store down'))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, text: async () => ICS }))
+
+    const result = await syncPersonalConnector('connector-1', NOW)
+
+    expect(result).toEqual(expect.objectContaining({ status: 'ok', imported: 2 }))
     vi.unstubAllGlobals()
   })
 
