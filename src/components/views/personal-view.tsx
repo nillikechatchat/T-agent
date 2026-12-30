@@ -143,6 +143,14 @@ interface ProfileSuggestion {
   }>
 }
 
+interface MemoryCurationSuggestion {
+  id: string
+  action: 'merge' | 'trim' | 'delete'
+  labels: string[]
+  content: string
+  reason: string
+}
+
 interface PersonalReview {
   generatedAt: string
   windowDays: number
@@ -258,6 +266,9 @@ export function PersonalView() {
   const [profileSuggestions, setProfileSuggestions] = useState<ProfileSuggestion[]>([])
   const [profileSuggestionNote, setProfileSuggestionNote] = useState('')
   const [profileBusy, setProfileBusy] = useState(false)
+  const [curationSuggestions, setCurationSuggestions] = useState<MemoryCurationSuggestion[]>([])
+  const [curationNote, setCurationNote] = useState('')
+  const [curationBusy, setCurationBusy] = useState(false)
   const [goalForm, setGoalForm] = useState({
     title: '',
     description: '',
@@ -461,6 +472,40 @@ export function PersonalView() {
       : suggestion.content
     await saveMemoryBlock(suggestion.label, merged)
     setProfileSuggestions((items) => items.filter((item) => item !== suggestion))
+  }
+
+  const discoverCurationSuggestions = async () => {
+    if (!agentId) return
+    setCurationBusy(true)
+    try {
+      const result = await api<{ suggestions: MemoryCurationSuggestion[]; reason: string }>(
+        `/api/agents/${agentId}/personal/memory/curation`
+      )
+      setCurationSuggestions(result.suggestions)
+      setCurationNote(result.reason)
+    } catch (error) {
+      toast.error('整理记忆失败', { description: (error as Error).message })
+    } finally {
+      setCurationBusy(false)
+    }
+  }
+
+  const applyCurationSuggestion = async (suggestion: MemoryCurationSuggestion) => {
+    if (!agentId) return
+    setCurationBusy(true)
+    try {
+      await api(`/api/agents/${agentId}/personal/memory/curation`, {
+        method: 'POST',
+        body: JSON.stringify({ suggestion }),
+      })
+      setCurationSuggestions((items) => items.filter((item) => item.id !== suggestion.id))
+      toast.success('整理建议已应用', { description: '可通过记忆审计回滚。' })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('应用整理建议失败', { description: (error as Error).message })
+    } finally {
+      setCurationBusy(false)
+    }
   }
 
   const inboxAction = async (item: InboxItem, action: 'done' | 'archive' | 'snooze' | 'reading') => {
@@ -1157,12 +1202,62 @@ export function PersonalView() {
                 <Button size="sm" variant="outline" onClick={discoverProfileSuggestions} disabled={profileBusy}>
                   <Wand2 className={cn('mr-1 h-3 w-3', profileBusy && 'animate-spin')} />提炼
                 </Button>
+                <Button size="sm" variant="outline" onClick={discoverCurationSuggestions} disabled={curationBusy}>
+                  <Sparkles className={cn('mr-1 h-3 w-3', curationBusy && 'animate-spin')} />整理
+                </Button>
                 <Button size="sm" variant="outline" onClick={() => setShowBlockForm((value) => !value)}>
                   <Plus className="mr-1 h-3 w-3" />新增
                 </Button>
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
+              {(curationNote || curationSuggestions.length > 0) && (
+                <div className="space-y-2 rounded-lg border border-sky-500/20 bg-sky-500/5 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium">记忆整理建议</span>
+                    <span className="text-[10px] text-muted-foreground">{curationNote}</span>
+                  </div>
+                  {curationSuggestions.map((suggestion) => (
+                    <div key={suggestion.id} className="rounded-md bg-background/60 p-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                          {suggestion.action === 'merge' ? '合并' : suggestion.action === 'trim' ? '压缩' : '删除'}
+                        </Badge>
+                        {suggestion.labels.map((label) => (
+                          <Badge key={label} variant="secondary" className="h-4 px-1.5 text-[9px]">{label}</Badge>
+                        ))}
+                      </div>
+                      {suggestion.content && (
+                        <p className="mt-1 line-clamp-3 text-xs">{suggestion.content}</p>
+                      )}
+                      {suggestion.reason && (
+                        <p className="mt-0.5 text-[10px] text-muted-foreground">{suggestion.reason}</p>
+                      )}
+                      <div className="mt-1.5 flex justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 text-[10px]"
+                          onClick={() => setCurationSuggestions((items) => items.filter((item) => item.id !== suggestion.id))}
+                        >
+                          忽略
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="h-6 text-[10px]"
+                          onClick={() => applyCurationSuggestion(suggestion)}
+                          disabled={curationBusy}
+                        >
+                          <Save className="mr-1 h-3 w-3" />应用
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                  {curationSuggestions.length === 0 && (
+                    <p className="text-[11px] text-muted-foreground">当前没有需要整理的记忆块。</p>
+                  )}
+                </div>
+              )}
               {(profileSuggestionNote || profileSuggestions.length > 0) && (
                 <div className="space-y-2 rounded-lg border border-violet-500/20 bg-violet-500/5 p-3">
                   <div className="flex items-center justify-between">
