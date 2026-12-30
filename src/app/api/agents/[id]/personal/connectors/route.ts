@@ -32,13 +32,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       agentId: id,
       name: body.name,
       url: body.url,
-      type: body.type === 'email' ? 'email' : 'ical',
+      type: body.type === 'email' ? 'email' : body.type === 'mcp' ? 'mcp' : 'ical',
       token: typeof body.token === 'string' ? body.token : '',
       refreshToken: typeof body.refreshToken === 'string' ? body.refreshToken : '',
       tokenEndpoint: typeof body.tokenEndpoint === 'string' ? body.tokenEndpoint : '',
       clientId: typeof body.clientId === 'string' ? body.clientId : '',
       clientSecret: typeof body.clientSecret === 'string' ? body.clientSecret : '',
       accessTokenExpiresIn: typeof body.accessTokenExpiresIn === 'number' ? body.accessTokenExpiresIn : 0,
+      mcpTool: typeof body.mcpTool === 'string' ? body.mcpTool : '',
     })
     return NextResponse.json({ connector }, { status: 201 })
   } catch (error) {

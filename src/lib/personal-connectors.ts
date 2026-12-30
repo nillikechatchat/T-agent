@@ -1,11 +1,13 @@
 import { decryptApiKey, encryptApiKey, isSSRFSafe } from '@/lib/crypto'
 import { db } from '@/lib/db'
+import { McpEmailClient } from '@/lib/mcp-email-client'
 import { upsertInboxItem } from '@/lib/personal-inbox'
 import { recordConnectorSyncHistory } from '@/lib/personal-connector-history'
 
 export const CONNECTOR_SYNC_INTERVAL_MS = 15 * 60_000
-export const CONNECTOR_TYPES = ['ical', 'email'] as const
+export const CONNECTOR_TYPES = ['ical', 'email', 'mcp'] as const
 export type ConnectorType = (typeof CONNECTOR_TYPES)[number]
+export const DEFAULT_MCP_EMAIL_TOOL = 'list_messages'
 
 export interface ICalEvent {
   uid: string
@@ -120,6 +122,7 @@ export async function createPersonalConnector(input: {
   clientId?: string
   clientSecret?: string
   accessTokenExpiresIn?: number
+  mcpTool?: string
 }) {
   const type = input.type && CONNECTOR_TYPES.includes(input.type) ? input.type : 'ical'
   const name = input.name.trim().slice(0, 120)
@@ -153,6 +156,9 @@ export async function createPersonalConnector(input: {
           ? { clientSecret: input.clientSecret.trim() }
           : {}),
         ...(expiresIn > 0 ? { expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString() } : {}),
+        ...(type === 'mcp'
+          ? { mcpTool: (typeof input.mcpTool === 'string' ? input.mcpTool.trim() : '').slice(0, 120) || DEFAULT_MCP_EMAIL_TOOL }
+          : {}),
       })),
     },
     select: { id: true, agentId: true, type: true, name: true, enabled: true, status: true, lastSyncAt: true, lastError: true },
@@ -217,6 +223,7 @@ export interface ConnectorConfig {
   clientId: string
   clientSecret: string
   expiresAt: string
+  mcpTool: string
 }
 
 function readConfig(configEnc: string): ConnectorConfig {
@@ -230,11 +237,12 @@ function readConfig(configEnc: string): ConnectorConfig {
       clientId: typeof parsed.clientId === 'string' ? parsed.clientId : '',
       clientSecret: typeof parsed.clientSecret === 'string' ? parsed.clientSecret : '',
       expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : '',
+      mcpTool: typeof parsed.mcpTool === 'string' ? parsed.mcpTool : '',
     }
   } catch {
     return {
       url: '', token: '', refreshToken: '', tokenEndpoint: '',
-      clientId: '', clientSecret: '', expiresAt: '',
+      clientId: '', clientSecret: '', expiresAt: '', mcpTool: '',
     }
   }
 }
@@ -351,24 +359,11 @@ export function parseEmailFeed(
   return messages
 }
 
-async function syncEmailConnector(
+async function importEmailMessages(
   connector: { id: string; agentId: string; name: string },
-  url: string,
-  token: string,
+  messages: EmailMessage[],
   now: Date
 ) {
-  const response = await fetch(url, {
-    headers: {
-      accept: 'application/json',
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-    redirect: 'error',
-    signal: AbortSignal.timeout(15_000),
-  })
-  if (!response.ok) throw new Error(`邮件源返回 ${response.status}`)
-  const text = await response.text()
-  if (text.length > 2_000_000) throw new Error('邮件内容过大')
-  const messages = parseEmailFeed(text)
   let imported = 0
   for (const message of messages) {
     try {
@@ -399,10 +394,48 @@ async function syncEmailConnector(
   return imported
 }
 
+async function syncEmailConnector(
+  connector: { id: string; agentId: string; name: string },
+  url: string,
+  token: string,
+  now: Date
+) {
+  const response = await fetch(url, {
+    headers: {
+      accept: 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!response.ok) throw new Error(`邮件源返回 ${response.status}`)
+  const text = await response.text()
+  if (text.length > 2_000_000) throw new Error('邮件内容过大')
+  return importEmailMessages(connector, parseEmailFeed(text), now)
+}
+
+/**
+ * 通过 MCP 工具拉取邮箱变更：工具返回的文本需为邮件 JSON（数组或 { messages: [...] }）。
+ */
+async function syncMcpEmailConnector(
+  connector: { id: string; agentId: string; name: string },
+  config: ConnectorConfig,
+  now: Date
+) {
+  const tool = config.mcpTool || DEFAULT_MCP_EMAIL_TOOL
+  const client = new McpEmailClient({ url: config.url, token: config.token })
+  try {
+    const text = await client.callTool(tool, {})
+    return await importEmailMessages(connector, parseEmailFeed(text), now)
+  } finally {
+    await client.close()
+  }
+}
+
 export async function syncPersonalConnector(connectorId: string, now = new Date()) {
   const connector = await db.personalConnector.findUnique({ where: { id: connectorId } })
   if (!connector || !connector.enabled) return { status: 'skipped' as const, imported: 0 }
-  if (connector.type !== 'ical' && connector.type !== 'email') {
+  if (connector.type !== 'ical' && connector.type !== 'email' && connector.type !== 'mcp') {
     return { status: 'unsupported' as const, imported: 0 }
   }
   let config = readConfig(connector.configEnc)
@@ -430,6 +463,15 @@ export async function syncPersonalConnector(connectorId: string, now = new Date(
     }
     if (connector.type === 'email') {
       const imported = await syncEmailConnector(connector, config.url, config.token, now)
+      await db.personalConnector.update({
+        where: { id: connector.id },
+        data: { status: 'idle', lastSyncAt: now, lastError: '' },
+      })
+      await recordSyncHistory(connector, { status: 'ok', imported }, now)
+      return { status: 'ok' as const, imported }
+    }
+    if (connector.type === 'mcp') {
+      const imported = await syncMcpEmailConnector(connector, config, now)
       await db.personalConnector.update({
         where: { id: connector.id },
         data: { status: 'idle', lastSyncAt: now, lastError: '' },

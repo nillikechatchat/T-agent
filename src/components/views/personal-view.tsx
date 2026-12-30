@@ -493,6 +493,7 @@ export function PersonalView() {
     tokenEndpoint: '',
     clientId: '',
     clientSecret: '',
+    mcpTool: '',
   })
   const [revisions, setRevisions] = useState<MemoryRevision[]>([])
   const [quietHours, setQuietHours] = useState<QuietHoursConfig>({
@@ -1263,6 +1264,8 @@ export function PersonalView() {
           ? oauthEnabled
             ? '邮件会在下一轮同步进入收件箱，访问令牌将自动续期。'
             : '邮件会在下一轮同步进入收件箱。'
+          : connectorForm.type === 'mcp'
+            ? 'MCP 邮件工具会在下一轮同步把邮箱变更送入收件箱。'
           : '日历事件会在下一轮同步进入收件箱。',
       })
       setShowConnectorForm(false)
@@ -1275,6 +1278,7 @@ export function PersonalView() {
         tokenEndpoint: '',
         clientId: '',
         clientSecret: '',
+        mcpTool: '',
       })
       await loadData(agentId)
     } catch (error) {
@@ -1294,7 +1298,10 @@ export function PersonalView() {
           { method: 'POST' }
         )
         if (result.error) toast.error('同步失败', { description: result.error })
-        else toast.success('同步完成', { description: `导入 ${result.imported || 0} 个日历事件。` })
+        else {
+          const unit = connector.type === 'ical' ? '个日历事件' : '封邮件'
+          toast.success('同步完成', { description: `导入 ${result.imported || 0} ${unit}。` })
+        }
       } else if (action === 'toggle') {
         await api(`/api/agents/${agentId}/personal/connectors/${connector.id}`, {
           method: 'PATCH',
@@ -2429,6 +2436,7 @@ export function PersonalView() {
                     {[
                       { key: 'ical', label: 'iCal 日历' },
                       { key: 'email', label: 'Email 邮件源' },
+                      { key: 'mcp', label: 'MCP 邮件工具' },
                     ].map((option) => (
                       <Button
                         key={option.key}
@@ -2450,10 +2458,29 @@ export function PersonalView() {
                   <Input
                     placeholder={connectorForm.type === 'email'
                       ? 'https://mail-gateway.example.com/messages'
-                      : 'https://example.com/calendar.ics'}
+                      : connectorForm.type === 'mcp'
+                        ? 'https://mcp.example.com/mcp'
+                        : 'https://example.com/calendar.ics'}
                     value={connectorForm.url}
                     onChange={(event) => setConnectorForm((form) => ({ ...form, url: event.target.value }))}
                   />
+                  {connectorForm.type === 'mcp' && (
+                    <>
+                      <Input
+                        placeholder="MCP 工具名，默认 list_messages"
+                        value={connectorForm.mcpTool}
+                        onChange={(event) => setConnectorForm((form) => ({ ...form, mcpTool: event.target.value }))}
+                      />
+                      <p className="text-[10px] text-muted-foreground">
+                        通过 Streamable HTTP 连接 MCP 服务器，工具返回的邮件 JSON 会在每轮同步进入统一收件箱。
+                      </p>
+                      <Input
+                        placeholder="MCP 访问令牌（可选，Bearer Token）"
+                        value={connectorForm.token}
+                        onChange={(event) => setConnectorForm((form) => ({ ...form, token: event.target.value }))}
+                      />
+                    </>
+                  )}
                   {connectorForm.type === 'email' && (
                     <>
                       <Input
@@ -2501,7 +2528,7 @@ export function PersonalView() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium">{connector.name}</span>
                     <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
-                      {connector.type === 'email' ? 'Email' : 'iCal'}
+                      {connector.type === 'email' ? 'Email' : connector.type === 'mcp' ? 'MCP' : 'iCal'}
                     </Badge>
                     <Badge
                       variant="secondary"

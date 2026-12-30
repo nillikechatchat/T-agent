@@ -113,7 +113,9 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 ### 11. 日历连接器
 
 - 新增 `PersonalConnector`，目前支持 iCal 订阅地址；URL 经过 SSRF 校验并用现有 AES-GCM 工具加密存储。
-- 连接器类型支持 `ical` 与 `email`；`email` 通过 HTTPS JSON 邮件源拉取，可选 Bearer Token 与地址一起加密保存。
+- 连接器类型支持 `ical`、`email` 与 `mcp`；`email` 通过 HTTPS JSON 邮件源拉取，可选 Bearer Token 与地址一起加密保存。
+- `mcp` 连接器通过 Streamable HTTP 连接 MCP 服务器：`src/lib/mcp-email-client.ts` 完成 `initialize` 握手、捕获 `mcp-session-id`、`notifications/initialized` 与 `tools/call`，可选 Bearer Token，结束后 `DELETE` 释放会话；工具名默认 `list_messages`，可配置 `mcpTool`。
+- MCP 工具返回的文本按邮件 JSON（数组或 `{ messages: [...] }`）解析，与 Email 连接器共用同一入库逻辑：以 `email` 来源、`connectorId:messageId` 外部 ID 幂等写入统一收件箱，支持 2MB 上限与 15 秒超时；工具返回 `isError` 或缺少文本内容会记录为同步错误。
 - 邮件源支持数组或 `{ messages: [...] }`，缺少 `id` 的邮件会被丢弃；事件以 `email` 来源和 `connectorId:messageId` 外部 ID 幂等进入收件箱。
 - Email 连接器支持 OAuth2 自动续期：创建时可额外填写 `refreshToken`、`tokenEndpoint`、`clientId`、`clientSecret`；创建路由会校验 token endpoint 的 SSRF 安全性并加密整份配置。
 - 同步前如 `expiresAt` 剩余不足 2 分钟，会用 `grant_type=refresh_token` 换取新 access token，轮换后的 `refresh_token` 与 `expires_at` 一并加密回写；刷新失败会把连接器标记为 `error`，保留原配置等待下次重试。
@@ -124,7 +126,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 每次同步（成功、失败或配置无效）会追加一条同步历史到用户偏好键 `personal.connectorSyncHistory`（最多保留 200 条且仅保留最近 30 天），记录智能体、连接器、状态、导入数量、错误与时间；历史写入失败会被吞掉，不影响同步结果。
 - 过期或超出 200 条的旧记录会按连接器归档到 `personal.connectorSyncHistoryArchive`：每个连接器保留最近 30 条、全局上限 300 条，重复归档会按键去重；调度器每 6 小时兜底清理，读写路径也会惰性裁剪。
 - 工作台支持添加、启用/暂停、立即同步和删除连接器。
-- 工作台连接器表单可选择 iCal 日历或 Email 邮件源，Email 类型可填写访问令牌。
+- 工作台连接器表单可选择 iCal 日历、Email 邮件源或 MCP 邮件工具，Email 类型可填写访问令牌，MCP 类型可填写工具名与访问令牌。
 - 工作台连接器卡片底部展示最近 10 条同步记录，便于排查授权过期、限流与源站错误。
 - 同步记录区提供“查看归档/返回最近记录”切换，归档记录按连接器展示。
 - 接口：
@@ -287,4 +289,4 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 
 ## 下一阶段
 
-1. 增加 Email MCP 常驻同步适配器，把 MCP 工具产出的邮箱变更自动送入统一收件箱。
+1. 为 MCP 邮件连接器增加增量拉取游标与同步失败的重试退避。

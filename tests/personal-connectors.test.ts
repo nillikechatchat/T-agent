@@ -222,7 +222,7 @@ describe('personal connectors', () => {
 
     expect(results).toHaveLength(1)
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ enabled: true, type: { in: ['ical', 'email'] } }),
+      where: expect.objectContaining({ enabled: true, type: { in: ['ical', 'email', 'mcp'] } }),
       take: 5,
     }))
     vi.unstubAllGlobals()
@@ -341,6 +341,7 @@ describe('personal connectors', () => {
       clientId: 'client-id',
       clientSecret: 'client-secret',
       expiresAt: '2026-12-30T08:00:00.000Z',
+      mcpTool: '',
       ...overrides,
     }
   }
@@ -445,6 +446,127 @@ describe('personal connectors', () => {
     }))
     const persistedCall = mocks.update.mock.calls.find((call) => call[0].data?.configEnc)
     expect(persistedCall).toBeUndefined()
+    vi.unstubAllGlobals()
+  })
+
+  it('stores the default MCP tool name when creating an MCP connector', async () => {
+    await createPersonalConnector({
+      agentId: 'personal-1',
+      name: 'MCP 邮箱',
+      url: 'https://mcp.example.com/mcp',
+      type: 'mcp',
+      token: 'mcp-token',
+    })
+
+    const created = mocks.create.mock.calls[0][0].data
+    expect(created.type).toBe('mcp')
+    const config = JSON.parse(decryptApiKey(created.configEnc))
+    expect(config.url).toBe('https://mcp.example.com/mcp')
+    expect(config.token).toBe('mcp-token')
+    expect(config.mcpTool).toBe('list_messages')
+  })
+
+  it('syncs emails through an MCP email tool into the unified inbox', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'connector-mcp',
+      agentId: 'personal-1',
+      name: 'MCP 邮箱',
+      type: 'mcp',
+      enabled: true,
+      configEnc: encryptApiKey(JSON.stringify({
+        url: 'https://mcp.example.com/mcp',
+        token: 'mcp-token',
+        mcpTool: 'list_inbox',
+      })),
+    })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(
+        JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-03-26' } }),
+        { status: 200, headers: { 'content-type': 'application/json', 'mcp-session-id': 'sess-1' } }
+      ))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        result: {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              messages: [{
+                id: 'mcp-msg-1',
+                subject: 'MCP 同步邮件',
+                from: 'mcp@example.com',
+                to: 'me@example.com',
+                date: '2026-12-30T08:00:00.000Z',
+                snippet: '来自 MCP 的摘要',
+                body: '来自 MCP 的正文',
+                unread: true,
+              }],
+            }),
+          }],
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await syncPersonalConnector('connector-mcp', NOW)
+
+    expect(result).toEqual({ status: 'ok', imported: 1 })
+    const toolCall = JSON.parse(fetchMock.mock.calls[2][1].body)
+    expect(toolCall.method).toBe('tools/call')
+    expect(toolCall.params).toEqual({ name: 'list_inbox', arguments: {} })
+    expect(fetchMock.mock.calls[2][1].headers['mcp-session-id']).toBe('sess-1')
+    expect(mocks.upsertInboxItem).toHaveBeenCalledWith(expect.objectContaining({
+      agentId: 'personal-1',
+      source: 'email',
+      externalId: 'connector-mcp:mcp-msg-1',
+      kind: 'message',
+      title: 'MCP 同步邮件',
+      priority: 'high',
+      sender: 'mcp@example.com',
+    }))
+    expect(mocks.recordConnectorSyncHistory).toHaveBeenCalledWith('user-1', expect.objectContaining({
+      connectorType: 'mcp',
+      status: 'ok',
+      imported: 1,
+    }))
+    vi.unstubAllGlobals()
+  })
+
+  it('records an error when the MCP email tool fails', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'connector-mcp',
+      agentId: 'personal-1',
+      name: 'MCP 邮箱',
+      type: 'mcp',
+      enabled: true,
+      configEnc: encryptApiKey(JSON.stringify({
+        url: 'https://mcp.example.com/mcp',
+        token: '',
+        mcpTool: '',
+      })),
+    })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(
+        JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      ))
+      .mockResolvedValueOnce(new Response(null, { status: 202 }))
+      .mockResolvedValueOnce(new Response(
+        JSON.stringify({ jsonrpc: '2.0', id: 2, result: { isError: true, content: [] } }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      ))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await syncPersonalConnector('connector-mcp', NOW)
+
+    expect(result).toEqual(expect.objectContaining({ status: 'error' }))
+    expect((result as { error?: string }).error).toContain('list_messages')
+    const toolCall = JSON.parse(fetchMock.mock.calls[2][1].body)
+    expect(toolCall.params).toEqual({ name: 'list_messages', arguments: {} })
+    expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'error' }),
+    }))
     vi.unstubAllGlobals()
   })
 })
