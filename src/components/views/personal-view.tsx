@@ -251,6 +251,14 @@ interface QuietHoursConfig {
   timezone: string
 }
 
+interface DailyPlanConfig {
+  enabled: boolean
+  start: string
+  end: string
+  focusMinutes: number
+  density: 'concise' | 'standard' | 'detailed'
+}
+
 interface GoalStep {
   id: string
   position: number
@@ -386,6 +394,14 @@ export function PersonalView() {
     timezone: '',
   })
   const [quietHoursBusy, setQuietHoursBusy] = useState(false)
+  const [dailyPlanConfig, setDailyPlanConfig] = useState<DailyPlanConfig>({
+    enabled: true,
+    start: '07:30',
+    end: '11:00',
+    focusMinutes: 50,
+    density: 'standard',
+  })
+  const [dailyPlanConfigBusy, setDailyPlanConfigBusy] = useState(false)
   const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
@@ -433,7 +449,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -444,6 +460,7 @@ export function PersonalView() {
         api<{ connectors: PersonalConnector[] }>(`/api/agents/${targetAgentId}/personal/connectors`),
         api<{ secrets: WebhookSecret[]; batches: WebhookBatch[] }>(`/api/agents/${targetAgentId}/personal/webhooks`),
         api<{ quietHours: QuietHoursConfig }>(`/api/agents/${targetAgentId}/personal/quiet-hours`),
+        api<{ config: DailyPlanConfig }>(`/api/agents/${targetAgentId}/personal/daily-plan/prefs`),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -456,6 +473,7 @@ export function PersonalView() {
       setWebhookSecrets(webhooksResult.secrets)
       setWebhookBatches(webhooksResult.batches)
       setQuietHours(quietHoursResult.quietHours)
+      setDailyPlanConfig(dailyPlanResult.config)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -1026,6 +1044,23 @@ export function PersonalView() {
       toast.error('保存免打扰设置失败', { description: (error as Error).message })
     } finally {
       setQuietHoursBusy(false)
+    }
+  }
+
+  const saveDailyPlanConfig = async (next: DailyPlanConfig) => {
+    if (!agentId) return
+    setDailyPlanConfigBusy(true)
+    try {
+      const result = await api<{ config: DailyPlanConfig }>(
+        `/api/agents/${agentId}/personal/daily-plan/prefs`,
+        { method: 'PUT', body: JSON.stringify(next) }
+      )
+      setDailyPlanConfig(result.config)
+      toast.success('每日计划投递设置已保存')
+    } catch (error) {
+      toast.error('保存每日计划设置失败', { description: (error as Error).message })
+    } finally {
+      setDailyPlanConfigBusy(false)
     }
   }
 
@@ -2235,6 +2270,84 @@ export function PersonalView() {
               </div>
               <p className="text-[10px] text-muted-foreground">
                 支持跨夜区间，例如 22:00 至 07:00；周复盘等主动投递会跳过该时段。
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Clock3 className="h-4 w-4 text-blue-500" />
+                  每日计划投递
+                </CardTitle>
+                <CardDescription>按你的时间窗口把今日简报与专注块合并成一条收件箱事件</CardDescription>
+              </div>
+              <Button
+                size="sm"
+                variant={dailyPlanConfig.enabled ? 'secondary' : 'outline'}
+                onClick={() => saveDailyPlanConfig({ ...dailyPlanConfig, enabled: !dailyPlanConfig.enabled })}
+                disabled={dailyPlanConfigBusy}
+              >
+                {dailyPlanConfig.enabled ? '已开启' : '已关闭'}
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="time"
+                  value={dailyPlanConfig.start}
+                  onChange={(event) => setDailyPlanConfig((config) => ({ ...config, start: event.target.value }))}
+                  className="h-8 w-28 text-xs"
+                />
+                <span className="text-xs text-muted-foreground">至</span>
+                <Input
+                  type="time"
+                  value={dailyPlanConfig.end}
+                  onChange={(event) => setDailyPlanConfig((config) => ({ ...config, end: event.target.value }))}
+                  className="h-8 w-28 text-xs"
+                />
+                <span className="text-xs text-muted-foreground">专注</span>
+                <Input
+                  type="number"
+                  min={20}
+                  max={90}
+                  value={dailyPlanConfig.focusMinutes}
+                  onChange={(event) => setDailyPlanConfig((config) => ({
+                    ...config,
+                    focusMinutes: Number(event.target.value) || config.focusMinutes,
+                  }))}
+                  className="h-8 w-20 text-xs"
+                />
+                <span className="text-xs text-muted-foreground">分钟</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {([
+                  { value: 'concise', label: '精简' },
+                  { value: 'standard', label: '标准' },
+                  { value: 'detailed', label: '详细' },
+                ] as const).map((option) => (
+                  <Button
+                    key={option.value}
+                    size="sm"
+                    className="h-7 text-[11px]"
+                    variant={dailyPlanConfig.density === option.value ? 'secondary' : 'outline'}
+                    onClick={() => setDailyPlanConfig((config) => ({ ...config, density: option.value }))}
+                  >
+                    {option.label}
+                  </Button>
+                ))}
+                <Button
+                  size="sm"
+                  className="h-8"
+                  onClick={() => saveDailyPlanConfig(dailyPlanConfig)}
+                  disabled={dailyPlanConfigBusy}
+                >
+                  <Save className="mr-1 h-3 w-3" />保存设置
+                </Button>
+              </div>
+              <p className="text-[10px] text-muted-foreground">
+                自动投递只在窗口内进行，并跳过免打扰时段；同一天重复投递会复用同一条事件。
               </p>
             </CardContent>
           </Card>

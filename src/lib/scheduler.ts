@@ -307,7 +307,7 @@ let lastFlywheelEvaluationAt = 0
 let lastGoalReviewAt = 0
 let lastInboxRulesAt = 0
 let lastWeeklyReviewPushKey = ''
-let lastDailyPlanKey = ''
+let lastDailyPlanAttemptAt = 0
 const FLYWHEEL_INTERVAL_MS = 5 * 60_000
 const GOAL_REVIEW_INTERVAL_MS = 60_000
 
@@ -438,13 +438,11 @@ async function tick() {
       }
     }
     const weeklyKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}-${now.getHours()}`
-    const dailyPlanKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`
-    const minuteOfDay = now.getHours() * 60 + now.getMinutes()
-    if (dailyPlanKey !== lastDailyPlanKey && minuteOfDay >= 7 * 60 + 30 && minuteOfDay < 11 * 60) {
+    if (now.getTime() - lastDailyPlanAttemptAt >= 5 * 60_000) {
+      lastDailyPlanAttemptAt = now.getTime()
       try {
         const { pushDailyPlans } = await import('@/lib/personal-daily-plan')
         await pushDailyPlans(now)
-        lastDailyPlanKey = dailyPlanKey
       } catch (error) {
         logger.warn('Personal Agent 每日计划投递失败', { error: (error as Error).message })
       }
