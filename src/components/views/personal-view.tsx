@@ -89,6 +89,18 @@ interface InboxItem {
   occurredAt: string | null
   dueAt: string | null
   snoozedUntil: string | null
+  metadata?: string
+}
+
+interface InboxTriaged {
+  summary: string
+  priority: 'low' | 'medium' | 'high' | 'urgent'
+  actionType: 'reply' | 'task' | 'schedule' | 'archive' | 'merge'
+  linkedGoalId: string
+  duplicateOf: string
+  replyDraft: string
+  reasons: string[]
+  generatedAt: string
 }
 
 interface PersonalConnector {
@@ -234,6 +246,13 @@ const GOAL_STATUS: Record<PersonalGoal['status'], { label: string; className: st
 
 const PRIORITY_LABEL = { urgent: '紧急', high: '高', medium: '中', low: '低' }
 const AUTONOMY_LABEL = { suggest: '只建议', confirm: '确认后推进', autonomous: '后台自主推进' }
+const INBOX_TRIAGE_ACTION_LABEL: Record<InboxTriaged['actionType'], string> = {
+  reply: '建议回复',
+  task: '建议转为任务',
+  schedule: '关联日程',
+  archive: '建议归档',
+  merge: '疑似重复',
+}
 
 function formatTime(value: string | null): string {
   if (!value) return '未设置'
@@ -243,6 +262,33 @@ function formatTime(value: string | null): string {
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+function parseInboxTriage(item: InboxItem): InboxTriaged | null {
+  try {
+    const parsed = JSON.parse(item.metadata || '{}') as { triage?: unknown } | null
+    const triage = parsed?.triage
+    if (!triage || typeof triage !== 'object') return null
+    const record = triage as Record<string, unknown>
+    const actions = ['reply', 'task', 'schedule', 'archive', 'merge']
+    const priorities = ['low', 'medium', 'high', 'urgent']
+    if (typeof record.actionType !== 'string' || !actions.includes(record.actionType)) return null
+    if (typeof record.priority !== 'string' || !priorities.includes(record.priority)) return null
+    return {
+      summary: typeof record.summary === 'string' ? record.summary : '',
+      priority: record.priority as InboxTriaged['priority'],
+      actionType: record.actionType as InboxTriaged['actionType'],
+      linkedGoalId: typeof record.linkedGoalId === 'string' ? record.linkedGoalId : '',
+      duplicateOf: typeof record.duplicateOf === 'string' ? record.duplicateOf : '',
+      replyDraft: typeof record.replyDraft === 'string' ? record.replyDraft : '',
+      reasons: Array.isArray(record.reasons)
+        ? record.reasons.filter((value): value is string => typeof value === 'string')
+        : [],
+      generatedAt: typeof record.generatedAt === 'string' ? record.generatedAt : '',
+    }
+  } catch {
+    return null
+  }
 }
 
 export function PersonalView() {
@@ -605,6 +651,20 @@ export function PersonalView() {
     }
   }
 
+  const triageInbox = async (item: InboxItem) => {
+    if (!agentId) return
+    setBusy(`triage-${item.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/inbox/${item.id}/triage`, { method: 'POST' })
+      toast.success('分诊建议已生成', { description: '建议不会自动发送、归档或执行，仍需你确认。' })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('智能分诊失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
   const addConnector = async () => {
     if (!agentId || !connectorForm.name.trim() || !connectorForm.url.trim()) {
       toast.error('请填写连接器名称和地址')
@@ -885,7 +945,15 @@ export function PersonalView() {
                   .filter((item) => inboxFilter === 'pending'
                     ? ['unread', 'reading', 'snoozed'].includes(item.status)
                     : item.status === inboxFilter)
-                  .map((item) => (
+                  .map((item) => {
+                    const triaged = parseInboxTriage(item)
+                    const linkedGoal = triaged?.linkedGoalId
+                      ? goals.find((goal) => goal.id === triaged.linkedGoalId)
+                      : null
+                    const dupeItem = triaged?.duplicateOf
+                      ? inboxItems.find((other) => other.id === triaged.duplicateOf)
+                      : null
+                    return (
                     <div key={item.id} className="rounded-lg border border-border/60 p-3">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium">{item.title}</span>
@@ -913,6 +981,44 @@ export function PersonalView() {
                           {[item.sender, item.summary].filter(Boolean).join(' · ')}
                         </p>
                       )}
+                      {triaged && (
+                        <div className="mt-2 rounded-md border border-violet-500/20 bg-violet-500/5 p-2 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant="secondary" className="h-4 px-1.5 text-[9px]">
+                              {INBOX_TRIAGE_ACTION_LABEL[triaged.actionType]}
+                            </Badge>
+                            <span className="text-muted-foreground">
+                              建议优先级：{PRIORITY_LABEL[triaged.priority]}
+                            </span>
+                            {linkedGoal && (
+                              <span className="text-muted-foreground">
+                                关联目标：{linkedGoal.title}
+                              </span>
+                            )}
+                          </div>
+                          {triaged.summary && (
+                            <p className="mt-1 text-foreground">{triaged.summary}</p>
+                          )}
+                          {dupeItem && (
+                            <p className="mt-1 text-amber-600 dark:text-amber-400">
+                              疑似与“{dupeItem.title}”重复
+                            </p>
+                          )}
+                          {triaged.replyDraft && (
+                            <p className="mt-1 whitespace-pre-wrap rounded bg-background/70 p-1.5 text-muted-foreground">
+                              草稿：{triaged.replyDraft}
+                            </p>
+                          )}
+                          {triaged.reasons.length > 0 && (
+                            <p className="mt-1 text-muted-foreground">
+                              {triaged.reasons.join(' · ')}
+                            </p>
+                          )}
+                          <p className="mt-1 text-[10px] text-muted-foreground">
+                            仅为建议，不会自动发送、归档或执行。
+                          </p>
+                        </div>
+                      )}
                       <div className="mt-2 flex flex-wrap items-center gap-1">
                         <span className="mr-auto text-[10px] text-muted-foreground">
                           <CalendarClock className="mr-0.5 inline h-3 w-3" />
@@ -938,6 +1044,15 @@ export function PersonalView() {
                         )}
                         {inboxFilter === 'pending' && (
                           <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-6 text-[10px]"
+                              onClick={() => triageInbox(item)}
+                              disabled={busy === `triage-${item.id}`}
+                            >
+                              <Sparkles className="mr-1 h-3 w-3" />智能分诊
+                            </Button>
                             <Button
                               size="sm"
                               variant="outline"
@@ -978,7 +1093,8 @@ export function PersonalView() {
                         )}
                       </div>
                     </div>
-                  ))}
+                    )
+                  })}
                 {inboxItems.filter((item) => inboxFilter === 'pending'
                   ? ['unread', 'reading', 'snoozed'].includes(item.status)
                   : item.status === inboxFilter).length === 0 && (

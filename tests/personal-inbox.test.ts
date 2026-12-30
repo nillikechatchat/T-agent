@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   taskFindUnique: vi.fn(),
   recordPersonalOutcome: vi.fn(),
   resolveAgentQuietHours: vi.fn(),
+  goalFindMany: vi.fn(),
+  chatCompletion: vi.fn(),
+  resolveModel: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -26,6 +29,9 @@ vi.mock('@/lib/db', () => ({
     task: {
       create: mocks.taskCreate,
       findUnique: mocks.taskFindUnique,
+    },
+    personalGoal: {
+      findMany: mocks.goalFindMany,
     },
   },
 }))
@@ -46,12 +52,17 @@ vi.mock('@/lib/personal-quiet-hours', () => ({
   },
   resolveAgentQuietHours: mocks.resolveAgentQuietHours,
 }))
+vi.mock('@/lib/llm', () => ({
+  chatCompletion: mocks.chatCompletion,
+  resolveModel: mocks.resolveModel,
+}))
 
 import {
   convertInboxItemToTask,
   listInboxItems,
   updateInboxItem,
   upsertInboxItem,
+  triageInboxItem,
   wakeSnoozedInboxItems,
 } from '@/lib/personal-inbox'
 
@@ -72,6 +83,11 @@ describe('personal inbox', () => {
       start: '22:00',
       end: '07:00',
       timezone: '',
+    })
+    mocks.goalFindMany.mockResolvedValue([])
+    mocks.resolveModel.mockResolvedValue('test-model')
+    mocks.chatCompletion.mockResolvedValue({
+      content: '{"summary":"","priority":"medium","actionType":"task","linkedGoalId":"","replyDraft":"","reasons":[]}',
     })
   })
 
@@ -212,5 +228,137 @@ describe('personal inbox', () => {
       category: 'personal_inbox_email',
     }))
     expect(result?.reused).toBe(false)
+  })
+
+  it('triages an item, validates model output, and stores it in metadata', async () => {
+    mocks.findFirst.mockResolvedValue({
+      id: 'inbox-1',
+      agentId: 'personal-1',
+      source: 'email',
+      kind: 'message',
+      title: '投资人更新',
+      summary: 'Q4 数据已更新',
+      content: '请确认附件中的数据。',
+      sender: 'investor@example.com',
+      priority: 'medium',
+      dueAt: null,
+      metadata: '{}',
+    })
+    mocks.findMany.mockResolvedValue([])
+    mocks.goalFindMany.mockResolvedValue([
+      { id: 'goal-1', title: '完成投资人材料', progress: 30 },
+    ])
+    mocks.chatCompletion.mockResolvedValue({
+      content: JSON.stringify({
+        summary: '需要确认 Q4 数据后回复投资人',
+        priority: 'high',
+        actionType: 'reply',
+        linkedGoalId: 'goal-1',
+        replyDraft: '收到，我会尽快确认数据。',
+        reasons: ['包含数据确认请求'],
+      }),
+    })
+
+    const result = await triageInboxItem('personal-1', 'inbox-1')
+
+    expect(result?.triage).toEqual(expect.objectContaining({
+      summary: '需要确认 Q4 数据后回复投资人',
+      priority: 'high',
+      actionType: 'reply',
+      linkedGoalId: 'goal-1',
+      replyDraft: '收到，我会尽快确认数据。',
+    }))
+    expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        metadata: expect.stringContaining('"linkedGoalId":"goal-1"'),
+      }),
+    }))
+  })
+
+  it('marks cross-source near duplicates locally', async () => {
+    mocks.findFirst.mockResolvedValue({
+      id: 'inbox-2',
+      agentId: 'personal-1',
+      source: 'matrix',
+      kind: 'message',
+      title: '投资人更新（重复）',
+      summary: '',
+      content: '',
+      sender: 'investor@example.com',
+      priority: 'medium',
+      dueAt: null,
+      metadata: '{}',
+    })
+    mocks.findMany.mockResolvedValue([
+      { id: 'inbox-1', title: '投资人更新', sender: 'investor@example.com' },
+    ])
+
+    const result = await triageInboxItem('personal-1', 'inbox-2')
+
+    expect(result?.triage.duplicateOf).toBe('inbox-1')
+    expect(result?.triage.actionType).toBe('merge')
+  })
+
+  it('rejects unknown model goals and unsafe reply drafts', async () => {
+    mocks.findFirst.mockResolvedValue({
+      id: 'inbox-1',
+      agentId: 'personal-1',
+      source: 'document',
+      kind: 'document',
+      title: '项目文档',
+      summary: '',
+      content: '',
+      sender: '',
+      priority: 'medium',
+      dueAt: null,
+      metadata: '{}',
+    })
+    mocks.findMany.mockResolvedValue([])
+    mocks.goalFindMany.mockResolvedValue([
+      { id: 'goal-1', title: '项目文档', progress: 10 },
+    ])
+    mocks.chatCompletion.mockResolvedValue({
+      content: JSON.stringify({
+        summary: '文档需要处理',
+        priority: 'urgent',
+        actionType: 'reply',
+        linkedGoalId: 'goal-999',
+        replyDraft: '我已联系所有人。',
+        reasons: ['x'],
+      }),
+    })
+
+    const result = await triageInboxItem('personal-1', 'inbox-1')
+
+    expect(result?.triage.actionType).toBe('task')
+    expect(result?.triage.replyDraft).toBe('')
+    expect(result?.triage.linkedGoalId).toBe('goal-1')
+  })
+
+  it('falls back to local rules when the model fails', async () => {
+    mocks.findFirst.mockResolvedValue({
+      id: 'inbox-1',
+      agentId: 'personal-1',
+      source: 'calendar',
+      kind: 'event',
+      title: '产品评审',
+      summary: '今天截止',
+      content: '',
+      sender: '',
+      priority: 'medium',
+      dueAt: null,
+      metadata: '{}',
+    })
+    mocks.findMany.mockResolvedValue([])
+    mocks.chatCompletion.mockRejectedValue(new Error('model unavailable'))
+
+    const result = await triageInboxItem('personal-1', 'inbox-1')
+
+    expect(result?.triage).toEqual(expect.objectContaining({
+      actionType: 'schedule',
+      priority: 'high',
+      replyDraft: '',
+      reasons: ['模型不可用，按来源与时间规则生成建议'],
+    }))
   })
 })
