@@ -42,16 +42,25 @@ export async function resolveActiveScheduleMutes(
       select: { createdBy: true },
     })
     if (!agent?.createdBy) return []
-    const pref = await db.userPreference.findUnique({
-      where: { userId_key: { userId: agent.createdBy, key: SCHEDULE_MUTES_PREF_KEY } },
-      select: { value: true },
-    })
-    return parseScheduleMutes(pref?.value).filter((mute) => (
-      mute.agentId === agentId && new Date(mute.until).getTime() > now.getTime()
-    ))
+    return listScheduleMutes(agent.createdBy, agentId, now)
   } catch {
     return []
   }
+}
+
+export async function listScheduleMutes(
+  userId: string,
+  agentId: string,
+  now = new Date()
+): Promise<ScheduleMute[]> {
+  if (!userId) return []
+  const pref = await db.userPreference.findUnique({
+    where: { userId_key: { userId, key: SCHEDULE_MUTES_PREF_KEY } },
+    select: { value: true },
+  })
+  return parseScheduleMutes(pref?.value).filter((mute) => (
+    mute.agentId === agentId && new Date(mute.until).getTime() > now.getTime()
+  ))
 }
 
 /**
@@ -88,4 +97,31 @@ export async function saveScheduleMutes(
     update: { value: JSON.stringify(next) },
   })
   return incoming.length
+}
+
+/**
+ * 移除当前智能体某个目标步骤的静音条目；只处理该步骤，其他条目保持不变。
+ * 返回是否真的删除了条目。
+ */
+export async function removeScheduleMute(
+  userId: string,
+  agentId: string,
+  input: { goalId: string; stepId: string }
+): Promise<boolean> {
+  if (!userId || !input.goalId || !input.stepId) return false
+  const pref = await db.userPreference.findUnique({
+    where: { userId_key: { userId, key: SCHEDULE_MUTES_PREF_KEY } },
+    select: { value: true },
+  })
+  const existing = parseScheduleMutes(pref?.value)
+  const next = existing.filter((mute) => !(
+    mute.agentId === agentId && mute.goalId === input.goalId && mute.stepId === input.stepId
+  ))
+  if (next.length === existing.length) return false
+  await db.userPreference.upsert({
+    where: { userId_key: { userId, key: SCHEDULE_MUTES_PREF_KEY } },
+    create: { userId, key: SCHEDULE_MUTES_PREF_KEY, value: JSON.stringify(next) },
+    update: { value: JSON.stringify(next) },
+  })
+  return true
 }

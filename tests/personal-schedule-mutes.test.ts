@@ -14,7 +14,9 @@ vi.mock('@/lib/db', () => ({
 }))
 
 import {
+  listScheduleMutes,
   parseScheduleMutes,
+  removeScheduleMute,
   resolveActiveScheduleMutes,
   saveScheduleMutes,
 } from '@/lib/personal-schedule-mutes'
@@ -93,5 +95,40 @@ describe('personal schedule mutes', () => {
       { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T08:00:00.000Z' },
       { agentId: 'agent-1', goalId: 'new', stepId: 's-new', until: '2026-12-31T08:00:00.000Z' },
     ])
+  })
+
+  it('lists active mutes for a user scoped to one agent', async () => {
+    mocks.prefFindUnique.mockResolvedValue({
+      value: JSON.stringify([
+        { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T00:00:00.000Z' },
+        { agentId: 'agent-1', goalId: 'g2', stepId: 's2', until: '2026-12-29T00:00:00.000Z' },
+        { agentId: 'agent-2', goalId: 'g3', stepId: 's3', until: '2026-12-31T00:00:00.000Z' },
+      ]),
+    })
+    expect(await listScheduleMutes('user-1', 'agent-1', now)).toEqual([
+      { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T00:00:00.000Z' },
+    ])
+    expect(await listScheduleMutes('', 'agent-1', now)).toEqual([])
+  })
+
+  it('removes a single muted step and reports whether anything changed', async () => {
+    mocks.prefFindUnique.mockResolvedValue({
+      value: JSON.stringify([
+        { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T00:00:00.000Z' },
+        { agentId: 'agent-1', goalId: 'g2', stepId: 's2', until: '2026-12-31T00:00:00.000Z' },
+      ]),
+    })
+
+    const removed = await removeScheduleMute('user-1', 'agent-1', { goalId: 'g1', stepId: 's1' })
+    expect(removed).toBe(true)
+    const stored = JSON.parse(mocks.prefUpsert.mock.calls[0][0].update.value)
+    expect(stored).toEqual([
+      { agentId: 'agent-1', goalId: 'g2', stepId: 's2', until: '2026-12-31T00:00:00.000Z' },
+    ])
+
+    mocks.prefUpsert.mockClear()
+    const missing = await removeScheduleMute('user-1', 'agent-1', { goalId: 'gone', stepId: 'gone' })
+    expect(missing).toBe(false)
+    expect(mocks.prefUpsert).not.toHaveBeenCalled()
   })
 })

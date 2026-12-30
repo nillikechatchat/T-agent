@@ -276,6 +276,14 @@ interface ScheduleRulesConfig {
   snoozeHours: number
 }
 
+interface ScheduleMuteEntry {
+  goalId: string
+  stepId: string
+  until: string
+  goalTitle: string
+  stepTitle: string
+}
+
 interface PersonalInsights {
   generatedAt: string
   windowDays: number
@@ -458,6 +466,7 @@ export function PersonalView() {
     snoozeHours: 24,
   })
   const [scheduleRulesBusy, setScheduleRulesBusy] = useState(false)
+  const [scheduleMutes, setScheduleMutes] = useState<ScheduleMuteEntry[]>([])
   const [insights, setInsights] = useState<PersonalInsights | null>(null)
   const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
   const [loading, setLoading] = useState(true)
@@ -506,7 +515,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -521,6 +530,7 @@ export function PersonalView() {
         api<{ dateKey: string; plan: TodayPlanStatus | null }>(`/api/agents/${targetAgentId}/personal/daily-plan`),
         api<{ config: ScheduleRulesConfig }>(`/api/agents/${targetAgentId}/personal/schedule/rules`),
         api<PersonalInsights>(`/api/agents/${targetAgentId}/personal/insights?days=14`),
+        api<{ mutes: ScheduleMuteEntry[] }>(`/api/agents/${targetAgentId}/personal/schedule/mutes`),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -537,6 +547,7 @@ export function PersonalView() {
       setTodayPlan(todayPlanResult)
       setScheduleRules(scheduleRulesResult.config)
       setInsights(insightsResult)
+      setScheduleMutes(mutesResult.mutes)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -842,6 +853,40 @@ export function PersonalView() {
       await loadData(agentId)
     } catch (error) {
       toast.error('接受时间块失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const muteScheduleStep = async (block: ScheduleBlock) => {
+    if (!agentId || !block.goalId || !block.stepId) return
+    setBusy(`mute-${block.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/schedule/mutes`, {
+        method: 'POST',
+        body: JSON.stringify({ goalId: block.goalId, stepId: block.stepId, hours: 24 }),
+      })
+      toast.success('已静音该步骤 24 小时', { description: '静音期间规划会跳过这个步骤，可随时恢复。' })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('静音步骤失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const restoreScheduleMute = async (mute: ScheduleMuteEntry) => {
+    if (!agentId) return
+    setBusy(`unmute-${mute.goalId}-${mute.stepId}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/schedule/mutes`, {
+        method: 'DELETE',
+        body: JSON.stringify({ goalId: mute.goalId, stepId: mute.stepId }),
+      })
+      toast.success('已恢复该步骤排期')
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('恢复排期失败', { description: (error as Error).message })
     } finally {
       setBusy('')
     }
@@ -1919,15 +1964,26 @@ export function PersonalView() {
                             <span className="truncate text-muted-foreground">· {block.detail}</span>
                           )}
                           {block.kind === 'focus' && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="ml-auto h-6 shrink-0 text-[10px]"
-                              onClick={() => acceptScheduleBlock(block)}
-                              disabled={busy === `schedule-${block.id}`}
-                            >
-                              接受
-                            </Button>
+                            <div className="ml-auto flex shrink-0 gap-1">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 text-[10px]"
+                                onClick={() => acceptScheduleBlock(block)}
+                                disabled={busy === `schedule-${block.id}`}
+                              >
+                                接受
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 text-[10px]"
+                                onClick={() => void muteScheduleStep(block)}
+                                disabled={busy === `mute-${block.id}`}
+                              >
+                                静音 24h
+                              </Button>
+                            </div>
                           )}
                         </div>
                       ))}
@@ -1945,6 +2001,31 @@ export function PersonalView() {
                         <p key={item.stepId} className="text-[11px] text-muted-foreground">
                           · {item.title}：{item.reason}
                         </p>
+                      ))}
+                    </div>
+                  )}
+                  {scheduleMutes.length > 0 && (
+                    <div className="space-y-1 rounded-md border border-border/60 bg-muted/20 p-2">
+                      <p className="text-[11px] font-medium text-muted-foreground">
+                        已静音步骤（{scheduleMutes.length}）
+                      </p>
+                      {scheduleMutes.map((mute) => (
+                        <div key={`${mute.goalId}-${mute.stepId}`} className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span className="font-medium">{mute.stepTitle || mute.stepId}</span>
+                          {mute.goalTitle && (
+                            <span className="truncate text-muted-foreground">· {mute.goalTitle}</span>
+                          )}
+                          <span className="text-muted-foreground">至 {formatTime(mute.until)}</span>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="ml-auto h-6 text-[10px]"
+                            onClick={() => void restoreScheduleMute(mute)}
+                            disabled={busy === `unmute-${mute.goalId}-${mute.stepId}`}
+                          >
+                            恢复
+                          </Button>
+                        </div>
                       ))}
                     </div>
                   )}
