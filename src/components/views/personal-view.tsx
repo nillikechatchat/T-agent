@@ -511,6 +511,7 @@ export function PersonalView() {
   })
   const [dailyPlanConfigBusy, setDailyPlanConfigBusy] = useState(false)
   const [todayPlan, setTodayPlan] = useState<{ dateKey: string; plan: TodayPlanStatus | null } | null>(null)
+  const [briefingBusy, setBriefingBusy] = useState(false)
   const [scheduleRules, setScheduleRules] = useState<ScheduleRulesConfig>({
     enabled: false,
     autoAccept: false,
@@ -1067,6 +1068,20 @@ export function PersonalView() {
       toast.error('批量分诊失败', { description: (error as Error).message })
     } finally {
       setBatchBusy(false)
+    }
+  }
+
+  const pushPersonalBriefing = async () => {
+    if (!agentId) return
+    setBriefingBusy(true)
+    try {
+      await api(`/api/agents/${agentId}/personal/briefings?windowHours=24`, { method: 'POST' })
+      toast.success('今日简报已投递到收件箱')
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('投递今日简报失败', { description: (error as Error).message })
+    } finally {
+      setBriefingBusy(false)
     }
   }
 
@@ -3137,6 +3152,18 @@ export function PersonalView() {
                   disabled={dailyPlanConfigBusy}
                 >
                   <Save className="mr-1 h-3 w-3" />保存设置
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                  onClick={() => void pushPersonalBriefing()}
+                  disabled={briefingBusy}
+                >
+                  {briefingBusy
+                    ? <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                    : <Inbox className="mr-1 h-3 w-3" />}
+                  立即投递简报
                 </Button>
               </div>
               <p className="text-[10px] text-muted-foreground">
