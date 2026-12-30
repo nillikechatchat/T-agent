@@ -147,6 +147,20 @@ interface InboxBatchSuggestion {
   reasons: string[]
 }
 
+interface TriageRule {
+  id: string
+  enabled: boolean
+  source: InboxItem['source'] | ''
+  priority: InboxTriaged['priority'] | ''
+  action: 'archive' | 'snooze'
+  snoozeHours: number
+}
+
+interface TriageRulesConfig {
+  enabled: boolean
+  rules: TriageRule[]
+}
+
 interface PersonalConnector {
   id: string
   type: string
@@ -347,6 +361,14 @@ export function PersonalView() {
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([])
   const [batchSuggestions, setBatchSuggestions] = useState<InboxBatchSuggestion[]>([])
   const [batchBusy, setBatchBusy] = useState(false)
+  const [triageRules, setTriageRules] = useState<TriageRulesConfig>({ enabled: false, rules: [] })
+  const [triageRulesBusy, setTriageRulesBusy] = useState(false)
+  const [triageRuleForm, setTriageRuleForm] = useState<{
+    source: TriageRule['source']
+    priority: TriageRule['priority']
+    action: TriageRule['action']
+    snoozeHours: number
+  }>({ source: '', priority: '', action: 'archive', snoozeHours: 24 })
   const [connectors, setConnectors] = useState<PersonalConnector[]>([])
   const [webhookSecrets, setWebhookSecrets] = useState<WebhookSecret[]>([])
   const [webhookBatches, setWebhookBatches] = useState<WebhookBatch[]>([])
@@ -411,12 +433,13 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
         api<PersonalSchedule>(`/api/agents/${targetAgentId}/personal/schedule?days=5&focusMinutes=50`),
         api<{ items: InboxItem[] }>(`/api/agents/${targetAgentId}/personal/inbox`),
+        api<{ config: TriageRulesConfig }>(`/api/agents/${targetAgentId}/personal/inbox/rules`),
         api<{ revisions: MemoryRevision[] }>(`/api/agents/${targetAgentId}/personal/privacy?limit=50`),
         api<{ connectors: PersonalConnector[] }>(`/api/agents/${targetAgentId}/personal/connectors`),
         api<{ secrets: WebhookSecret[]; batches: WebhookBatch[] }>(`/api/agents/${targetAgentId}/personal/webhooks`),
@@ -427,6 +450,7 @@ export function PersonalView() {
       setReview(reviewResult)
       setSchedule(scheduleResult)
       setInboxItems(inboxResult.items)
+      setTriageRules(triageRulesResult.config)
       setRevisions(privacyResult.revisions)
       setConnectors(connectorsResult.connectors)
       setWebhookSecrets(webhooksResult.secrets)
@@ -789,6 +813,78 @@ export function PersonalView() {
     }
   }
 
+  const saveTriageRules = async (config: TriageRulesConfig) => {
+    if (!agentId) return
+    setTriageRulesBusy(true)
+    try {
+      const result = await api<{ config: TriageRulesConfig }>(
+        `/api/agents/${agentId}/personal/inbox/rules`,
+        { method: 'PUT', body: JSON.stringify(config) }
+      )
+      setTriageRules(result.config)
+    } catch (error) {
+      toast.error('保存分诊规则失败', { description: (error as Error).message })
+    } finally {
+      setTriageRulesBusy(false)
+    }
+  }
+
+  const addTriageRule = async () => {
+    if (!triageRuleForm.source && !triageRuleForm.priority) {
+      toast.error('至少选择来源或优先级之一')
+      return
+    }
+    const rule: TriageRule = {
+      id: `rule-${Date.now()}`,
+      enabled: true,
+      source: triageRuleForm.source,
+      priority: triageRuleForm.priority,
+      action: triageRuleForm.action,
+      snoozeHours: triageRuleForm.snoozeHours,
+    }
+    await saveTriageRules({
+      enabled: true,
+      rules: [...triageRules.rules, rule].slice(0, 20),
+    })
+    toast.success('分诊规则已添加')
+  }
+
+  const toggleTriageRule = async (rule: TriageRule) => {
+    await saveTriageRules({
+      ...triageRules,
+      rules: triageRules.rules.map((item) => (
+        item.id === rule.id ? { ...item, enabled: !item.enabled } : item
+      )),
+    })
+  }
+
+  const deleteTriageRule = async (rule: TriageRule) => {
+    await saveTriageRules({
+      ...triageRules,
+      rules: triageRules.rules.filter((item) => item.id !== rule.id),
+    })
+    toast.success('分诊规则已删除')
+  }
+
+  const applyTriageRulesNow = async () => {
+    if (!agentId) return
+    setTriageRulesBusy(true)
+    try {
+      const result = await api<{ scanned: number; archived: number; snoozed: number; skips: number }>(
+        `/api/agents/${agentId}/personal/inbox/rules/apply`,
+        { method: 'POST' }
+      )
+      toast.success('分诊规则已应用', {
+        description: `扫描 ${result.scanned} 条 · 归档 ${result.archived} · 静音 ${result.snoozed}`,
+      })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('应用分诊规则失败', { description: (error as Error).message })
+    } finally {
+      setTriageRulesBusy(false)
+    }
+  }
+
   const mergeInboxItem = async (item: InboxItem, target: InboxItem) => {
     if (!agentId) return
     setBusy(`merge-${item.id}`)
@@ -1101,6 +1197,125 @@ export function PersonalView() {
                   <p className="text-[11px] text-muted-foreground">
                     生成建议后可先确认，再批量应用低风险动作。
                   </p>
+                )}
+              </div>
+              <div className="space-y-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium">分诊规则</p>
+                    <p className="text-[10px] text-muted-foreground">
+                      自动只执行归档或静音；不会自动回复、转任务、合并或发送。
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant={triageRules.enabled ? 'secondary' : 'outline'}
+                      onClick={() => saveTriageRules({ ...triageRules, enabled: !triageRules.enabled })}
+                      disabled={triageRulesBusy}
+                    >
+                      {triageRules.enabled ? '规则已开启' : '规则已关闭'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={applyTriageRulesNow}
+                      disabled={triageRulesBusy || !triageRules.enabled}
+                    >
+                      <Play className="mr-1 h-3 w-3" />立即应用
+                    </Button>
+                  </div>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-4">
+                  <select
+                    value={triageRuleForm.source}
+                    onChange={(event) => setTriageRuleForm((form) => ({
+                      ...form,
+                      source: event.target.value as TriageRule['source'],
+                    }))}
+                    className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+                  >
+                    <option value="">任意来源</option>
+                    {Object.entries(INBOX_SOURCE_LABEL).map(([key, label]) => (
+                      <option key={key} value={key}>{label}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={triageRuleForm.priority}
+                    onChange={(event) => setTriageRuleForm((form) => ({
+                      ...form,
+                      priority: event.target.value as TriageRule['priority'],
+                    }))}
+                    className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+                  >
+                    <option value="">任意优先级</option>
+                    {Object.entries(PRIORITY_LABEL).map(([key, label]) => (
+                      <option key={key} value={key}>{label}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={triageRuleForm.action}
+                    onChange={(event) => setTriageRuleForm((form) => ({
+                      ...form,
+                      action: event.target.value as TriageRule['action'],
+                    }))}
+                    className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+                  >
+                    <option value="archive">自动归档</option>
+                    <option value="snooze">自动静音</option>
+                  </select>
+                  <div className="flex gap-2">
+                    {triageRuleForm.action === 'snooze' && (
+                      <select
+                        value={String(triageRuleForm.snoozeHours)}
+                        onChange={(event) => setTriageRuleForm((form) => ({
+                          ...form,
+                          snoozeHours: Number(event.target.value),
+                        }))}
+                        className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+                      >
+                        {[4, 12, 24, 72].map((hours) => (
+                          <option key={hours} value={String(hours)}>{hours} 小时</option>
+                        ))}
+                      </select>
+                    )}
+                    <Button size="sm" className="h-8" onClick={addTriageRule} disabled={triageRulesBusy}>
+                      <Plus className="mr-1 h-3 w-3" />添加
+                    </Button>
+                  </div>
+                </div>
+                {triageRules.rules.length > 0 && (
+                  <div className="space-y-1">
+                    {triageRules.rules.map((rule) => (
+                      <div key={rule.id} className="flex flex-wrap items-center gap-2 rounded-md bg-background/60 px-2 py-1.5 text-[11px]">
+                        <span className={cn(!rule.enabled && 'text-muted-foreground line-through')}>
+                          {rule.source ? INBOX_SOURCE_LABEL[rule.source] : '任意来源'}
+                          {' · '}
+                          {rule.priority ? `${PRIORITY_LABEL[rule.priority]}优先级` : '任意优先级'}
+                          {' · '}
+                          {rule.action === 'archive' ? '自动归档' : `自动静音 ${rule.snoozeHours} 小时`}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="ml-auto h-5 text-[10px]"
+                          onClick={() => toggleTriageRule(rule)}
+                          disabled={triageRulesBusy}
+                        >
+                          {rule.enabled ? '停用' : '启用'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-5 text-[10px] text-red-500"
+                          onClick={() => deleteTriageRule(rule)}
+                          disabled={triageRulesBusy}
+                        >
+                          删除
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
               <div className="flex gap-1">

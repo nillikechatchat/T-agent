@@ -305,6 +305,7 @@ let running = false
 let lastSloEvaluationAt = 0
 let lastFlywheelEvaluationAt = 0
 let lastGoalReviewAt = 0
+let lastInboxRulesAt = 0
 let lastWeeklyReviewPushKey = ''
 const FLYWHEEL_INTERVAL_MS = 5 * 60_000
 const GOAL_REVIEW_INTERVAL_MS = 60_000
@@ -425,6 +426,15 @@ async function tick() {
       await pruneWebhookBatches(now)
     } catch (error) {
       logger.warn('Personal Agent Webhook 批次清理失败', { error: (error as Error).message })
+    }
+    if (now.getTime() - lastInboxRulesAt >= 5 * 60_000) {
+      lastInboxRulesAt = now.getTime()
+      try {
+        const { applyTriageRulesForAgents } = await import('@/lib/personal-triage-rules')
+        await applyTriageRulesForAgents(now)
+      } catch (error) {
+        logger.warn('Personal Agent 分诊规则执行失败', { error: (error as Error).message })
+      }
     }
     const weeklyKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}-${now.getHours()}`
     if (weeklyKey !== lastWeeklyReviewPushKey) {

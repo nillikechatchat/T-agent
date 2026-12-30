@@ -52,7 +52,7 @@ function pick<T extends readonly string[]>(value: unknown, allowed: T, fallback:
     : fallback
 }
 
-function readMetadata(raw: string | null | undefined): Record<string, unknown> {
+export function readMetadata(raw: string | null | undefined): Record<string, unknown> {
   try {
     const parsed = JSON.parse(raw || '{}')
     return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {}
