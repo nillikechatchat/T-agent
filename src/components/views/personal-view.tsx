@@ -127,8 +127,24 @@ interface InboxPatrolDigest {
   failed: number
   remainingUntriaged: number
   pendingConfirm: InboxPatrolItem[]
+  applyCandidates: InboxPatrolItem[]
   counts: Record<'reply' | 'task' | 'schedule' | 'archive' | 'merge', number>
   pushed: boolean
+  autoApplied?: {
+    processed: number
+    archived: number
+    tasksCreated: number
+    skipped: number
+    failed: number
+  }
+}
+
+interface InboxPatrolPolicy {
+  enabled: boolean
+  minPriority: 'low' | 'medium' | 'high' | 'urgent'
+  autoArchive: boolean
+  autoTask: boolean
+  maxPerRun: number
 }
 
 interface ScheduleBlock {
@@ -532,6 +548,14 @@ export function PersonalView() {
   const [inboxPatrol, setInboxPatrol] = useState<InboxPatrolDigest | null>(null)
   const [inboxPatrolHistory, setInboxPatrolHistory] = useState<InboxPatrolDigest[]>([])
   const [patrolBusy, setPatrolBusy] = useState(false)
+  const [patrolPolicy, setPatrolPolicy] = useState<InboxPatrolPolicy>({
+    enabled: false,
+    minPriority: 'high',
+    autoArchive: true,
+    autoTask: true,
+    maxPerRun: 3,
+  })
+  const [patrolPolicyBusy, setPatrolPolicyBusy] = useState(false)
   const [triageRules, setTriageRules] = useState<TriageRulesConfig>({ enabled: false, rules: [] })
   const [triageRulesBusy, setTriageRulesBusy] = useState(false)
   const [triageRuleForm, setTriageRuleForm] = useState<{
@@ -650,7 +674,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, pushChannelsResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult, connectorHistoryResult, actionsResult, patrolResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, pushChannelsResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult, connectorHistoryResult, actionsResult, patrolResult, patrolPolicyResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -674,6 +698,17 @@ export function PersonalView() {
         api<{ digest: InboxPatrolDigest | null; history?: InboxPatrolDigest[] }>(
           `/api/agents/${targetAgentId}/personal/inbox/patrol`
         ).catch(() => ({ digest: null as InboxPatrolDigest | null, history: [] as InboxPatrolDigest[] })),
+        api<{ policy: InboxPatrolPolicy }>(
+          `/api/agents/${targetAgentId}/personal/inbox/patrol/policy`
+        ).catch(() => ({
+          policy: {
+            enabled: false,
+            minPriority: 'high',
+            autoArchive: true,
+            autoTask: true,
+            maxPerRun: 3,
+          } as InboxPatrolPolicy,
+        })),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -698,6 +733,7 @@ export function PersonalView() {
       setSnoozedActions(actionsResult.snoozed ?? 0)
       setInboxPatrol(patrolResult.digest)
       setInboxPatrolHistory(patrolResult.history ?? [])
+      setPatrolPolicy(patrolPolicyResult.policy)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -991,7 +1027,11 @@ export function PersonalView() {
       setInboxPatrol(result.digest)
       await loadData(agentId)
       toast.success('收件巡检完成', {
-        description: `新分诊 ${result.digest.triaged} 条，待确认 ${result.digest.pendingConfirm.length} 条。`,
+        description: `新分诊 ${result.digest.triaged} 条，待确认 ${result.digest.pendingConfirm.length} 条${
+          result.digest.autoApplied
+            ? `，已自动应用 ${result.digest.autoApplied.processed} 条`
+            : ''
+        }。`,
       })
     } catch (error) {
       toast.error('收件巡检失败', { description: (error as Error).message })
@@ -1019,6 +1059,23 @@ export function PersonalView() {
       toast.error('应用巡检建议失败', { description: (error as Error).message })
     } finally {
       setPatrolBusy(false)
+    }
+  }
+
+  const savePatrolPolicy = async (next: InboxPatrolPolicy) => {
+    if (!agentId) return
+    setPatrolPolicyBusy(true)
+    try {
+      const result = await api<{ policy: InboxPatrolPolicy }>(
+        `/api/agents/${agentId}/personal/inbox/patrol/policy`,
+        { method: 'PUT', body: JSON.stringify(next) }
+      )
+      setPatrolPolicy(result.policy)
+      toast.success('巡检自动应用策略已保存')
+    } catch (error) {
+      toast.error('保存巡检策略失败', { description: (error as Error).message })
+    } finally {
+      setPatrolPolicyBusy(false)
     }
   }
 
@@ -2097,7 +2154,7 @@ export function PersonalView() {
                   <div>
                     <p className="text-sm font-medium">每日主动巡检</p>
                     <p className="text-[10px] text-muted-foreground">
-                      每天 08:00 后自动分诊高优收件并把待确认建议汇总成一条“巡检摘要”推送；不会自动发送、归档或执行。
+                      每天 08:00 后自动分诊高优收件并把待确认建议汇总成一条“巡检摘要”推送；默认不会自动发送、归档或执行。
                     </p>
                   </div>
                   <div className="flex gap-2">
@@ -2107,7 +2164,12 @@ export function PersonalView() {
                     <Button
                       size="sm"
                       onClick={applyInboxPatrol}
-                      disabled={patrolBusy || !inboxPatrol || inboxPatrol.pendingConfirm.length === 0}
+                      disabled={
+                        patrolBusy
+                        || !inboxPatrol
+                        || (inboxPatrol.pendingConfirm.length === 0
+                          && inboxPatrol.applyCandidates.length === 0)
+                      }
                     >
                       <CheckCircle2 className="mr-1 h-3 w-3" />确认应用
                     </Button>
@@ -2117,6 +2179,9 @@ export function PersonalView() {
                   <div className="space-y-1.5">
                     <p className="text-[11px] text-muted-foreground">
                       最近巡检 {formatTime(inboxPatrol.ranAt)} · 扫描 {inboxPatrol.scanned} 条高优事件 · 新分诊 {inboxPatrol.triaged} 条
+                      {inboxPatrol.applyCandidates.length > 0
+                        ? ` · 可应用 ${inboxPatrol.applyCandidates.length} 条`
+                        : ''}
                       {inboxPatrol.failed > 0 ? ` · 失败 ${inboxPatrol.failed} 条` : ''}
                       {inboxPatrol.remainingUntriaged > 0 ? ` · 待下轮 ${inboxPatrol.remainingUntriaged} 条` : ''}
                       {inboxPatrol.pushed ? ' · 已推送摘要' : ''}
@@ -2142,6 +2207,14 @@ export function PersonalView() {
                     ) : (
                       <p className="text-[11px] text-muted-foreground">当前没有待确认的分诊建议。</p>
                     )}
+                    {inboxPatrol.autoApplied && (
+                      <p className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                        已按策略自动应用 {inboxPatrol.autoApplied.processed} 条
+                        {inboxPatrol.autoApplied.archived > 0 ? ` · 归档 ${inboxPatrol.autoApplied.archived}` : ''}
+                        {inboxPatrol.autoApplied.tasksCreated > 0 ? ` · 转任务 ${inboxPatrol.autoApplied.tasksCreated}` : ''}
+                        {inboxPatrol.autoApplied.failed > 0 ? ` · 失败 ${inboxPatrol.autoApplied.failed}` : ''}
+                      </p>
+                    )}
                     {inboxPatrolHistory.length > 1 && (
                       <div className="space-y-1 border-t border-border/60 pt-1.5">
                         <p className="text-[10px] text-muted-foreground">最近巡检历史</p>
@@ -2154,6 +2227,8 @@ export function PersonalView() {
                             <span>扫描 {entry.scanned}</span>
                             <span>新分诊 {entry.triaged}</span>
                             <span>待确认 {entry.pendingConfirm.length}</span>
+                            <span>可应用 {entry.applyCandidates.length}</span>
+                            {entry.autoApplied && <span>自动应用 {entry.autoApplied.processed}</span>}
                             {entry.pushed && <span>已推送</span>}
                           </div>
                         ))}
@@ -2165,6 +2240,79 @@ export function PersonalView() {
                     尚无巡检记录，可点击“立即巡检”生成待确认摘要。
                   </p>
                 )}
+                <div className="space-y-2 border-t border-border/60 pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-medium">巡检自动应用策略</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        开启后，每日巡检仅自动处理达到优先级门槛的归档/转任务建议，并回流 RSI 评估候选；回复、合并与静音始终需要人工确认。
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant={patrolPolicy.enabled ? 'secondary' : 'outline'}
+                      onClick={() => void savePatrolPolicy({ ...patrolPolicy, enabled: !patrolPolicy.enabled })}
+                      disabled={patrolPolicyBusy}
+                    >
+                      {patrolPolicy.enabled ? '已开启' : '已关闭'}
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={patrolPolicy.autoArchive}
+                        onChange={(event) => setPatrolPolicy((config) => ({
+                          ...config, autoArchive: event.target.checked,
+                        }))}
+                      />
+                      自动归档
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={patrolPolicy.autoTask}
+                        onChange={(event) => setPatrolPolicy((config) => ({
+                          ...config, autoTask: event.target.checked,
+                        }))}
+                      />
+                      自动转任务
+                    </label>
+                    <select
+                      value={patrolPolicy.minPriority}
+                      onChange={(event) => setPatrolPolicy((config) => ({
+                        ...config,
+                        minPriority: event.target.value as InboxPatrolPolicy['minPriority'],
+                      }))}
+                      className="h-7 rounded border border-border bg-background px-1 text-[11px]"
+                    >
+                      <option value="urgent">紧急及以上</option>
+                      <option value="high">高及以上</option>
+                      <option value="medium">中及以上</option>
+                      <option value="low">全部优先级</option>
+                    </select>
+                    <span className="text-muted-foreground">单次最多</span>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={patrolPolicy.maxPerRun}
+                      onChange={(event) => setPatrolPolicy((config) => ({
+                        ...config,
+                        maxPerRun: Number(event.target.value) || config.maxPerRun,
+                      }))}
+                      className="h-7 w-16 text-[11px]"
+                    />
+                    <Button
+                      size="sm"
+                      className="h-7 text-[11px]"
+                      onClick={() => void savePatrolPolicy(patrolPolicy)}
+                      disabled={patrolPolicyBusy}
+                    >
+                      <Save className="mr-1 h-3 w-3" />保存策略
+                    </Button>
+                  </div>
+                </div>
               </div>
               <div className="space-y-2 rounded-lg border border-violet-500/20 bg-violet-500/5 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">

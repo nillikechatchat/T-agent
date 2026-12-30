@@ -230,6 +230,13 @@ type MoonBitConstraintBridge = {
   selectTriagePushResults: (itemsJson: string, limit: number) => string
   selectPatrolTriageIds: (candidatesJson: string, limit: number) => string
   selectPatrolPending: (itemsJson: string, limit: number) => string
+  selectPatrolAutoApply: (
+    itemsJson: string,
+    minPriority: string,
+    allowArchive: boolean,
+    allowTask: boolean,
+    limit: number
+  ) => string
 }
 
 declare global {
@@ -612,6 +619,27 @@ export function selectPatrolPendingWithMoonBit(
   const output = getMoonBitBridge().selectPatrolPending(JSON.stringify(items), limit)
   const parsed: unknown = JSON.parse(output)
   return parseMoonBitPushSelection<MoonBitTriagePushResult>(parsed, 'patrol pending selection')
+}
+
+export function selectPatrolAutoApplyWithMoonBit(
+  items: MoonBitPatrolPendingItem[],
+  minPriority: string,
+  allowArchive: boolean,
+  allowTask: boolean,
+  limit: number
+): string[] {
+  const output = getMoonBitBridge().selectPatrolAutoApply(
+    JSON.stringify(items),
+    minPriority,
+    allowArchive,
+    allowTask,
+    limit
+  )
+  const parsed: unknown = JSON.parse(output)
+  if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === 'string')) {
+    throw new Error('MoonBit personal runtime returned invalid patrol auto-apply selection')
+  }
+  return parsed as string[]
 }
 
 function parseMoonBitPushSelection<T extends { id: string; score: number; reason: string }>(

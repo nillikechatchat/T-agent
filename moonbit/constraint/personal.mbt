@@ -526,3 +526,47 @@ pub fn selectPersonalPatrolPending(
   }
   results
 }
+
+///|
+pub fn selectPersonalPatrolAutoApply(
+  items : Array[PersonalPatrolPendingItem],
+  minPriority : String,
+  allowArchive : Bool,
+  allowTask : Bool,
+  limit : Int32,
+) -> Array[String] {
+  let maxItems = clampInt(limit, 1, 10)
+  let threshold = priorityBase(minPriority)
+  let mut sorted : Array[RankedPushItem] = []
+  let mut index = 0
+  for item in items {
+    let action = if item.duplicate || item.action == "merge" {
+      "merge"
+    } else {
+      item.action
+    }
+    let allowed = if action == "archive" {
+      allowArchive
+    } else if action == "task" {
+      allowTask
+    } else {
+      false
+    }
+    if allowed && priorityBase(item.priority) >= threshold {
+      sorted = insertRankedPush(sorted, {
+        score: priorityBase(item.priority) + patrolActionBoost(action),
+        index,
+        id: item.id,
+        reason: "",
+      })
+    }
+    index += 1
+  }
+  let ids : Array[String] = []
+  for entry in sorted {
+    if ids.length() < maxItems {
+      ids.push(entry.id)
+    }
+  }
+  ids
+}

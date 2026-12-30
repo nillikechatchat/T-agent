@@ -61,6 +61,8 @@ pub fn selectOptimalRoute(Array[RouteCandidateMetrics], String, String) -> Route
 
 pub fn selectPersonalInboxPushAlerts(Array[PersonalInboxPushCandidate], Int32) -> Array[PersonalInboxPushAlert]
 
+pub fn selectPersonalPatrolAutoApply(Array[PersonalPatrolPendingItem], String, Bool, Bool, Int32) -> Array[String]
+
 pub fn selectPersonalPatrolPending(Array[PersonalPatrolPendingItem], Int32) -> Array[PersonalTriagePushResult]
 
 pub fn selectPersonalPatrolTriageIds(Array[PersonalPatrolTriageCandidate], Int32) -> Array[String]

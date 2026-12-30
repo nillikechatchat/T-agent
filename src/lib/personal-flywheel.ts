@@ -7,6 +7,7 @@ export type PersonalOutcomeSource =
   | 'inbox_converted'
   | 'review_negative'
   | 'daily_plan_feedback'
+  | 'inbox_patrol_applied'
 
 export interface PersonalOutcomeInput {
   agentId: string

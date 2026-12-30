@@ -1,4 +1,5 @@
 import {
+  selectPatrolAutoApplyWithMoonBit,
   selectPatrolPendingWithMoonBit,
   selectPatrolTriageIdsWithMoonBit,
 } from '@/lib/constraint/moonbit-runtime'
@@ -11,6 +12,7 @@ import {
   type InboxTriage,
   type InboxTriageAction,
 } from '@/lib/personal-inbox'
+import { recordPersonalOutcome } from '@/lib/personal-flywheel'
 import { dispatchPersonalPush, resolveAgentPushOwner } from '@/lib/personal-push'
 
 export const PERSONAL_INBOX_PATROL_PREF_KEY = 'personal.inboxPatrol'
@@ -19,10 +21,35 @@ export const INBOX_PATROL_MAX_TRIAGE = 3
 export const INBOX_PATROL_MAX_PENDING = 5
 export const INBOX_PATROL_MAX_AGENTS = 20
 export const INBOX_PATROL_MAX_HISTORY = 10
+export const INBOX_PATROL_POLICY_MAX_PER_RUN = 10
 const STALE_TOLERANCE_MS = 10_000
 
 const PATROL_ACTIONS: readonly InboxTriageAction[] = ['reply', 'task', 'schedule', 'archive', 'merge']
 const PATROL_PRIORITIES: readonly InboxPriority[] = ['low', 'medium', 'high', 'urgent']
+
+export interface InboxPatrolPolicy {
+  enabled: boolean
+  minPriority: InboxPriority
+  autoArchive: boolean
+  autoTask: boolean
+  maxPerRun: number
+}
+
+export const DEFAULT_INBOX_PATROL_POLICY: InboxPatrolPolicy = {
+  enabled: false,
+  minPriority: 'high',
+  autoArchive: true,
+  autoTask: true,
+  maxPerRun: 3,
+}
+
+export interface InboxPatrolAutoApplySummary {
+  processed: number
+  archived: number
+  tasksCreated: number
+  skipped: number
+  failed: number
+}
 
 export interface InboxPatrolItem {
   itemId: string
@@ -48,8 +75,10 @@ export interface InboxPatrolDigest {
   failed: number
   remainingUntriaged: number
   pendingConfirm: InboxPatrolItem[]
+  applyCandidates: InboxPatrolItem[]
   counts: InboxPatrolActionCounts
   pushed: boolean
+  autoApplied?: InboxPatrolAutoApplySummary
 }
 
 export interface InboxPatrolSweepResult {
@@ -62,6 +91,7 @@ export interface InboxPatrolSweepResult {
 interface InboxPatrolState {
   agents: Record<string, InboxPatrolDigest>
   history: Record<string, InboxPatrolDigest[]>
+  policies: Record<string, InboxPatrolPolicy>
 }
 
 interface PatrolInboxRow {
@@ -87,7 +117,7 @@ interface ParsedTriage {
 }
 
 function emptyState(): InboxPatrolState {
-  return { agents: {}, history: {} }
+  return { agents: {}, history: {}, policies: {} }
 }
 
 function emptyCounts(): InboxPatrolActionCounts {
@@ -105,6 +135,29 @@ export function inboxPatrolDateKey(now: Date): string {
 function clampInt(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min
   return Math.min(max, Math.max(min, Math.floor(value)))
+}
+
+export function normalizeInboxPatrolPolicy(value: unknown): InboxPatrolPolicy {
+  const record = value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+  const minPriority = typeof record.minPriority === 'string'
+    && (PATROL_PRIORITIES as readonly string[]).includes(record.minPriority)
+    ? record.minPriority as InboxPriority
+    : DEFAULT_INBOX_PATROL_POLICY.minPriority
+  const rawMax = typeof record.maxPerRun === 'number' && Number.isFinite(record.maxPerRun)
+    ? Math.round(record.maxPerRun)
+    : DEFAULT_INBOX_PATROL_POLICY.maxPerRun
+  return {
+    enabled: record.enabled === true,
+    minPriority,
+    autoArchive: record.autoArchive !== false,
+    autoTask: record.autoTask !== false,
+    maxPerRun: Math.min(
+      INBOX_PATROL_POLICY_MAX_PER_RUN,
+      Math.max(1, rawMax)
+    ),
+  }
 }
 
 function readMetadata(raw: string | null | undefined): Record<string, unknown> {
@@ -160,10 +213,26 @@ function normalizeAction(value: unknown): InboxTriageAction {
     : 'task'
 }
 
+function parseAutoApplied(value: unknown): InboxPatrolAutoApplySummary | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const count = (key: string) => (
+    Number.isFinite(Number(record[key])) ? Math.max(0, Number(record[key])) : 0
+  )
+  return {
+    processed: count('processed'),
+    archived: count('archived'),
+    tasksCreated: count('tasksCreated'),
+    skipped: count('skipped'),
+    failed: count('failed'),
+  }
+}
+
 function parseDigest(agentId: string, value: unknown): InboxPatrolDigest | null {
   if (!agentId || !value || typeof value !== 'object' || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
   if (typeof record.dateKey !== 'string' || typeof record.ranAt !== 'string') return null
+  const autoApplied = parseAutoApplied(record.autoApplied)
   return {
     agentId,
     dateKey: record.dateKey,
@@ -192,6 +261,24 @@ function parseDigest(agentId: string, value: unknown): InboxPatrolDigest | null 
           .filter((item) => Boolean(item.itemId))
           .slice(0, 10)
       : [],
+    applyCandidates: Array.isArray(record.applyCandidates)
+      ? (record.applyCandidates as unknown[])
+          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+          .map((item) => ({
+            itemId: typeof item.itemId === 'string' ? item.itemId : '',
+            title: typeof item.title === 'string' ? item.title.slice(0, 200) : '',
+            priority: normalizePriority(item.priority),
+            actionType: normalizeAction(item.actionType),
+            summary: typeof item.summary === 'string' ? item.summary.slice(0, 600) : '',
+            reason: typeof item.reason === 'string' ? item.reason.slice(0, 120) : '',
+            source: typeof item.source === 'string' ? item.source.slice(0, 40) : '',
+            duplicateOf: typeof item.duplicateOf === 'string' ? item.duplicateOf.slice(0, 100) : '',
+            linkedGoalId: typeof item.linkedGoalId === 'string' ? item.linkedGoalId.slice(0, 100) : '',
+            hasReplyDraft: item.hasReplyDraft === true,
+          }))
+          .filter((item) => Boolean(item.itemId))
+          .slice(0, 10)
+      : [],
     counts: {
       ...emptyCounts(),
       ...(record.counts && typeof record.counts === 'object'
@@ -204,6 +291,7 @@ function parseDigest(agentId: string, value: unknown): InboxPatrolDigest | null 
         : {}),
     },
     pushed: record.pushed === true,
+    ...(autoApplied ? { autoApplied } : {}),
   }
 }
 
@@ -215,6 +303,7 @@ function parseState(raw: string | null | undefined): InboxPatrolState {
     const record = parsed as Record<string, unknown>
     const agents: Record<string, InboxPatrolDigest> = {}
     const history: Record<string, InboxPatrolDigest[]> = {}
+    const policies: Record<string, InboxPatrolPolicy> = {}
     if (record.agents && typeof record.agents === 'object' && !Array.isArray(record.agents)) {
       for (const [agentId, value] of Object.entries(record.agents as Record<string, unknown>)) {
         const digest = parseDigest(agentId, value)
@@ -231,7 +320,12 @@ function parseState(raw: string | null | undefined): InboxPatrolState {
         if (digests.length > 0) history[agentId] = digests
       }
     }
-    return { agents, history }
+    if (record.policies && typeof record.policies === 'object' && !Array.isArray(record.policies)) {
+      for (const [agentId, value] of Object.entries(record.policies as Record<string, unknown>)) {
+        if (agentId) policies[agentId] = normalizeInboxPatrolPolicy(value)
+      }
+    }
+    return { agents, history, policies }
   } catch {
     return emptyState()
   }
@@ -271,7 +365,44 @@ async function saveInboxPatrolState(userId: string, agentId: string, digest: Inb
   const previous = state.history[agentId] ?? []
   history[agentId] = [digest, ...previous.filter((entry) => entry.ranAt !== digest.ranAt)]
     .slice(0, INBOX_PATROL_MAX_HISTORY)
-  await saveInboxPatrolStateRaw(userId, { agents, history })
+  await saveInboxPatrolStateRaw(userId, {
+    agents,
+    history,
+    policies: state.policies,
+  })
+}
+
+function policyFromState(state: InboxPatrolState, agentId: string): InboxPatrolPolicy {
+  return state.policies[agentId]
+    ? normalizeInboxPatrolPolicy(state.policies[agentId])
+    : { ...DEFAULT_INBOX_PATROL_POLICY }
+}
+
+export async function getInboxPatrolPolicy(agentId: string): Promise<InboxPatrolPolicy> {
+  if (!agentId) return { ...DEFAULT_INBOX_PATROL_POLICY }
+  const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
+  if (!ownerId) return { ...DEFAULT_INBOX_PATROL_POLICY }
+  const state = await loadInboxPatrolState(ownerId)
+  return policyFromState(state, agentId)
+}
+
+export async function saveInboxPatrolPolicy(
+  agentId: string,
+  value: unknown
+): Promise<InboxPatrolPolicy> {
+  const policy = normalizeInboxPatrolPolicy(value)
+  if (!agentId) return policy
+  const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
+  if (!ownerId) return policy
+  const state = await loadInboxPatrolState(ownerId)
+  const policies: Record<string, InboxPatrolPolicy> = {
+    ...state.policies,
+    [agentId]: policy,
+  }
+  const trimmed = Object.fromEntries(Object.entries(policies).slice(-INBOX_PATROL_MAX_AGENTS))
+  state.policies = trimmed
+  await saveInboxPatrolStateRaw(ownerId, state)
+  return policy
 }
 
 export async function getInboxPatrolDigest(agentId: string): Promise<InboxPatrolDigest | null> {
@@ -305,6 +436,68 @@ export interface InboxPatrolApplyOptions {
   itemIds?: string[]
 }
 
+async function recordPatrolApplyOutcome(input: {
+  agentId: string
+  digest: InboxPatrolDigest
+  applied: ApplyInboxTriageResult
+  automatic: boolean
+}): Promise<void> {
+  if (input.applied.processed <= 0) return
+  const mode = input.automatic ? 'automatic' : 'manual'
+  await recordPersonalOutcome({
+    agentId: input.agentId,
+    source: 'inbox_patrol_applied',
+    sourceId: `${input.agentId}:${input.digest.ranAt}:${mode}`,
+    inputSummary: `巡检建议已${input.automatic ? '自动' : '确认'}应用：${input.applied.processed} 条`,
+    category: 'personal_patrol_apply',
+    outcome: {
+      mode,
+      dateKey: input.digest.dateKey,
+      ranAt: input.digest.ranAt,
+      processed: input.applied.processed,
+      archived: input.applied.archived,
+      tasksCreated: input.applied.tasksCreated,
+      snoozed: input.applied.snoozed,
+      skipped: input.applied.skipped,
+      errors: input.applied.errors.length,
+      items: input.applied.actions.slice(0, 10).map((action) => ({
+        itemId: action.itemId,
+        action: action.action,
+      })),
+    },
+  }).catch(() => {})
+}
+
+async function applyPatrolPendingItems(input: {
+  agentId: string
+  digest: InboxPatrolDigest
+  itemIds: string[]
+  options: InboxPatrolApplyOptions
+  automatic: boolean
+}): Promise<ApplyInboxTriageResult> {
+  const applied = await applyInboxTriageBatch(input.agentId, {
+    itemIds: input.itemIds,
+    applyArchive: input.options.applyArchive !== false,
+    applyTask: input.options.applyTask !== false,
+    applySnooze: input.options.applySnooze === true,
+    snoozeHours: input.options.snoozeHours,
+  })
+  const processedIds = new Set(applied.actions.map((action) => action.itemId))
+  if (processedIds.size > 0) {
+    input.digest.pendingConfirm = input.digest.pendingConfirm
+      .filter((item) => !processedIds.has(item.itemId))
+    input.digest.applyCandidates = input.digest.applyCandidates
+      .filter((item) => !processedIds.has(item.itemId))
+    await recordPatrolApplyOutcome({
+      agentId: input.agentId,
+      digest: input.digest,
+      applied,
+      automatic: input.automatic,
+    })
+  }
+  return applied
+}
+
 /**
  * 按用户确认，把最近一次巡检摘要中的低风险建议批量应用（归档/转任务/可选静音）。
  * 回复、合并建议不会被自动处理；处理成功的条目会从最新摘要的待确认列表中移除。
@@ -318,31 +511,30 @@ export async function applyInboxPatrolDigest(
   if (!ownerId) return { applied: null, digest: null }
   const state = await loadInboxPatrolState(ownerId)
   const digest = state.agents[agentId] ?? null
-  if (!digest || digest.pendingConfirm.length === 0) {
+  if (!digest || (digest.pendingConfirm.length === 0 && digest.applyCandidates.length === 0)) {
     return { applied: null, digest }
   }
-  const pendingIds = new Set(digest.pendingConfirm.map((item) => item.itemId))
+  const pendingIds = new Set([
+    ...digest.pendingConfirm.map((item) => item.itemId),
+    ...digest.applyCandidates.map((item) => item.itemId),
+  ])
   const requested = Array.isArray(options.itemIds) && options.itemIds.length > 0
     ? options.itemIds.filter((id) => typeof id === 'string' && pendingIds.has(id)).slice(0, 30)
     : Array.from(pendingIds).slice(0, 30)
   if (requested.length === 0) {
     return { applied: null, digest }
   }
-  const applied = await applyInboxTriageBatch(agentId, {
+  const applied = await applyPatrolPendingItems({
+    agentId,
+    digest,
     itemIds: requested,
-    applyArchive: options.applyArchive !== false,
-    applyTask: options.applyTask !== false,
-    applySnooze: options.applySnooze === true,
-    snoozeHours: options.snoozeHours,
+    options,
+    automatic: false,
   })
-  const processedIds = new Set(applied.actions.map((action) => action.itemId))
-  if (processedIds.size === 0) {
+  if (applied.processed === 0) {
     return { applied, digest }
   }
-  const updatedDigest: InboxPatrolDigest = {
-    ...digest,
-    pendingConfirm: digest.pendingConfirm.filter((item) => !processedIds.has(item.itemId)),
-  }
+  const updatedDigest = digest
   state.agents[agentId] = updatedDigest
   const storedHistory = state.history[agentId]
   if (storedHistory && storedHistory.length > 0 && storedHistory[0].ranAt === digest.ranAt) {
@@ -478,6 +670,10 @@ export async function runInboxPatrolForAgent(
   for (const suggestion of allSuggestions) {
     counts[suggestion.actionType] += 1
   }
+  const applyCandidates = allSuggestions.filter((suggestion) => (
+    !suggestion.duplicateOf
+    && (suggestion.actionType === 'archive' || suggestion.actionType === 'task')
+  ))
 
   let pendingConfirm: InboxPatrolItem[] = []
   if (allSuggestions.length > 0) {
@@ -512,19 +708,66 @@ export async function runInboxPatrolForAgent(
     failed,
     remainingUntriaged: Math.max(0, needTriage.length - triageIds.length),
     pendingConfirm,
+    applyCandidates,
     counts,
     pushed: false,
   }
 
-  if (pendingConfirm.length > 0) {
+  if (ownerId && digest.applyCandidates.length > 0) {
+    const policy = await getInboxPatrolPolicy(agentId).catch(() => ({
+      ...DEFAULT_INBOX_PATROL_POLICY,
+    }))
+    if (policy.enabled && (policy.autoArchive || policy.autoTask)) {
+      try {
+        const autoApplyIds = selectPatrolAutoApplyWithMoonBit(
+          digest.applyCandidates.map((item) => ({
+            id: item.itemId,
+            priority: item.priority,
+            action: item.actionType,
+            duplicate: Boolean(item.duplicateOf),
+          })),
+          policy.minPriority,
+          policy.autoArchive,
+          policy.autoTask,
+          policy.maxPerRun
+        )
+        if (autoApplyIds.length > 0) {
+          const applied = await applyPatrolPendingItems({
+            agentId,
+            digest,
+            itemIds: autoApplyIds,
+            options: {
+              applyArchive: policy.autoArchive,
+              applyTask: policy.autoTask,
+              applySnooze: false,
+            },
+            automatic: true,
+          })
+          if (applied.processed > 0) {
+            digest.autoApplied = {
+              processed: applied.processed,
+              archived: applied.archived,
+              tasksCreated: applied.tasksCreated,
+              skipped: applied.skipped,
+              failed: applied.errors.length,
+            }
+          }
+        }
+      } catch {
+        // 自动应用失败时保留巡检摘要，由用户手动确认。
+      }
+    }
+  }
+
+  if (digest.pendingConfirm.length > 0) {
     try {
       const result = await dispatchPersonalPush(agentId, 'inbox_patrol', `${agentId}:${dateKey}`, {
         kind: 'inbox_patrol',
         dateKey,
-        count: pendingConfirm.length,
+        count: digest.pendingConfirm.length,
         scanned: digest.scanned,
         triaged,
-        items: pendingConfirm.map((item) => ({
+        items: digest.pendingConfirm.map((item) => ({
           itemId: item.itemId,
           title: item.title.slice(0, 160),
           priority: item.priority,

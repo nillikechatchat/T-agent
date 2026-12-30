@@ -296,3 +296,18 @@ test "personal patrol pending digest ranks reply, merge and task suggestions" {
   assert_eq(results[2].id, "b")
   assert_eq(results[2].reason, "task_suggested")
 }
+
+///|
+test "personal patrol auto apply only selects allowed low-risk actions above threshold" {
+  let ids = @constraint.selectPersonalPatrolAutoApply([
+    { id: "a", priority: "medium", action: "archive", duplicate: false },
+    { id: "b", priority: "urgent", action: "reply", duplicate: false },
+    { id: "c", priority: "high", action: "task", duplicate: false },
+    { id: "d", priority: "high", action: "archive", duplicate: true },
+    { id: "e", priority: "low", action: "task", duplicate: false },
+    { id: "f", priority: "urgent", action: "archive", duplicate: false },
+  ], "high", true, true, 5)
+  assert_eq(ids.length(), 2)
+  assert_eq(ids[0], "f")
+  assert_eq(ids[1], "c")
+}

@@ -166,6 +166,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
   - 收件箱事件转为任务（`inbox_converted`，`category=personal_inbox_<source>`）。
   - 周复盘标记“不太有用”（`review_negative`，`category=personal_review`）。
   - 每日计划完成或跳过（`daily_plan_feedback`，`category=personal_daily_plan`）。
+  - 巡检建议被自动或手动应用（`inbox_patrol_applied`，`category=personal_patrol_apply`）。
 - 以 `outcome.sourceId` 幂等去重：已有 pending 候选时复用，不重复创建；候选内容经现有 `redactEvolutionText` 脱敏后才落库。
 - 回流失败不影响主流程，所有调用点都做了容错。
 
@@ -320,14 +321,24 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 ### 28. 每日主动巡检与待确认分诊摘要
 
 - `POST /api/agents/[id]/personal/inbox/patrol`（写权限，可传 `{ maxTriage?: 1–5 }`）立即对当前智能体执行一次收件巡检；`GET` 返回最近一次巡检摘要（读权限）。
-- 巡检只读取状态为 `unread`/`reading`、优先级为 `high`/`urgent` 的收件箱事件（最多 30 条），不会处理低优先级事件，也不会自动归档、转任务、合并或发送回复。
+- 巡检只读取状态为 `unread`/`reading`、优先级为 `high`/`urgent` 的收件箱事件（最多 30 条），默认不会处理低优先级事件，也不会自动归档、转任务、合并或发送回复；只有用户显式开启自动应用策略后才会执行低风险动作。
 - 是否需要分诊由 MoonBit 组件 `moonbit/constraint/personal.mbt` 的 `selectPersonalPatrolTriageIds()` 决策：未分诊事件与分诊后内容已更新（`generatedAt` 早于 `updatedAt` 超过 10 秒）的事件进入候选，按优先级基数、24 小时内到期加成（+140）与未分诊加成（+80，过期重分诊 +20）排序，单轮默认最多分诊 3 条（上限 5 条，控制模型成本）；其余候选计入 `remainingUntriaged` 留待下一轮。
 - 待确认摘要由 MoonBit 组件 `selectPersonalPatrolPending()` 筛选：仅收录 `reply`/`task`/`schedule`/`merge`（疑似重复按 `merge`）建议，`archive` 类自动处理类建议不进入摘要；按优先级基数叠加动作加成（reply 120 / task 90 / schedule 70 / merge 60）排序，单次最多 5 条。
+- 同时维护独立的 `applyCandidates` 列表，收录所有 `archive`/`task` 建议（含未进入待确认摘要的归档项），供“确认应用”和自动应用策略使用；它不会进入推送内容。
 - 巡检摘要包含 `{ agentId, dateKey, ranAt, scanned, triaged, failed, remainingUntriaged, pendingConfirm, counts, pushed }`，保存在用户偏好键 `personal.inboxPatrol`（每用户最多保留 20 个智能体的最近摘要）；单个事件分诊失败只计入 `failed`，不影响其他事件与摘要落库。
 - 有待确认建议时向订阅了 `inbox_patrol` 的通道推送一条合并摘要：`{ kind: "inbox_patrol", dateKey, count, scanned, triaged, items: [{ itemId, title, priority, actionType, reason }] }`，去重键为 `${agentId}:${dateKey}`，同一天重复巡检不会重复推送；免打扰时段由推送通道统一跳过。
 - 调度器每小时检查一次（本地时间 08:00 之后才执行），每个智能体每天只自动巡检一次；单个智能体失败不影响其他智能体。
 - 工作台“统一收件箱”卡片新增“每日主动巡检”区域：展示最近巡检时间、扫描/新分诊/失败/待下轮数量与待确认建议列表（含动作类型、优先级与“含回复草稿”标记），并提供“立即巡检”按钮；主动推送卡片与投递历史新增“巡检摘要”事件。
 
+### 29. 巡检自动应用策略与 RSI 回流
+
+- `personal.inboxPatrol` 状态现在同时保存最近摘要、每个智能体最近 10 次巡检历史，以及每智能体独立的自动应用策略；策略结构为 `{ enabled, minPriority, autoArchive, autoTask, maxPerRun }`，默认关闭，仅允许归档与转任务，单次最多 10 条。
+- `GET/PUT /api/agents/[id]/personal/inbox/patrol/policy` 读取或保存策略；读取需要智能体读权限，写入需要智能体写权限，所有策略按 `agentId` 隔离。
+- 自动应用候选由 MoonBit 组件 `selectPersonalPatrolAutoApply()` 决策：过滤疑似重复、回复、排期、合并与低于优先级门槛的建议，按优先级与动作加成排序，并遵守 `maxPerRun`；不会自动发送回复、合并事件或静音。
+- 每日巡检和手动“确认应用”共用同一应用管线；成功处理后从摘要及历史中裁剪已处理条目，并写入 `autoApplied` 计数供工作台和巡检历史展示。
+- 每次实际应用都会通过 `recordPersonalOutcome()` 回流一条 `inbox_patrol_applied` 候选（`category=personal_patrol_apply`），记录模式（自动/手动）、归档/转任务数量与处理条目 ID，不保存正文；同一巡检批次按 `agentId + ranAt + 模式` 幂等。
+- 巡检推送只包含自动应用后仍需人工确认的条目；若全部已按策略处理，则不再发送待确认摘要推送。
+
 ## 下一阶段
 
-1. 为每日巡检摘要增加一键确认应用（低风险归档/转任务/静音）与巡检历史记录。
+1. 为巡检应用结果增加周维度采用率洞察与候选反馈闭环。
