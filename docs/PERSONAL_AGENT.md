@@ -252,6 +252,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - `GET /api/agents/[id]/personal/insights?days=14` 聚合最近 1–90 天（默认 14 天）的个人数据和 RSI 信号，所有查询按 `agentId` 隔离。
 - 返回每日计划投递数、完成/跳过数、完成率、最近 7 天逐日趋势（按 `dateKey` 去重）与自适应调整记录；反馈读取 `metadata.dailyPlanFeedback`，状态兜底 `done`/`archived`。
 - 返回收件箱总量/待处理/完成/归档、转为任务的事件数（`personal_inbox_*` 评估候选分类）、活跃长期目标与窗口内完成步骤数、已接受时间块任务数与当前静音步骤数。
+- 返回窗口内巡检次数、扫描/分诊总数、自动应用条数、最新待确认/可应用/去重待处理条数、自动应用采用率与最近巡检时间；采用率按 `autoApplied / (autoApplied + latestWaiting)` 计算，用于观察自动策略的实际覆盖情况。
 - 返回待进入下一轮进化的评估候选数与按分类的前 6 名分布（`EvaluationCandidate` 按 `agentId + status=pending` 分组）。
 - 返回最近 5 条待确认候选（id、分类、来源、摘要截断 160 字、创建时间）。
 - 返回按周对比 `weekly`：最近 7 天与之前 7 天的投递/完成/跳过数与完成率、`completionRateDelta`、`riskLevel`（`none`/`watch`/`risk`）与提示文案；阈值判定由 MoonBit 组件 `moonbit/constraint/personal.mbt` 的 `assessPersonalWeeklyRisk()` 统一执行，TypeScript 只负责输入编排、结果校验与中文文案；两周样本均 ≥2 时完成率下降 ≥20 个百分点判为 `risk`、小幅下降为 `watch`，本周判定 ≥3 且完成率 <50% 也判为 `risk`；风险提示会置顶到 `insights`。
@@ -338,7 +339,9 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 每日巡检和手动“确认应用”共用同一应用管线；成功处理后从摘要及历史中裁剪已处理条目，并写入 `autoApplied` 计数供工作台和巡检历史展示。
 - 每次实际应用都会通过 `recordPersonalOutcome()` 回流一条 `inbox_patrol_applied` 候选（`category=personal_patrol_apply`），记录模式（自动/手动）、归档/转任务数量与处理条目 ID，不保存正文；同一巡检批次按 `agentId + ranAt + 模式` 幂等。
 - 巡检推送只包含自动应用后仍需人工确认的条目；若全部已按策略处理，则不再发送待确认摘要推送。
+- 个人数据飞轮新增“巡检自动应用”指标与采用率 Badge，并在洞察列表中提示待处理建议数量；所有统计按 `agentId` 与时间窗口过滤。
+- 个人数据飞轮新增“巡检自动应用”指标与采用率 Badge，并在洞察列表中提示待处理建议数量；所有统计按 `agentId` 与时间窗口过滤。
 
 ## 下一阶段
 
-1. 为巡检应用结果增加周维度采用率洞察与候选反馈闭环。
+1. 按动作类型与来源聚合巡检采用情况，为自动应用优先级门槛提供数据驱动的阈值建议。

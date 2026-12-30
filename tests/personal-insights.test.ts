@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   candidateGroupBy: vi.fn(),
   candidateFindMany: vi.fn(),
   resolveActiveScheduleMutes: vi.fn(),
+  getInboxPatrolHistory: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -27,6 +28,9 @@ vi.mock('@/lib/db', () => ({
 }))
 vi.mock('@/lib/personal-schedule-mutes', () => ({
   resolveActiveScheduleMutes: mocks.resolveActiveScheduleMutes,
+}))
+vi.mock('@/lib/personal-inbox-patrol', () => ({
+  getInboxPatrolHistory: mocks.getInboxPatrolHistory,
 }))
 
 import {
@@ -95,6 +99,28 @@ describe('personal insights', () => {
     mocks.resolveActiveScheduleMutes.mockResolvedValue([
       { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T00:00:00.000Z' },
     ])
+    mocks.getInboxPatrolHistory.mockResolvedValue([
+      {
+        agentId: 'agent-1',
+        dateKey: '2026-12-29',
+        ranAt: '2026-12-29T09:00:00.000Z',
+        scanned: 5,
+        triaged: 2,
+        failed: 0,
+        remainingUntriaged: 0,
+        pendingConfirm: [{ itemId: 'inbox-1' }],
+        applyCandidates: [{ itemId: 'inbox-2' }],
+        counts: {},
+        pushed: false,
+        autoApplied: {
+          processed: 3,
+          archived: 2,
+          tasksCreated: 1,
+          skipped: 0,
+          failed: 0,
+        },
+      },
+    ])
   })
 
   it('aggregates daily plan trend, rates, and flywheel counters', async () => {
@@ -142,6 +168,17 @@ describe('personal insights', () => {
     })
     expect(insights.goals).toEqual({ active: 2, stepsCompleted: 7 })
     expect(insights.schedule).toEqual({ acceptedBlocks: 4, activeMutes: 1 })
+    expect(insights.patrol).toEqual({
+      runs: 1,
+      scanned: 5,
+      triaged: 2,
+      autoApplied: 3,
+      pendingConfirm: 1,
+      applyCandidates: 1,
+      waiting: 2,
+      autoApplyRate: 60,
+      lastRunAt: '2026-12-29T09:00:00.000Z',
+    })
     expect(insights.flywheel.pendingCandidates).toBe(9)
     expect(insights.flywheel.byCategory).toEqual([
       { category: 'personal_inbox_email', count: 5 },
@@ -180,6 +217,7 @@ describe('personal insights', () => {
     expect(insights.insights[0]).toContain('67%')
     expect(insights.insights.join('\n')).toContain('自适应调整：降低密度并缩短专注')
     expect(insights.insights.join('\n')).toContain('1 个目标步骤处于静音')
+    expect(insights.insights.join('\n')).toContain('自动应用 3 条')
     expect(insights.insights.join('\n')).toContain('9 条评估候选')
   })
 

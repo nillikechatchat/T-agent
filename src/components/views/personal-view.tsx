@@ -427,6 +427,17 @@ interface PersonalInsights {
   inbox: { pending: number; done: number; archived: number; convertedToTasks: number }
   goals: { active: number; stepsCompleted: number }
   schedule: { acceptedBlocks: number; activeMutes: number }
+  patrol: {
+    runs: number
+    scanned: number
+    triaged: number
+    autoApplied: number
+    pendingConfirm: number
+    applyCandidates: number
+    waiting: number
+    autoApplyRate: number
+    lastRunAt: string
+  }
   flywheel: {
     pendingCandidates: number
     byCategory: Array<{ category: string; count: number }>
@@ -1888,11 +1899,12 @@ export function PersonalView() {
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-6">
                 {[
                   { label: '计划完成率', value: `${insights.dailyPlan.completionRate}%` },
                   { label: '完成 / 跳过', value: `${insights.dailyPlan.done} / ${insights.dailyPlan.skipped}` },
                   { label: '已转任务', value: insights.inbox.convertedToTasks },
+                  { label: '巡检自动应用', value: insights.patrol.autoApplied },
                   { label: '静音步骤', value: insights.schedule.activeMutes },
                   { label: '待进化候选', value: insights.flywheel.pendingCandidates },
                 ].map((metric) => (
@@ -1916,6 +1928,12 @@ export function PersonalView() {
                       ? '需要关注'
                       : '走势平稳'}
                 </Badge>
+                {insights.patrol.runs > 0 && (
+                  <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                    巡检采用率 {insights.patrol.autoApplyRate}%
+                    {' '}· 待处理 {insights.patrol.waiting}
+                  </Badge>
+                )}
                 <span className="text-muted-foreground">
                   本周完成率 {insights.weekly.current.completionRate}%（完成 {insights.weekly.current.done} / 跳过 {insights.weekly.current.skipped}）
                   · 上周 {insights.weekly.previous.completionRate}%

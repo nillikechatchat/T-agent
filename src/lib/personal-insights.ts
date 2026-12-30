@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { assessPersonalWeeklyRiskWithMoonBit } from '@/lib/constraint/moonbit-runtime'
+import { getInboxPatrolHistory } from '@/lib/personal-inbox-patrol'
 import { resolveActiveScheduleMutes } from '@/lib/personal-schedule-mutes'
 
 export interface DailyPlanTrendEntry {
@@ -56,6 +57,17 @@ export interface PersonalInsights {
     acceptedBlocks: number
     activeMutes: number
   }
+  patrol: {
+    runs: number
+    scanned: number
+    triaged: number
+    autoApplied: number
+    pendingConfirm: number
+    applyCandidates: number
+    waiting: number
+    autoApplyRate: number
+    lastRunAt: string
+  }
   flywheel: {
     pendingCandidates: number
     byCategory: Array<{ category: string; count: number }>
@@ -95,6 +107,7 @@ export function derivePersonalInsights(input: {
   inbox: PersonalInsights['inbox']
   goals: PersonalInsights['goals']
   schedule: PersonalInsights['schedule']
+  patrol?: PersonalInsights['patrol']
   flywheel: PersonalInsights['flywheel']
   weeklyMessage?: string
 }): string[] {
@@ -117,6 +130,16 @@ export function derivePersonalInsights(input: {
   }
   if (input.inbox.convertedToTasks > 0) {
     lines.push(`${input.inbox.convertedToTasks} 条收件箱事件已转为任务并进入执行队列`)
+  }
+  if (input.patrol && input.patrol.runs > 0) {
+    const waiting = input.patrol.waiting
+    if (waiting > 0) {
+      lines.push(`最近 ${input.patrol.runs} 次巡检自动应用 ${input.patrol.autoApplied} 条，仍有 ${waiting} 条建议待处理`)
+    } else if (input.patrol.autoApplied > 0) {
+      lines.push(`最近 ${input.patrol.runs} 次巡检自动应用 ${input.patrol.autoApplied} 条低风险建议并回流 RSI`)
+    } else {
+      lines.push(`最近 ${input.patrol.runs} 次巡检完成 ${input.patrol.triaged} 条分诊，暂无待确认建议`)
+    }
   }
   if (input.flywheel.pendingCandidates > 0) {
     lines.push(`${input.flywheel.pendingCandidates} 条评估候选待进入下一轮进化评估`)
@@ -195,7 +218,7 @@ export async function buildPersonalInsights(
     todayKeys.push(localDateKey(day))
   }
 
-  const [planItems, pendingInbox, doneInbox, archivedInbox, activeGoals, completedSteps, acceptedBlocks, mutes, pendingCandidates, groupedCandidates, pendingList] = await Promise.all([
+  const [planItems, pendingInbox, doneInbox, archivedInbox, activeGoals, completedSteps, acceptedBlocks, mutes, pendingCandidates, groupedCandidates, pendingList, patrolHistory] = await Promise.all([
     db.personalInboxItem.findMany({
       where: {
         agentId,
@@ -238,6 +261,7 @@ export async function buildPersonalInsights(
       inputSummary: string
       createdAt: Date
     }>),
+    getInboxPatrolHistory(agentId, 10).catch(() => []),
   ])
 
   const planByDate = new Map<string, DailyPlanTrendEntry>()
@@ -297,6 +321,33 @@ export async function buildPersonalInsights(
     })
   }
   const weekly = compareWeeklyPlanProgress(comparisonDays)
+  const patrolRuns = patrolHistory.filter((entry) => {
+    const ranAt = new Date(entry.ranAt).getTime()
+    return Number.isFinite(ranAt) && ranAt >= windowStart.getTime()
+  })
+  const latestPatrol = patrolRuns[0] ?? patrolHistory[0]
+  const autoApplied = patrolRuns.reduce(
+    (total, entry) => total + Math.max(0, entry.autoApplied?.processed ?? 0),
+    0
+  )
+  const pendingPatrol = latestPatrol?.pendingConfirm.length ?? 0
+  const waitingPatrol = new Set([
+    ...(latestPatrol?.pendingConfirm.map((item) => item.itemId) ?? []),
+    ...(latestPatrol?.applyCandidates.map((item) => item.itemId) ?? []),
+  ]).size
+  const patrol = {
+    runs: patrolRuns.length,
+    scanned: patrolRuns.reduce((total, entry) => total + entry.scanned, 0),
+    triaged: patrolRuns.reduce((total, entry) => total + entry.triaged, 0),
+    autoApplied,
+    pendingConfirm: pendingPatrol,
+    applyCandidates: latestPatrol?.applyCandidates.length ?? 0,
+    waiting: waitingPatrol,
+    autoApplyRate: autoApplied + waitingPatrol === 0
+      ? 0
+      : Math.round((autoApplied / (autoApplied + waitingPatrol)) * 100),
+    lastRunAt: latestPatrol?.ranAt ?? '',
+  }
   const done = trend.filter((entry) => entry.outcome === 'done').length
   const skipped = trend.filter((entry) => entry.outcome === 'skip').length
   const judged = done + skipped
@@ -343,12 +394,14 @@ export async function buildPersonalInsights(
     inbox,
     goals,
     schedule,
+    patrol,
     flywheel,
     insights: derivePersonalInsights({
       dailyPlan: trend,
       inbox,
       goals,
       schedule,
+      patrol,
       flywheel,
       weeklyMessage: weekly.riskLevel === 'none' ? undefined : weekly.message,
     }),
