@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { listActiveActionStates } from '@/lib/personal-action-states'
+import { reviewPersonalCandidate } from '@/lib/personal-candidate-review'
 import { pushDailyPlanForAgent } from '@/lib/personal-daily-plan'
 import {
   loadDailyPlanConfig,
@@ -32,6 +33,7 @@ export type PersonalActionKind =
   | 'goal_confirm'
   | 'patrol_run'
   | 'patrol_policy'
+  | 'candidate_accept'
   | 'schedule_accept'
   | 'inbox_convert'
 
@@ -50,6 +52,7 @@ export interface PersonalNextAction {
     goalId?: string
     stepId?: string
     itemId?: string
+    candidateId?: string
   }
 }
 
@@ -137,7 +140,7 @@ export async function buildPersonalActions(
   }).catch(() => null)
   const ownerId = agent?.createdBy || ''
 
-  const [insights, schedule, goals, urgentItem, dailyConfig] = await Promise.all([
+  const [insights, schedule, goals, urgentItem, dailyConfig, pendingCandidate] = await Promise.all([
     buildPersonalInsights(agentId, { now, windowDays: 14 }),
     buildPersonalSchedule(agentId, { now, days: 2, focusMinutes: 50 }).catch(() => null),
     db.personalGoal.findMany({
@@ -156,6 +159,11 @@ export async function buildPersonalActions(
       select: { id: true, title: true, priority: true },
     }).catch(() => null),
     ownerId ? loadDailyPlanConfig(ownerId).catch(() => null) : Promise.resolve(null),
+    db.evaluationCandidate.findFirst({
+      where: { agentId, status: 'pending' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, category: true, inputSummary: true },
+    }).catch(() => null),
   ])
 
   const actions: PersonalNextAction[] = []
@@ -225,6 +233,21 @@ export async function buildPersonalActions(
         autoTask: policyRecommendation.autoTask,
       },
       target: {},
+    })
+  }
+
+  if (pendingCandidate) {
+    push({
+      id: `candidate-accept:${pendingCandidate.id}`,
+      key: `candidate_accept:${pendingCandidate.id}`,
+      kind: 'candidate_accept',
+      title: '接受待确认的 RSI 评测样本',
+      detail: `把「${pendingCandidate.category}」候选送入评测集并尝试推进进化飞轮：${pendingCandidate.inputSummary.slice(0, 100)}`,
+      priority: 'medium',
+      method: 'POST',
+      endpoint: `/api/agents/${agentId}/personal/insights/candidates/${pendingCandidate.id}`,
+      body: { action: 'accept' },
+      target: { candidateId: pendingCandidate.id },
     })
   }
 
@@ -459,6 +482,29 @@ export async function executePersonalAction(
         minPriority: savedPolicy.minPriority,
         autoArchive: savedPolicy.autoArchive,
         autoTask: savedPolicy.autoTask,
+      },
+    }
+  }
+
+  if (action.kind === 'candidate_accept') {
+    const candidateId = action.target.candidateId
+    if (!candidateId) return executionFailure('缺少评测候选标识')
+    const reviewed = await reviewPersonalCandidate({
+      agentId,
+      candidateId,
+      action: 'accept',
+      actor: 'personal-action',
+    })
+    if (!reviewed.ok) return executionFailure('候选不存在或已处理')
+    return {
+      ok: true,
+      actionId,
+      kind: action.kind,
+      result: {
+        candidateId,
+        evaluationCaseId: reviewed.evaluationCaseId,
+        datasetVersion: reviewed.datasetVersion,
+        advanced: reviewed.advanced === true,
       },
     }
   }

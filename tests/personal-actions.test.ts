@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   runInboxPatrolForAgent: vi.fn(),
   getInboxPatrolPolicy: vi.fn(),
   saveInboxPatrolPolicy: vi.fn(),
+  reviewPersonalCandidate: vi.fn(),
+  candidateFindFirst: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -25,6 +27,7 @@ vi.mock('@/lib/db', () => ({
     agent: { findUnique: mocks.agentFindUnique },
     personalGoal: { findMany: mocks.goalFindMany },
     personalInboxItem: { findFirst: mocks.inboxFindFirst },
+    evaluationCandidate: { findFirst: mocks.candidateFindFirst },
   },
 }))
 vi.mock('@/lib/personal-insights', () => ({
@@ -56,6 +59,9 @@ vi.mock('@/lib/personal-inbox-patrol', () => ({
   runInboxPatrolForAgent: mocks.runInboxPatrolForAgent,
   getInboxPatrolPolicy: mocks.getInboxPatrolPolicy,
   saveInboxPatrolPolicy: mocks.saveInboxPatrolPolicy,
+}))
+vi.mock('@/lib/personal-candidate-review', () => ({
+  reviewPersonalCandidate: mocks.reviewPersonalCandidate,
 }))
 
 import { buildPersonalActions, executePersonalAction } from '@/lib/personal-actions'
@@ -156,6 +162,7 @@ describe('personal next actions', () => {
     mocks.agentFindUnique.mockResolvedValue({ createdBy: 'user-1' })
     mocks.goalFindMany.mockResolvedValue([])
     mocks.inboxFindFirst.mockResolvedValue(null)
+    mocks.candidateFindFirst.mockResolvedValue(null)
     mocks.buildPersonalSchedule.mockResolvedValue({
       agentId: 'agent-1',
       timezone: 'UTC',
@@ -177,6 +184,13 @@ describe('personal next actions', () => {
       triaged: 1,
       pendingConfirm: [{ itemId: 'inbox-1' }],
       pushed: true,
+    })
+    mocks.reviewPersonalCandidate.mockResolvedValue({
+      ok: true,
+      action: 'accept',
+      evaluationCaseId: 'case-1',
+      datasetVersion: 2,
+      advanced: true,
     })
     mockInsights()
   })
@@ -519,6 +533,49 @@ describe('personal next actions', () => {
       autoTask: true,
       maxPerRun: 10,
     }))
+  })
+
+  it('suggests and accepts a pending RSI evaluation candidate', async () => {
+    mocks.candidateFindFirst.mockResolvedValue({
+      id: 'cand-9',
+      category: 'personal_patrol_apply',
+      inputSummary: '巡检应用样本',
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'candidate_accept')
+
+    expect(mocks.candidateFindFirst).toHaveBeenCalledWith({
+      where: { agentId: 'agent-1', status: 'pending' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, category: true, inputSummary: true },
+    })
+    expect(action).toEqual(expect.objectContaining({
+      priority: 'medium',
+      method: 'POST',
+      endpoint: '/api/agents/agent-1/personal/insights/candidates/cand-9',
+      body: { action: 'accept' },
+      target: { candidateId: 'cand-9' },
+    }))
+
+    const outcome = await executePersonalAction('agent-1', action!.id, { now })
+    expect(outcome).toEqual({
+      ok: true,
+      actionId: action!.id,
+      kind: 'candidate_accept',
+      result: {
+        candidateId: 'cand-9',
+        evaluationCaseId: 'case-1',
+        datasetVersion: 2,
+        advanced: true,
+      },
+    })
+    expect(mocks.reviewPersonalCandidate).toHaveBeenCalledWith({
+      agentId: 'agent-1',
+      candidateId: 'cand-9',
+      action: 'accept',
+      actor: 'personal-action',
+    })
   })
 
   it('orders actions by priority and caps the list at six', async () => {
