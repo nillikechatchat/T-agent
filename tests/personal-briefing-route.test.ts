@@ -60,23 +60,29 @@ describe('personal briefing delivery route', () => {
   })
 
   it('clamps the window and stores a deterministic briefing snapshot', async () => {
-    const response = await POST(request('/api/agents/agent-1/personal/briefings?windowHours=999'), params())
-    expect(response.status).toBe(201)
-    expect(personalAgent.buildPersonalBrief).toHaveBeenCalledWith('agent-1', {
-      now: expect.any(Date),
-      windowHours: 72,
-    })
-    expect(personalInbox.upsertInboxItem).toHaveBeenCalledWith(expect.objectContaining({
-      agentId: 'agent-1',
-      source: 'manual',
-      externalId: 'briefing:2026-12-30',
-      kind: 'task',
-      priority: 'high',
-      summary: '先处理逾期任务；接受上午专注块',
-      metadata: expect.objectContaining({ type: 'personal_briefing', windowHours: 72 }),
-    }))
-    await expect(response.json()).resolves.toEqual(expect.objectContaining({
-      item: expect.objectContaining({ id: 'inbox-briefing' }),
-    }))
+    vi.useFakeTimers()
+    vi.setSystemTime(now)
+    try {
+      const response = await POST(request('/api/agents/agent-1/personal/briefings?windowHours=999'), params())
+      expect(response.status).toBe(201)
+      expect(personalAgent.buildPersonalBrief).toHaveBeenCalledWith('agent-1', {
+        now: expect.any(Date),
+        windowHours: 72,
+      })
+      expect(personalInbox.upsertInboxItem).toHaveBeenCalledWith(expect.objectContaining({
+        agentId: 'agent-1',
+        source: 'manual',
+        externalId: 'briefing:2026-12-30',
+        kind: 'task',
+        priority: 'high',
+        summary: '先处理逾期任务；接受上午专注块',
+        metadata: expect.objectContaining({ type: 'personal_briefing', windowHours: 72 }),
+      }))
+      await expect(response.json()).resolves.toEqual(expect.objectContaining({
+        item: expect.objectContaining({ id: 'inbox-briefing' }),
+      }))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
