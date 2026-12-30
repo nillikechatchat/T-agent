@@ -215,8 +215,8 @@ describe('personal insights', () => {
         task: { applied: 1, waiting: 1, adoptionRate: 50 },
       },
       bySource: [
-        { source: 'email', applied: 2, waiting: 1 },
-        { source: 'matrix', applied: 1, waiting: 1 },
+        { source: 'email', applied: 2, waiting: 1, adoptionRate: 67 },
+        { source: 'matrix', applied: 1, waiting: 1, adoptionRate: 50 },
       ],
       recommendation: {
         minPriority: 'high',
@@ -225,6 +225,41 @@ describe('personal insights', () => {
         currentMinPriority: 'high',
         autoArchive: true,
         autoTask: true,
+        currentAutoArchive: true,
+        currentAutoTask: true,
+        archive: {
+          minPriority: 'high',
+          currentMinPriority: 'high',
+          reasonCode: 'balanced',
+          confidence: 30,
+        },
+        task: {
+          minPriority: 'high',
+          currentMinPriority: 'high',
+          reasonCode: 'insufficient_data',
+          confidence: 30,
+        },
+        sources: [
+          {
+            source: 'email',
+            applied: 2,
+            waiting: 1,
+            minPriority: 'high',
+            currentMinPriority: 'high',
+            reasonCode: 'balanced',
+            confidence: 30,
+          },
+          {
+            source: 'matrix',
+            applied: 1,
+            waiting: 1,
+            minPriority: 'high',
+            currentMinPriority: 'high',
+            reasonCode: 'insufficient_data',
+            confidence: 30,
+          },
+        ],
+        sourceMinPriority: [],
       },
     })
     expect(insights.flywheel.pendingCandidates).toBe(9)
@@ -324,6 +359,89 @@ describe('personal insights', () => {
     expect(insights.weekly.riskLevel).toBe('risk')
     expect(insights.weekly.message).toContain('较上周下降 100 个百分点')
     expect(insights.insights[0]).toBe(insights.weekly.message)
+  })
+
+  it('recommends fine-grained action and source thresholds from patrol outcomes', async () => {
+    const pendingArchive = Array.from({ length: 6 }, (_, index) => ({
+      itemId: `inbox-${index}`,
+      title: `广告 ${index}`,
+      priority: 'high' as const,
+      actionType: 'archive' as const,
+      summary: '',
+      reason: 'archive',
+      source: 'email',
+      duplicateOf: '',
+      linkedGoalId: '',
+      hasReplyDraft: false,
+    }))
+    mocks.getInboxPatrolOverview.mockResolvedValue({
+      policy: {
+        enabled: true,
+        minPriority: 'high',
+        autoArchive: true,
+        autoTask: true,
+        archiveMinPriority: 'high',
+        taskMinPriority: 'high',
+        sourceMinPriority: {},
+        maxPerRun: 10,
+      },
+      history: [{
+        agentId: 'agent-1',
+        dateKey: '2026-12-29',
+        ranAt: '2026-12-29T09:00:00.000Z',
+        scanned: 11,
+        triaged: 6,
+        failed: 0,
+        remainingUntriaged: 0,
+        pendingConfirm: [],
+        applyCandidates: pendingArchive,
+        counts: {},
+        pushed: false,
+        autoApplied: {
+          processed: 6,
+          archived: 1,
+          tasksCreated: 5,
+          skipped: 0,
+          failed: 0,
+          byAction: { archive: 1, task: 5 },
+          bySource: { email: 1, matrix: 5 },
+        },
+      }],
+    })
+
+    const insights = await buildPersonalInsights('agent-1', { now, windowDays: 7 })
+
+    expect(insights.patrol.bySource).toEqual([
+      { source: 'email', applied: 1, waiting: 6, adoptionRate: 14 },
+      { source: 'matrix', applied: 5, waiting: 0, adoptionRate: 100 },
+    ])
+    expect(insights.patrol.recommendation).toEqual(expect.objectContaining({
+      minPriority: 'high',
+      reasonCode: 'balanced',
+      confidence: 85,
+      archive: {
+        minPriority: 'medium',
+        currentMinPriority: 'high',
+        reasonCode: 'coverage_gap',
+        confidence: 30,
+      },
+      task: {
+        minPriority: 'high',
+        currentMinPriority: 'high',
+        reasonCode: 'balanced',
+        confidence: 50,
+      },
+      sourceMinPriority: [{ source: 'email', minPriority: 'medium' }],
+    }))
+    expect(insights.patrol.recommendation.sources[0]).toEqual(expect.objectContaining({
+      source: 'email',
+      applied: 1,
+      waiting: 6,
+      minPriority: 'medium',
+      currentMinPriority: 'high',
+      reasonCode: 'coverage_gap',
+      confidence: 30,
+    }))
   })
 
   it('compares weekly buckets with watch and low-rate rules', () => {

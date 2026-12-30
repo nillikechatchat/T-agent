@@ -7,6 +7,10 @@ import {
   DEFAULT_INBOX_PATROL_POLICY,
   getInboxPatrolOverview,
 } from '@/lib/personal-inbox-patrol'
+import {
+  inboxPatrolRecommendationConfidence,
+  type InboxPatrolPolicyRecommendation,
+} from '@/lib/personal-patrol-policy'
 import { resolveActiveScheduleMutes } from '@/lib/personal-schedule-mutes'
 
 export interface DailyPlanTrendEntry {
@@ -78,15 +82,13 @@ export interface PersonalInsights {
       archive: { applied: number; waiting: number; adoptionRate: number }
       task: { applied: number; waiting: number; adoptionRate: number }
     }
-    bySource: Array<{ source: string; applied: number; waiting: number }>
-    recommendation: {
-      minPriority: 'urgent' | 'high' | 'medium' | 'low'
-      reasonCode: string
-      confidence: number
-      currentMinPriority: 'urgent' | 'high' | 'medium' | 'low'
-      autoArchive: boolean
-      autoTask: boolean
-    }
+    bySource: Array<{
+      source: string
+      applied: number
+      waiting: number
+      adoptionRate: number
+    }>
+    recommendation: InboxPatrolPolicyRecommendation
   }
   flywheel: {
     pendingCandidates: number
@@ -168,11 +170,13 @@ export function derivePersonalInsights(input: {
       lines.push(`最近 ${input.patrol.runs} 次巡检完成 ${input.patrol.triaged} 条分诊，暂无待确认建议`)
     }
     const recommendation = input.patrol.recommendation
-    if (
-      recommendation.minPriority !== recommendation.currentMinPriority
-      && recommendation.confidence >= 45
-    ) {
-      lines.push(`巡检建议将自动应用阈值调整为${PRIORITY_LABELS[recommendation.minPriority] || recommendation.minPriority}（置信度 ${recommendation.confidence}%）`)
+    const recommendationConfidence = inboxPatrolRecommendationConfidence(recommendation)
+    if (recommendationConfidence >= 45) {
+      if (recommendation.minPriority !== recommendation.currentMinPriority) {
+        lines.push(`巡检建议将自动应用阈值调整为${PRIORITY_LABELS[recommendation.minPriority] || recommendation.minPriority}（置信度 ${recommendationConfidence}%）`)
+      } else {
+        lines.push(`巡检建议采用细粒度自动应用策略（置信度 ${recommendationConfidence}%）`)
+      }
     }
   }
   if (input.flywheel.pendingCandidates > 0) {
@@ -418,6 +422,9 @@ export async function buildPersonalInsights(
       (appliedBySource.get('unknown') ?? 0) + autoApplied - attributedBySource
     )
   }
+  const adoptionRate = (applied: number, waiting: number) => (
+    applied + waiting === 0 ? 0 : Math.round((applied / (applied + waiting)) * 100)
+  )
   const bySource = Array.from(new Set([
     ...appliedBySource.keys(),
     ...waitingBySource.keys(),
@@ -425,13 +432,14 @@ export async function buildPersonalInsights(
     source,
     applied: appliedBySource.get(source) ?? 0,
     waiting: waitingBySource.get(source) ?? 0,
+    adoptionRate: adoptionRate(
+      appliedBySource.get(source) ?? 0,
+      waitingBySource.get(source) ?? 0
+    ),
   })).sort((left, right) => (
     right.applied + right.waiting - left.applied - left.waiting
     || left.source.localeCompare(right.source)
   )).slice(0, 6)
-  const adoptionRate = (applied: number, waiting: number) => (
-    applied + waiting === 0 ? 0 : Math.round((applied / (applied + waiting)) * 100)
-  )
   const recommendation = recommendPatrolPolicyWithMoonBit({
     autoEnabled: patrolPolicy.enabled,
     currentMinPriority: patrolPolicy.minPriority,
@@ -439,6 +447,18 @@ export async function buildPersonalInsights(
     taskApplied: appliedTask,
     archiveWaiting: waitingArchive,
     taskWaiting: waitingTask,
+    currentAutoArchive: patrolPolicy.autoArchive,
+    currentAutoTask: patrolPolicy.autoTask,
+    currentArchiveMinPriority: patrolPolicy.archiveMinPriority ?? patrolPolicy.minPriority,
+    currentTaskMinPriority: patrolPolicy.taskMinPriority ?? patrolPolicy.minPriority,
+    currentSourceThresholds: Object.entries(patrolPolicy.sourceMinPriority ?? {}).map(
+      ([source, minPriority]) => ({ source, minPriority })
+    ),
+    sourceStats: bySource.map((entry) => ({
+      source: entry.source,
+      applied: entry.applied,
+      waiting: entry.waiting,
+    })),
   })
   const patrol = {
     runs: patrolRuns.length,
@@ -466,14 +486,7 @@ export async function buildPersonalInsights(
       },
     },
     bySource,
-    recommendation: {
-      minPriority: recommendation.minPriority as PersonalInsights['patrol']['recommendation']['minPriority'],
-      reasonCode: recommendation.reasonCode,
-      confidence: recommendation.confidence,
-      currentMinPriority: patrolPolicy.minPriority,
-      autoArchive: recommendation.autoArchive,
-      autoTask: recommendation.autoTask,
-    },
+    recommendation,
   }
   const done = trend.filter((entry) => entry.outcome === 'done').length
   const skipped = trend.filter((entry) => entry.outcome === 'skip').length

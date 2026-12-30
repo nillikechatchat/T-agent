@@ -755,6 +755,7 @@ pub fn selectPersonalPatrolPendingJson(
           priority: jsonString(jsonField(item, "priority")).unwrap_or("medium"),
           action: jsonString(jsonField(item, "action")).unwrap_or(""),
           duplicate: jsonBool(jsonField(item, "duplicate")).unwrap_or(false),
+          source: jsonString(jsonField(item, "source")).unwrap_or(""),
         })
       }
     _ => ()
@@ -772,9 +773,56 @@ pub fn selectPersonalPatrolPendingJson(
 }
 
 ///|
+fn parsePersonalPatrolSourceThresholds(
+  value : Json?,
+) -> Array[@constraint.PersonalPatrolSourceThreshold] {
+  let thresholds : Array[@constraint.PersonalPatrolSourceThreshold] = []
+  match value {
+    Some(Json::Array(items)) =>
+      for item in items {
+        if thresholds.length() < 20 {
+          let source = jsonString(jsonField(item, "source")).unwrap_or("")
+          let minPriority = jsonString(jsonField(item, "minPriority")).unwrap_or("")
+          if source != "" && minPriority != "" {
+            thresholds.push({ source, minPriority })
+          }
+        }
+      }
+    _ => ()
+  }
+  thresholds
+}
+
+///|
+fn parsePersonalPatrolSourceStats(
+  value : Json?,
+) -> Array[@constraint.PersonalPatrolSourceStat] {
+  let stats : Array[@constraint.PersonalPatrolSourceStat] = []
+  match value {
+    Some(Json::Array(items)) =>
+      for item in items {
+        if stats.length() < 20 {
+          let source = jsonString(jsonField(item, "source")).unwrap_or("")
+          if source != "" {
+            stats.push({
+              source,
+              applied: jsonInt(jsonField(item, "applied"), 0),
+              waiting: jsonInt(jsonField(item, "waiting"), 0),
+            })
+          }
+        }
+      }
+    _ => ()
+  }
+  stats
+}
+
+///|
 pub fn selectPersonalPatrolAutoApplyJson(
   itemsJson : String,
-  minPriority : String,
+  archiveMinPriority : String,
+  taskMinPriority : String,
+  sourceThresholdsJson : String,
   allowArchive : Bool,
   allowTask : Bool,
   limit : Int32,
@@ -789,13 +837,18 @@ pub fn selectPersonalPatrolAutoApplyJson(
           priority: jsonString(jsonField(item, "priority")).unwrap_or("medium"),
           action: jsonString(jsonField(item, "action")).unwrap_or(""),
           duplicate: jsonBool(jsonField(item, "duplicate")).unwrap_or(false),
+          source: jsonString(jsonField(item, "source")).unwrap_or(""),
         })
       }
     _ => ()
   }
+  let parsedThresholds = Some(@json.parse(sourceThresholdsJson)) catch { _ => None }
+  let sourceThresholds = parsePersonalPatrolSourceThresholds(parsedThresholds)
   let ids = @constraint.selectPersonalPatrolAutoApply(
     items,
-    minPriority,
+    archiveMinPriority,
+    taskMinPriority,
+    sourceThresholds,
     allowArchive,
     allowTask,
     limit,
@@ -808,28 +861,75 @@ pub fn selectPersonalPatrolAutoApplyJson(
 }
 
 ///|
+fn patrolThresholdRecommendationToJson(
+  value : @constraint.PersonalPatrolThresholdRecommendation,
+) -> Json {
+  let fields : Map[String, Json] = Map([])
+  fields.set("minPriority", Json::string(value.minPriority))
+  fields.set("currentMinPriority", Json::string(value.currentMinPriority))
+  fields.set("reasonCode", Json::string(value.reasonCode))
+  fields.set("confidence", Json::number(value.confidence.to_double()))
+  Json::object(fields)
+}
+
+///|
 pub fn recommendPersonalPatrolPolicyJson(
-  autoEnabled : Bool,
-  currentMinPriority : String,
-  archiveApplied : Int32,
-  taskApplied : Int32,
-  archiveWaiting : Int32,
-  taskWaiting : Int32,
+  inputJson : String,
 ) -> String {
+  let parsed = Some(@json.parse(inputJson)) catch { _ => None }
+  let input = parsed.unwrap_or(Json::null())
   let result = @constraint.recommendPersonalPatrolPolicy({
-    autoEnabled,
-    currentMinPriority,
-    archiveApplied,
-    taskApplied,
-    archiveWaiting,
-    taskWaiting,
+    autoEnabled: jsonBool(jsonField(input, "autoEnabled")).unwrap_or(false),
+    currentMinPriority: jsonString(jsonField(input, "currentMinPriority")).unwrap_or("high"),
+    archiveApplied: jsonInt(jsonField(input, "archiveApplied"), 0),
+    taskApplied: jsonInt(jsonField(input, "taskApplied"), 0),
+    archiveWaiting: jsonInt(jsonField(input, "archiveWaiting"), 0),
+    taskWaiting: jsonInt(jsonField(input, "taskWaiting"), 0),
+    currentAutoArchive: jsonBool(jsonField(input, "currentAutoArchive")).unwrap_or(true),
+    currentAutoTask: jsonBool(jsonField(input, "currentAutoTask")).unwrap_or(true),
+    currentArchiveMinPriority: jsonString(
+      jsonField(input, "currentArchiveMinPriority"),
+    ).unwrap_or("high"),
+    currentTaskMinPriority: jsonString(
+      jsonField(input, "currentTaskMinPriority"),
+    ).unwrap_or("high"),
+    currentSourceThresholds: parsePersonalPatrolSourceThresholds(
+      jsonField(input, "currentSourceThresholds"),
+    ),
+    sourceStats: parsePersonalPatrolSourceStats(jsonField(input, "sourceStats")),
   })
+  let sourceRows : Array[Json] = []
+  for source in result.sources {
+    let sourceFields : Map[String, Json] = Map([])
+    sourceFields.set("source", Json::string(source.source))
+    sourceFields.set("applied", Json::number(source.applied.to_double()))
+    sourceFields.set("waiting", Json::number(source.waiting.to_double()))
+    sourceFields.set("minPriority", Json::string(source.minPriority))
+    sourceFields.set("currentMinPriority", Json::string(source.currentMinPriority))
+    sourceFields.set("reasonCode", Json::string(source.reasonCode))
+    sourceFields.set("confidence", Json::number(source.confidence.to_double()))
+    sourceRows.push(Json::object(sourceFields))
+  }
+  let sourceThresholdRows : Array[Json] = []
+  for threshold in result.sourceMinPriority {
+    let thresholdFields : Map[String, Json] = Map([])
+    thresholdFields.set("source", Json::string(threshold.source))
+    thresholdFields.set("minPriority", Json::string(threshold.minPriority))
+    sourceThresholdRows.push(Json::object(thresholdFields))
+  }
   let fields : Map[String, Json] = Map([])
   fields.set("minPriority", Json::string(result.minPriority))
   fields.set("reasonCode", Json::string(result.reasonCode))
   fields.set("confidence", Json::number(result.confidence.to_double()))
+  fields.set("currentMinPriority", Json::string(result.currentMinPriority))
   fields.set("autoArchive", Json::boolean(result.autoArchive))
   fields.set("autoTask", Json::boolean(result.autoTask))
+  fields.set("currentAutoArchive", Json::boolean(result.currentAutoArchive))
+  fields.set("currentAutoTask", Json::boolean(result.currentAutoTask))
+  fields.set("archive", patrolThresholdRecommendationToJson(result.archive))
+  fields.set("task", patrolThresholdRecommendationToJson(result.task))
+  fields.set("sources", Json::array(sourceRows))
+  fields.set("sourceMinPriority", Json::array(sourceThresholdRows))
   Json::object(fields).stringify()
 }
 
@@ -855,8 +955,8 @@ extern "js" fn publishBridge(
   selectTriagePushResults : (String, Int32) -> String,
   selectPatrolTriageIds : (String, Int32) -> String,
   selectPatrolPending : (String, Int32) -> String,
-  selectPatrolAutoApply : (String, String, Bool, Bool, Int32) -> String,
-  recommendPatrolPolicy : (Bool, String, Int32, Int32, Int32, Int32) -> String,
+  selectPatrolAutoApply : (String, String, String, String, Bool, Bool, Int32) -> String,
+  recommendPatrolPolicy : (String) -> String,
 ) -> Unit =
   #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy) {
   #|   globalThis.__tagentMoonbitConstraints = {

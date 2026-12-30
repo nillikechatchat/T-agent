@@ -63,7 +63,7 @@ pub fn selectOptimalRoute(Array[RouteCandidateMetrics], String, String) -> Route
 
 pub fn selectPersonalInboxPushAlerts(Array[PersonalInboxPushCandidate], Int32) -> Array[PersonalInboxPushAlert]
 
-pub fn selectPersonalPatrolAutoApply(Array[PersonalPatrolPendingItem], String, Bool, Bool, Int32) -> Array[String]
+pub fn selectPersonalPatrolAutoApply(Array[PersonalPatrolPendingItem], String, String, Array[PersonalPatrolSourceThreshold], Bool, Bool, Int32) -> Array[String]
 
 pub fn selectPersonalPatrolPending(Array[PersonalPatrolPendingItem], Int32) -> Array[PersonalTriagePushResult]
 
@@ -227,6 +227,7 @@ pub(all) struct PersonalPatrolPendingItem {
   priority : String
   action : String
   duplicate : Bool
+  source : String
 }
 
 pub(all) struct PersonalPatrolPolicyInput {
@@ -236,14 +237,55 @@ pub(all) struct PersonalPatrolPolicyInput {
   taskApplied : Int32
   archiveWaiting : Int32
   taskWaiting : Int32
+  currentAutoArchive : Bool
+  currentAutoTask : Bool
+  currentArchiveMinPriority : String
+  currentTaskMinPriority : String
+  currentSourceThresholds : Array[PersonalPatrolSourceThreshold]
+  sourceStats : Array[PersonalPatrolSourceStat]
 }
 
 pub(all) struct PersonalPatrolPolicyRecommendation {
   minPriority : String
   reasonCode : String
   confidence : Int32
+  currentMinPriority : String
   autoArchive : Bool
   autoTask : Bool
+  currentAutoArchive : Bool
+  currentAutoTask : Bool
+  archive : PersonalPatrolThresholdRecommendation
+  task : PersonalPatrolThresholdRecommendation
+  sources : Array[PersonalPatrolSourceRecommendation]
+  sourceMinPriority : Array[PersonalPatrolSourceThreshold]
+}
+
+pub(all) struct PersonalPatrolSourceRecommendation {
+  source : String
+  applied : Int32
+  waiting : Int32
+  minPriority : String
+  currentMinPriority : String
+  reasonCode : String
+  confidence : Int32
+}
+
+pub(all) struct PersonalPatrolSourceStat {
+  source : String
+  applied : Int32
+  waiting : Int32
+}
+
+pub(all) struct PersonalPatrolSourceThreshold {
+  source : String
+  minPriority : String
+}
+
+pub(all) struct PersonalPatrolThresholdRecommendation {
+  minPriority : String
+  currentMinPriority : String
+  reasonCode : String
+  confidence : Int32
 }
 
 pub(all) struct PersonalPatrolTriageCandidate {

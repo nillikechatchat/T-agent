@@ -434,6 +434,13 @@ pub(all) struct PersonalPatrolPendingItem {
   priority : String
   action : String
   duplicate : Bool
+  source : String
+}
+
+///|
+pub(all) struct PersonalPatrolSourceThreshold {
+  source : String
+  minPriority : String
 }
 
 ///|
@@ -530,13 +537,14 @@ pub fn selectPersonalPatrolPending(
 ///|
 pub fn selectPersonalPatrolAutoApply(
   items : Array[PersonalPatrolPendingItem],
-  minPriority : String,
+  archiveMinPriority : String,
+  taskMinPriority : String,
+  sourceThresholds : Array[PersonalPatrolSourceThreshold],
   allowArchive : Bool,
   allowTask : Bool,
   limit : Int32,
 ) -> Array[String] {
   let maxItems = clampInt(limit, 1, 10)
-  let threshold = priorityBase(minPriority)
   let mut sorted : Array[RankedPushItem] = []
   let mut index = 0
   for item in items {
@@ -551,6 +559,20 @@ pub fn selectPersonalPatrolAutoApply(
       allowTask
     } else {
       false
+    }
+    let actionThreshold = if action == "archive" {
+      archiveMinPriority
+    } else {
+      taskMinPriority
+    }
+    let mut threshold = priorityBase(actionThreshold)
+    for sourceThreshold in sourceThresholds {
+      if sourceThreshold.source == item.source {
+        let candidate = priorityBase(sourceThreshold.minPriority)
+        if candidate > threshold {
+          threshold = candidate
+        }
+      }
     }
     if allowed && priorityBase(item.priority) >= threshold {
       sorted = insertRankedPush(sorted, {
@@ -572,6 +594,32 @@ pub fn selectPersonalPatrolAutoApply(
 }
 
 ///|
+pub(all) struct PersonalPatrolThresholdRecommendation {
+  minPriority : String
+  currentMinPriority : String
+  reasonCode : String
+  confidence : Int32
+}
+
+///|
+pub(all) struct PersonalPatrolSourceStat {
+  source : String
+  applied : Int32
+  waiting : Int32
+}
+
+///|
+pub(all) struct PersonalPatrolSourceRecommendation {
+  source : String
+  applied : Int32
+  waiting : Int32
+  minPriority : String
+  currentMinPriority : String
+  reasonCode : String
+  confidence : Int32
+}
+
+///|
 pub(all) struct PersonalPatrolPolicyInput {
   autoEnabled : Bool
   currentMinPriority : String
@@ -579,6 +627,12 @@ pub(all) struct PersonalPatrolPolicyInput {
   taskApplied : Int32
   archiveWaiting : Int32
   taskWaiting : Int32
+  currentAutoArchive : Bool
+  currentAutoTask : Bool
+  currentArchiveMinPriority : String
+  currentTaskMinPriority : String
+  currentSourceThresholds : Array[PersonalPatrolSourceThreshold]
+  sourceStats : Array[PersonalPatrolSourceStat]
 }
 
 ///|
@@ -586,8 +640,15 @@ pub(all) struct PersonalPatrolPolicyRecommendation {
   minPriority : String
   reasonCode : String
   confidence : Int32
+  currentMinPriority : String
   autoArchive : Bool
   autoTask : Bool
+  currentAutoArchive : Bool
+  currentAutoTask : Bool
+  archive : PersonalPatrolThresholdRecommendation
+  task : PersonalPatrolThresholdRecommendation
+  sources : Array[PersonalPatrolSourceRecommendation]
+  sourceMinPriority : Array[PersonalPatrolSourceThreshold]
 }
 
 ///|
@@ -601,27 +662,26 @@ fn lowerPriority(priority : String) -> String {
 }
 
 ///|
-pub fn recommendPersonalPatrolPolicy(
-  input : PersonalPatrolPolicyInput,
-) -> PersonalPatrolPolicyRecommendation {
-  let applied = input.archiveApplied + input.taskApplied
-  let waiting = input.archiveWaiting + input.taskWaiting
+fn recommendPersonalPatrolThreshold(
+  applied : Int32,
+  waiting : Int32,
+  currentMinPriority : String,
+  autoEnabled : Bool,
+) -> PersonalPatrolThresholdRecommendation {
   let sample = applied + waiting
-  if !input.autoEnabled {
+  if !autoEnabled {
     {
-      minPriority: input.currentMinPriority,
+      minPriority: currentMinPriority,
+      currentMinPriority,
       reasonCode: "policy_disabled",
       confidence: 0,
-      autoArchive: false,
-      autoTask: false,
     }
   } else if sample < 3 {
     {
-      minPriority: input.currentMinPriority,
+      minPriority: currentMinPriority,
+      currentMinPriority,
       reasonCode: "insufficient_data",
       confidence: sample * 15,
-      autoArchive: true,
-      autoTask: true,
     }
   } else if waiting >= 3 && (applied == 0 || waiting >= applied * 2) {
     let confidence = if waiting * 5 > 90 {
@@ -630,19 +690,131 @@ pub fn recommendPersonalPatrolPolicy(
       waiting * 5
     }
     {
-      minPriority: lowerPriority(input.currentMinPriority),
+      minPriority: lowerPriority(currentMinPriority),
+      currentMinPriority,
       reasonCode: "coverage_gap",
       confidence,
-      autoArchive: true,
-      autoTask: true,
     }
   } else {
     {
-      minPriority: input.currentMinPriority,
+      minPriority: currentMinPriority,
+      currentMinPriority,
       reasonCode: "balanced",
       confidence: if sample * 10 > 85 { 85 } else { sample * 10 },
-      autoArchive: true,
-      autoTask: true,
     }
+  }
+}
+
+///|
+fn sourceThresholdFor(
+  thresholds : Array[PersonalPatrolSourceThreshold],
+  source : String,
+) -> String? {
+  for threshold in thresholds {
+    if threshold.source == source {
+      return Some(threshold.minPriority)
+    }
+  }
+  None
+}
+
+///|
+fn hasSourceThreshold(
+  thresholds : Array[PersonalPatrolSourceThreshold],
+  source : String,
+) -> Bool {
+  for threshold in thresholds {
+    if threshold.source == source {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn appendSourceThreshold(
+  thresholds : Array[PersonalPatrolSourceThreshold],
+  source : String,
+  minPriority : String,
+) -> Unit {
+  if source == "" || hasSourceThreshold(thresholds, source) {
+    return ()
+  }
+  if thresholds.length() < 20 {
+    thresholds.push({ source, minPriority })
+  }
+}
+
+///|
+pub fn recommendPersonalPatrolPolicy(
+  input : PersonalPatrolPolicyInput,
+) -> PersonalPatrolPolicyRecommendation {
+  let globalDecision = recommendPersonalPatrolThreshold(
+    input.archiveApplied + input.taskApplied,
+    input.archiveWaiting + input.taskWaiting,
+    input.currentMinPriority,
+    input.autoEnabled,
+  )
+  let archiveDecision = recommendPersonalPatrolThreshold(
+    input.archiveApplied,
+    input.archiveWaiting,
+    input.currentArchiveMinPriority,
+    input.autoEnabled,
+  )
+  let taskDecision = recommendPersonalPatrolThreshold(
+    input.taskApplied,
+    input.taskWaiting,
+    input.currentTaskMinPriority,
+    input.autoEnabled,
+  )
+  let sourceRecommendations : Array[PersonalPatrolSourceRecommendation] = []
+  let sourceMinPriority : Array[PersonalPatrolSourceThreshold] = []
+  for stat in input.sourceStats {
+    if sourceRecommendations.length() >= 6 {
+      break
+    }
+    if stat.source != "" {
+      let configured = sourceThresholdFor(input.currentSourceThresholds, stat.source)
+      let currentMinPriority = configured.unwrap_or(input.currentMinPriority)
+      let decision = recommendPersonalPatrolThreshold(
+        stat.applied,
+        stat.waiting,
+        currentMinPriority,
+        input.autoEnabled,
+      )
+      sourceRecommendations.push({
+        source: stat.source,
+        applied: stat.applied,
+        waiting: stat.waiting,
+        minPriority: decision.minPriority,
+        currentMinPriority,
+        reasonCode: decision.reasonCode,
+        confidence: decision.confidence,
+      })
+      let shouldPersist = match configured {
+        Some(_) => true
+        None => decision.minPriority != currentMinPriority
+      }
+      if shouldPersist {
+        appendSourceThreshold(sourceMinPriority, stat.source, decision.minPriority)
+      }
+    }
+  }
+  for threshold in input.currentSourceThresholds {
+    appendSourceThreshold(sourceMinPriority, threshold.source, threshold.minPriority)
+  }
+  {
+    minPriority: globalDecision.minPriority,
+    reasonCode: globalDecision.reasonCode,
+    confidence: globalDecision.confidence,
+    currentMinPriority: input.currentMinPriority,
+    autoArchive: if input.autoEnabled { true } else { false },
+    autoTask: if input.autoEnabled { true } else { false },
+    currentAutoArchive: input.currentAutoArchive,
+    currentAutoTask: input.currentAutoTask,
+    archive: archiveDecision,
+    task: taskDecision,
+    sources: sourceRecommendations,
+    sourceMinPriority,
   }
 }

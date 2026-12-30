@@ -26,7 +26,7 @@ pub fn planWorkflowLayersJson(String, String) -> String
 
 pub fn rankPersonalActionsJson(String) -> String
 
-pub fn recommendPersonalPatrolPolicyJson(Bool, String, Int32, Int32, Int32, Int32) -> String
+pub fn recommendPersonalPatrolPolicyJson(String) -> String
 
 pub fn runDetectorJson(String, String) -> String
 
@@ -36,7 +36,7 @@ pub fn selectOptimalRouteJson(String, String, String) -> String
 
 pub fn selectPersonalInboxPushAlertsJson(String, Int32) -> String
 
-pub fn selectPersonalPatrolAutoApplyJson(String, String, Bool, Bool, Int32) -> String
+pub fn selectPersonalPatrolAutoApplyJson(String, String, String, String, Bool, Bool, Int32) -> String
 
 pub fn selectPersonalPatrolPendingJson(String, Int32) -> String
 

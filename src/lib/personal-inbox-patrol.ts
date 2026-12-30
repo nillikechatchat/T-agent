@@ -5,6 +5,12 @@ import {
 } from '@/lib/constraint/moonbit-runtime'
 import { db } from '@/lib/db'
 import {
+  DEFAULT_INBOX_PATROL_POLICY,
+  INBOX_PATROL_POLICY_MAX_PER_RUN,
+  normalizeInboxPatrolPolicy,
+  type InboxPatrolPolicy,
+} from '@/lib/personal-patrol-policy'
+import {
   applyInboxTriageBatch,
   triageInboxItem,
   type ApplyInboxTriageResult,
@@ -21,26 +27,16 @@ export const INBOX_PATROL_MAX_TRIAGE = 3
 export const INBOX_PATROL_MAX_PENDING = 5
 export const INBOX_PATROL_MAX_AGENTS = 20
 export const INBOX_PATROL_MAX_HISTORY = 10
-export const INBOX_PATROL_POLICY_MAX_PER_RUN = 10
 const STALE_TOLERANCE_MS = 10_000
 
 const PATROL_ACTIONS: readonly InboxTriageAction[] = ['reply', 'task', 'schedule', 'archive', 'merge']
 const PATROL_PRIORITIES: readonly InboxPriority[] = ['low', 'medium', 'high', 'urgent']
 
-export interface InboxPatrolPolicy {
-  enabled: boolean
-  minPriority: InboxPriority
-  autoArchive: boolean
-  autoTask: boolean
-  maxPerRun: number
-}
-
-export const DEFAULT_INBOX_PATROL_POLICY: InboxPatrolPolicy = {
-  enabled: false,
-  minPriority: 'high',
-  autoArchive: true,
-  autoTask: true,
-  maxPerRun: 3,
+export {
+  DEFAULT_INBOX_PATROL_POLICY,
+  INBOX_PATROL_POLICY_MAX_PER_RUN,
+  normalizeInboxPatrolPolicy,
+  type InboxPatrolPolicy,
 }
 
 export interface InboxPatrolAutoApplySummary {
@@ -145,29 +141,6 @@ export function inboxPatrolDateKey(now: Date): string {
 function clampInt(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min
   return Math.min(max, Math.max(min, Math.floor(value)))
-}
-
-export function normalizeInboxPatrolPolicy(value: unknown): InboxPatrolPolicy {
-  const record = value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {}
-  const minPriority = typeof record.minPriority === 'string'
-    && (PATROL_PRIORITIES as readonly string[]).includes(record.minPriority)
-    ? record.minPriority as InboxPriority
-    : DEFAULT_INBOX_PATROL_POLICY.minPriority
-  const rawMax = typeof record.maxPerRun === 'number' && Number.isFinite(record.maxPerRun)
-    ? Math.round(record.maxPerRun)
-    : DEFAULT_INBOX_PATROL_POLICY.maxPerRun
-  return {
-    enabled: record.enabled === true,
-    minPriority,
-    autoArchive: record.autoArchive !== false,
-    autoTask: record.autoTask !== false,
-    maxPerRun: Math.min(
-      INBOX_PATROL_POLICY_MAX_PER_RUN,
-      Math.max(1, rawMax)
-    ),
-  }
 }
 
 function readMetadata(raw: string | null | undefined): Record<string, unknown> {
@@ -819,8 +792,14 @@ export async function runInboxPatrolForAgent(
             priority: item.priority,
             action: item.actionType,
             duplicate: Boolean(item.duplicateOf),
+            source: item.source || 'unknown',
           })),
-          policy.minPriority,
+          policy.archiveMinPriority,
+          policy.taskMinPriority,
+          Object.entries(policy.sourceMinPriority).map(([source, minPriority]) => ({
+            source,
+            minPriority,
+          })),
           policy.autoArchive,
           policy.autoTask,
           policy.maxPerRun

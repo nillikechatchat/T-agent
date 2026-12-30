@@ -32,6 +32,12 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import {
+  buildInboxPatrolPolicyPatch,
+  inboxPatrolRecommendationConfidence,
+  type InboxPatrolPolicy,
+  type InboxPatrolPolicyRecommendation,
+} from '@/lib/personal-patrol-policy'
 import { useAppStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -146,14 +152,6 @@ interface InboxPatrolDigest {
     at: string
     error?: string
   }>
-}
-
-interface InboxPatrolPolicy {
-  enabled: boolean
-  minPriority: 'low' | 'medium' | 'high' | 'urgent'
-  autoArchive: boolean
-  autoTask: boolean
-  maxPerRun: number
 }
 
 interface ScheduleBlock {
@@ -451,15 +449,13 @@ interface PersonalInsights {
       archive: { applied: number; waiting: number; adoptionRate: number }
       task: { applied: number; waiting: number; adoptionRate: number }
     }
-    bySource: Array<{ source: string; applied: number; waiting: number }>
-    recommendation: {
-      minPriority: 'urgent' | 'high' | 'medium' | 'low'
-      reasonCode: string
-      confidence: number
-      currentMinPriority: 'urgent' | 'high' | 'medium' | 'low'
-      autoArchive: boolean
-      autoTask: boolean
-    }
+    bySource: Array<{
+      source: string
+      applied: number
+      waiting: number
+      adoptionRate: number
+    }>
+    recommendation: InboxPatrolPolicyRecommendation
   }
   flywheel: {
     pendingCandidates: number
@@ -599,6 +595,9 @@ export function PersonalView() {
     minPriority: 'high',
     autoArchive: true,
     autoTask: true,
+    archiveMinPriority: 'high',
+    taskMinPriority: 'high',
+    sourceMinPriority: {},
     maxPerRun: 3,
   })
   const [patrolPolicyBusy, setPatrolPolicyBusy] = useState(false)
@@ -752,6 +751,9 @@ export function PersonalView() {
             minPriority: 'high',
             autoArchive: true,
             autoTask: true,
+            archiveMinPriority: 'high',
+            taskMinPriority: 'high',
+            sourceMinPriority: {},
             maxPerRun: 3,
           } as InboxPatrolPolicy,
         })),
@@ -1830,6 +1832,22 @@ export function PersonalView() {
     return <div className="grid gap-4 lg:grid-cols-3">{[0, 1, 2].map((item) => <Skeleton key={item} className="h-40" />)}</div>
   }
 
+  const patrolRecommendation = insights?.patrol.recommendation ?? null
+  const patrolRecommendationConfidence = patrolRecommendation
+    ? Math.max(
+        patrolRecommendation.confidence,
+        patrolRecommendation.archive.confidence,
+        patrolRecommendation.task.confidence,
+        ...patrolRecommendation.sources.map((source) => source.confidence)
+      )
+    : 0
+  const patrolAdoptionConfidence = patrolRecommendation
+    ? inboxPatrolRecommendationConfidence(patrolRecommendation)
+    : 0
+  const patrolPolicyPatch = patrolRecommendation
+    ? buildInboxPatrolPolicyPatch(patrolRecommendation)
+    : null
+
   return (
     <div className="space-y-6">
       <section className="relative overflow-hidden rounded-2xl border border-blue-500/20 bg-gradient-to-br from-blue-500/10 via-cyan-500/5 to-transparent p-5 sm:p-6">
@@ -2372,6 +2390,34 @@ export function PersonalView() {
                       <option value="medium">中及以上</option>
                       <option value="low">全部优先级</option>
                     </select>
+                    <span className="text-muted-foreground">归档</span>
+                    <select
+                      value={patrolPolicy.archiveMinPriority ?? patrolPolicy.minPriority}
+                      onChange={(event) => setPatrolPolicy((config) => ({
+                        ...config,
+                        archiveMinPriority: event.target.value as InboxPatrolPolicy['archiveMinPriority'],
+                      }))}
+                      className="h-7 rounded border border-border bg-background px-1 text-[11px]"
+                    >
+                      <option value="urgent">紧急及以上</option>
+                      <option value="high">高及以上</option>
+                      <option value="medium">中及以上</option>
+                      <option value="low">全部优先级</option>
+                    </select>
+                    <span className="text-muted-foreground">转任务</span>
+                    <select
+                      value={patrolPolicy.taskMinPriority ?? patrolPolicy.minPriority}
+                      onChange={(event) => setPatrolPolicy((config) => ({
+                        ...config,
+                        taskMinPriority: event.target.value as InboxPatrolPolicy['taskMinPriority'],
+                      }))}
+                      className="h-7 rounded border border-border bg-background px-1 text-[11px]"
+                    >
+                      <option value="urgent">紧急及以上</option>
+                      <option value="high">高及以上</option>
+                      <option value="medium">中及以上</option>
+                      <option value="low">全部优先级</option>
+                    </select>
                     <span className="text-muted-foreground">单次最多</span>
                     <Input
                       type="number"
@@ -2393,38 +2439,56 @@ export function PersonalView() {
                       <Save className="mr-1 h-3 w-3" />保存策略
                     </Button>
                   </div>
-                  {insights && insights.patrol.runs > 0 && (
+                  {Object.keys(patrolPolicy.sourceMinPriority ?? {}).length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+                      <span>来源门槛</span>
+                      {Object.entries(patrolPolicy.sourceMinPriority).map(([source, minPriority]) => (
+                        <Badge key={source} variant="outline" className="h-4 px-1.5 text-[9px]">
+                          {INBOX_SOURCE_LABEL[source as InboxItem['source']] || source}
+                          {' '}{PATROL_PRIORITY_LABEL[minPriority]}
+                        </Badge>
+                      ))}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-5 px-1 text-[9px]"
+                        onClick={() => setPatrolPolicy((config) => ({
+                          ...config,
+                          sourceMinPriority: {},
+                        }))}
+                      >
+                        清空来源门槛
+                      </Button>
+                    </div>
+                  )}
+                  {insights && insights.patrol.runs > 0 && patrolRecommendation && patrolPolicyPatch && (
                     <div className="space-y-1 rounded-md border border-emerald-500/20 bg-emerald-500/5 p-2">
                       <div className="flex flex-wrap items-center gap-2 text-[10px]">
                         <span className="font-medium text-emerald-700 dark:text-emerald-400">
                           数据建议
                         </span>
                         <span className="text-muted-foreground">
-                          {PATROL_RECOMMENDATION_LABEL[insights.patrol.recommendation.reasonCode]
-                            || insights.patrol.recommendation.reasonCode}
-                          {' '}（置信度 {insights.patrol.recommendation.confidence}%）
+                          {PATROL_RECOMMENDATION_LABEL[patrolRecommendation.reasonCode]
+                            || patrolRecommendation.reasonCode}
+                          {' '}（最高置信度 {patrolRecommendationConfidence}%）
                         </span>
-                        {(insights.patrol.recommendation.minPriority !== patrolPolicy.minPriority
-                          || insights.patrol.recommendation.autoArchive !== patrolPolicy.autoArchive
-                          || insights.patrol.recommendation.autoTask !== patrolPolicy.autoTask)
-                          && insights.patrol.recommendation.confidence >= 45 && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-6 text-[10px]"
-                              onClick={() => void savePatrolPolicy({
-                                ...patrolPolicy,
-                                minPriority: insights.patrol.recommendation.minPriority,
-                                autoArchive: insights.patrol.recommendation.autoArchive,
-                                autoTask: insights.patrol.recommendation.autoTask,
-                              })}
-                              disabled={patrolPolicyBusy}
-                            >
-                              采用：{PATROL_PRIORITY_LABEL[insights.patrol.recommendation.minPriority]}
-                            </Button>
-                          )}
+                        {patrolAdoptionConfidence >= 45 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 text-[10px]"
+                            onClick={() => void savePatrolPolicy({ ...patrolPolicy, ...patrolPolicyPatch })}
+                            disabled={patrolPolicyBusy}
+                          >
+                            采用完整策略
+                          </Button>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                        <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                          全局 {PATROL_PRIORITY_LABEL[patrolRecommendation.minPriority]}
+                          {' '}· 置信度 {patrolRecommendation.confidence}%
+                        </Badge>
                         <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
                           归档 采用 {insights.patrol.byAction.archive.adoptionRate}%
                           {' '}· 应用 {insights.patrol.byAction.archive.applied}
@@ -2435,13 +2499,39 @@ export function PersonalView() {
                           {' '}· 应用 {insights.patrol.byAction.task.applied}
                           {' '}· 待处理 {insights.patrol.byAction.task.waiting}
                         </Badge>
+                        <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                          归档门槛 {PATROL_PRIORITY_LABEL[patrolRecommendation.archive.minPriority]}
+                          {patrolRecommendation.archive.minPriority !== patrolRecommendation.archive.currentMinPriority
+                            ? ` ← ${PATROL_PRIORITY_LABEL[patrolRecommendation.archive.currentMinPriority]}`
+                            : ''}
+                        </Badge>
+                        <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                          转任务门槛 {PATROL_PRIORITY_LABEL[patrolRecommendation.task.minPriority]}
+                          {patrolRecommendation.task.minPriority !== patrolRecommendation.task.currentMinPriority
+                            ? ` ← ${PATROL_PRIORITY_LABEL[patrolRecommendation.task.currentMinPriority]}`
+                            : ''}
+                        </Badge>
                         {insights.patrol.bySource.slice(0, 4).map((entry) => (
                           <span key={entry.source}>
                             {INBOX_SOURCE_LABEL[entry.source as InboxItem['source']] || entry.source}
                             {' '}{entry.applied}/{entry.applied + entry.waiting}
+                            {' '}· 采用 {entry.adoptionRate}%
                           </span>
                         ))}
                       </div>
+                      {patrolRecommendation.sources.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground">
+                          {patrolRecommendation.sources.slice(0, 4).map((entry) => (
+                            <span key={entry.source} className="rounded border border-border/70 px-1.5 py-0.5">
+                              {INBOX_SOURCE_LABEL[entry.source as InboxItem['source']] || entry.source}
+                              {' '}建议{PATROL_PRIORITY_LABEL[entry.minPriority]}
+                              {entry.minPriority !== entry.currentMinPriority
+                                ? `（当前${PATROL_PRIORITY_LABEL[entry.currentMinPriority]}，置信度 ${entry.confidence}%）`
+                                : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

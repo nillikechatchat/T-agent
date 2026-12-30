@@ -283,10 +283,10 @@ test "personal patrol selects untriaged or stale candidates within limit" {
 ///|
 test "personal patrol pending digest ranks reply, merge and task suggestions" {
   let results = @constraint.selectPersonalPatrolPending([
-    { id: "a", priority: "low", action: "archive", duplicate: false },
-    { id: "b", priority: "medium", action: "task", duplicate: false },
-    { id: "c", priority: "urgent", action: "archive", duplicate: true },
-    { id: "d", priority: "high", action: "reply", duplicate: false },
+    { id: "a", priority: "low", action: "archive", duplicate: false, source: "email" },
+    { id: "b", priority: "medium", action: "task", duplicate: false, source: "email" },
+    { id: "c", priority: "urgent", action: "archive", duplicate: true, source: "email" },
+    { id: "d", priority: "high", action: "reply", duplicate: false, source: "email" },
   ], 3)
   assert_eq(results.length(), 3)
   assert_eq(results[0].id, "c")
@@ -300,16 +300,26 @@ test "personal patrol pending digest ranks reply, merge and task suggestions" {
 ///|
 test "personal patrol auto apply only selects allowed low-risk actions above threshold" {
   let ids = @constraint.selectPersonalPatrolAutoApply([
-    { id: "a", priority: "medium", action: "archive", duplicate: false },
-    { id: "b", priority: "urgent", action: "reply", duplicate: false },
-    { id: "c", priority: "high", action: "task", duplicate: false },
-    { id: "d", priority: "high", action: "archive", duplicate: true },
-    { id: "e", priority: "low", action: "task", duplicate: false },
-    { id: "f", priority: "urgent", action: "archive", duplicate: false },
-  ], "high", true, true, 5)
-  assert_eq(ids.length(), 2)
+    { id: "a", priority: "medium", action: "archive", duplicate: false, source: "email" },
+    { id: "b", priority: "urgent", action: "reply", duplicate: false, source: "email" },
+    { id: "c", priority: "high", action: "task", duplicate: false, source: "matrix" },
+    { id: "d", priority: "high", action: "archive", duplicate: true, source: "email" },
+    { id: "e", priority: "low", action: "task", duplicate: false, source: "matrix" },
+    { id: "f", priority: "urgent", action: "archive", duplicate: false, source: "email" },
+    { id: "g", priority: "medium", action: "task", duplicate: false, source: "email" },
+    { id: "h", priority: "medium", action: "task", duplicate: false, source: "matrix" },
+  ],
+    "medium",
+    "medium",
+    [{ source: "email", minPriority: "high" }],
+    true,
+    true,
+    10,
+  )
+  assert_eq(ids.length(), 3)
   assert_eq(ids[0], "f")
   assert_eq(ids[1], "c")
+  assert_eq(ids[2], "h")
 }
 
 ///|
@@ -321,11 +331,19 @@ test "personal patrol policy recommendation lowers threshold only with a clear c
     taskApplied: 0,
     archiveWaiting: 2,
     taskWaiting: 0,
+    currentAutoArchive: true,
+    currentAutoTask: true,
+    currentArchiveMinPriority: "high",
+    currentTaskMinPriority: "high",
+    currentSourceThresholds: [],
+    sourceStats: [],
   })
   assert_eq(insufficient.minPriority, "high")
   assert_eq(insufficient.reasonCode, "insufficient_data")
   assert_eq(insufficient.autoArchive, true)
   assert_eq(insufficient.autoTask, true)
+  assert_eq(insufficient.archive.minPriority, "high")
+  assert_eq(insufficient.archive.reasonCode, "insufficient_data")
 
   let gap = @constraint.recommendPersonalPatrolPolicy({
     autoEnabled: true,
@@ -334,12 +352,23 @@ test "personal patrol policy recommendation lowers threshold only with a clear c
     taskApplied: 0,
     archiveWaiting: 6,
     taskWaiting: 1,
+    currentAutoArchive: true,
+    currentAutoTask: true,
+    currentArchiveMinPriority: "high",
+    currentTaskMinPriority: "high",
+    currentSourceThresholds: [],
+    sourceStats: [],
   })
   assert_eq(gap.minPriority, "medium")
   assert_eq(gap.reasonCode, "coverage_gap")
   assert_eq(gap.confidence, 35)
   assert_eq(gap.autoArchive, true)
   assert_eq(gap.autoTask, true)
+  assert_eq(gap.archive.minPriority, "medium")
+  assert_eq(gap.archive.reasonCode, "coverage_gap")
+  assert_eq(gap.archive.confidence, 30)
+  assert_eq(gap.task.minPriority, "high")
+  assert_eq(gap.task.reasonCode, "insufficient_data")
 
   let balanced = @constraint.recommendPersonalPatrolPolicy({
     autoEnabled: true,
@@ -348,11 +377,20 @@ test "personal patrol policy recommendation lowers threshold only with a clear c
     taskApplied: 2,
     archiveWaiting: 1,
     taskWaiting: 0,
+    currentAutoArchive: true,
+    currentAutoTask: true,
+    currentArchiveMinPriority: "high",
+    currentTaskMinPriority: "high",
+    currentSourceThresholds: [],
+    sourceStats: [],
   })
   assert_eq(balanced.minPriority, "high")
   assert_eq(balanced.reasonCode, "balanced")
   assert_eq(balanced.autoArchive, true)
   assert_eq(balanced.autoTask, true)
+  assert_eq(balanced.archive.reasonCode, "balanced")
+  assert_eq(balanced.archive.confidence, 60)
+  assert_eq(balanced.task.reasonCode, "insufficient_data")
 
   let disabled = @constraint.recommendPersonalPatrolPolicy({
     autoEnabled: false,
@@ -361,9 +399,58 @@ test "personal patrol policy recommendation lowers threshold only with a clear c
     taskApplied: 0,
     archiveWaiting: 10,
     taskWaiting: 0,
+    currentAutoArchive: false,
+    currentAutoTask: false,
+    currentArchiveMinPriority: "medium",
+    currentTaskMinPriority: "medium",
+    currentSourceThresholds: [],
+    sourceStats: [],
   })
   assert_eq(disabled.minPriority, "medium")
   assert_eq(disabled.reasonCode, "policy_disabled")
   assert_eq(disabled.autoArchive, false)
   assert_eq(disabled.autoTask, false)
+  assert_eq(disabled.archive.reasonCode, "policy_disabled")
+}
+
+///|
+test "personal patrol policy recommends fine-grained action and source thresholds" {
+  let result = @constraint.recommendPersonalPatrolPolicy({
+    autoEnabled: true,
+    currentMinPriority: "high",
+    archiveApplied: 4,
+    taskApplied: 2,
+    archiveWaiting: 1,
+    taskWaiting: 0,
+    currentAutoArchive: true,
+    currentAutoTask: true,
+    currentArchiveMinPriority: "high",
+    currentTaskMinPriority: "high",
+    currentSourceThresholds: [
+      { source: "calendar", minPriority: "urgent" },
+    ],
+    sourceStats: [
+      { source: "email", applied: 1, waiting: 6 },
+      { source: "matrix", applied: 4, waiting: 0 },
+      { source: "calendar", applied: 2, waiting: 0 },
+      { source: "webhook", applied: 0, waiting: 2 },
+    ],
+  })
+  assert_eq(result.minPriority, "high")
+  assert_eq(result.reasonCode, "balanced")
+  assert_eq(result.sources.length(), 4)
+  assert_eq(result.sources[0].source, "email")
+  assert_eq(result.sources[0].minPriority, "medium")
+  assert_eq(result.sources[0].currentMinPriority, "high")
+  assert_eq(result.sources[0].reasonCode, "coverage_gap")
+  assert_eq(result.sources[0].confidence, 30)
+  assert_eq(result.sources[2].source, "calendar")
+  assert_eq(result.sources[2].currentMinPriority, "urgent")
+  assert_eq(result.sources[2].minPriority, "urgent")
+  assert_eq(result.sources[3].reasonCode, "insufficient_data")
+  assert_eq(result.sourceMinPriority.length(), 2)
+  assert_eq(result.sourceMinPriority[0].source, "email")
+  assert_eq(result.sourceMinPriority[0].minPriority, "medium")
+  assert_eq(result.sourceMinPriority[1].source, "calendar")
+  assert_eq(result.sourceMinPriority[1].minPriority, "urgent")
 }

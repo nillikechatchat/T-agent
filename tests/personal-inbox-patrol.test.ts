@@ -496,7 +496,34 @@ describe('personal inbox daily patrol', () => {
       minPriority: 'high',
       autoArchive: false,
       autoTask: true,
+      archiveMinPriority: 'high',
+      taskMinPriority: 'high',
+      sourceMinPriority: {},
       maxPerRun: 10,
+    })
+
+    expect(normalizeInboxPatrolPolicy({
+      enabled: true,
+      minPriority: 'medium',
+      archiveMinPriority: 'low',
+      taskMinPriority: 'urgent',
+      autoArchive: true,
+      autoTask: true,
+      sourceMinPriority: JSON.parse(
+        '{"email":"high","matrix":"invalid","calendar":"medium","":"low","__proto__":"urgent","constructor":"low"}'
+      ),
+    })).toEqual({
+      enabled: true,
+      minPriority: 'medium',
+      autoArchive: true,
+      autoTask: true,
+      archiveMinPriority: 'low',
+      taskMinPriority: 'urgent',
+      sourceMinPriority: {
+        calendar: 'medium',
+        email: 'high',
+      },
+      maxPerRun: 3,
     })
 
     mocks.prefFindUnique.mockResolvedValue({ value: JSON.stringify({ agents: {}, history: {} }) })
@@ -657,5 +684,110 @@ describe('personal inbox daily patrol', () => {
       category: 'personal_patrol_apply',
       outcome: expect.objectContaining({ mode: 'automatic', archived: 1 }),
     }))
+  })
+
+  it('applies per-action and per-source thresholds together', async () => {
+    const digest = {
+      agentId: 'agent-1',
+      dateKey: inboxPatrolDateKey(NOW),
+      ranAt: NOW.toISOString(),
+      scanned: 2,
+      triaged: 0,
+      failed: 0,
+      remainingUntriaged: 0,
+      pendingConfirm: [],
+      applyCandidates: [
+        {
+          itemId: 'inbox-email-medium', title: '邮件归档', priority: 'medium', actionType: 'archive',
+          summary: '可归档', reason: 'archive', source: 'email', duplicateOf: '',
+          linkedGoalId: '', hasReplyDraft: false,
+        },
+        {
+          itemId: 'inbox-matrix-medium', title: '会议归档', priority: 'medium', actionType: 'archive',
+          summary: '可归档', reason: 'archive', source: 'matrix', duplicateOf: '',
+          linkedGoalId: '', hasReplyDraft: false,
+        },
+      ],
+      counts: { reply: 0, task: 0, schedule: 0, archive: 2, merge: 0 },
+      pushed: false,
+    }
+    mocks.prefFindUnique.mockResolvedValue({
+      value: JSON.stringify({
+        agents: { 'agent-1': digest },
+        history: { 'agent-1': [digest] },
+        policies: {
+          'agent-1': {
+            enabled: true,
+            minPriority: 'high',
+            autoArchive: true,
+            autoTask: true,
+            archiveMinPriority: 'medium',
+            taskMinPriority: 'high',
+            sourceMinPriority: { email: 'high' },
+            maxPerRun: 10,
+          },
+        },
+      }),
+    })
+    mocks.inboxFindMany.mockResolvedValue([
+      inboxRow({
+        id: 'inbox-email-medium',
+        title: '邮件归档',
+        priority: 'high',
+        metadata: JSON.stringify({
+          triage: {
+            actionType: 'archive',
+            priority: 'medium',
+            summary: '可归档',
+            generatedAt: NOW.toISOString(),
+          },
+        }),
+      }),
+      inboxRow({
+        id: 'inbox-matrix-medium',
+        title: '会议归档',
+        priority: 'high',
+        source: 'matrix',
+        metadata: JSON.stringify({
+          triage: {
+            actionType: 'archive',
+            priority: 'medium',
+            summary: '可归档',
+            generatedAt: NOW.toISOString(),
+          },
+        }),
+      }),
+    ])
+    mocks.applyInboxTriageBatch.mockResolvedValue({
+      processed: 1,
+      skipped: 0,
+      archived: 1,
+      snoozed: 0,
+      tasksCreated: 0,
+      errors: [],
+      actions: [{
+        itemId: 'inbox-matrix-medium',
+        title: '会议归档',
+        source: 'matrix',
+        action: 'archived',
+        detail: '已按确认归档',
+      }],
+    })
+
+    const result = await runInboxPatrolForAgent('agent-1', { now: NOW })
+
+    expect(mocks.applyInboxTriageBatch).toHaveBeenCalledWith('agent-1', expect.objectContaining({
+      itemIds: ['inbox-matrix-medium'],
+    }))
+    expect(result.applyCandidates.map((item) => item.itemId)).toEqual(['inbox-email-medium'])
+    expect(result.autoApplied).toEqual({
+      processed: 1,
+      archived: 1,
+      tasksCreated: 0,
+      skipped: 0,
+      failed: 0,
+      byAction: { archive: 1, task: 0 },
+      bySource: { matrix: 1 },
+    })
   })
 })

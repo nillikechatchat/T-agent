@@ -19,6 +19,11 @@ import {
   runInboxPatrolForAgent,
   saveInboxPatrolPolicy,
 } from '@/lib/personal-inbox-patrol'
+import {
+  buildInboxPatrolPolicyPatch,
+  inboxPatrolRecommendationConfidence,
+  type InboxPatrolPriority,
+} from '@/lib/personal-patrol-policy'
 import { buildPersonalInsights } from '@/lib/personal-insights'
 import { acceptScheduleBlock, buildPersonalSchedule } from '@/lib/personal-schedule'
 import { rankPersonalActionsWithMoonBit } from '@/lib/constraint/moonbit-runtime'
@@ -87,6 +92,12 @@ const PRIORITY_ORDER: Record<PersonalActionPriority, number> = {
 const PRIORITY_VALUES: PersonalActionPriority[] = ['low', 'medium', 'high', 'urgent']
 const DENSITY_LADDER: DailyPlanDensity[] = ['concise', 'standard', 'detailed']
 const MAX_ACTIONS = 6
+const PATROL_PRIORITY_LABELS: Record<InboxPatrolPriority, string> = {
+  urgent: '紧急及以上',
+  high: '高及以上',
+  medium: '中及以上',
+  low: '全部优先级',
+}
 
 function localDateKey(date: Date): string {
   return [
@@ -214,24 +225,34 @@ export async function buildPersonalActions(
   }
 
   const policyRecommendation = insights.patrol.recommendation
-  if (
-    policyRecommendation.minPriority !== policyRecommendation.currentMinPriority
-    && policyRecommendation.confidence >= 45
-  ) {
+  const policyRecommendationConfidence = inboxPatrolRecommendationConfidence(policyRecommendation)
+  if (policyRecommendationConfidence >= 45) {
+    const policyPatch = buildInboxPatrolPolicyPatch(policyRecommendation)
+    const changedSources = policyRecommendation.sources.filter(
+      (source) => source.minPriority !== source.currentMinPriority
+    )
+    const sourceSignature = changedSources
+      .map((source) => `${source.source}:${source.minPriority}`)
+      .join(',')
+    const policySignature = [
+      policyRecommendation.currentMinPriority,
+      policyPatch.minPriority,
+      policyRecommendation.archive.currentMinPriority,
+      policyPatch.archiveMinPriority,
+      policyRecommendation.task.currentMinPriority,
+      policyPatch.taskMinPriority,
+      sourceSignature,
+    ].join(':')
     push({
-      id: `patrol:adopt-policy:${policyRecommendation.minPriority}`,
-      key: `patrol_policy:${policyRecommendation.currentMinPriority}:${policyRecommendation.minPriority}`,
+      id: `patrol:adopt-policy:${policySignature}`,
+      key: `patrol_policy:${policySignature}`,
       kind: 'patrol_policy',
-      title: '采纳巡检自动应用阈值',
-      detail: `数据画像建议把自动应用门槛调整为${policyRecommendation.minPriority}及以上（置信度 ${policyRecommendation.confidence}%），保持已有动作开关不变。`,
+      title: '采纳巡检自动应用完整策略',
+      detail: `数据画像建议把全局门槛调整为${PATROL_PRIORITY_LABELS[policyPatch.minPriority]}、归档调整为${PATROL_PRIORITY_LABELS[policyPatch.archiveMinPriority]}、转任务调整为${PATROL_PRIORITY_LABELS[policyPatch.taskMinPriority]}${changedSources.length > 0 ? `，并细化 ${changedSources.length} 个来源门槛` : ''}（置信度 ${policyRecommendationConfidence}%）。`,
       priority: 'medium',
       method: 'PUT',
       endpoint: `/api/agents/${agentId}/personal/inbox/patrol/policy`,
-      body: {
-        minPriority: policyRecommendation.minPriority,
-        autoArchive: policyRecommendation.autoArchive,
-        autoTask: policyRecommendation.autoTask,
-      },
+      body: { ...policyPatch },
       target: {},
     })
   }
@@ -459,19 +480,30 @@ export async function executePersonalAction(
     const recommendedPriority = action.body.minPriority
     const recommendedArchive = action.body.autoArchive
     const recommendedTask = action.body.autoTask
+    const recommendedArchivePriority = action.body.archiveMinPriority
+    const recommendedTaskPriority = action.body.taskMinPriority
+    const recommendedSourcePriorities = action.body.sourceMinPriority
     if (
       typeof recommendedPriority !== 'string'
       || typeof recommendedArchive !== 'boolean'
       || typeof recommendedTask !== 'boolean'
+      || typeof recommendedArchivePriority !== 'string'
+      || typeof recommendedTaskPriority !== 'string'
+      || !recommendedSourcePriorities
+      || typeof recommendedSourcePriorities !== 'object'
+      || Array.isArray(recommendedSourcePriorities)
     ) {
       return executionFailure('缺少巡检策略阈值')
     }
     const currentPolicy = await getInboxPatrolPolicy(agentId)
     const savedPolicy = await saveInboxPatrolPolicy(agentId, {
       ...currentPolicy,
-      minPriority: recommendedPriority,
+      minPriority: recommendedPriority as InboxPatrolPriority,
       autoArchive: recommendedArchive,
       autoTask: recommendedTask,
+      archiveMinPriority: recommendedArchivePriority as InboxPatrolPriority,
+      taskMinPriority: recommendedTaskPriority as InboxPatrolPriority,
+      sourceMinPriority: recommendedSourcePriorities as Record<string, InboxPatrolPriority>,
     })
     return {
       ok: true,
@@ -482,6 +514,9 @@ export async function executePersonalAction(
         minPriority: savedPolicy.minPriority,
         autoArchive: savedPolicy.autoArchive,
         autoTask: savedPolicy.autoTask,
+        archiveMinPriority: savedPolicy.archiveMinPriority,
+        taskMinPriority: savedPolicy.taskMinPriority,
+        sourceMinPriority: savedPolicy.sourceMinPriority,
       },
     }
   }

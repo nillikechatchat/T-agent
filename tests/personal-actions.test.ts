@@ -69,6 +69,34 @@ import { buildPersonalActions, executePersonalAction } from '@/lib/personal-acti
 const now = new Date(2026, 11, 30, 9, 0, 0)
 const TODAY = '2026-12-30'
 
+function patrolRecommendation(overrides: Record<string, unknown> = {}) {
+  return {
+    minPriority: 'high',
+    reasonCode: 'balanced',
+    confidence: 0,
+    currentMinPriority: 'high',
+    autoArchive: true,
+    autoTask: true,
+    currentAutoArchive: true,
+    currentAutoTask: true,
+    archive: {
+      minPriority: 'high',
+      currentMinPriority: 'high',
+      reasonCode: 'balanced',
+      confidence: 0,
+    },
+    task: {
+      minPriority: 'high',
+      currentMinPriority: 'high',
+      reasonCode: 'balanced',
+      confidence: 0,
+    },
+    sources: [],
+    sourceMinPriority: [],
+    ...overrides,
+  }
+}
+
 function mockInsights(options: {
   delivered?: boolean
   riskLevel?: 'none' | 'watch' | 'risk'
@@ -104,12 +132,12 @@ function mockInsights(options: {
         task: { applied: 0, waiting: 0, adoptionRate: 0 },
       },
       bySource: [],
-      recommendation: {
-        minPriority: 'high',
+      recommendation: patrolRecommendation({
         reasonCode: 'policy_disabled',
         confidence: 0,
-        currentMinPriority: 'high',
-      },
+        autoArchive: false,
+        autoTask: false,
+      }),
     },
   })
 }
@@ -411,12 +439,10 @@ describe('personal next actions', () => {
             task: { applied: 0, waiting: 1, adoptionRate: 0 },
           },
           bySource: [],
-          recommendation: {
-            minPriority: 'high',
+          recommendation: patrolRecommendation({
             reasonCode: 'balanced',
             confidence: 20,
-            currentMinPriority: 'high',
-          },
+          }),
         },
       }
     })
@@ -486,14 +512,36 @@ describe('personal next actions', () => {
             task: { applied: 0, waiting: 1, adoptionRate: 0 },
           },
           bySource: [],
-          recommendation: {
+          recommendation: patrolRecommendation({
             minPriority: 'medium',
             reasonCode: 'coverage_gap',
             confidence: 75,
             currentMinPriority: 'high',
             autoArchive: false,
             autoTask: true,
-          },
+            archive: {
+              minPriority: 'medium',
+              currentMinPriority: 'high',
+              reasonCode: 'coverage_gap',
+              confidence: 60,
+            },
+            task: {
+              minPriority: 'high',
+              currentMinPriority: 'high',
+              reasonCode: 'balanced',
+              confidence: 50,
+            },
+            sources: [{
+              source: 'email',
+              applied: 1,
+              waiting: 6,
+              minPriority: 'medium',
+              currentMinPriority: 'high',
+              reasonCode: 'coverage_gap',
+              confidence: 30,
+            }],
+            sourceMinPriority: [{ source: 'email', minPriority: 'medium' }],
+          }),
         },
       }
     })
@@ -502,6 +550,9 @@ describe('personal next actions', () => {
       minPriority: 'high',
       autoArchive: true,
       autoTask: true,
+      archiveMinPriority: 'high',
+      taskMinPriority: 'high',
+      sourceMinPriority: {},
       maxPerRun: 10,
     })
     mocks.saveInboxPatrolPolicy.mockImplementation(async (_agentId, policy) => policy)
@@ -512,6 +563,14 @@ describe('personal next actions', () => {
       priority: 'medium',
       method: 'PUT',
       endpoint: '/api/agents/agent-1/personal/inbox/patrol/policy',
+      body: {
+        minPriority: 'medium',
+        autoArchive: false,
+        autoTask: true,
+        archiveMinPriority: 'medium',
+        taskMinPriority: 'high',
+        sourceMinPriority: { email: 'medium' },
+      },
     }))
 
     const outcome = await executePersonalAction('agent-1', action!.id, { now })
@@ -524,6 +583,9 @@ describe('personal next actions', () => {
         minPriority: 'medium',
         autoArchive: false,
         autoTask: true,
+        archiveMinPriority: 'medium',
+        taskMinPriority: 'high',
+        sourceMinPriority: { email: 'medium' },
       },
     })
     expect(mocks.saveInboxPatrolPolicy).toHaveBeenCalledWith('agent-1', expect.objectContaining({
@@ -531,6 +593,9 @@ describe('personal next actions', () => {
       minPriority: 'medium',
       autoArchive: false,
       autoTask: true,
+      archiveMinPriority: 'medium',
+      taskMinPriority: 'high',
+      sourceMinPriority: { email: 'medium' },
       maxPerRun: 10,
     }))
   })

@@ -1,4 +1,11 @@
 import '../../../moonbit/_build/js/release/build/cmd/main/main.js'
+import type {
+  InboxPatrolPolicyRecommendation,
+  InboxPatrolPriority,
+  InboxPatrolSourceRecommendation,
+  InboxPatrolSourceThreshold,
+  InboxPatrolThresholdRecommendation,
+} from '@/lib/personal-patrol-policy'
 
 type MoonBitDetection = {
   detected: boolean
@@ -191,14 +198,7 @@ export type MoonBitPatrolPendingItem = {
   priority: string
   action: string
   duplicate?: boolean
-}
-
-export type MoonBitPatrolPolicyRecommendation = {
-  minPriority: string
-  reasonCode: string
-  confidence: number
-  autoArchive: boolean
-  autoTask: boolean
+  source?: string
 }
 
 type MoonBitConstraintBridge = {
@@ -240,19 +240,14 @@ type MoonBitConstraintBridge = {
   selectPatrolPending: (itemsJson: string, limit: number) => string
   selectPatrolAutoApply: (
     itemsJson: string,
-    minPriority: string,
+    archiveMinPriority: string,
+    taskMinPriority: string,
+    sourceThresholdsJson: string,
     allowArchive: boolean,
     allowTask: boolean,
     limit: number
   ) => string
-  recommendPatrolPolicy: (
-    autoEnabled: boolean,
-    currentMinPriority: string,
-    archiveApplied: number,
-    taskApplied: number,
-    archiveWaiting: number,
-    taskWaiting: number
-  ) => string
+  recommendPatrolPolicy: (inputJson: string) => string
 }
 
 declare global {
@@ -639,14 +634,18 @@ export function selectPatrolPendingWithMoonBit(
 
 export function selectPatrolAutoApplyWithMoonBit(
   items: MoonBitPatrolPendingItem[],
-  minPriority: string,
+  archiveMinPriority: string,
+  taskMinPriority: string,
+  sourceThresholds: InboxPatrolSourceThreshold[],
   allowArchive: boolean,
   allowTask: boolean,
   limit: number
 ): string[] {
   const output = getMoonBitBridge().selectPatrolAutoApply(
     JSON.stringify(items),
-    minPriority,
+    archiveMinPriority,
+    taskMinPriority,
+    JSON.stringify(sourceThresholds),
     allowArchive,
     allowTask,
     limit
@@ -665,38 +664,136 @@ export function recommendPatrolPolicyWithMoonBit(input: {
   taskApplied: number
   archiveWaiting: number
   taskWaiting: number
-}): MoonBitPatrolPolicyRecommendation {
-  const output = getMoonBitBridge().recommendPatrolPolicy(
-    input.autoEnabled,
-    input.currentMinPriority,
-    input.archiveApplied,
-    input.taskApplied,
-    input.archiveWaiting,
-    input.taskWaiting
-  )
+  currentAutoArchive: boolean
+  currentAutoTask: boolean
+  currentArchiveMinPriority: string
+  currentTaskMinPriority: string
+  currentSourceThresholds: InboxPatrolSourceThreshold[]
+  sourceStats: Array<{ source: string; applied: number; waiting: number }>
+}): InboxPatrolPolicyRecommendation {
+  const output = getMoonBitBridge().recommendPatrolPolicy(JSON.stringify(input))
   const parsed: unknown = JSON.parse(output)
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('MoonBit personal runtime returned invalid patrol policy recommendation')
   }
   const record = parsed as Record<string, unknown>
-  const priorities = ['urgent', 'high', 'medium', 'low']
   if (
-    typeof record.minPriority !== 'string'
-    || !priorities.includes(record.minPriority)
+    !isInboxPatrolPriority(record.minPriority)
+    || !isInboxPatrolPriority(record.currentMinPriority)
     || typeof record.reasonCode !== 'string'
     || !Number.isFinite(Number(record.confidence))
     || typeof record.autoArchive !== 'boolean'
     || typeof record.autoTask !== 'boolean'
+    || typeof record.currentAutoArchive !== 'boolean'
+    || typeof record.currentAutoTask !== 'boolean'
   ) {
     throw new Error('MoonBit personal runtime returned invalid patrol policy recommendation fields')
   }
   return {
     minPriority: record.minPriority,
+    currentMinPriority: record.currentMinPriority,
     reasonCode: record.reasonCode,
     confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
     autoArchive: record.autoArchive,
     autoTask: record.autoTask,
+    currentAutoArchive: record.currentAutoArchive,
+    currentAutoTask: record.currentAutoTask,
+    archive: parsePatrolThresholdRecommendation(
+      record.archive,
+      'archive policy threshold'
+    ),
+    task: parsePatrolThresholdRecommendation(
+      record.task,
+      'task policy threshold'
+    ),
+    sources: parsePatrolSourceRecommendations(record.sources),
+    sourceMinPriority: parsePatrolSourceThresholds(record.sourceMinPriority),
   }
+}
+
+const INBOX_PATROL_PRIORITY_VALUES: readonly InboxPatrolPriority[] = [
+  'urgent',
+  'high',
+  'medium',
+  'low',
+]
+
+function isInboxPatrolPriority(value: unknown): value is InboxPatrolPriority {
+  return typeof value === 'string'
+    && (INBOX_PATROL_PRIORITY_VALUES as readonly string[]).includes(value)
+}
+
+function parsePatrolThresholdRecommendation(
+  value: unknown,
+  label: string
+): InboxPatrolThresholdRecommendation {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`MoonBit personal runtime returned invalid ${label}`)
+  }
+  const record = value as Record<string, unknown>
+  if (
+    !isInboxPatrolPriority(record.minPriority)
+    || !isInboxPatrolPriority(record.currentMinPriority)
+    || typeof record.reasonCode !== 'string'
+    || !Number.isFinite(Number(record.confidence))
+  ) {
+    throw new Error(`MoonBit personal runtime returned invalid ${label} fields`)
+  }
+  return {
+    minPriority: record.minPriority,
+    currentMinPriority: record.currentMinPriority,
+    reasonCode: record.reasonCode,
+    confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
+  }
+}
+
+function parsePatrolSourceRecommendations(
+  value: unknown
+): InboxPatrolSourceRecommendation[] {
+  if (!Array.isArray(value)) {
+    throw new Error('MoonBit personal runtime returned invalid patrol source recommendations')
+  }
+  return value.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error('MoonBit personal runtime returned invalid patrol source recommendation')
+    }
+    const record = entry as Record<string, unknown>
+    const threshold = parsePatrolThresholdRecommendation(record, 'patrol source recommendation')
+    if (
+      typeof record.source !== 'string'
+      || !record.source
+      || !Number.isFinite(Number(record.applied))
+      || !Number.isFinite(Number(record.waiting))
+    ) {
+      throw new Error('MoonBit personal runtime returned invalid patrol source recommendation fields')
+    }
+    return {
+      source: record.source,
+      applied: Math.max(0, Math.round(Number(record.applied))),
+      waiting: Math.max(0, Math.round(Number(record.waiting))),
+      ...threshold,
+    }
+  })
+}
+
+function parsePatrolSourceThresholds(value: unknown): InboxPatrolSourceThreshold[] {
+  if (!Array.isArray(value)) {
+    throw new Error('MoonBit personal runtime returned invalid patrol source thresholds')
+  }
+  return value.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error('MoonBit personal runtime returned invalid patrol source threshold')
+    }
+    const record = entry as Record<string, unknown>
+    if (
+      typeof record.source !== 'string'
+      || !record.source
+      || !isInboxPatrolPriority(record.minPriority)
+    ) {
+      throw new Error('MoonBit personal runtime returned invalid patrol source threshold fields')
+    }
+    return { source: record.source, minPriority: record.minPriority }
+  })
 }
 
 function parseMoonBitPushSelection<T extends { id: string; score: number; reason: string }>(
