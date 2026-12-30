@@ -3,7 +3,7 @@ import { db } from '@/lib/db'
 import { upsertInboxItem } from '@/lib/personal-inbox'
 
 export const CONNECTOR_SYNC_INTERVAL_MS = 15 * 60_000
-export const CONNECTOR_TYPES = ['ical'] as const
+export const CONNECTOR_TYPES = ['ical', 'email'] as const
 export type ConnectorType = (typeof CONNECTOR_TYPES)[number]
 
 export interface ICalEvent {
@@ -14,6 +14,17 @@ export interface ICalEvent {
   start: Date
   end: Date | null
   allDay: boolean
+}
+
+export interface EmailMessage {
+  id: string
+  subject: string
+  from: string
+  to: string
+  date: Date | null
+  snippet: string
+  body: string
+  unread: boolean
 }
 
 function unescapeICalText(value: string): string {
@@ -102,6 +113,7 @@ export async function createPersonalConnector(input: {
   name: string
   url: string
   type?: ConnectorType
+  token?: string
 }) {
   const type = input.type && CONNECTOR_TYPES.includes(input.type) ? input.type : 'ical'
   const name = input.name.trim().slice(0, 120)
@@ -114,7 +126,10 @@ export async function createPersonalConnector(input: {
       agentId: input.agentId,
       type,
       name,
-      configEnc: encryptApiKey(JSON.stringify({ url: input.url.trim() })),
+      configEnc: encryptApiKey(JSON.stringify({
+        url: input.url.trim(),
+        token: typeof input.token === 'string' ? input.token.trim() : '',
+      })),
     },
     select: { id: true, agentId: true, type: true, name: true, enabled: true, status: true, lastSyncAt: true, lastError: true },
   })
@@ -152,20 +167,119 @@ export async function deletePersonalConnector(agentId: string, connectorId: stri
   return true
 }
 
-function readConfig(configEnc: string): { url: string } {
+function readConfig(configEnc: string): { url: string; token: string } {
   try {
-    const parsed = JSON.parse(decryptApiKey(configEnc)) as { url?: unknown }
-    return { url: typeof parsed.url === 'string' ? parsed.url : '' }
+    const parsed = JSON.parse(decryptApiKey(configEnc)) as { url?: unknown; token?: unknown }
+    return {
+      url: typeof parsed.url === 'string' ? parsed.url : '',
+      token: typeof parsed.token === 'string' ? parsed.token : '',
+    }
   } catch {
-    return { url: '' }
+    return { url: '', token: '' }
   }
+}
+
+/**
+ * 解析邮件源返回的 JSON。支持数组或 { messages: [...] }。
+ * 缺少 id 的邮件会被丢弃，避免重复同步时无法去重。
+ */
+export function parseEmailFeed(
+  content: string,
+  options: { maxMessages?: number } = {}
+): EmailMessage[] {
+  const maxMessages = Math.min(200, Math.max(1, Math.floor(options.maxMessages ?? 50)))
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(content)
+  } catch {
+    throw new Error('邮件源返回的不是合法 JSON')
+  }
+  const raw = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { messages?: unknown }).messages)
+      ? (parsed as { messages: unknown[] }).messages
+      : []
+  const messages: EmailMessage[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    const id = typeof record.id === 'string' ? record.id.trim().slice(0, 200) : ''
+    if (!id) continue
+    const subject = typeof record.subject === 'string' && record.subject.trim()
+      ? record.subject.trim()
+      : '（无主题邮件）'
+    const dateValue = typeof record.date === 'string' ? record.date : ''
+    const date = dateValue ? new Date(dateValue) : null
+    messages.push({
+      id,
+      subject: subject.slice(0, 300),
+      from: typeof record.from === 'string' ? record.from.slice(0, 300) : '',
+      to: typeof record.to === 'string' ? record.to.slice(0, 300) : '',
+      date: date && !Number.isNaN(date.getTime()) ? date : null,
+      snippet: typeof record.snippet === 'string' ? record.snippet.slice(0, 2000) : '',
+      body: typeof record.body === 'string' ? record.body.slice(0, 20000) : '',
+      unread: record.unread === true,
+    })
+    if (messages.length >= maxMessages) break
+  }
+  return messages
+}
+
+async function syncEmailConnector(
+  connector: { id: string; agentId: string; name: string },
+  url: string,
+  token: string,
+  now: Date
+) {
+  const response = await fetch(url, {
+    headers: {
+      accept: 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!response.ok) throw new Error(`邮件源返回 ${response.status}`)
+  const text = await response.text()
+  if (text.length > 2_000_000) throw new Error('邮件内容过大')
+  const messages = parseEmailFeed(text)
+  let imported = 0
+  for (const message of messages) {
+    try {
+      await upsertInboxItem({
+        agentId: connector.agentId,
+        source: 'email',
+        externalId: `${connector.id}:${message.id}`,
+        kind: 'message',
+        title: message.subject,
+        summary: message.snippet,
+        content: message.body,
+        sender: message.from,
+        priority: message.unread ? 'high' : 'medium',
+        occurredAt: message.date,
+        metadata: {
+          connectorId: connector.id,
+          connectorName: connector.name,
+          to: message.to,
+          unread: message.unread,
+          syncedAt: now.toISOString(),
+        },
+      })
+      imported++
+    } catch {
+      // 跳过单条坏邮件，不让整个同步失败
+    }
+  }
+  return imported
 }
 
 export async function syncPersonalConnector(connectorId: string, now = new Date()) {
   const connector = await db.personalConnector.findUnique({ where: { id: connectorId } })
   if (!connector || !connector.enabled) return { status: 'skipped' as const, imported: 0 }
-  if (connector.type !== 'ical') return { status: 'unsupported' as const, imported: 0 }
-  const { url } = readConfig(connector.configEnc)
+  if (connector.type !== 'ical' && connector.type !== 'email') {
+    return { status: 'unsupported' as const, imported: 0 }
+  }
+  const { url, token } = readConfig(connector.configEnc)
   if (!url || !isSSRFSafe(url)) {
     await db.personalConnector.update({
       where: { id: connector.id },
@@ -175,6 +289,14 @@ export async function syncPersonalConnector(connectorId: string, now = new Date(
   }
   await db.personalConnector.update({ where: { id: connector.id }, data: { status: 'syncing', lastError: '' } }).catch(() => {})
   try {
+    if (connector.type === 'email') {
+      const imported = await syncEmailConnector(connector, url, token, now)
+      await db.personalConnector.update({
+        where: { id: connector.id },
+        data: { status: 'idle', lastSyncAt: now, lastError: '' },
+      })
+      return { status: 'ok' as const, imported }
+    }
     const response = await fetch(url, {
       headers: { accept: 'text/calendar,text/plain;q=0.9,*/*;q=0.5' },
       redirect: 'error',
@@ -231,7 +353,7 @@ export async function syncDuePersonalConnectors(now = new Date()) {
   const due = await db.personalConnector.findMany({
     where: {
       enabled: true,
-      type: 'ical',
+      type: { in: [...CONNECTOR_TYPES] },
       OR: [
         { lastSyncAt: null },
         { lastSyncAt: { lte: new Date(now.getTime() - CONNECTOR_SYNC_INTERVAL_MS) } },

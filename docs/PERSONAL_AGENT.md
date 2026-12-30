@@ -103,10 +103,13 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 ### 11. 日历连接器
 
 - 新增 `PersonalConnector`，目前支持 iCal 订阅地址；URL 经过 SSRF 校验并用现有 AES-GCM 工具加密存储。
+- 连接器类型支持 `ical` 与 `email`；`email` 通过 HTTPS JSON 邮件源拉取，可选 Bearer Token 与地址一起加密保存。
+- 邮件源支持数组或 `{ messages: [...] }`，缺少 `id` 的邮件会被丢弃；事件以 `email` 来源和 `connectorId:messageId` 外部 ID 幂等进入收件箱。
 - 调度器每 15 分钟同步一次到期连接器，解析 `VEVENT` 中的 UID、标题、描述、地点、开始/结束时间。
 - 事件以 `calendar` 来源幂等写入统一收件箱，`externalId = connectorId:eventUID`，重复同步不会产生重复待办。
 - 同步使用 15 秒超时、禁止重定向、2MB 内容上限和未来 60 天窗口；单条坏事件不会中断整个同步。
 - 工作台支持添加、启用/暂停、立即同步和删除连接器。
+- 工作台连接器表单可选择 iCal 日历或 Email 邮件源，Email 类型可填写访问令牌。
 - 接口：
   - `GET/POST /api/agents/[id]/personal/connectors`
   - `PATCH/DELETE /api/agents/[id]/personal/connectors/[connectorId]`

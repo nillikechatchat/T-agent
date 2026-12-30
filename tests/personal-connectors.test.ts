@@ -30,6 +30,7 @@ import { encryptApiKey } from '@/lib/crypto'
 import {
   createPersonalConnector,
   parseICalendar,
+  parseEmailFeed,
   syncDuePersonalConnectors,
   syncPersonalConnector,
 } from '@/lib/personal-connectors'
@@ -171,8 +172,112 @@ describe('personal connectors', () => {
 
     expect(results).toHaveLength(1)
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ enabled: true, type: 'ical' }),
+      where: expect.objectContaining({ enabled: true, type: { in: ['ical', 'email'] } }),
       take: 5,
+    }))
+    vi.unstubAllGlobals()
+  })
+
+  it('parses an email feed and drops messages without ids', () => {
+    const messages = parseEmailFeed(JSON.stringify({
+      messages: [
+        {
+          id: 'msg-1',
+          subject: '季度评审邀请',
+          from: 'boss@example.com',
+          to: 'me@example.com',
+          date: '2026-12-30T08:00:00.000Z',
+          snippet: '请确认评审时间',
+          body: '完整正文',
+          unread: true,
+        },
+        { subject: '缺少 id 的邮件' },
+      ],
+    }))
+
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toEqual(expect.objectContaining({
+      id: 'msg-1',
+      subject: '季度评审邀请',
+      from: 'boss@example.com',
+      unread: true,
+    }))
+    expect(messages[0].date?.toISOString()).toBe('2026-12-30T08:00:00.000Z')
+  })
+
+  it('syncs email messages into the unified inbox with bearer token', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'connector-email',
+      agentId: 'personal-1',
+      name: '工作邮箱',
+      type: 'email',
+      enabled: true,
+      configEnc: encryptApiKey(JSON.stringify({
+        url: 'https://mail-gateway.example.com/messages',
+        token: 'mail-token',
+      })),
+    })
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({
+        messages: [
+          {
+            id: 'msg-1',
+            subject: '季度评审邀请',
+            from: 'boss@example.com',
+            to: 'me@example.com',
+            date: '2026-12-30T08:00:00.000Z',
+            snippet: '请确认评审时间',
+            body: '完整正文',
+            unread: true,
+          },
+        ],
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await syncPersonalConnector('connector-email', NOW)
+
+    expect(result.status).toBe('ok')
+    expect(result.imported).toBe(1)
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://mail-gateway.example.com/messages',
+      expect.objectContaining({
+        redirect: 'error',
+        headers: expect.objectContaining({ authorization: 'Bearer mail-token' }),
+      })
+    )
+    expect(mocks.upsertInboxItem).toHaveBeenCalledWith(expect.objectContaining({
+      agentId: 'personal-1',
+      source: 'email',
+      externalId: 'connector-email:msg-1',
+      kind: 'message',
+      title: '季度评审邀请',
+      priority: 'high',
+      sender: 'boss@example.com',
+    }))
+    expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'idle', lastSyncAt: NOW }),
+    }))
+    vi.unstubAllGlobals()
+  })
+
+  it('records an error when the email source fails', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'connector-email',
+      agentId: 'personal-1',
+      name: '工作邮箱',
+      type: 'email',
+      enabled: true,
+      configEnc: encryptApiKey(JSON.stringify({ url: 'https://mail-gateway.example.com/messages' })),
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }))
+
+    const result = await syncPersonalConnector('connector-email', NOW)
+
+    expect(result).toEqual(expect.objectContaining({ status: 'error' }))
+    expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'error', lastError: '邮件源返回 503' }),
     }))
     vi.unstubAllGlobals()
   })

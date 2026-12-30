@@ -238,7 +238,7 @@ export function PersonalView() {
   const [webhookSecretCreated, setWebhookSecretCreated] = useState('')
   const [webhookBusy, setWebhookBusy] = useState('')
   const [showConnectorForm, setShowConnectorForm] = useState(false)
-  const [connectorForm, setConnectorForm] = useState({ name: '', url: '' })
+  const [connectorForm, setConnectorForm] = useState({ name: '', url: '', type: 'ical', token: '' })
   const [revisions, setRevisions] = useState<MemoryRevision[]>([])
   const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
   const [loading, setLoading] = useState(true)
@@ -503,7 +503,7 @@ export function PersonalView() {
 
   const addConnector = async () => {
     if (!agentId || !connectorForm.name.trim() || !connectorForm.url.trim()) {
-      toast.error('请填写连接器名称和 iCal 地址')
+      toast.error('请填写连接器名称和地址')
       return
     }
     setBusy('add-connector')
@@ -512,9 +512,13 @@ export function PersonalView() {
         method: 'POST',
         body: JSON.stringify(connectorForm),
       })
-      toast.success('连接器已添加', { description: '日历事件会在下一轮同步进入收件箱。' })
+      toast.success('连接器已添加', {
+        description: connectorForm.type === 'email'
+          ? '邮件会在下一轮同步进入收件箱。'
+          : '日历事件会在下一轮同步进入收件箱。',
+      })
       setShowConnectorForm(false)
-      setConnectorForm({ name: '', url: '' })
+      setConnectorForm({ name: '', url: '', type: 'ical', token: '' })
       await loadData(agentId)
     } catch (error) {
       toast.error('添加连接器失败', { description: (error as Error).message })
@@ -872,7 +876,7 @@ export function PersonalView() {
                   <Cable className="h-4 w-4 text-teal-500" />
                   连接器
                 </CardTitle>
-                <CardDescription>定时同步 iCal 日历，事件自动进入统一收件箱</CardDescription>
+                <CardDescription>定时同步 iCal 日历或邮件源，事件自动进入统一收件箱</CardDescription>
               </div>
               <Button size="sm" variant="outline" onClick={() => setShowConnectorForm((value) => !value)}>
                 <Plus className="mr-1 h-3 w-3" />添加
@@ -881,16 +885,42 @@ export function PersonalView() {
             <CardContent className="space-y-2">
               {showConnectorForm && (
                 <div className="space-y-2 rounded-lg border border-teal-500/20 bg-teal-500/5 p-3">
+                  <div className="flex gap-1">
+                    {[
+                      { key: 'ical', label: 'iCal 日历' },
+                      { key: 'email', label: 'Email 邮件源' },
+                    ].map((option) => (
+                      <Button
+                        key={option.key}
+                        type="button"
+                        size="sm"
+                        variant={connectorForm.type === option.key ? 'secondary' : 'ghost'}
+                        className="h-6 text-[10px]"
+                        onClick={() => setConnectorForm((form) => ({ ...form, type: option.key }))}
+                      >
+                        {option.label}
+                      </Button>
+                    ))}
+                  </div>
                   <Input
                     placeholder="连接器名称，例如 工作日历"
                     value={connectorForm.name}
                     onChange={(event) => setConnectorForm((form) => ({ ...form, name: event.target.value }))}
                   />
                   <Input
-                    placeholder="https://example.com/calendar.ics"
+                    placeholder={connectorForm.type === 'email'
+                      ? 'https://mail-gateway.example.com/messages'
+                      : 'https://example.com/calendar.ics'}
                     value={connectorForm.url}
                     onChange={(event) => setConnectorForm((form) => ({ ...form, url: event.target.value }))}
                   />
+                  {connectorForm.type === 'email' && (
+                    <Input
+                      placeholder="邮件源访问令牌（可选，Bearer Token）"
+                      value={connectorForm.token}
+                      onChange={(event) => setConnectorForm((form) => ({ ...form, token: event.target.value }))}
+                    />
+                  )}
                   <div className="flex justify-end gap-2">
                     <Button variant="ghost" size="sm" onClick={() => setShowConnectorForm(false)}>取消</Button>
                     <Button size="sm" onClick={addConnector} disabled={busy === 'add-connector'}>
@@ -903,7 +933,9 @@ export function PersonalView() {
                 <div key={connector.id} className="rounded-lg border border-border/60 p-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium">{connector.name}</span>
-                    <Badge variant="outline" className="h-4 px-1.5 text-[9px]">iCal</Badge>
+                    <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                      {connector.type === 'email' ? 'Email' : 'iCal'}
+                    </Badge>
                     <Badge
                       variant="secondary"
                       className={cn(
@@ -951,7 +983,7 @@ export function PersonalView() {
                 </div>
               ))}
               {connectors.length === 0 && !showConnectorForm && (
-                <p className="text-sm text-muted-foreground">还没有连接器。添加 iCal 地址后可自动同步日历。</p>
+                <p className="text-sm text-muted-foreground">还没有连接器。添加 iCal 地址或邮件源后可自动同步。</p>
               )}
             </CardContent>
           </Card>
