@@ -1,10 +1,19 @@
 export const INBOX_PATROL_POLICY_MAX_PER_RUN = 10
 export const INBOX_PATROL_POLICY_MAX_SOURCES = 20
+export const INBOX_PATROL_POLICY_MAX_HISTORY = 20
 
 export const INBOX_PATROL_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 export type InboxPatrolPriority = (typeof INBOX_PATROL_PRIORITIES)[number]
+export const INBOX_PATROL_POLICY_ACTORS = [
+  'manual',
+  'recommendation',
+  'personal_action',
+  'rollback',
+] as const
+export type InboxPatrolPolicyActor = (typeof INBOX_PATROL_POLICY_ACTORS)[number]
 
 export interface InboxPatrolPolicy {
+  version: number
   enabled: boolean
   minPriority: InboxPatrolPriority
   autoArchive: boolean
@@ -16,6 +25,7 @@ export interface InboxPatrolPolicy {
 }
 
 export const DEFAULT_INBOX_PATROL_POLICY: InboxPatrolPolicy = {
+  version: 1,
   enabled: false,
   minPriority: 'high',
   autoArchive: true,
@@ -68,6 +78,24 @@ export interface InboxPatrolPolicyPatch {
   sourceMinPriority: Record<string, InboxPatrolPriority>
 }
 
+export interface InboxPatrolPolicyChangeContext {
+  actor?: InboxPatrolPolicyActor
+  recommendationReasonCode?: string
+  recommendationConfidence?: number
+  rollbackFromVersion?: number
+}
+
+export interface InboxPatrolPolicyRevision {
+  version: number
+  capturedAt: string
+  actor: InboxPatrolPolicyActor
+  previous: InboxPatrolPolicy
+  policy: InboxPatrolPolicy
+  recommendationReasonCode?: string
+  recommendationConfidence?: number
+  rollbackFromVersion?: number
+}
+
 function isInboxPatrolPriority(value: unknown): value is InboxPatrolPriority {
   return typeof value === 'string'
     && (INBOX_PATROL_PRIORITIES as readonly string[]).includes(value)
@@ -112,6 +140,9 @@ export function normalizeInboxPatrolPolicy(value: unknown): InboxPatrolPolicy {
     ? Math.round(record.maxPerRun)
     : DEFAULT_INBOX_PATROL_POLICY.maxPerRun
   return {
+    version: typeof record.version === 'number' && Number.isFinite(record.version)
+      ? Math.max(1, Math.floor(record.version))
+      : DEFAULT_INBOX_PATROL_POLICY.version,
     enabled: record.enabled === true,
     minPriority,
     autoArchive: record.autoArchive !== false,

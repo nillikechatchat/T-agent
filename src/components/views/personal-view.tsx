@@ -37,6 +37,7 @@ import {
   inboxPatrolRecommendationConfidence,
   type InboxPatrolPolicy,
   type InboxPatrolPolicyRecommendation,
+  type InboxPatrolPolicyRevision,
 } from '@/lib/personal-patrol-policy'
 import { useAppStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
@@ -591,6 +592,7 @@ export function PersonalView() {
   const [inboxPatrolHistory, setInboxPatrolHistory] = useState<InboxPatrolDigest[]>([])
   const [patrolBusy, setPatrolBusy] = useState(false)
   const [patrolPolicy, setPatrolPolicy] = useState<InboxPatrolPolicy>({
+    version: 1,
     enabled: false,
     minPriority: 'high',
     autoArchive: true,
@@ -600,6 +602,7 @@ export function PersonalView() {
     sourceMinPriority: {},
     maxPerRun: 3,
   })
+  const [patrolPolicyHistory, setPatrolPolicyHistory] = useState<InboxPatrolPolicyRevision[]>([])
   const [patrolPolicyBusy, setPatrolPolicyBusy] = useState(false)
   const [triageRules, setTriageRules] = useState<TriageRulesConfig>({ enabled: false, rules: [] })
   const [triageRulesBusy, setTriageRulesBusy] = useState(false)
@@ -743,10 +746,11 @@ export function PersonalView() {
         api<{ digest: InboxPatrolDigest | null; history?: InboxPatrolDigest[] }>(
           `/api/agents/${targetAgentId}/personal/inbox/patrol`
         ).catch(() => ({ digest: null as InboxPatrolDigest | null, history: [] as InboxPatrolDigest[] })),
-        api<{ policy: InboxPatrolPolicy }>(
+        api<{ policy: InboxPatrolPolicy; history?: InboxPatrolPolicyRevision[] }>(
           `/api/agents/${targetAgentId}/personal/inbox/patrol/policy`
         ).catch(() => ({
           policy: {
+            version: 1,
             enabled: false,
             minPriority: 'high',
             autoArchive: true,
@@ -756,6 +760,7 @@ export function PersonalView() {
             sourceMinPriority: {},
             maxPerRun: 3,
           } as InboxPatrolPolicy,
+          history: [] as InboxPatrolPolicyRevision[],
         })),
       ])
       setBrief(briefResult)
@@ -782,6 +787,7 @@ export function PersonalView() {
       setInboxPatrol(patrolResult.digest)
       setInboxPatrolHistory(patrolResult.history ?? [])
       setPatrolPolicy(patrolPolicyResult.policy)
+      setPatrolPolicyHistory(patrolPolicyResult.history ?? [])
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -1114,14 +1120,33 @@ export function PersonalView() {
     if (!agentId) return
     setPatrolPolicyBusy(true)
     try {
-      const result = await api<{ policy: InboxPatrolPolicy }>(
+      const result = await api<{ policy: InboxPatrolPolicy; history?: InboxPatrolPolicyRevision[] }>(
         `/api/agents/${agentId}/personal/inbox/patrol/policy`,
         { method: 'PUT', body: JSON.stringify(next) }
       )
       setPatrolPolicy(result.policy)
+      setPatrolPolicyHistory(result.history ?? [])
       toast.success('巡检自动应用策略已保存')
     } catch (error) {
       toast.error('保存巡检策略失败', { description: (error as Error).message })
+    } finally {
+      setPatrolPolicyBusy(false)
+    }
+  }
+
+  const rollbackPatrolPolicy = async (version: number) => {
+    if (!agentId) return
+    setPatrolPolicyBusy(true)
+    try {
+      const result = await api<{ policy: InboxPatrolPolicy; history?: InboxPatrolPolicyRevision[] }>(
+        `/api/agents/${agentId}/personal/inbox/patrol/policy`,
+        { method: 'PUT', body: JSON.stringify({ rollbackFromVersion: version }) }
+      )
+      setPatrolPolicy(result.policy)
+      setPatrolPolicyHistory(result.history ?? [])
+      toast.success('巡检策略已回滚', { description: `当前策略版本 v${result.policy.version}` })
+    } catch (error) {
+      toast.error('回滚巡检策略失败', { description: (error as Error).message })
     } finally {
       setPatrolPolicyBusy(false)
     }
@@ -2344,7 +2369,7 @@ export function PersonalView() {
                     <div>
                       <p className="text-xs font-medium">巡检自动应用策略</p>
                       <p className="text-[10px] text-muted-foreground">
-                        开启后，每日巡检仅自动处理达到优先级门槛的归档/转任务建议，并回流 RSI 评估候选；回复、合并与静音始终需要人工确认。
+                        开启后，每日巡检仅自动处理达到优先级门槛的归档/转任务建议，并回流 RSI 评估候选；回复、合并与静音始终需要人工确认。当前 v{patrolPolicy.version}。
                       </p>
                     </div>
                     <Button
@@ -3892,6 +3917,43 @@ export function PersonalView() {
                       </Button>
                     </div>
                   </div>
+                  {patrolPolicyHistory.length > 0 && (
+                    <div className="space-y-1 rounded-md border border-border/60 p-2">
+                      <p className="text-[10px] text-muted-foreground">策略修订历史</p>
+                      {patrolPolicyHistory.slice(0, 3).map((revision) => (
+                        <div
+                          key={`${revision.version}-${revision.capturedAt}`}
+                          className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground"
+                        >
+                          <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                            v{revision.version}
+                          </Badge>
+                          <span>{formatTime(revision.capturedAt)}</span>
+                          <span>
+                            {revision.actor === 'personal_action'
+                              ? '行动中心'
+                              : revision.actor === 'rollback'
+                                ? '回滚'
+                                : revision.actor === 'recommendation'
+                                  ? '推荐'
+                                  : '手动'}
+                          </span>
+                          {revision.rollbackFromVersion && (
+                            <span>来自 v{revision.rollbackFromVersion}</span>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-5 px-1 text-[9px]"
+                            onClick={() => void rollbackPatrolPolicy(revision.version)}
+                            disabled={patrolPolicyBusy}
+                          >
+                            回滚到此版本
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {editingBlock === block.label ? (
                     <div className="mt-2 space-y-2">
                       <Textarea

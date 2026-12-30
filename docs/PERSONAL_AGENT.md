@@ -335,8 +335,8 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 
 ### 29. 巡检自动应用策略与 RSI 回流
 
-- `personal.inboxPatrol` 状态现在同时保存最近摘要、每个智能体最近 10 次巡检历史，以及每智能体独立的自动应用策略；策略结构为 `{ enabled, minPriority, autoArchive, autoTask, maxPerRun }`，默认关闭，仅允许归档与转任务，单次最多 10 条。
-- `GET/PUT /api/agents/[id]/personal/inbox/patrol/policy` 读取或保存策略；读取需要智能体读权限，写入需要智能体写权限，所有策略按 `agentId` 隔离。
+- `personal.inboxPatrol` 状态现在同时保存最近摘要、每个智能体最近 10 次巡检历史，以及每智能体独立的自动应用策略与最近 20 条策略修订历史；策略结构为 `{ version, enabled, minPriority, autoArchive, autoTask, archiveMinPriority, taskMinPriority, sourceMinPriority, maxPerRun }`，默认关闭，仅允许归档与转任务，单次最多 10 条。
+- `GET/PUT /api/agents/[id]/personal/inbox/patrol/policy` 读取、保存或回滚策略；读取需要智能体读权限，写入需要智能体写权限，所有策略按 `agentId` 隔离。每次保存都会生成递增版本并捕获旧策略；`PUT { rollbackFromVersion }` 会找到历史快照后生成新的回滚版本。
 - 自动应用候选由 MoonBit 组件 `selectPersonalPatrolAutoApply()` 决策：过滤疑似重复、回复、排期、合并与低于优先级门槛的建议，按优先级与动作加成排序，并遵守 `maxPerRun`；不会自动发送回复、合并事件或静音。
 - 每日巡检和手动“确认应用”共用同一应用管线；成功处理后从摘要及历史中裁剪已处理条目，并写入 `autoApplied` 计数供工作台和巡检历史展示。
 - 每次实际应用都会通过 `recordPersonalOutcome()` 回流一条 `inbox_patrol_applied` 候选（`category=personal_patrol_apply`），记录模式（自动/手动）、归档/转任务数量与处理条目 ID，不保存正文；同一巡检批次按 `agentId + ranAt + 模式` 幂等。
@@ -352,8 +352,10 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 策略结构扩展为 `{ enabled, minPriority, autoArchive, autoTask, archiveMinPriority, taskMinPriority, sourceMinPriority, maxPerRun }`；旧策略缺少细粒度字段时，动作门槛回退到全局 `minPriority`，来源门槛为空。
 - 当任一全局/动作/来源门槛或动作开关与当前策略不同，且对应建议的最高置信度不低于 45% 时，下一步行动中心也会生成 `patrol_policy` 行动；执行时会一次性写回完整策略并保留单次上限。
 - 工作台策略编辑器支持分别调整全局、归档、转任务门槛；数据建议区展示全局与动作建议、最高置信度及前 4 个来源建议，“采用完整策略”会一并写入动作与来源门槛。
+- 每次保存策略都会记录 `{ version, actor, previous, policy }` 修订记录；手动保存、行动中心采纳、推荐应用与回滚分别标记来源，回滚记录 `rollbackFromVersion`。历史按智能体最多保留 20 条，工作台展示最近 3 条并提供一键回滚。
+- 自动应用摘要与巡检摘要记录当时的 `policyVersion`，实际应用回流 RSI 候选时携带同一版本，便于后续按策略版本评估效果并定位回滚点。
 - 个人数据飞轮新增“巡检自动应用”指标与采用率 Badge，并在洞察列表中提示待处理建议数量；所有统计按 `agentId` 与时间窗口过滤。
 
 ## 下一阶段
 
-1. 把细粒度巡检策略的采用与后续执行结果关联起来，形成策略级 RSI 效果评估与回滚依据。
+1. 基于策略版本对比自动应用效果、失败率与人工纠正率，形成策略级 A/B 评估与自动调参依据。

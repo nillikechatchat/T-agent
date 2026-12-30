@@ -42,6 +42,7 @@ import {
   getInboxPatrolPolicy,
   normalizeInboxPatrolPolicy,
   saveInboxPatrolPolicy,
+  rollbackInboxPatrolPolicy,
 } from '@/lib/personal-inbox-patrol'
 
 const NOW = new Date(2026, 11, 30, 9, 0, 0)
@@ -492,6 +493,7 @@ describe('personal inbox daily patrol', () => {
       autoTask: true,
       maxPerRun: 99,
     })).toEqual({
+      version: 1,
       enabled: true,
       minPriority: 'high',
       autoArchive: false,
@@ -513,6 +515,7 @@ describe('personal inbox daily patrol', () => {
         '{"email":"high","matrix":"invalid","calendar":"medium","":"low","__proto__":"urgent","constructor":"low"}'
       ),
     })).toEqual({
+      version: 1,
       enabled: true,
       minPriority: 'medium',
       autoArchive: true,
@@ -537,11 +540,73 @@ describe('personal inbox daily patrol', () => {
     expect(saved.maxPerRun).toBe(1)
     const stored = JSON.parse(mocks.prefUpsert.mock.calls[0][0].update.value) as {
       policies: Record<string, unknown>
+      policyHistory: Record<string, Array<{ version: number; actor: string; policy: unknown }>>
     }
     expect(stored.policies['agent-1']).toEqual(saved)
+    expect(stored.policyHistory['agent-1']).toHaveLength(1)
+    expect(stored.policyHistory['agent-1'][0]).toEqual(expect.objectContaining({
+      version: saved.version,
+      actor: 'manual',
+      policy: saved,
+    }))
 
     mocks.prefFindUnique.mockResolvedValue({ value: JSON.stringify(stored) })
     await expect(getInboxPatrolPolicy('agent-1')).resolves.toEqual(saved)
+  })
+
+  it('stores at most twenty policy revisions and rolls back to a selected version', async () => {
+    mocks.prefFindUnique.mockResolvedValue(null)
+    mocks.prefUpsert.mockImplementation(async (input: {
+      update: { value: string }
+    }) => {
+      mocks.prefFindUnique.mockResolvedValue({ value: input.update.value })
+      return {}
+    })
+    let latest
+    for (let index = 1; index <= 21; index += 1) {
+      latest = await saveInboxPatrolPolicy('agent-1', {
+        enabled: index % 2 === 0,
+        minPriority: index % 4 === 0 ? 'urgent' : 'high',
+        autoArchive: true,
+        autoTask: false,
+        maxPerRun: 1,
+      }, { actor: 'recommendation' })
+      void mocks.prefFindUnique
+    }
+    expect(latest.version).toBe(22)
+    const firstStored = JSON.parse(mocks.prefUpsert.mock.calls[0][0].update.value) as {
+      policyHistory: Record<string, Array<{ version: number; previous: { version: number }; policy: { version: number } }>>
+    }
+    expect(firstStored.policyHistory['agent-1']).toHaveLength(1)
+    expect(firstStored.policyHistory['agent-1'][0].version).toBe(2)
+    const latestStored = JSON.parse(mocks.prefUpsert.mock.calls.at(-1)![0].update.value) as {
+      policyHistory: Record<string, Array<{ version: number }>>
+    }
+    expect(latestStored.policyHistory['agent-1']).toHaveLength(20)
+    expect(latestStored.policyHistory['agent-1'][0].version).toBe(22)
+    expect(latestStored.policyHistory['agent-1'].map((entry) => entry.version)).toEqual(
+      Array.from({ length: 20 }, (_, index) => 22 - index)
+    )
+
+    const rolledBack = await rollbackInboxPatrolPolicy('agent-1', 5)
+    expect(rolledBack?.version).toBe(23)
+    const rollbackStored = JSON.parse(mocks.prefUpsert.mock.calls.at(-1)![0].update.value) as {
+      policyHistory: Record<string, Array<{
+        version: number
+        actor: string
+        rollbackFromVersion?: number
+        policy: { version: number }
+      }>>
+    }
+    expect(rollbackStored.policyHistory['agent-1'][0]).toEqual(expect.objectContaining({
+      version: 23,
+      actor: 'rollback',
+      rollbackFromVersion: 5,
+      policy: expect.objectContaining({ version: 23 }),
+    }))
+    expect(rollbackStored.policyHistory['agent-1']).toHaveLength(20)
+
+    await expect(rollbackInboxPatrolPolicy('agent-1', 999)).resolves.toBeNull()
   })
 
   it('auto-applies only policy-eligible patrol suggestions and keeps manual review items', async () => {
@@ -652,6 +717,7 @@ describe('personal inbox daily patrol', () => {
       snoozeHours: undefined,
     })
     expect(result.autoApplied).toEqual({
+      policyVersion: 1,
       processed: 1,
       archived: 1,
       tasksCreated: 0,
@@ -682,7 +748,7 @@ describe('personal inbox daily patrol', () => {
     expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
       source: 'inbox_patrol_applied',
       category: 'personal_patrol_apply',
-      outcome: expect.objectContaining({ mode: 'automatic', archived: 1 }),
+      outcome: expect.objectContaining({ mode: 'automatic', archived: 1, policyVersion: 1 }),
     }))
   })
 
@@ -781,6 +847,7 @@ describe('personal inbox daily patrol', () => {
     }))
     expect(result.applyCandidates.map((item) => item.itemId)).toEqual(['inbox-email-medium'])
     expect(result.autoApplied).toEqual({
+      policyVersion: 1,
       processed: 1,
       archived: 1,
       tasksCreated: 0,

@@ -10,6 +10,7 @@ import {
 import {
   inboxPatrolRecommendationConfidence,
   type InboxPatrolPolicyRecommendation,
+  type InboxPatrolPolicyRevision,
 } from '@/lib/personal-patrol-policy'
 import { resolveActiveScheduleMutes } from '@/lib/personal-schedule-mutes'
 
@@ -89,6 +90,8 @@ export interface PersonalInsights {
       adoptionRate: number
     }>
     recommendation: InboxPatrolPolicyRecommendation
+    policyVersion: number
+    policyHistory: InboxPatrolPolicyRevision[]
   }
   flywheel: {
     pendingCandidates: number
@@ -487,6 +490,8 @@ export async function buildPersonalInsights(
     },
     bySource,
     recommendation,
+    policyVersion: patrolPolicy.version,
+    policyHistory: patrolOverview?.policyHistory ?? [],
   }
   const done = trend.filter((entry) => entry.outcome === 'done').length
   const skipped = trend.filter((entry) => entry.outcome === 'skip').length

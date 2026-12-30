@@ -9,6 +9,7 @@ const agentAccess = vi.hoisted(() => ({
 const patrolLib = vi.hoisted(() => ({
   getInboxPatrolPolicy: vi.fn(),
   saveInboxPatrolPolicy: vi.fn(),
+  rollbackInboxPatrolPolicy: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => sessionGuard)
@@ -46,6 +47,7 @@ describe('personal inbox patrol policy route', () => {
     agentAccess.requireAgentWriteAccess.mockResolvedValue(true)
     patrolLib.getInboxPatrolPolicy.mockResolvedValue(POLICY)
     patrolLib.saveInboxPatrolPolicy.mockResolvedValue(POLICY)
+  patrolLib.rollbackInboxPatrolPolicy.mockResolvedValue(POLICY)
   })
 
   it('rejects anonymous reads', async () => {
@@ -78,6 +80,21 @@ describe('personal inbox patrol policy route', () => {
     const response = await PUT(request('PUT', POLICY), params())
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ policy: POLICY })
-    expect(patrolLib.saveInboxPatrolPolicy).toHaveBeenCalledWith('agent-1', POLICY)
+    expect(patrolLib.saveInboxPatrolPolicy).toHaveBeenCalledWith('agent-1', POLICY, {
+      actor: 'manual',
+    })
+  })
+
+  it('rolls back to a stored policy version', async () => {
+    const response = await PUT(request('PUT', { rollbackFromVersion: 2 }), params())
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ policy: POLICY })
+    expect(patrolLib.rollbackInboxPatrolPolicy).toHaveBeenCalledWith('agent-1', 2)
+  })
+
+  it('rejects invalid rollback versions', async () => {
+    const invalid = await PUT(request('PUT', { rollbackFromVersion: 0 }), params())
+    expect(invalid.status).toBe(400)
+    expect(patrolLib.rollbackInboxPatrolPolicy).not.toHaveBeenCalled()
   })
 })

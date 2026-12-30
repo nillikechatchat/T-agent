@@ -570,6 +570,8 @@ describe('personal next actions', () => {
         archiveMinPriority: 'medium',
         taskMinPriority: 'high',
         sourceMinPriority: { email: 'medium' },
+      reasonCode: 'coverage_gap',
+      confidence: 75,
       },
     }))
 
@@ -597,7 +599,7 @@ describe('personal next actions', () => {
       taskMinPriority: 'high',
       sourceMinPriority: { email: 'medium' },
       maxPerRun: 10,
-    }))
+    }), expect.objectContaining({ actor: 'personal_action' }))
   })
 
   it('suggests and accepts a pending RSI evaluation candidate', async () => {

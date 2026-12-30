@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAgentAccess, requireAgentWriteAccess } from '@/lib/agent-access'
 import {
   getInboxPatrolPolicy,
+  rollbackInboxPatrolPolicy,
   saveInboxPatrolPolicy,
 } from '@/lib/personal-inbox-patrol'
 import { requireSession } from '@/lib/session-guard'
@@ -30,6 +31,15 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return NextResponse.json({ error: '请求体必须是 JSON 对象' }, { status: 400 })
   }
-  const policy = await saveInboxPatrolPolicy(id, body)
+  const version = body.rollbackFromVersion
+  if (version === undefined) {
+    const policy = await saveInboxPatrolPolicy(id, body, { actor: 'manual' })
+    return NextResponse.json({ policy })
+  }
+  if (typeof version !== 'number' || !Number.isFinite(version) || version < 1) {
+    return NextResponse.json({ error: '策略版本无效' }, { status: 400 })
+  }
+  const policy = await rollbackInboxPatrolPolicy(id, version)
+  if (!policy) return NextResponse.json({ error: '策略版本不存在' }, { status: 404 })
   return NextResponse.json({ policy })
 }

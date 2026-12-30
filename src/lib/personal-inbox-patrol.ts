@@ -7,8 +7,13 @@ import { db } from '@/lib/db'
 import {
   DEFAULT_INBOX_PATROL_POLICY,
   INBOX_PATROL_POLICY_MAX_PER_RUN,
+  INBOX_PATROL_POLICY_MAX_HISTORY,
+  INBOX_PATROL_POLICY_ACTORS,
   normalizeInboxPatrolPolicy,
+  type InboxPatrolPolicyActor,
+  type InboxPatrolPolicyChangeContext,
   type InboxPatrolPolicy,
+  type InboxPatrolPolicyRevision,
 } from '@/lib/personal-patrol-policy'
 import {
   applyInboxTriageBatch,
@@ -35,8 +40,13 @@ const PATROL_PRIORITIES: readonly InboxPriority[] = ['low', 'medium', 'high', 'u
 export {
   DEFAULT_INBOX_PATROL_POLICY,
   INBOX_PATROL_POLICY_MAX_PER_RUN,
+  INBOX_PATROL_POLICY_MAX_HISTORY,
+  INBOX_PATROL_POLICY_ACTORS,
   normalizeInboxPatrolPolicy,
   type InboxPatrolPolicy,
+  type InboxPatrolPolicyActor,
+  type InboxPatrolPolicyChangeContext,
+  type InboxPatrolPolicyRevision,
 }
 
 export interface InboxPatrolAutoApplySummary {
@@ -45,6 +55,7 @@ export interface InboxPatrolAutoApplySummary {
   tasksCreated: number
   skipped: number
   failed: number
+  policyVersion?: number
   byAction?: { archive: number; task: number }
   bySource?: Record<string, number>
 }
@@ -76,6 +87,7 @@ export interface InboxPatrolDigest {
   applyCandidates: InboxPatrolItem[]
   counts: InboxPatrolActionCounts
   pushed: boolean
+  policyVersion?: number
   autoApplied?: InboxPatrolAutoApplySummary
   appliedItems?: Array<{
     itemId: string
@@ -98,6 +110,7 @@ interface InboxPatrolState {
   agents: Record<string, InboxPatrolDigest>
   history: Record<string, InboxPatrolDigest[]>
   policies: Record<string, InboxPatrolPolicy>
+  policyHistory: Record<string, InboxPatrolPolicyRevision[]>
 }
 
 interface PatrolInboxRow {
@@ -123,7 +136,7 @@ interface ParsedTriage {
 }
 
 function emptyState(): InboxPatrolState {
-  return { agents: {}, history: {}, policies: {} }
+  return { agents: {}, history: {}, policies: {}, policyHistory: {} }
 }
 
 function emptyCounts(): InboxPatrolActionCounts {
@@ -196,6 +209,47 @@ function normalizeAction(value: unknown): InboxTriageAction {
     : 'task'
 }
 
+function parsePolicyActor(value: unknown): InboxPatrolPolicyActor {
+  return typeof value === 'string'
+    && (INBOX_PATROL_POLICY_ACTORS as readonly string[]).includes(value)
+    ? value as InboxPatrolPolicyActor
+    : 'manual'
+}
+
+function parsePolicyRevision(value: unknown): InboxPatrolPolicyRevision | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const version = Number(record.version)
+  if (
+    typeof record.capturedAt !== 'string'
+    || !Number.isFinite(version)
+    || version < 1
+    || !record.previous
+    || !record.policy
+  ) return null
+  return {
+    version: Math.floor(version),
+    capturedAt: record.capturedAt,
+    actor: parsePolicyActor(record.actor),
+    previous: normalizeInboxPatrolPolicy(record.previous),
+    policy: normalizeInboxPatrolPolicy(record.policy),
+    ...(typeof record.recommendationReasonCode === 'string'
+      ? { recommendationReasonCode: record.recommendationReasonCode.slice(0, 80) }
+      : {}),
+    ...(Number.isFinite(Number(record.recommendationConfidence))
+      ? {
+          recommendationConfidence: Math.min(100, Math.max(
+            0,
+            Math.round(Number(record.recommendationConfidence))
+          )),
+        }
+      : {}),
+    ...(Number.isFinite(Number(record.rollbackFromVersion)) && Number(record.rollbackFromVersion) >= 1
+      ? { rollbackFromVersion: Math.floor(Number(record.rollbackFromVersion)) }
+      : {}),
+  }
+}
+
 function parseAutoApplied(value: unknown): InboxPatrolAutoApplySummary | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const record = value as Record<string, unknown>
@@ -226,6 +280,9 @@ function parseAutoApplied(value: unknown): InboxPatrolAutoApplySummary | undefin
     tasksCreated: count('tasksCreated'),
     skipped: count('skipped'),
     failed: count('failed'),
+    ...(Number.isFinite(Number(record.policyVersion)) && Number(record.policyVersion) >= 1
+      ? { policyVersion: Math.floor(Number(record.policyVersion)) }
+      : {}),
     ...(byAction ? { byAction } : {}),
     ...(bySource ? { bySource } : {}),
   }
@@ -294,6 +351,9 @@ function parseDigest(agentId: string, value: unknown): InboxPatrolDigest | null 
         : {}),
     },
     pushed: record.pushed === true,
+    ...(Number.isFinite(Number(record.policyVersion)) && Number(record.policyVersion) >= 1
+      ? { policyVersion: Math.floor(Number(record.policyVersion)) }
+      : {}),
     ...(autoApplied ? { autoApplied } : {}),
     ...(Array.isArray(record.appliedItems)
       ? {
@@ -325,6 +385,7 @@ function parseState(raw: string | null | undefined): InboxPatrolState {
     const agents: Record<string, InboxPatrolDigest> = {}
     const history: Record<string, InboxPatrolDigest[]> = {}
     const policies: Record<string, InboxPatrolPolicy> = {}
+    const policyHistory: Record<string, InboxPatrolPolicyRevision[]> = {}
     if (record.agents && typeof record.agents === 'object' && !Array.isArray(record.agents)) {
       for (const [agentId, value] of Object.entries(record.agents as Record<string, unknown>)) {
         const digest = parseDigest(agentId, value)
@@ -346,7 +407,21 @@ function parseState(raw: string | null | undefined): InboxPatrolState {
         if (agentId) policies[agentId] = normalizeInboxPatrolPolicy(value)
       }
     }
-    return { agents, history, policies }
+    if (
+      record.policyHistory
+      && typeof record.policyHistory === 'object'
+      && !Array.isArray(record.policyHistory)
+    ) {
+      for (const [agentId, value] of Object.entries(record.policyHistory as Record<string, unknown>)) {
+        if (!agentId || !Array.isArray(value)) continue
+        const revisions = value
+          .map((entry) => parsePolicyRevision(entry))
+          .filter((revision): revision is InboxPatrolPolicyRevision => Boolean(revision))
+          .slice(0, INBOX_PATROL_POLICY_MAX_HISTORY)
+        if (revisions.length > 0) policyHistory[agentId] = revisions
+      }
+    }
+    return { agents, history, policies, policyHistory }
   } catch {
     return emptyState()
   }
@@ -390,6 +465,7 @@ async function saveInboxPatrolState(userId: string, agentId: string, digest: Inb
     agents,
     history,
     policies: state.policies,
+    policyHistory: state.policyHistory,
   })
 }
 
@@ -410,10 +486,15 @@ export async function getInboxPatrolPolicy(agentId: string): Promise<InboxPatrol
 export async function getInboxPatrolOverview(
   agentId: string,
   limit = INBOX_PATROL_MAX_HISTORY
-): Promise<{ history: InboxPatrolDigest[]; policy: InboxPatrolPolicy }> {
+): Promise<{
+  history: InboxPatrolDigest[]
+  policy: InboxPatrolPolicy
+  policyHistory: InboxPatrolPolicyRevision[]
+}> {
   const fallback = {
     history: [] as InboxPatrolDigest[],
     policy: { ...DEFAULT_INBOX_PATROL_POLICY },
+    policyHistory: [] as InboxPatrolPolicyRevision[],
   }
   if (!agentId) return fallback
   const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
@@ -425,26 +506,83 @@ export async function getInboxPatrolOverview(
   return {
     history: stored.length > 0 ? stored.slice(0, max) : latest ? [latest] : [],
     policy: policyFromState(state, agentId),
+    policyHistory: state.policyHistory[agentId] ?? [],
   }
 }
 
 export async function saveInboxPatrolPolicy(
   agentId: string,
-  value: unknown
+  value: unknown,
+  context: InboxPatrolPolicyChangeContext = {}
 ): Promise<InboxPatrolPolicy> {
   const policy = normalizeInboxPatrolPolicy(value)
   if (!agentId) return policy
   const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
   if (!ownerId) return policy
   const state = await loadInboxPatrolState(ownerId)
+  const current = policyFromState(state, agentId)
+  const existingHistory = state.policyHistory[agentId] ?? []
+  const version = Math.max(
+    current.version,
+    existingHistory[0]?.version ?? current.version,
+    existingHistory[0]?.policy.version ?? current.version
+  ) + 1
+  policy.version = version
+  const revision: InboxPatrolPolicyRevision = {
+    version,
+    capturedAt: new Date().toISOString(),
+    actor: parsePolicyActor(context.actor),
+    previous: current,
+    policy,
+    ...(typeof context.recommendationReasonCode === 'string' && context.recommendationReasonCode.trim()
+      ? { recommendationReasonCode: context.recommendationReasonCode.trim().slice(0, 80) }
+      : {}),
+    ...(Number.isFinite(Number(context.recommendationConfidence))
+      ? {
+          recommendationConfidence: Math.min(100, Math.max(
+            0,
+            Math.round(Number(context.recommendationConfidence))
+          )),
+        }
+      : {}),
+    ...(Number.isFinite(Number(context.rollbackFromVersion)) && Number(context.rollbackFromVersion) >= 1
+      ? { rollbackFromVersion: Math.floor(Number(context.rollbackFromVersion)) }
+      : {}),
+  }
   const policies: Record<string, InboxPatrolPolicy> = {
     ...state.policies,
     [agentId]: policy,
   }
   const trimmed = Object.fromEntries(Object.entries(policies).slice(-INBOX_PATROL_MAX_AGENTS))
   state.policies = trimmed
+  const policyHistory: Record<string, InboxPatrolPolicyRevision[]> = {}
+  for (const [id, entries] of Object.entries(state.policyHistory)) {
+    if (id !== agentId && entries.length > 0) policyHistory[id] = entries
+  }
+  policyHistory[agentId] = [revision, ...existingHistory].slice(
+    0,
+    INBOX_PATROL_POLICY_MAX_HISTORY
+  )
+  state.policyHistory = policyHistory
   await saveInboxPatrolStateRaw(ownerId, state)
   return policy
+}
+
+export async function rollbackInboxPatrolPolicy(
+  agentId: string,
+  version: number
+): Promise<InboxPatrolPolicy | null> {
+  if (!agentId) return null
+  const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
+  if (!ownerId) return null
+  const state = await loadInboxPatrolState(ownerId)
+  const revision = (state.policyHistory[agentId] ?? [])
+    .find((entry) => entry.version === Math.floor(version))
+  if (!revision) return null
+  return saveInboxPatrolPolicy(agentId, revision.policy, {
+    actor: 'rollback',
+    rollbackFromVersion: revision.version,
+  })
 }
 
 export async function getInboxPatrolDigest(agentId: string): Promise<InboxPatrolDigest | null> {
@@ -496,6 +634,9 @@ async function recordPatrolApplyOutcome(input: {
       mode,
       dateKey: input.digest.dateKey,
       ranAt: input.digest.ranAt,
+      ...(input.digest.policyVersion
+        ? { policyVersion: input.digest.policyVersion }
+        : {}),
       processed: input.applied.processed,
       archived: input.applied.archived,
       tasksCreated: input.applied.tasksCreated,
@@ -784,6 +925,7 @@ export async function runInboxPatrolForAgent(
     const policy = await getInboxPatrolPolicy(agentId).catch(() => ({
       ...DEFAULT_INBOX_PATROL_POLICY,
     }))
+    digest.policyVersion = policy.version
     if (policy.enabled && (policy.autoArchive || policy.autoTask)) {
       try {
         const autoApplyIds = selectPatrolAutoApplyWithMoonBit(
@@ -829,6 +971,7 @@ export async function runInboxPatrolForAgent(
               tasksCreated: applied.tasksCreated,
               skipped: applied.skipped,
               failed: applied.errors.length,
+              policyVersion: policy.version,
               byAction: {
                 archive: applied.archived,
                 task: applied.tasksCreated,

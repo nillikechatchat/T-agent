@@ -108,6 +108,7 @@ describe('personal insights', () => {
     ])
     mocks.getInboxPatrolOverview.mockResolvedValue({
       policy: {
+        version: 4,
         enabled: true,
         minPriority: 'high',
         autoArchive: true,
@@ -150,6 +151,13 @@ describe('personal insights', () => {
           byAction: { archive: 2, task: 1 },
           bySource: { email: 2, matrix: 1 },
         },
+      }],
+      policyHistory: [{
+        version: 4,
+        capturedAt: '2026-12-29T08:00:00.000Z',
+        actor: 'personal_action',
+        previous: { version: 3, enabled: true },
+        policy: { version: 4, enabled: true },
       }],
     })
   })
@@ -218,6 +226,14 @@ describe('personal insights', () => {
         { source: 'email', applied: 2, waiting: 1, adoptionRate: 67 },
         { source: 'matrix', applied: 1, waiting: 1, adoptionRate: 50 },
       ],
+      policyVersion: 4,
+      policyHistory: [{
+        version: 4,
+        capturedAt: '2026-12-29T08:00:00.000Z',
+        actor: 'personal_action',
+        previous: { version: 3, enabled: true },
+        policy: { version: 4, enabled: true },
+      }],
       recommendation: {
         minPriority: 'high',
         reasonCode: 'balanced',

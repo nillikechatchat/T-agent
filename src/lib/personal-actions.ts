@@ -252,7 +252,11 @@ export async function buildPersonalActions(
       priority: 'medium',
       method: 'PUT',
       endpoint: `/api/agents/${agentId}/personal/inbox/patrol/policy`,
-      body: { ...policyPatch },
+      body: {
+        ...policyPatch,
+        reasonCode: policyRecommendation.reasonCode,
+        confidence: policyRecommendationConfidence,
+      },
       target: {},
     })
   }
@@ -504,6 +508,10 @@ export async function executePersonalAction(
       archiveMinPriority: recommendedArchivePriority as InboxPatrolPriority,
       taskMinPriority: recommendedTaskPriority as InboxPatrolPriority,
       sourceMinPriority: recommendedSourcePriorities as Record<string, InboxPatrolPriority>,
+    }, {
+      actor: 'personal_action',
+      recommendationReasonCode: action.body.reasonCode as string | undefined,
+      recommendationConfidence: action.body.confidence as number | undefined,
     })
     return {
       ok: true,
