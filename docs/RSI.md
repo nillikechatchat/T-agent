@@ -122,6 +122,7 @@ flowchart LR
 预算计算是保守的：
 
 - `planEvolutionBudget()` 由 MoonBit 统一计算总样本容量与候选上限，TypeScript 不再维护重复的预算公式。
+- Personal 领域的周完成率风险判定与下一步行动优先级排序也由 MoonBit 组件 `moonbit/constraint/personal.mbt` 执行；TypeScript 通过 `assessPersonalWeeklyRiskWithMoonBit()` 和 `rankPersonalActionsWithMoonBit()` 校验结果，再负责数据库查询、文案与持久化。
 - 目标样本最多取 `minimumCases` 条，并优先纳入高风险样本。
 - `maxTotal = min(maxCases, max(minimumCases, floor(maxModelCalls / (1 + maxCandidates))))`。
 - 基线消耗 `N` 次模型调用；每个候选需要 `1` 次草稿生成加 `N` 次逐案调用。

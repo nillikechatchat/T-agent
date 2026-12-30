@@ -361,6 +361,44 @@ describe('personal next actions', () => {
     expect(plan.actions.some((action) => action.kind === 'inbox_convert')).toBe(true)
   })
 
+  it('passes stale goal and upcoming schedule metadata into action ranking', async () => {
+    mockInsights()
+    mocks.goalFindMany.mockResolvedValue([
+      goal({
+        id: 'goal-due',
+        priority: 'high',
+        autonomyLevel: 'autonomous',
+        nextReviewAt: new Date(now.getTime() - 5 * 60_000),
+      }),
+    ])
+    const startAt = new Date(now.getTime() + 20 * 60_000).toISOString()
+    const endAt = new Date(now.getTime() + 70 * 60_000).toISOString()
+    mocks.buildPersonalSchedule.mockResolvedValue({
+      agentId: 'agent-1',
+      timezone: 'UTC',
+      blocks: [block({
+        goalId: 'goal-sched',
+        stepId: 'step-sched',
+        startAt,
+        endAt,
+        priority: 'medium',
+      })],
+      unscheduled: [],
+    })
+    const rankSpy = vi.spyOn(await import('@/lib/constraint/moonbit-runtime'), 'rankPersonalActionsWithMoonBit')
+
+    await buildPersonalActions('agent-1', { now })
+
+    expect(rankSpy).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ id: 'goal-advance:goal-due:step-1', staleMinutes: 5, withinHour: false }),
+      expect.objectContaining({
+        id: `schedule:goal-sched:step-sched:${startAt}`,
+        staleMinutes: 0,
+        withinHour: true,
+      }),
+    ]))
+  })
+
   it('hides snoozed actions and reports how many are hidden', async () => {
     mockInsights({ delivered: false })
     mocks.listActiveActionStates.mockResolvedValue([{

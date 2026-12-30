@@ -15,6 +15,7 @@ import {
 import { convertInboxItemToTask } from '@/lib/personal-inbox'
 import { buildPersonalInsights } from '@/lib/personal-insights'
 import { acceptScheduleBlock, buildPersonalSchedule } from '@/lib/personal-schedule'
+import { rankPersonalActionsWithMoonBit } from '@/lib/constraint/moonbit-runtime'
 
 export type PersonalActionPriority = 'urgent' | 'high' | 'medium' | 'low'
 
@@ -151,8 +152,17 @@ export async function buildPersonalActions(
   ])
 
   const actions: PersonalNextAction[] = []
-  const push = (action: PersonalNextAction) => {
-    if (!actions.some((existing) => existing.id === action.id)) actions.push(action)
+  const rankingMeta = new Map<string, { staleMinutes: number; withinHour: boolean }>()
+  const push = (
+    action: PersonalNextAction,
+    meta?: { staleMinutes?: number; withinHour?: boolean }
+  ) => {
+    if (actions.some((existing) => existing.id === action.id)) return
+    actions.push(action)
+    rankingMeta.set(action.id, {
+      staleMinutes: meta?.staleMinutes ?? 0,
+      withinHour: meta?.withinHour ?? false,
+    })
   }
 
   if (dailyConfig?.enabled !== false) {
@@ -233,6 +243,10 @@ export async function buildPersonalActions(
       && goal.autonomyLevel !== 'suggest'
       && new Date(goal.nextReviewAt).getTime() <= now.getTime()
     ) {
+      const overdueMinutes = Math.max(
+        0,
+        Math.floor((now.getTime() - new Date(goal.nextReviewAt).getTime()) / 60_000)
+      )
       push({
         id: `goal-advance:${goal.id}:${nextStep.id}`,
         key: `goal_advance:${goal.id}:${nextStep.id}`,
@@ -244,7 +258,7 @@ export async function buildPersonalActions(
         endpoint: `/api/agents/${agentId}/personal/goals/${goal.id}/advance`,
         body: {},
         target: { goalId: goal.id, stepId: nextStep.id },
-      })
+      }, { staleMinutes: overdueMinutes })
     }
   }
 
@@ -260,6 +274,7 @@ export async function buildPersonalActions(
         || left.startAt.localeCompare(right.startAt)
       ))[0]
     if (candidate) {
+      const withinHour = new Date(candidate.startAt).getTime() - now.getTime() <= 3_600_000
       push({
         id: `schedule:${candidate.goalId}:${candidate.stepId}:${candidate.startAt}`,
         key: `schedule_accept:${candidate.goalId}:${candidate.stepId}`,
@@ -276,7 +291,7 @@ export async function buildPersonalActions(
           endAt: candidate.endAt,
         },
         target: { goalId: candidate.goalId, stepId: candidate.stepId },
-      })
+      }, { withinHour })
     }
   }
 
@@ -295,24 +310,36 @@ export async function buildPersonalActions(
     })
   }
 
+  let visibleActions = actions
   let snoozed = 0
   if (ownerId && actions.length > 0) {
     const states = await listActiveActionStates(ownerId, agentId, now).catch(() => [])
     if (states.length > 0) {
       const snoozedKeys = new Set(states.map((state) => state.key))
-      const visible = actions.filter((action) => !snoozedKeys.has(action.key))
-      snoozed = actions.length - visible.length
-      actions.splice(0, actions.length, ...visible)
+      visibleActions = actions.filter((action) => !snoozedKeys.has(action.key))
+      snoozed = actions.length - visibleActions.length
     }
   }
+
+  const actionById = new Map(visibleActions.map((action) => [action.id, action]))
+  const rankedIds = rankPersonalActionsWithMoonBit(visibleActions.map((action) => {
+    const meta = rankingMeta.get(action.id)
+    return {
+      id: action.id,
+      priority: action.priority,
+      staleMinutes: meta?.staleMinutes ?? 0,
+      withinHour: meta?.withinHour ?? false,
+    }
+  }))
+  const rankedActions = rankedIds
+    .map((id) => actionById.get(id))
+    .filter((action): action is PersonalNextAction => Boolean(action))
 
   return {
     agentId,
     generatedAt: now.toISOString(),
     snoozed,
-    actions: actions
-      .sort((left, right) => PRIORITY_ORDER[left.priority] - PRIORITY_ORDER[right.priority])
-      .slice(0, MAX_ACTIONS),
+    actions: rankedActions.slice(0, MAX_ACTIONS),
   }
 }
 

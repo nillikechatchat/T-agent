@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { assessPersonalWeeklyRiskWithMoonBit } from '@/lib/constraint/moonbit-runtime'
 import { resolveActiveScheduleMutes } from '@/lib/personal-schedule-mutes'
 
 export interface DailyPlanTrendEntry {
@@ -152,24 +153,19 @@ export function compareWeeklyPlanProgress(days: DailyPlanTrendEntry[]): WeeklyPl
   const previousDays = ordered.slice(0, Math.max(0, ordered.length - 7))
   const current = summarizeWeek(currentDays)
   const previous = summarizeWeek(previousDays)
-  const currentJudged = current.done + current.skipped
-  const previousJudged = previous.done + previous.skipped
-  const completionRateDelta = currentJudged > 0 && previousJudged > 0
-    ? current.completionRate - previous.completionRate
-    : 0
-  let riskLevel: WeeklyPlanComparison['riskLevel'] = 'none'
+  const riskDecision = assessPersonalWeeklyRiskWithMoonBit({
+    currentDone: current.done,
+    currentSkipped: current.skipped,
+    previousDone: previous.done,
+    previousSkipped: previous.skipped,
+  })
+  const completionRateDelta = riskDecision.completionRateDelta
+  const riskLevel = riskDecision.riskLevel
   let message = ''
-  if (currentJudged >= 2 && previousJudged >= 2) {
-    if (completionRateDelta <= -20) {
-      riskLevel = 'risk'
-      message = `本周每日计划完成率 ${current.completionRate}%，较上周下降 ${Math.abs(completionRateDelta)} 个百分点，建议降低密度或缩短专注时长`
-    } else if (completionRateDelta < 0) {
-      riskLevel = 'watch'
-      message = `本周每日计划完成率 ${current.completionRate}%，较上周下降 ${Math.abs(completionRateDelta)} 个百分点，继续观察`
-    }
+  if (riskDecision.reasonCode === 'weekly_drop_risk' || riskDecision.reasonCode === 'weekly_drop_watch') {
+    message = `本周每日计划完成率 ${current.completionRate}%，较上周下降 ${Math.abs(completionRateDelta)} 个百分点，${riskDecision.reasonCode === 'weekly_drop_risk' ? '建议降低密度或缩短专注时长' : '继续观察'}`
   }
-  if (riskLevel !== 'risk' && currentJudged >= 3 && current.completionRate < 50) {
-    riskLevel = 'risk'
+  if (riskDecision.reasonCode === 'low_completion_rate') {
     message = `本周每日计划完成率仅 ${current.completionRate}%，低于 50%，建议降低密度或缩短专注时长`
   }
   return { current, previous, completionRateDelta, riskLevel, message }

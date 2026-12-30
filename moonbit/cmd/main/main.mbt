@@ -575,6 +575,58 @@ pub fn evaluateEvolutionFlywheelJson(inputJson : String) -> String {
 }
 
 ///|
+pub fn assessPersonalWeeklyRiskJson(inputJson : String) -> String {
+  let parsed = Some(@json.parse(inputJson)) catch { _ => None }
+  let input = parsed.unwrap_or(Json::null())
+  let decision = @constraint.assessPersonalWeeklyRisk({
+    currentDone: jsonInt(jsonField(input, "currentDone"), 0),
+    currentSkipped: jsonInt(jsonField(input, "currentSkipped"), 0),
+    previousDone: jsonInt(jsonField(input, "previousDone"), 0),
+    previousSkipped: jsonInt(jsonField(input, "previousSkipped"), 0),
+  })
+  let fields : Map[String, Json] = Map([])
+  fields.set("riskLevel", Json::string(decision.riskLevel))
+  fields.set("reasonCode", Json::string(decision.reasonCode))
+  fields.set(
+    "currentCompletionRate",
+    Json::number(decision.currentCompletionRate.to_double()),
+  )
+  fields.set(
+    "previousCompletionRate",
+    Json::number(decision.previousCompletionRate.to_double()),
+  )
+  fields.set(
+    "completionRateDelta",
+    Json::number(decision.completionRateDelta.to_double()),
+  )
+  Json::object(fields).stringify()
+}
+
+///|
+pub fn rankPersonalActionsJson(candidatesJson : String) -> String {
+  let parsed = Some(@json.parse(candidatesJson)) catch { _ => None }
+  let candidates : Array[@constraint.PersonalActionCandidate] = []
+  match parsed {
+    Some(Json::Array(items)) =>
+      for item in items {
+        candidates.push({
+          id: jsonString(jsonField(item, "id")).unwrap_or(""),
+          priority: jsonString(jsonField(item, "priority")).unwrap_or("medium"),
+          staleMinutes: jsonInt(jsonField(item, "staleMinutes"), 0),
+          withinHour: jsonBool(jsonField(item, "withinHour")).unwrap_or(false),
+        })
+      }
+    _ => ()
+  }
+  let ranked = @constraint.rankPersonalActions(candidates)
+  let ids : Array[Json] = []
+  for id in ranked {
+    ids.push(Json::string(id))
+  }
+  Json::array(ids).stringify()
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -589,8 +641,10 @@ extern "js" fn publishBridge(
   evaluateEvolutionGates : (String) -> String,
   planEvolutionBudget : (Int32, Int32, Int32, Int32, Int32) -> String,
   evaluateEvolutionFlywheel : (String) -> String,
+  assessPersonalWeeklyRisk : (String) -> String,
+  rankPersonalActions : (String) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -605,6 +659,8 @@ extern "js" fn publishBridge(
   #|     evaluateEvolutionGates,
   #|     planEvolutionBudget,
   #|     evaluateEvolutionFlywheel,
+  #|     assessPersonalWeeklyRisk,
+  #|     rankPersonalActions,
   #|   };
   #| }
 
@@ -618,5 +674,7 @@ fn main {
     evaluateEvolutionGatesJson,
     planEvolutionBudgetJson,
     evaluateEvolutionFlywheelJson,
+    assessPersonalWeeklyRiskJson,
+    rankPersonalActionsJson,
   )
 }

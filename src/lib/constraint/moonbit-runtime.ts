@@ -120,6 +120,21 @@ export type MoonBitEvolutionFlywheelDecision = {
   reviewBacklog: number
 }
 
+export type MoonBitPersonalWeeklyRiskDecision = {
+  riskLevel: 'none' | 'watch' | 'risk'
+  reasonCode: '' | 'weekly_drop_risk' | 'weekly_drop_watch' | 'low_completion_rate'
+  currentCompletionRate: number
+  previousCompletionRate: number
+  completionRateDelta: number
+}
+
+export type MoonBitPersonalActionCandidate = {
+  id: string
+  priority: 'urgent' | 'high' | 'medium' | 'low'
+  staleMinutes: number
+  withinHour: boolean
+}
+
 type MoonBitConstraintBridge = {
   transition: (from: string, to: string) => boolean
   detectors: (historyJson: string) => string
@@ -150,6 +165,8 @@ type MoonBitConstraintBridge = {
     selectedCases: number
   ) => string
   evaluateEvolutionFlywheel: (inputJson: string) => string
+  assessPersonalWeeklyRisk: (inputJson: string) => string
+  rankPersonalActions: (candidatesJson: string) => string
 }
 
 declare global {
@@ -417,6 +434,55 @@ export function evaluateEvolutionFlywheelWithMoonBit(
     throw new Error('MoonBit evolution runtime returned invalid flywheel decision')
   }
   return decision as MoonBitEvolutionFlywheelDecision
+}
+
+export function assessPersonalWeeklyRiskWithMoonBit(input: {
+  currentDone: number
+  currentSkipped: number
+  previousDone: number
+  previousSkipped: number
+}): MoonBitPersonalWeeklyRiskDecision {
+  const output = getMoonBitBridge().assessPersonalWeeklyRisk(JSON.stringify(input))
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('MoonBit personal runtime returned invalid weekly risk output')
+  }
+  const decision = parsed as Partial<MoonBitPersonalWeeklyRiskDecision>
+  const levels: MoonBitPersonalWeeklyRiskDecision['riskLevel'][] = ['none', 'watch', 'risk']
+  const reasons: MoonBitPersonalWeeklyRiskDecision['reasonCode'][] = [
+    '',
+    'weekly_drop_risk',
+    'weekly_drop_watch',
+    'low_completion_rate',
+  ]
+  const numbers: Array<
+    'currentCompletionRate' | 'previousCompletionRate' | 'completionRateDelta'
+  > = ['currentCompletionRate', 'previousCompletionRate', 'completionRateDelta']
+  if (
+    !levels.includes(decision.riskLevel as MoonBitPersonalWeeklyRiskDecision['riskLevel'])
+    || !reasons.includes(decision.reasonCode as MoonBitPersonalWeeklyRiskDecision['reasonCode'])
+    || numbers.some((field) => !Number.isFinite(Number(decision[field])))
+  ) {
+    throw new Error('MoonBit personal runtime returned invalid weekly risk fields')
+  }
+  return {
+    riskLevel: decision.riskLevel as MoonBitPersonalWeeklyRiskDecision['riskLevel'],
+    reasonCode: decision.reasonCode as MoonBitPersonalWeeklyRiskDecision['reasonCode'],
+    currentCompletionRate: Number(decision.currentCompletionRate),
+    previousCompletionRate: Number(decision.previousCompletionRate),
+    completionRateDelta: Number(decision.completionRateDelta),
+  }
+}
+
+export function rankPersonalActionsWithMoonBit(
+  candidates: MoonBitPersonalActionCandidate[]
+): string[] {
+  const output = getMoonBitBridge().rankPersonalActions(JSON.stringify(candidates))
+  const parsed: unknown = JSON.parse(output)
+  if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === 'string')) {
+    throw new Error('MoonBit personal runtime returned invalid action ranking')
+  }
+  return parsed as string[]
 }
 
 function serializeToolArguments(args: unknown): string {

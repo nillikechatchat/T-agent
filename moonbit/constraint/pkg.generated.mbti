@@ -9,6 +9,8 @@ import {
 // Values
 pub fn analyzeToolCall(String, @json.Json?) -> ToolCallRisk
 
+pub fn assessPersonalWeeklyRisk(PersonalWeeklyRiskInput) -> PersonalWeeklyRiskDecision
+
 pub fn classifyTrajectoryCategory(String, String, Array[String]) -> String
 
 pub fn detectBruteForce(Array[RunHistoryEntry]) -> DetectionResult
@@ -46,6 +48,8 @@ pub fn parseAgentRunState(String) -> AgentRunState?
 pub fn planEvolutionBudget(Int32, Int32, Int32, Int32, Int32) -> EvolutionBudgetPlan
 
 pub fn planWorkflowLayers(Array[String], Array[WorkflowEdge]) -> WorkflowPlanResult
+
+pub fn rankPersonalActions(Array[PersonalActionCandidate]) -> Array[String]
 
 pub fn runAllDetectors(Array[RunHistoryEntry]) -> Array[DetectionResult]
 
@@ -165,6 +169,28 @@ pub(all) struct LoopRoundSummary {
   signature : String
   tools : Array[String]
   outputLengths : Array[Int32]
+}
+
+pub(all) struct PersonalActionCandidate {
+  id : String
+  priority : String
+  staleMinutes : Int32
+  withinHour : Bool
+}
+
+pub(all) struct PersonalWeeklyRiskDecision {
+  riskLevel : String
+  reasonCode : String
+  currentCompletionRate : Int32
+  previousCompletionRate : Int32
+  completionRateDelta : Int32
+}
+
+pub(all) struct PersonalWeeklyRiskInput {
+  currentDone : Int32
+  currentSkipped : Int32
+  previousDone : Int32
+  previousSkipped : Int32
 }
 
 pub(all) struct ReplyVerificationResult {
