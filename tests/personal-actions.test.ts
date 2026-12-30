@@ -117,6 +117,7 @@ function mockInsights(options: {
   message?: string
   preferenceMemory?: unknown
   preferenceReplay?: unknown
+  goalReplay?: unknown
 } = {}) {
   const insights = {
     dailyPlan: {
@@ -171,6 +172,7 @@ function mockInsights(options: {
     },
     ...(options.preferenceMemory ? { preferenceMemory: options.preferenceMemory } : {}),
     ...(options.preferenceReplay ? { preferenceReplay: options.preferenceReplay } : {}),
+    ...(options.goalReplay ? { goalReplay: options.goalReplay } : {}),
   }
   mocks.buildPersonalInsights.mockResolvedValue(insights)
   return insights
@@ -267,6 +269,43 @@ function replayReport(kind: 'density' | 'focus', overrides: Record<string, unkno
       recommendation: 'suggest',
       confidence: 82,
       statement: '离线回放 10 个判定日（覆盖 83%）：按「精简」估计完成率 80%，实际 60%，提升 +20 个百分点（95% 区间 +6..+34），建议继续推荐',
+      ...overrides,
+    }],
+  }
+}
+
+function goalReplayReport(overrides: Record<string, unknown> = {}) {
+  return {
+    generatedAt: now.toISOString(),
+    windowDays: 90,
+    totalGoals: 1,
+    summary: '目标离线回放覆盖 1 个目标：1 个已暂缓自动推进',
+    replays: [{
+      goalId: 'goal-1',
+      goalTitle: '准备发布',
+      totalAttempts: 12,
+      judgedAttempts: 10,
+      coverage: 83,
+      completedAttempts: 2,
+      failedAttempts: 10,
+      successRate: 17,
+      matchedAttempts: 3,
+      mismatchAttempts: 7,
+      policyEstimatedRate: 20,
+      gatedEstimatedRate: 39,
+      uplift: -19,
+      lowerBound: -28,
+      upperBound: -10,
+      verdict: 'not_beneficial',
+      reasonCode: 'negative_uplift',
+      recommendation: 'hold',
+      confidence: 80,
+      gate: 'block',
+      gateReasonCode: 'replay_hold',
+      gateConfidence: 80,
+      suppressed: true,
+      recentFailureStreak: 10,
+      statement: '目标执行回放 10 次（覆盖 83%）：自动推进实际成功率 20%，按证据门控估计 39%，下降 19 个百分点（95% 区间 -28..-10），已暂缓自动推进',
       ...overrides,
     }],
   }
@@ -523,6 +562,40 @@ describe('personal next actions', () => {
     expect(plan.actions.find((action) => action.kind === 'goal_advance')?.priority).toBe('urgent')
     expect(plan.actions.findIndex((action) => action.kind === 'goal_advance'))
       .toBeLessThan(plan.actions.findIndex((action) => action.kind === 'goal_retry'))
+  })
+
+  it('suppresses goal advancement when the offline goal replay blocks it', async () => {
+    mocks.goalFindMany.mockResolvedValue([goal()])
+    mockInsights({ goalReplay: goalReplayReport() })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+
+    expect(plan.actions.some((action) => action.kind === 'goal_advance')).toBe(false)
+  })
+
+  it('keeps goal advancement with a replay note when evidence supports it', async () => {
+    mocks.goalFindMany.mockResolvedValue([goal()])
+    mockInsights({
+      goalReplay: goalReplayReport({
+        verdict: 'promising',
+        reasonCode: 'positive_uplift',
+        recommendation: 'suggest',
+        gate: 'allow',
+        gateReasonCode: 'evidence_ok',
+        suppressed: false,
+        uplift: 21,
+        lowerBound: 5,
+        upperBound: 37,
+        confidence: 81,
+        statement: '目标执行回放 10 次（覆盖 83%）：自动推进实际成功率 78%，按证据门控估计 57%，提升 +21 个百分点（95% 区间 +5..+37），建议继续自动推进',
+      }),
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'goal_advance')
+
+    expect(action).toBeDefined()
+    expect(action?.detail).toContain('离线回放：目标执行回放 10 次')
   })
 
   it('accepts the highest priority upcoming focus suggestion', async () => {

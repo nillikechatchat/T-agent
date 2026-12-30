@@ -1360,6 +1360,28 @@ pub fn evaluatePersonalPreferenceReplayJson(inputJson : String) -> String {
 }
 
 ///|
+pub fn selectPersonalGoalAdvanceGateJson(inputJson : String) -> String {
+  let parsed = Some(@json.parse(inputJson)) catch { _ => None }
+  let input = parsed.unwrap_or(Json::null())
+  let result = @constraint.selectPersonalGoalAdvanceGate({
+    goalId: jsonString(jsonField(input, "goalId")).unwrap_or(""),
+    replayVerdict: jsonString(jsonField(input, "replayVerdict")).unwrap_or(""),
+    replayConfidence: jsonInt(jsonField(input, "replayConfidence"), 0),
+    recentFailureStreak: jsonInt(jsonField(input, "recentFailureStreak"), 0),
+    judgedAttempts: jsonInt(jsonField(input, "judgedAttempts"), 0),
+    failedAttempts: jsonInt(jsonField(input, "failedAttempts"), 0),
+    successRate: jsonInt(jsonField(input, "successRate"), 0),
+  })
+  let fields : Map[String, Json] = Map([])
+  fields.set("goalId", Json::string(result.goalId))
+  fields.set("gate", Json::string(result.gate))
+  fields.set("reasonCode", Json::string(result.reasonCode))
+  fields.set("confidence", Json::number(result.confidence.to_double()))
+  fields.set("suppressed", Json::boolean(result.suppressed))
+  Json::object(fields).stringify()
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -1388,8 +1410,9 @@ extern "js" fn publishBridge(
   selectPatrolExperimentCandidate : (String) -> String,
   scorePreferenceEvidence : (String) -> String,
   evaluatePreferenceReplay : (String) -> String,
+  selectGoalAdvanceGate : (String) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions, evaluatePatrolExperiment, selectPatrolExperimentCandidate, scorePreferenceEvidence, evaluatePreferenceReplay) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions, evaluatePatrolExperiment, selectPatrolExperimentCandidate, scorePreferenceEvidence, evaluatePreferenceReplay, selectGoalAdvanceGate) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -1418,6 +1441,7 @@ extern "js" fn publishBridge(
   #|     selectPatrolExperimentCandidate,
   #|     scorePreferenceEvidence,
   #|     evaluatePreferenceReplay,
+  #|     selectGoalAdvanceGate,
   #|   };
   #| }
 
@@ -1445,5 +1469,6 @@ fn main {
     selectPersonalPatrolExperimentCandidateJson,
     scorePersonalPreferenceEvidenceJson,
     evaluatePersonalPreferenceReplayJson,
+    selectPersonalGoalAdvanceGateJson,
   )
 }

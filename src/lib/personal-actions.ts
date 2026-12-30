@@ -507,6 +507,10 @@ export async function buildPersonalActions(
       && goal.autonomyLevel !== 'suggest'
       && new Date(goal.nextReviewAt).getTime() <= now.getTime()
     ) {
+      const goalReplay = insights.goalReplay?.replays.find(
+        (entry) => entry.goalId === goal.id
+      ) ?? null
+      if (goalReplay?.suppressed) continue
       const overdueMinutes = Math.max(
         0,
         Math.floor((now.getTime() - new Date(goal.nextReviewAt).getTime()) / 60_000)
@@ -516,7 +520,7 @@ export async function buildPersonalActions(
         key: `goal_advance:${goal.id}:${nextStep.id}`,
         kind: 'goal_advance',
         title: '推进下一个目标步骤',
-        detail: `目标「${goal.title}」下一步是「${nextStep.title}」。`,
+        detail: `目标「${goal.title}」下一步是「${nextStep.title}」。${goalReplay ? `离线回放：${goalReplay.statement}。` : ''}`,
         priority,
         method: 'POST',
         endpoint: `/api/agents/${agentId}/personal/goals/${goal.id}/advance`,

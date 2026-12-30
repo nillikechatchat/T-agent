@@ -2170,3 +2170,95 @@ pub fn evaluatePersonalPreferenceReplay(
     confidence,
   }
 }
+
+///|
+pub(all) struct PersonalGoalAdvanceGateInput {
+  goalId : String
+  replayVerdict : String
+  replayConfidence : Int32
+  recentFailureStreak : Int32
+  judgedAttempts : Int32
+  failedAttempts : Int32
+  successRate : Int32
+}
+
+///|
+pub(all) struct PersonalGoalAdvanceGateDecision {
+  goalId : String
+  gate : String
+  reasonCode : String
+  confidence : Int32
+  suppressed : Bool
+}
+
+///|
+pub fn selectPersonalGoalAdvanceGate(
+  input : PersonalGoalAdvanceGateInput,
+) -> PersonalGoalAdvanceGateDecision {
+  let goalId = input.goalId
+  let streak = clampInt(input.recentFailureStreak, 0, 100)
+  let confidence = clampInt(input.replayConfidence, 0, 100)
+  let successRate = clampInt(input.successRate, 0, 100)
+  let judgedAttempts = clampInt(input.judgedAttempts, 0, 500)
+  if streak >= 3 {
+    return {
+      goalId,
+      gate: "block",
+      reasonCode: "failure_streak",
+      confidence: clampInt(60 + streak * 8, 60, 92),
+      suppressed: true,
+    }
+  }
+  if input.replayVerdict == "not_beneficial" && confidence >= 60 {
+    return {
+      goalId,
+      gate: "block",
+      reasonCode: "replay_hold",
+      confidence,
+      suppressed: true,
+    }
+  }
+  if input.replayVerdict == "not_beneficial" {
+    return {
+      goalId,
+      gate: "confirm",
+      reasonCode: "replay_hold_low_confidence",
+      confidence: clampInt(confidence, 30, 90),
+      suppressed: false,
+    }
+  }
+  if input.replayVerdict == "inconclusive" {
+    return {
+      goalId,
+      gate: "confirm",
+      reasonCode: "replay_uncertain",
+      confidence: clampInt(confidence, 30, 70),
+      suppressed: false,
+    }
+  }
+  if input.replayVerdict == "insufficient" && streak >= 2 {
+    return {
+      goalId,
+      gate: "confirm",
+      reasonCode: "weak_history",
+      confidence: clampInt(45 + streak * 8, 45, 80),
+      suppressed: false,
+    }
+  }
+  if input.replayVerdict == "insufficient" && judgedAttempts == 0 && successRate < 40 {
+    return {
+      goalId,
+      gate: "confirm",
+      reasonCode: "weak_history",
+      confidence: clampInt(40 + clampInt(input.failedAttempts, 0, 10) * 5, 40, 70),
+      suppressed: false,
+    }
+  }
+  {
+    goalId,
+    gate: "allow",
+    reasonCode: "evidence_ok",
+    confidence: clampInt(confidence, 30, 90),
+    suppressed: false,
+  }
+}

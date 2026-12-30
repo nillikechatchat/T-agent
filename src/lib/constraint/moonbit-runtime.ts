@@ -216,6 +216,26 @@ export type MoonBitPreferenceReplayEvaluation = {
   confidence: number
 }
 
+export type MoonBitGoalAdvanceGate = 'allow' | 'confirm' | 'block'
+
+export type MoonBitGoalAdvanceGateInput = {
+  goalId: string
+  replayVerdict: string
+  replayConfidence: number
+  recentFailureStreak: number
+  judgedAttempts: number
+  failedAttempts: number
+  successRate: number
+}
+
+export type MoonBitGoalAdvanceGateDecision = {
+  goalId: string
+  gate: MoonBitGoalAdvanceGate
+  reasonCode: string
+  confidence: number
+  suppressed: boolean
+}
+
 export type MoonBitInboxPushCandidate = {
   id: string
   priority: string
@@ -313,6 +333,7 @@ type MoonBitConstraintBridge = {
   selectPatrolExperimentCandidate: (inputJson: string) => string
   scorePreferenceEvidence: (inputJson: string) => string
   evaluatePreferenceReplay: (inputJson: string) => string
+  selectGoalAdvanceGate: (inputJson: string) => string
 }
 
 declare global {
@@ -1223,6 +1244,34 @@ export function evaluatePersonalPreferenceReplayWithMoonBit(
     reasonCode: record.reasonCode,
     recommendation: record.recommendation as MoonBitPreferenceReplayRecommendation,
     confidence: clampPercent(Number(record.confidence)),
+  }
+}
+
+const GOAL_ADVANCE_GATES: readonly MoonBitGoalAdvanceGate[] = ['allow', 'confirm', 'block']
+
+export function selectPersonalGoalAdvanceGateWithMoonBit(
+  input: MoonBitGoalAdvanceGateInput
+): MoonBitGoalAdvanceGateDecision {
+  const output = getMoonBitBridge().selectGoalAdvanceGate(JSON.stringify(input))
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('MoonBit personal runtime returned invalid goal advance gate evaluation')
+  }
+  const record = parsed as Record<string, unknown>
+  if (
+    typeof record.goalId !== 'string'
+    || typeof record.reasonCode !== 'string'
+    || !(GOAL_ADVANCE_GATES as readonly string[]).includes(String(record.gate))
+    || !Number.isFinite(Number(record.confidence))
+  ) {
+    throw new Error('MoonBit personal runtime returned invalid goal advance gate fields')
+  }
+  return {
+    goalId: record.goalId,
+    gate: record.gate as MoonBitGoalAdvanceGate,
+    reasonCode: record.reasonCode,
+    confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
+    suppressed: record.suppressed === true,
   }
 }
 

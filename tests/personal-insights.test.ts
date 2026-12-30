@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   inboxCount: vi.fn(),
   goalCount: vi.fn(),
   stepCount: vi.fn(),
+  stepFindMany: vi.fn(),
   taskCount: vi.fn(),
   candidateCount: vi.fn(),
   candidateGroupBy: vi.fn(),
@@ -20,7 +21,7 @@ vi.mock('@/lib/db', () => ({
   db: {
     personalInboxItem: { findMany: mocks.inboxFindMany, count: mocks.inboxCount },
     personalGoal: { count: mocks.goalCount },
-    personalGoalStep: { count: mocks.stepCount },
+    personalGoalStep: { count: mocks.stepCount, findMany: mocks.stepFindMany },
     task: { count: mocks.taskCount },
     personalReviewFeedback: { findMany: mocks.reviewFindMany },
     executionTrace: { findMany: mocks.traceFindMany },
@@ -88,6 +89,7 @@ describe('personal insights', () => {
       .mockResolvedValueOnce(2)
     mocks.goalCount.mockResolvedValue(2)
     mocks.stepCount.mockResolvedValue(7)
+    mocks.stepFindMany.mockResolvedValue([])
     mocks.taskCount.mockResolvedValue(4)
     mocks.candidateCount.mockResolvedValue(9)
     mocks.candidateGroupBy.mockResolvedValue([
@@ -379,6 +381,9 @@ describe('personal insights', () => {
       entry.verdict === 'insufficient'
     ))).toBe(true)
     expect(insights.preferenceReplay?.shadow.runs).toBe(0)
+    expect(insights.goalReplay).toBeDefined()
+    expect(insights.goalReplay?.replays).toEqual([])
+    expect(insights.goalReplay?.summary).toContain('等待样本')
     expect(mocks.candidateFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { agentId: 'agent-1', status: 'pending' },
       take: 5,
@@ -392,6 +397,13 @@ describe('personal insights', () => {
     expect(mocks.stepCount).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ goal: { agentId: 'agent-1' }, status: 'completed' }),
     }))
+    expect(mocks.stepFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        goal: { agentId: 'agent-1', status: { in: ['active', 'waiting_user'] } },
+        status: { in: ['completed', 'failed'] },
+      }),
+      take: 400,
+    }))
     expect(insights.insights[0]).toContain('67%')
     expect(insights.insights.join('\n')).toContain('自适应调整：降低密度并缩短专注')
     expect(insights.insights.join('\n')).toContain('1 个目标步骤处于静音')
@@ -401,6 +413,7 @@ describe('personal insights', () => {
 
   it('falls back gracefully when auxiliary queries fail', async () => {
     mocks.stepCount.mockRejectedValue(new Error('no relation'))
+    mocks.stepFindMany.mockRejectedValue(new Error('no relation'))
     mocks.candidateGroupBy.mockRejectedValue(new Error('db down'))
     mocks.candidateFindMany.mockRejectedValue(new Error('db down'))
     mocks.resolveActiveScheduleMutes.mockRejectedValue(new Error('down'))
@@ -411,6 +424,36 @@ describe('personal insights', () => {
     expect(insights.flywheel.byCategory).toEqual([])
     expect(insights.flywheel.recent).toEqual([])
     expect(insights.schedule.activeMutes).toBe(0)
+    expect(insights.goalReplay?.replays).toEqual([])
+  })
+
+  it('gates goal advancement from walk-forward step history', async () => {
+    mocks.stepFindMany.mockResolvedValue(
+      Array.from({ length: 12 }, (_, index) => ({
+        goalId: 'goal-x',
+        title: `步骤 ${index + 1}`,
+        status: index < 2 ? 'completed' : 'failed',
+        startedAt: new Date(2026, 11, index + 1, 9, 0, 0),
+        goal: { title: '季度规划' },
+      }))
+    )
+
+    const insights = await buildPersonalInsights('agent-1', { now, windowDays: 14 })
+    const replay = insights.goalReplay?.replays[0]
+
+    expect(replay).toEqual(expect.objectContaining({
+      goalId: 'goal-x',
+      goalTitle: '季度规划',
+      totalAttempts: 12,
+      judgedAttempts: 10,
+      verdict: 'not_beneficial',
+      recommendation: 'hold',
+      gate: 'block',
+      suppressed: true,
+      recentFailureStreak: 10,
+    }))
+    expect(replay?.statement).toContain('已暂缓自动推进')
+    expect(insights.insights.join('\n')).toContain('自动推进被离线回放暂缓')
   })
 
   it('explains when there is not enough feedback yet', () => {

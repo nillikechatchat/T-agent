@@ -33,6 +33,10 @@ import {
   buildPersonalPreferenceReplay,
   type PreferenceReplayReport,
 } from '@/lib/personal-preference-replay'
+import {
+  buildPersonalGoalReplay,
+  type GoalReplayReport,
+} from '@/lib/personal-goal-replay'
 
 export interface DailyPlanTrendEntry {
   dateKey: string
@@ -131,6 +135,7 @@ export interface PersonalInsights {
   }
   preferenceMemory?: PersonalPreferenceMemory
   preferenceReplay?: PreferenceReplayReport
+  goalReplay?: GoalReplayReport
   insights: string[]
 }
 
@@ -169,6 +174,7 @@ export function derivePersonalInsights(input: {
   patrol?: PersonalInsights['patrol']
   flywheel: PersonalInsights['flywheel']
   weeklyMessage?: string
+  goalReplay?: GoalReplayReport
 }): string[] {
   const lines: string[] = []
   if (input.weeklyMessage) lines.push(input.weeklyMessage)
@@ -189,6 +195,16 @@ export function derivePersonalInsights(input: {
   }
   if (input.inbox.convertedToTasks > 0) {
     lines.push(`${input.inbox.convertedToTasks} 条收件箱事件已转为任务并进入执行队列`)
+  }
+  if (input.goalReplay && input.goalReplay.replays.length > 0) {
+    const held = input.goalReplay.replays.filter((entry) => entry.suppressed)
+    const supportive = input.goalReplay.replays.find((entry) => entry.verdict === 'promising')
+    if (held.length > 0) {
+      const titles = held.slice(0, 2).map((entry) => `「${entry.goalTitle}」`).join('、')
+      lines.push(`${held.length} 个目标的自动推进被离线回放暂缓：${titles}执行成功率偏低，建议先重试或调整计划`)
+    } else if (supportive) {
+      lines.push(`目标离线回放支持继续自动推进「${supportive.goalTitle}」（判定 ${supportive.judgedAttempts} 次，置信度 ${supportive.confidence}%）`)
+    }
   }
   if (input.patrol && input.patrol.runs > 0) {
     const waiting = input.patrol.waiting
@@ -345,6 +361,8 @@ export async function buildPersonalInsights(
   const now = options.now ?? new Date()
   const windowDays = Math.min(90, Math.max(1, Math.floor(options.windowDays ?? 14)))
   const windowStart = new Date(now.getTime() - windowDays * 86_400_000)
+  const goalReplayWindowDays = Math.min(365, Math.max(windowDays, 90))
+  const goalReplayStart = new Date(now.getTime() - goalReplayWindowDays * 86_400_000)
   const planLookbackStart = new Date(now.getTime() - Math.max(windowDays, 14) * 86_400_000)
   const trendDays = Math.min(windowDays, 7)
   const todayKeys: string[] = []
@@ -353,7 +371,7 @@ export async function buildPersonalInsights(
     todayKeys.push(localDateKey(day))
   }
 
-  const [planItems, pendingInbox, doneInbox, archivedInbox, activeGoals, completedSteps, acceptedBlocks, mutes, pendingCandidates, groupedCandidates, pendingList, patrolExperimentOutcomes, patrolOverview] = await Promise.all([
+  const [planItems, pendingInbox, doneInbox, archivedInbox, activeGoals, completedSteps, acceptedBlocks, mutes, pendingCandidates, groupedCandidates, pendingList, patrolExperimentOutcomes, patrolOverview, goalReplaySteps] = await Promise.all([
     db.personalInboxItem.findMany({
       where: {
         agentId,
@@ -407,6 +425,28 @@ export async function buildPersonalInsights(
       select: { outcome: true },
     }).catch(() => [] as Array<{ outcome: string }>),
     getInboxPatrolOverview(agentId, 10).catch(() => null),
+    db.personalGoalStep.findMany({
+      where: {
+        goal: { agentId, status: { in: ['active', 'waiting_user'] } },
+        status: { in: ['completed', 'failed'] },
+        startedAt: { gte: goalReplayStart },
+      },
+      orderBy: { startedAt: 'asc' },
+      take: 400,
+      select: {
+        goalId: true,
+        title: true,
+        status: true,
+        startedAt: true,
+        goal: { select: { title: true } },
+      },
+    }).catch(() => [] as Array<{
+      goalId: string
+      title: string
+      status: string
+      startedAt: Date | null
+      goal: { title: string }
+    }>),
   ])
 
   const planByDate = new Map<string, DailyPlanTrendEntry>()
@@ -476,6 +516,17 @@ export async function buildPersonalInsights(
     now,
     windowDays: Math.max(windowDays, 30),
     memory: preferenceMemory,
+  }).catch(() => null)
+  const goalReplay = await buildPersonalGoalReplay(agentId, {
+    now,
+    windowDays: goalReplayWindowDays,
+    rows: goalReplaySteps.map((step) => ({
+      goalId: step.goalId,
+      goalTitle: step.goal?.title ?? '',
+      stepTitle: step.title,
+      status: step.status,
+      startedAt: step.startedAt,
+    })),
   }).catch(() => null)
   const patrolPolicy = patrolOverview?.policy ?? { ...DEFAULT_INBOX_PATROL_POLICY }
   const policyHistory = patrolOverview?.policyHistory ?? []
@@ -840,6 +891,9 @@ export async function buildPersonalInsights(
     flywheel,
     ...(preferenceMemory ? { preferenceMemory } : {}),
     ...(preferenceReplay ? { preferenceReplay } : {}),
+    ...(goalReplay && (goalReplay.replays.length > 0 || activeGoals > 0)
+      ? { goalReplay }
+      : {}),
     insights: derivePersonalInsights({
       dailyPlan: trend,
       inbox,
@@ -848,6 +902,7 @@ export async function buildPersonalInsights(
       patrol,
       flywheel,
       weeklyMessage: weekly.riskLevel === 'none' ? undefined : weekly.message,
+      goalReplay: goalReplay ?? undefined,
     }),
   }
 }

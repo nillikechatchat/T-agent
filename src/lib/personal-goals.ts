@@ -3,6 +3,7 @@ import { chatCompletion, resolveModel } from '@/lib/llm'
 import { logger } from '@/lib/logger'
 import { executeScheduledTask } from '@/lib/scheduler'
 import { recordPersonalOutcome } from '@/lib/personal-flywheel'
+import { buildPersonalGoalReplay } from '@/lib/personal-goal-replay'
 
 export const GOAL_AUTONOMY_LEVELS = ['suggest', 'confirm', 'autonomous'] as const
 export type GoalAutonomyLevel = (typeof GOAL_AUTONOMY_LEVELS)[number]
@@ -739,11 +740,49 @@ export async function reviewPersonalGoals(now = new Date()) {
       OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lt: now } }],
     },
     orderBy: [{ priority: 'desc' }, { nextReviewAt: 'asc' }],
-    select: { id: true },
+    select: { id: true, agentId: true },
     take: 5,
   })
+  const gatedGoalIds = new Map<string, {
+    gate: string
+    reasonCode: string
+    confidence: number
+    statement: string
+  }>()
+  for (const agentId of new Set(goals.map((goal) => goal.agentId))) {
+    const replay = await buildPersonalGoalReplay(agentId, { now }).catch(() => null)
+    if (!replay) continue
+    for (const entry of replay.replays) {
+      if (!entry.suppressed) continue
+      gatedGoalIds.set(entry.goalId, {
+        gate: entry.gate,
+        reasonCode: entry.gateReasonCode,
+        confidence: entry.gateConfidence,
+        statement: entry.statement,
+      })
+    }
+  }
   const results: Array<Record<string, unknown>> = []
   for (const goal of goals) {
+    const gate = gatedGoalIds.get(goal.id)
+    if (gate) {
+      await db.personalGoal.update({
+        where: { id: goal.id },
+        data: {
+          leaseExpiresAt: null,
+          nextReviewAt: new Date(now.getTime() + 30 * 60_000),
+          lastSummary: `离线回放门控暂缓自动推进：${gate.statement}`.slice(0, 1000),
+        },
+      }).catch(() => {})
+      results.push({
+        goalId: goal.id,
+        status: 'gated',
+        gate: gate.gate,
+        reasonCode: gate.reasonCode,
+        confidence: gate.confidence,
+      })
+      continue
+    }
     results.push({ goalId: goal.id, ...(await advancePersonalGoal(goal.id, now)) })
   }
   return results

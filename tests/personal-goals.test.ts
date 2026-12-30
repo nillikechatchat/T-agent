@@ -69,6 +69,7 @@ import {
   normalizeGoalSteps,
   replanPersonalGoal,
   retryPersonalGoal,
+  reviewPersonalGoals,
   updatePersonalGoalStatus,
 } from '@/lib/personal-goals'
 
@@ -449,5 +450,36 @@ describe('personal goals', () => {
       }),
     }))
     expect(replanned?.replanCount).toBe(2)
+  })
+
+  it('defers due goals when the offline replay gate blocks advancement', async () => {
+    mocks.goalFindMany.mockResolvedValue([{ id: 'goal-1', agentId: 'personal-1' }])
+    mocks.stepFindMany.mockResolvedValue(
+      Array.from({ length: 12 }, (_, index) => ({
+        goalId: 'goal-1',
+        title: `步骤 ${index + 1}`,
+        status: index < 2 ? 'completed' : 'failed',
+        startedAt: new Date(2026, 11, index + 1, 9, 0, 0),
+        goal: { title: '完成个人知识库' },
+      }))
+    )
+
+    const results = await reviewPersonalGoals(new Date(2026, 11, 30, 9, 0, 0))
+
+    expect(results).toEqual([
+      expect.objectContaining({
+        goalId: 'goal-1',
+        status: 'gated',
+        gate: 'block',
+        reasonCode: 'failure_streak',
+      }),
+    ])
+    expect(mocks.goalUpdateMany).not.toHaveBeenCalled()
+    expect(mocks.goalUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'goal-1' },
+      data: expect.objectContaining({
+        lastSummary: expect.stringContaining('离线回放门控暂缓自动推进'),
+      }),
+    }))
   })
 })

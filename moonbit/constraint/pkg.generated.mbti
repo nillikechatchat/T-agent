@@ -71,6 +71,8 @@ pub fn scoreRouteCandidate(RouteCandidateMetrics, String, String, Int32) -> Rout
 
 pub fn selectOptimalRoute(Array[RouteCandidateMetrics], String, String) -> RouteSelectionResult
 
+pub fn selectPersonalGoalAdvanceGate(PersonalGoalAdvanceGateInput) -> PersonalGoalAdvanceGateDecision
+
 pub fn selectPersonalInboxPushAlerts(Array[PersonalInboxPushCandidate], Int32) -> Array[PersonalInboxPushAlert]
 
 pub fn selectPersonalPatrolAutoApply(Array[PersonalPatrolPendingItem], String, String, Array[PersonalPatrolSourceThreshold], Bool, Bool, Int32) -> Array[String]
@@ -218,6 +220,24 @@ pub(all) struct PersonalDailyPlanInput {
   focusMinutes : Int32
   doneCount : Int32
   skipCount : Int32
+}
+
+pub(all) struct PersonalGoalAdvanceGateDecision {
+  goalId : String
+  gate : String
+  reasonCode : String
+  confidence : Int32
+  suppressed : Bool
+}
+
+pub(all) struct PersonalGoalAdvanceGateInput {
+  goalId : String
+  replayVerdict : String
+  replayConfidence : Int32
+  recentFailureStreak : Int32
+  judgedAttempts : Int32
+  failedAttempts : Int32
+  successRate : Int32
 }
 
 pub(all) struct PersonalInboxPushAlert {

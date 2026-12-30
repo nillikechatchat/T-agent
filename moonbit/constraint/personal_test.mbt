@@ -1302,3 +1302,112 @@ test "personal preference replay requires enough samples and contrast days" {
   assert_eq(noContrast.reasonCode, "insufficient_contrast")
   assert_eq(noContrast.recommendation, "suggest")
 }
+
+///|
+test "personal goal advance gate blocks on a confident negative replay" {
+  let decision = @constraint.selectPersonalGoalAdvanceGate({
+    goalId: "goal-1",
+    replayVerdict: "not_beneficial",
+    replayConfidence: 84,
+    recentFailureStreak: 1,
+    judgedAttempts: 10,
+    failedAttempts: 7,
+    successRate: 30,
+  })
+  assert_eq(decision.goalId, "goal-1")
+  assert_eq(decision.gate, "block")
+  assert_eq(decision.reasonCode, "replay_hold")
+  assert_eq(decision.confidence, 84)
+  assert_true(decision.suppressed)
+}
+
+///|
+test "personal goal advance gate downgrades an uncertain negative replay to confirm" {
+  let decision = @constraint.selectPersonalGoalAdvanceGate({
+    goalId: "goal-2",
+    replayVerdict: "not_beneficial",
+    replayConfidence: 40,
+    recentFailureStreak: 0,
+    judgedAttempts: 8,
+    failedAttempts: 5,
+    successRate: 38,
+  })
+  assert_eq(decision.gate, "confirm")
+  assert_eq(decision.reasonCode, "replay_hold_low_confidence")
+  assert_false(decision.suppressed)
+}
+
+///|
+test "personal goal advance gate blocks long failure streaks even with positive replay" {
+  let decision = @constraint.selectPersonalGoalAdvanceGate({
+    goalId: "goal-3",
+    replayVerdict: "promising",
+    replayConfidence: 70,
+    recentFailureStreak: 3,
+    judgedAttempts: 12,
+    failedAttempts: 8,
+    successRate: 33,
+  })
+  assert_eq(decision.gate, "block")
+  assert_eq(decision.reasonCode, "failure_streak")
+  assert_eq(decision.confidence, 84)
+  assert_true(decision.suppressed)
+}
+
+///|
+test "personal goal advance gate asks for confirmation on unclear or weak history" {
+  let uncertain = @constraint.selectPersonalGoalAdvanceGate({
+    goalId: "goal-4",
+    replayVerdict: "inconclusive",
+    replayConfidence: 60,
+    recentFailureStreak: 0,
+    judgedAttempts: 9,
+    failedAttempts: 4,
+    successRate: 56,
+  })
+  assert_eq(uncertain.gate, "confirm")
+  assert_eq(uncertain.reasonCode, "replay_uncertain")
+  assert_false(uncertain.suppressed)
+
+  let weak = @constraint.selectPersonalGoalAdvanceGate({
+    goalId: "goal-5",
+    replayVerdict: "insufficient",
+    replayConfidence: 40,
+    recentFailureStreak: 2,
+    judgedAttempts: 0,
+    failedAttempts: 3,
+    successRate: 0,
+  })
+  assert_eq(weak.gate, "confirm")
+  assert_eq(weak.reasonCode, "weak_history")
+  assert_false(weak.suppressed)
+}
+
+///|
+test "personal goal advance gate allows advancement when evidence is neutral or positive" {
+  let promising = @constraint.selectPersonalGoalAdvanceGate({
+    goalId: "goal-6",
+    replayVerdict: "promising",
+    replayConfidence: 78,
+    recentFailureStreak: 0,
+    judgedAttempts: 11,
+    failedAttempts: 3,
+    successRate: 73,
+  })
+  assert_eq(promising.gate, "allow")
+  assert_eq(promising.reasonCode, "evidence_ok")
+  assert_eq(promising.confidence, 78)
+  assert_false(promising.suppressed)
+
+  let sparse = @constraint.selectPersonalGoalAdvanceGate({
+    goalId: "goal-7",
+    replayVerdict: "insufficient",
+    replayConfidence: 50,
+    recentFailureStreak: 1,
+    judgedAttempts: 0,
+    failedAttempts: 1,
+    successRate: 60,
+  })
+  assert_eq(sparse.gate, "allow")
+  assert_eq(sparse.reasonCode, "evidence_ok")
+}

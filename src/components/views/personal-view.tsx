@@ -559,6 +559,39 @@ interface PersonalInsights {
       statement: string
     }>
   }
+  goalReplay?: {
+    generatedAt: string
+    windowDays: number
+    totalGoals: number
+    summary: string
+    replays: Array<{
+      goalId: string
+      goalTitle: string
+      totalAttempts: number
+      judgedAttempts: number
+      coverage: number
+      completedAttempts: number
+      failedAttempts: number
+      successRate: number
+      matchedAttempts: number
+      mismatchAttempts: number
+      policyEstimatedRate: number
+      gatedEstimatedRate: number
+      uplift: number
+      lowerBound: number
+      upperBound: number
+      verdict: 'promising' | 'not_beneficial' | 'inconclusive' | 'insufficient'
+      reasonCode: string
+      recommendation: 'suggest' | 'clarify' | 'hold'
+      confidence: number
+      gate: 'allow' | 'confirm' | 'block'
+      gateReasonCode: string
+      gateConfidence: number
+      suppressed: boolean
+      recentFailureStreak: number
+      statement: string
+    }>
+  }
   insights: string[]
 }
 
@@ -637,6 +670,11 @@ const REPLAY_VERDICT_LABEL: Record<string, string> = {
   not_beneficial: '回放未显示收益',
   inconclusive: '回放尚不确定',
   insufficient: '回放样本不足',
+}
+const GOAL_GATE_LABEL: Record<string, string> = {
+  allow: '继续自动推进',
+  confirm: '推进前建议确认',
+  block: '已暂缓自动推进',
 }
 const AUTONOMY_LABEL = { suggest: '只建议', confirm: '确认后推进', autonomous: '后台自主推进' }
 const INBOX_TRIAGE_ACTION_LABEL: Record<InboxTriaged['actionType'], string> = {
@@ -2326,6 +2364,54 @@ export function PersonalView() {
                   </div>
                 </div>
               )}
+            </CardContent>
+          </Card>
+        </section>
+      )}
+
+      {insights?.goalReplay && (
+        <section>
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Target className="h-4 w-4 text-cyan-500" />
+                目标推进离线回放
+              </CardTitle>
+              <CardDescription>
+                最近 {insights.goalReplay.windowDays} 天 · 走步式配对回放目标步骤执行记录，仅对证据不足或成功率偏低的目标暂缓自动推进
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <p className="text-xs text-muted-foreground">{insights.goalReplay.summary}</p>
+              {insights.goalReplay.replays.length === 0 && (
+                <p className="text-[11px] text-muted-foreground">
+                  目标步骤完成后会回流到回放，积累 8 次判定后给出门控结论。
+                </p>
+              )}
+              {insights.goalReplay.replays.map((replay) => (
+                <div key={replay.goalId} className="rounded-md border border-border/60 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-medium">{replay.goalTitle}</span>
+                    <Badge
+                      variant={replay.gate === 'block' ? 'destructive' : 'outline'}
+                      className={cn(
+                        'h-4 px-1.5 text-[9px]',
+                        replay.gate === 'allow' && 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400',
+                        replay.gate === 'confirm' && 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                      )}
+                    >
+                      {GOAL_GATE_LABEL[replay.gate] || replay.gate} · {replay.gateConfidence}%
+                    </Badge>
+                    <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                      {REPLAY_VERDICT_LABEL[replay.verdict] || replay.verdict}
+                    </Badge>
+                    <span className="text-[10px] text-muted-foreground">
+                      判定 {replay.judgedAttempts}/{replay.totalAttempts} 次（一致 {replay.matchedAttempts} / 不一致 {replay.mismatchAttempts}）· 成功率 {replay.successRate}%
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">{replay.statement}</p>
+                </div>
+              ))}
             </CardContent>
           </Card>
         </section>
@@ -4834,6 +4920,9 @@ export function PersonalView() {
             {goals.map((goal) => {
               const status = GOAL_STATUS[goal.status]
               const failedStep = goal.steps.find((step) => step.status === 'failed')
+              const goalReplay = insights?.goalReplay?.replays.find(
+                (entry) => entry.goalId === goal.id
+              )
               return (
                 <div key={goal.id} className="rounded-xl border border-border/70 p-4">
                   <div className="flex items-start justify-between gap-3">
@@ -4842,6 +4931,15 @@ export function PersonalView() {
                         <h3 className="font-medium">{goal.title}</h3>
                         <Badge className={cn('border-0 text-[10px]', status.className)}>{status.label}</Badge>
                         <Badge variant="outline" className="text-[10px]">{PRIORITY_LABEL[goal.priority]}</Badge>
+                        {goalReplay?.suppressed && (
+                          <Badge
+                            variant="outline"
+                            className="border-amber-500/40 text-[10px] text-amber-600 dark:text-amber-400"
+                            title={goalReplay.statement}
+                          >
+                            自动推进暂缓
+                          </Badge>
+                        )}
                       </div>
                       {goal.description && <p className="mt-1 text-xs text-muted-foreground">{goal.description}</p>}
                     </div>
