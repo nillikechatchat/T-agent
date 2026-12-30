@@ -184,6 +184,17 @@ interface ConnectorSyncHistoryEntry {
   at: string
 }
 
+interface PersonalNextAction {
+  id: string
+  kind: string
+  title: string
+  detail: string
+  priority: 'urgent' | 'high' | 'medium' | 'low'
+  method: 'POST' | 'PUT' | 'PATCH'
+  endpoint: string
+  body: Record<string, unknown>
+}
+
 interface WebhookSecret {
   id: string
   label: string
@@ -511,6 +522,7 @@ export function PersonalView() {
   const [scheduleMutes, setScheduleMutes] = useState<ScheduleMuteEntry[]>([])
   const [connectorHistory, setConnectorHistory] = useState<ConnectorSyncHistoryEntry[]>([])
   const [insights, setInsights] = useState<PersonalInsights | null>(null)
+  const [nextActions, setNextActions] = useState<PersonalNextAction[]>([])
   const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
@@ -558,7 +570,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult, connectorHistoryResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult, connectorHistoryResult, actionsResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -575,6 +587,8 @@ export function PersonalView() {
         api<PersonalInsights>(`/api/agents/${targetAgentId}/personal/insights?days=14`),
         api<{ mutes: ScheduleMuteEntry[] }>(`/api/agents/${targetAgentId}/personal/schedule/mutes`),
         api<{ entries: ConnectorSyncHistoryEntry[] }>(`/api/agents/${targetAgentId}/personal/connectors/history?limit=10`),
+        api<{ actions: PersonalNextAction[] }>(`/api/agents/${targetAgentId}/personal/actions`)
+          .catch(() => ({ actions: [] as PersonalNextAction[] })),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -593,6 +607,7 @@ export function PersonalView() {
       setInsights(insightsResult)
       setScheduleMutes(mutesResult.mutes)
       setConnectorHistory(connectorHistoryResult.entries)
+      setNextActions(actionsResult.actions)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -996,6 +1011,23 @@ export function PersonalView() {
       toast.error(action === 'accept' ? '接受候选失败' : '拒绝候选失败', {
         description: (error as Error).message,
       })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const runPersonalAction = async (action: PersonalNextAction) => {
+    if (!agentId) return
+    setBusy(`action-${action.id}`)
+    try {
+      await api(action.endpoint, {
+        method: action.method,
+        body: JSON.stringify(action.body ?? {}),
+      })
+      toast.success(`已执行：${action.title}`)
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('执行下一步行动失败', { description: (error as Error).message })
     } finally {
       setBusy('')
     }
@@ -1562,6 +1594,62 @@ export function PersonalView() {
                   ))}
                 </div>
               )}
+            </CardContent>
+          </Card>
+        </section>
+      )}
+
+      {nextActions.length > 0 && (
+        <section>
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Sparkles className="h-4 w-4 text-violet-500" />
+                下一步行动
+              </CardTitle>
+              <CardDescription>
+                由简报、目标、排期与飞轮数据本地推导；点击后调用已有写接口，并立即刷新工作台
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {nextActions.map((action) => (
+                <div
+                  key={action.id}
+                  className="flex flex-wrap items-start gap-2 rounded-md border border-border/60 px-3 py-2"
+                >
+                  <Badge
+                    variant={action.priority === 'urgent' ? 'destructive' : 'outline'}
+                    className={cn(
+                      'mt-0.5 h-4 px-1.5 text-[9px]',
+                      action.priority === 'high' && 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                    )}
+                  >
+                    {action.priority === 'urgent'
+                      ? '紧急'
+                      : action.priority === 'high'
+                        ? '高'
+                        : action.priority === 'medium'
+                          ? '中'
+                          : '低'}
+                  </Badge>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">{action.title}</p>
+                    <p className="text-[11px] text-muted-foreground">{action.detail}</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-[11px]"
+                    onClick={() => void runPersonalAction(action)}
+                    disabled={busy === `action-${action.id}`}
+                  >
+                    {busy === `action-${action.id}`
+                      ? <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                      : <Play className="mr-1 h-3 w-3" />}
+                    执行
+                  </Button>
+                </div>
+              ))}
             </CardContent>
           </Card>
         </section>
