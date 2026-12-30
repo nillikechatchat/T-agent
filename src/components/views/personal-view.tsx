@@ -103,6 +103,39 @@ interface InboxTriaged {
   generatedAt: string
 }
 
+interface ScheduleBlock {
+  id: string
+  kind: 'busy' | 'focus'
+  title: string
+  detail: string
+  startAt: string
+  endAt: string
+  minutes: number
+  priority: 'urgent' | 'high' | 'medium' | 'low'
+  goalId: string
+  stepId: string
+  source: string
+  suggestion: boolean
+}
+
+interface PersonalSchedule {
+  agentId: string
+  generatedAt: string
+  windowDays: number
+  timezone: string
+  workHours: { start: number; end: number }
+  focusMinutes: number
+  blocks: ScheduleBlock[]
+  unscheduled: Array<{ title: string; reason: string; goalId: string; stepId: string }>
+  totals: {
+    busyMinutes: number
+    focusMinutes: number
+    scheduledItems: number
+    unscheduledItems: number
+  }
+  notes: string[]
+}
+
 interface PersonalConnector {
   id: string
   type: string
@@ -299,6 +332,7 @@ export function PersonalView() {
   const [review, setReview] = useState<PersonalReview | null>(null)
   const [reviewFeedbackBusy, setReviewFeedbackBusy] = useState(false)
   const [goals, setGoals] = useState<PersonalGoal[]>([])
+  const [schedule, setSchedule] = useState<PersonalSchedule | null>(null)
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([])
   const [connectors, setConnectors] = useState<PersonalConnector[]>([])
   const [webhookSecrets, setWebhookSecrets] = useState<WebhookSecret[]>([])
@@ -364,10 +398,11 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, inboxResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
+        api<PersonalSchedule>(`/api/agents/${targetAgentId}/personal/schedule?days=5&focusMinutes=50`),
         api<{ items: InboxItem[] }>(`/api/agents/${targetAgentId}/personal/inbox`),
         api<{ revisions: MemoryRevision[] }>(`/api/agents/${targetAgentId}/personal/privacy?limit=50`),
         api<{ connectors: PersonalConnector[] }>(`/api/agents/${targetAgentId}/personal/connectors`),
@@ -377,6 +412,7 @@ export function PersonalView() {
       setBrief(briefResult)
       setGoals(goalsResult.goals)
       setReview(reviewResult)
+      setSchedule(scheduleResult)
       setInboxItems(inboxResult.items)
       setRevisions(privacyResult.revisions)
       setConnectors(connectorsResult.connectors)
@@ -1131,6 +1167,88 @@ export function PersonalView() {
                   </div>
                 )}
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <CalendarClock className="h-4 w-4 text-cyan-500" />
+                  未来 {schedule?.windowDays ?? 5} 天时间块
+                </CardTitle>
+                <CardDescription>
+                  按优先级与截止时间，把目标步骤排入避让日历和免打扰时段后的空闲时间
+                </CardDescription>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => agentId && void loadData(agentId)}
+              >
+                <RefreshCw className="mr-1 h-3 w-3" />重新规划
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {schedule ? (
+                <>
+                  <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                    <span>
+                      工作时间 {String(schedule.workHours.start).padStart(2, '0')}:00–
+                      {String(schedule.workHours.end).padStart(2, '0')}:00
+                    </span>
+                    <span>· 专注块 {schedule.focusMinutes} 分钟</span>
+                    <span>· 已排期 {schedule.totals.scheduledItems} 项</span>
+                    <span>· 未排期 {schedule.totals.unscheduledItems} 项</span>
+                  </div>
+                  {schedule.blocks.length > 0 && (
+                    <div className="space-y-1.5">
+                      {schedule.blocks.map((block) => (
+                        <div
+                          key={block.id}
+                          className={cn(
+                            'flex flex-wrap items-center gap-2 rounded-md px-2 py-1.5 text-xs',
+                            block.kind === 'busy'
+                              ? 'bg-muted/50'
+                              : 'border border-cyan-500/20 bg-cyan-500/5'
+                          )}
+                        >
+                          <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                            {block.kind === 'busy' ? '已占用' : '建议专注'}
+                          </Badge>
+                          <span className="font-medium">{block.title}</span>
+                          <span className="text-muted-foreground">
+                            {formatTime(block.startAt)}–{formatTime(block.endAt)}
+                          </span>
+                          {block.detail && (
+                            <span className="truncate text-muted-foreground">· {block.detail}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {schedule.blocks.length === 0 && (
+                    <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">
+                      未来窗口内没有可安排的日历或目标步骤。
+                    </div>
+                  )}
+                  {schedule.unscheduled.length > 0 && (
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-medium text-muted-foreground">暂未排期</p>
+                      {schedule.unscheduled.map((item) => (
+                        <p key={item.stepId} className="text-[11px] text-muted-foreground">
+                          · {item.title}：{item.reason}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-[10px] text-muted-foreground">
+                    {schedule.notes.join('；')}
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">正在生成时间块建议…</p>
+              )}
             </CardContent>
           </Card>
 
