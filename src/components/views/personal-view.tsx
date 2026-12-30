@@ -829,6 +829,27 @@ export function PersonalView() {
     }
   }
 
+  const deliverDailyPlan = async () => {
+    if (!agentId) return
+    setBusy('daily-plan')
+    try {
+      const result = await api<{ delivered: boolean; itemId?: string }>(
+        `/api/agents/${agentId}/personal/daily-plan`,
+        { method: 'POST' }
+      )
+      if (result.delivered) {
+        toast.success('今日计划已投递到收件箱')
+        await loadData(agentId)
+      } else {
+        toast.info('今日计划未投递')
+      }
+    } catch (error) {
+      toast.error('投递今日计划失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
   const addTriageRule = async () => {
     if (!triageRuleForm.source && !triageRuleForm.priority) {
       toast.error('至少选择来源或优先级之一')
@@ -1105,14 +1126,27 @@ export function PersonalView() {
       <div className="grid gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <div className="space-y-5">
           <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Sparkles className="h-4 w-4 text-blue-500" />
-                今日简报
-              </CardTitle>
-              <CardDescription>
-                {brief ? `未来 ${brief.windowHours} 小时 · ${new Date(brief.generatedAt).toLocaleString('zh-CN')}` : '正在生成'}
-              </CardDescription>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Sparkles className="h-4 w-4 text-blue-500" />
+                  今日简报
+                </CardTitle>
+                <CardDescription>
+                  {brief ? `未来 ${brief.windowHours} 小时 · ${new Date(brief.generatedAt).toLocaleString('zh-CN')}` : '正在生成'}
+                </CardDescription>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void deliverDailyPlan()}
+                disabled={!agentId || busy === 'daily-plan'}
+              >
+                {busy === 'daily-plan'
+                  ? <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                  : <Inbox className="mr-1 h-3 w-3" />}
+                投递到收件箱
+              </Button>
             </CardHeader>
             <CardContent className="space-y-4">
               {brief?.nextActions.map((action) => (
