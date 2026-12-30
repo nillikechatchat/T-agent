@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { recordPersonalOutcome } from '@/lib/personal-flywheel'
+import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
 
 export interface PersonalReview {
   agentId: string
@@ -232,7 +233,7 @@ export async function submitReviewFeedback(
  * 以日期生成 externalId，调度器每分钟重入也不会重复投递。
  */
 export async function pushWeeklyReviews(now = new Date()): Promise<number> {
-  if (now.getDay() !== 1 || now.getHours() !== 8) return 0
+  if (now.getDay() !== 1 || now.getHours() < 8) return 0
   const agents = await db.agent.findMany({
     where: { type: 'personal', status: 'active' },
     select: { id: true },
@@ -247,6 +248,8 @@ export async function pushWeeklyReviews(now = new Date()): Promise<number> {
   let delivered = 0
   for (const agent of agents) {
     try {
+      const quietHours = await resolveAgentQuietHours(agent.id)
+      if (isQuietHours(now, quietHours)) continue
       const recentFeedback = await db.personalReviewFeedback.findMany({
         where: { agentId: agent.id },
         orderBy: { createdAt: 'desc' },

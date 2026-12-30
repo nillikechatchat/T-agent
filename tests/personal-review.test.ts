@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   feedbackFindMany: vi.fn(),
   feedbackUpsert: vi.fn(),
   recordPersonalOutcome: vi.fn(),
+  resolveAgentQuietHours: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -28,6 +29,20 @@ vi.mock('@/lib/db', () => ({
 }))
 vi.mock('@/lib/personal-flywheel', () => ({
   recordPersonalOutcome: mocks.recordPersonalOutcome,
+}))
+vi.mock('@/lib/personal-quiet-hours', () => ({
+  isQuietHours: (now: Date, config: { enabled: boolean; start: string; end: string }) => {
+    if (!config.enabled) return false
+    const current = now.getHours() * 60 + now.getMinutes()
+    const toMinutes = (clock: string) => {
+      const [hour, minute] = clock.split(':').map(Number)
+      return hour * 60 + minute
+    }
+    const start = toMinutes(config.start)
+    const end = toMinutes(config.end)
+    return start < end ? current >= start && current < end : current >= start || current < end
+  },
+  resolveAgentQuietHours: mocks.resolveAgentQuietHours,
 }))
 
 import {
@@ -76,6 +91,12 @@ describe('personal review', () => {
     mocks.feedbackFindMany.mockResolvedValue([])
     mocks.feedbackUpsert.mockResolvedValue({ id: 'feedback-1' })
     mocks.recordPersonalOutcome.mockResolvedValue({ id: 'candidate-1' })
+    mocks.resolveAgentQuietHours.mockResolvedValue({
+      enabled: false,
+      start: '22:00',
+      end: '07:00',
+      timezone: '',
+    })
   })
 
   it('aggregates outcomes, risks, and next-week focus deterministically', async () => {
@@ -215,6 +236,20 @@ describe('personal review', () => {
     ])
     const mondayWeek53 = new Date(2026, 11, 28, 8, 0, 0)
     const delivered = await pushWeeklyReviews(mondayWeek53)
+
+    expect(delivered).toBe(0)
+    expect(mocks.inboxUpsert).not.toHaveBeenCalled()
+  })
+
+  it('skips weekly review delivery during quiet hours', async () => {
+    mocks.resolveAgentQuietHours.mockResolvedValue({
+      enabled: true,
+      start: '07:00',
+      end: '09:00',
+      timezone: '',
+    })
+    const mondayEight = new Date(2026, 11, 28, 8, 0, 0)
+    const delivered = await pushWeeklyReviews(mondayEight)
 
     expect(delivered).toBe(0)
     expect(mocks.inboxUpsert).not.toHaveBeenCalled()

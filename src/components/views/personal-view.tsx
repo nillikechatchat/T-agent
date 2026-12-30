@@ -174,6 +174,13 @@ interface PersonalReview {
   }>
 }
 
+interface QuietHoursConfig {
+  enabled: boolean
+  start: string
+  end: string
+  timezone: string
+}
+
 interface GoalStep {
   id: string
   position: number
@@ -255,6 +262,13 @@ export function PersonalView() {
   const [showConnectorForm, setShowConnectorForm] = useState(false)
   const [connectorForm, setConnectorForm] = useState({ name: '', url: '', type: 'ical', token: '' })
   const [revisions, setRevisions] = useState<MemoryRevision[]>([])
+  const [quietHours, setQuietHours] = useState<QuietHoursConfig>({
+    enabled: false,
+    start: '22:00',
+    end: '07:00',
+    timezone: '',
+  })
+  const [quietHoursBusy, setQuietHoursBusy] = useState(false)
   const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
@@ -302,7 +316,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, inboxResult, privacyResult, connectorsResult, webhooksResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, inboxResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -310,6 +324,7 @@ export function PersonalView() {
         api<{ revisions: MemoryRevision[] }>(`/api/agents/${targetAgentId}/personal/privacy?limit=50`),
         api<{ connectors: PersonalConnector[] }>(`/api/agents/${targetAgentId}/personal/connectors`),
         api<{ secrets: WebhookSecret[]; batches: WebhookBatch[] }>(`/api/agents/${targetAgentId}/personal/webhooks`),
+        api<{ quietHours: QuietHoursConfig }>(`/api/agents/${targetAgentId}/personal/quiet-hours`),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -319,6 +334,7 @@ export function PersonalView() {
       setConnectors(connectorsResult.connectors)
       setWebhookSecrets(webhooksResult.secrets)
       setWebhookBatches(webhooksResult.batches)
+      setQuietHours(quietHoursResult.quietHours)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -639,6 +655,23 @@ export function PersonalView() {
       toast.error('撤销 Webhook 密钥失败', { description: (error as Error).message })
     } finally {
       setWebhookBusy('')
+    }
+  }
+
+  const saveQuietHours = async (next: QuietHoursConfig) => {
+    if (!agentId) return
+    setQuietHoursBusy(true)
+    try {
+      const result = await api<{ quietHours: QuietHoursConfig }>(
+        `/api/agents/${agentId}/personal/quiet-hours`,
+        { method: 'PUT', body: JSON.stringify(next) }
+      )
+      setQuietHours(result.quietHours)
+      toast.success(next.enabled ? '免打扰时段已开启' : '免打扰时段已关闭')
+    } catch (error) {
+      toast.error('保存免打扰设置失败', { description: (error as Error).message })
+    } finally {
+      setQuietHoursBusy(false)
     }
   }
 
@@ -1449,6 +1482,54 @@ export function PersonalView() {
               )}
               <p className="text-[10px] text-muted-foreground">
                 导出包含画像、记忆、目标、收件箱、任务、提醒和最近对话，不包含密钥、令牌或内部执行轨迹。
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Moon className="h-4 w-4 text-indigo-500" />
+                  免打扰时段
+                </CardTitle>
+                <CardDescription>该时段内暂停主动推送，结束后恢复投递</CardDescription>
+              </div>
+              <Button
+                size="sm"
+                variant={quietHours.enabled ? 'secondary' : 'outline'}
+                onClick={() => saveQuietHours({ ...quietHours, enabled: !quietHours.enabled })}
+                disabled={quietHoursBusy}
+              >
+                {quietHours.enabled ? '已开启' : '已关闭'}
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="time"
+                  value={quietHours.start}
+                  onChange={(event) => setQuietHours((config) => ({ ...config, start: event.target.value }))}
+                  className="h-8 w-28 text-xs"
+                />
+                <span className="text-xs text-muted-foreground">至</span>
+                <Input
+                  type="time"
+                  value={quietHours.end}
+                  onChange={(event) => setQuietHours((config) => ({ ...config, end: event.target.value }))}
+                  className="h-8 w-28 text-xs"
+                />
+                <Button
+                  size="sm"
+                  className="h-8"
+                  onClick={() => saveQuietHours(quietHours)}
+                  disabled={quietHoursBusy}
+                >
+                  <Save className="mr-1 h-3 w-3" />保存时段
+                </Button>
+              </div>
+              <p className="text-[10px] text-muted-foreground">
+                支持跨夜区间，例如 22:00 至 07:00；周复盘等主动投递会跳过该时段。
               </p>
             </CardContent>
           </Card>
