@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   approvalCount: vi.fn(),
   agentFindMany: vi.fn(),
   inboxUpsert: vi.fn(),
+  feedbackFindMany: vi.fn(),
+  feedbackUpsert: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -17,10 +19,14 @@ vi.mock('@/lib/db', () => ({
     approvalSnapshot: { count: mocks.approvalCount },
     agent: { findMany: mocks.agentFindMany },
     personalInboxItem: { upsert: mocks.inboxUpsert },
+    personalReviewFeedback: {
+      findMany: mocks.feedbackFindMany,
+      upsert: mocks.feedbackUpsert,
+    },
   },
 }))
 
-import { buildPersonalReview, pushWeeklyReviews } from '@/lib/personal-review'
+import { buildPersonalReview, pushWeeklyReviews, submitReviewFeedback } from '@/lib/personal-review'
 
 describe('personal review', () => {
   const now = new Date('2026-12-30T10:00:00.000Z')
@@ -58,6 +64,8 @@ describe('personal review', () => {
     mocks.approvalCount.mockResolvedValue(1)
     mocks.agentFindMany.mockResolvedValue([{ id: 'personal-1' }])
     mocks.inboxUpsert.mockResolvedValue({ id: 'inbox-review-1' })
+    mocks.feedbackFindMany.mockResolvedValue([])
+    mocks.feedbackUpsert.mockResolvedValue({ id: 'feedback-1' })
   })
 
   it('aggregates outcomes, risks, and next-week focus deterministically', async () => {
@@ -112,5 +120,40 @@ describe('personal review', () => {
     const tuesday = new Date(2026, 11, 29, 8, 0, 0)
     expect(await pushWeeklyReviews(tuesday)).toBe(0)
     expect(mocks.inboxUpsert).not.toHaveBeenCalled()
+  })
+
+  it('converges next-week focus when the latest review was not helpful', async () => {
+    mocks.feedbackFindMany.mockResolvedValue([
+      { reviewDateKey: '2026-12-28', helpfull: false, note: '' },
+    ])
+    const review = await buildPersonalReview('personal-1', { now, days: 7 })
+
+    expect(review.recentFeedback).toHaveLength(1)
+    expect(review.nextWeekFocus.length).toBeLessThanOrEqual(3)
+    expect(review.nextWeekFocus).toContain('上次复盘帮助有限，本周只保留最高优先级重点')
+  })
+
+  it('appends explicit user feedback note to next-week focus', async () => {
+    mocks.feedbackFindMany.mockResolvedValue([
+      { reviewDateKey: '2026-12-28', helpfull: true, note: '多关注 Rust 学习进度' },
+    ])
+    const review = await buildPersonalReview('personal-1', { now, days: 7 })
+
+    expect(review.nextWeekFocus.some((item) => item.includes('多关注 Rust 学习进度'))).toBe(true)
+  })
+
+  it('upserts review feedback keyed by agent and review date', async () => {
+    await submitReviewFeedback('personal-1', '2026-12-28', true, '  有帮助  ')
+
+    expect(mocks.feedbackUpsert).toHaveBeenCalledWith({
+      where: { agentId_reviewDateKey: { agentId: 'personal-1', reviewDateKey: '2026-12-28' } },
+      create: { agentId: 'personal-1', reviewDateKey: '2026-12-28', helpfull: true, note: '有帮助' },
+      update: { helpfull: true, note: '有帮助' },
+    })
+  })
+
+  it('rejects malformed review feedback date keys', async () => {
+    await expect(submitReviewFeedback('personal-1', 'not-a-date', true)).rejects.toThrow('reviewDateKey')
+    expect(mocks.feedbackUpsert).not.toHaveBeenCalled()
   })
 })

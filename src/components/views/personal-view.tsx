@@ -135,6 +135,11 @@ interface PersonalReview {
   highlights: string[]
   risks: string[]
   nextWeekFocus: string[]
+  recentFeedback: Array<{
+    reviewDateKey: string
+    helpfull: boolean
+    note: string
+  }>
 }
 
 interface GoalStep {
@@ -205,6 +210,7 @@ export function PersonalView() {
   const [agentId, setAgentId] = useState('')
   const [brief, setBrief] = useState<PersonalBrief | null>(null)
   const [review, setReview] = useState<PersonalReview | null>(null)
+  const [reviewFeedbackBusy, setReviewFeedbackBusy] = useState(false)
   const [goals, setGoals] = useState<PersonalGoal[]>([])
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([])
   const [connectors, setConnectors] = useState<PersonalConnector[]>([])
@@ -516,6 +522,23 @@ export function PersonalView() {
       toast.error('连接器操作失败', { description: (error as Error).message })
     } finally {
       setBusy('')
+    }
+  }
+
+  const submitReviewFeedback = async (helpfull: boolean) => {
+    if (!agentId || !review) return
+    setReviewFeedbackBusy(true)
+    try {
+      await api(`/api/agents/${agentId}/personal/review/feedback`, {
+        method: 'POST',
+        body: JSON.stringify({ reviewDateKey: review.generatedAt.slice(0, 10), helpfull }),
+      })
+      await loadData(agentId)
+      toast.success('反馈已记录', { description: helpfull ? '下周重点会参考本次反馈。' : '下次复盘将只保留最高优先级重点。' })
+    } catch (error) {
+      toast.error('提交反馈失败', { description: (error as Error).message })
+    } finally {
+      setReviewFeedbackBusy(false)
     }
   }
 
@@ -914,6 +937,32 @@ export function PersonalView() {
                   {(review?.nextWeekFocus || []).map((item) => <li key={item}>• {item}</li>)}
                 </ul>
               </div>
+              {review && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted-foreground">这份复盘有用吗？</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={reviewFeedbackBusy}
+                    onClick={() => submitReviewFeedback(true)}
+                  >
+                    <CheckCircle2 className="mr-1 h-3 w-3" />有用
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={reviewFeedbackBusy}
+                    onClick={() => submitReviewFeedback(false)}
+                  >
+                    <X className="mr-1 h-3 w-3" />不太有用
+                  </Button>
+                  {review.recentFeedback?.some((item) => item.reviewDateKey === review.generatedAt.slice(0, 10)) && (
+                    <Badge variant="secondary" className="text-[10px]">
+                      已反馈：{review.recentFeedback.find((item) => item.reviewDateKey === review.generatedAt.slice(0, 10))?.helpfull ? '有用' : '不太有用'}
+                    </Badge>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
 

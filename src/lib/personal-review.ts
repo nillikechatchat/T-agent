@@ -19,6 +19,11 @@ export interface PersonalReview {
   highlights: string[]
   risks: string[]
   nextWeekFocus: string[]
+  recentFeedback: Array<{
+    reviewDateKey: string
+    helpfull: boolean
+    note: string
+  }>
 }
 
 const PRIORITY_RANK: Record<string, number> = {
@@ -36,7 +41,7 @@ export async function buildPersonalReview(
   const windowDays = Math.min(30, Math.max(1, Math.floor(options.days ?? 7)))
   const start = new Date(now.getTime() - windowDays * 86_400_000)
 
-  const [goals, tasks, traces, pendingApprovals] = await Promise.all([
+  const [goals, tasks, traces, pendingApprovals, feedback] = await Promise.all([
     db.personalGoal.findMany({
       where: { agentId },
       orderBy: [{ updatedAt: 'desc' }],
@@ -61,6 +66,12 @@ export async function buildPersonalReview(
     }),
     db.approvalSnapshot.count({
       where: { agentId, status: 'pending', expiresAt: { gt: now } },
+    }),
+    db.personalReviewFeedback.findMany({
+      where: { agentId },
+      orderBy: { createdAt: 'desc' },
+      select: { reviewDateKey: true, helpfull: true, note: true },
+      take: 3,
     }),
   ])
 
@@ -91,7 +102,7 @@ export async function buildPersonalReview(
     risks.push(`出现 ${negativeFeedback} 条负反馈和 ${corrections} 条纠正，需要更新工作方式`)
   }
 
-  const nextWeekFocus: string[] = []
+  let nextWeekFocus: string[] = []
   if (failedGoalSteps.length > 0) {
     nextWeekFocus.push(`优先重试“${failedGoalSteps[0].goal.title}”中的“${failedGoalSteps[0].step.title}”`)
   }
@@ -110,6 +121,13 @@ export async function buildPersonalReview(
   }
   if (nextWeekFocus.length === 0) {
     nextWeekFocus.push('安排一项重要但不紧急的长期目标，并设定本周可验证结果')
+  }
+  const latestFeedback = feedback[0]
+  if (latestFeedback?.note) {
+    nextWeekFocus.push(`参考上次反馈：${latestFeedback.note.slice(0, 200)}`)
+  } else if (latestFeedback && !latestFeedback.helpfull) {
+    nextWeekFocus = nextWeekFocus.slice(0, 2)
+    nextWeekFocus.push('上次复盘帮助有限，本周只保留最高优先级重点')
   }
 
   return {
@@ -131,7 +149,24 @@ export async function buildPersonalReview(
     highlights,
     risks,
     nextWeekFocus: nextWeekFocus.slice(0, 5),
+    recentFeedback: feedback,
   }
+}
+
+export async function submitReviewFeedback(
+  agentId: string,
+  reviewDateKey: string,
+  helpfull: boolean,
+  note = ''
+) {
+  const key = reviewDateKey.trim().slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) throw new Error('reviewDateKey 格式应为 YYYY-MM-DD')
+  const content = note.trim().slice(0, 1000)
+  return db.personalReviewFeedback.upsert({
+    where: { agentId_reviewDateKey: { agentId, reviewDateKey: key } },
+    create: { agentId, reviewDateKey: key, helpfull, note: content },
+    update: { helpfull, note: content },
+  })
 }
 
 /**

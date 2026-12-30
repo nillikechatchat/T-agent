@@ -99,6 +99,7 @@ model Agent {
   personalInboxItems   PersonalInboxItem[]
   memoryBlockRevisions MemoryBlockRevision[]
   personalConnectors   PersonalConnector[]
+  reviewFeedbacks      PersonalReviewFeedback[]
   parentSubagentTasks SubagentTask[] @relation("ParentSubagentTasks")
   childSubagentTasks  SubagentTask[] @relation("ChildSubagentTasks")
 
@@ -831,4 +832,18 @@ model PersonalConnector {
 
   @@index([agentId, enabled])
   @@index([enabled, lastSyncAt])
+}
+
+model PersonalReviewFeedback {
+  id            String   @id @default(cuid())
+  agentId       String
+  reviewDateKey String
+  helpfull      Boolean  @default(true)
+  note          String   @default("")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  agent         Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([agentId, reviewDateKey])
+  @@index([agentId, createdAt])
 }
