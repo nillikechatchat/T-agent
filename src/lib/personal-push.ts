@@ -9,6 +9,32 @@ export type PersonalPushEvent = (typeof PERSONAL_PUSH_EVENTS)[number]
 export const PERSONAL_PUSH_MAX_CHANNELS = 10
 export const PERSONAL_PUSH_TIMEOUT_MS = 10_000
 export const PERSONAL_PUSH_MAX_SENT_KEYS = 50
+export const PERSONAL_PUSH_MAX_ATTEMPTS = 5
+export const PERSONAL_PUSH_RETRY_BASE_MS = 5 * 60_000
+export const PERSONAL_PUSH_RETRY_MAX_MS = 6 * 60 * 60_000
+export const PERSONAL_PUSH_MAX_PENDING = 20
+export const PERSONAL_PUSH_MAX_HISTORY = 20
+
+interface PushPendingDelivery {
+  id: string
+  event: PersonalPushEvent
+  dedupeKey: string
+  payload: Record<string, unknown>
+  attempts: number
+  nextAttemptAt: string
+  createdAt: string
+  lastError: string
+}
+
+export interface PersonalPushDeliveryLogEntry {
+  id: string
+  event: string
+  dedupeKey: string
+  status: 'delivered' | 'failed'
+  attempts: number
+  error: string
+  at: string
+}
 
 interface StoredPushChannel {
   id: string
@@ -21,6 +47,8 @@ interface StoredPushChannel {
   lastDeliveryAt: string
   lastError: string
   sentKeys: string[]
+  pending: PushPendingDelivery[]
+  history: PersonalPushDeliveryLogEntry[]
 }
 
 export interface PersonalPushChannelView {
@@ -32,6 +60,8 @@ export interface PersonalPushChannelView {
   createdAt: string
   lastDeliveryAt: string
   lastError: string
+  pendingCount: number
+  deliveries: PersonalPushDeliveryLogEntry[]
 }
 
 export interface PersonalPushDispatchResult {
@@ -71,6 +101,61 @@ function toView(channel: StoredPushChannel): PersonalPushChannelView {
     createdAt: channel.createdAt,
     lastDeliveryAt: channel.lastDeliveryAt,
     lastError: channel.lastError,
+    pendingCount: channel.pending.length,
+    deliveries: [...channel.history].slice(-5).reverse(),
+  }
+}
+
+/**
+ * 失败重试退避：5 分钟起步，每次翻倍，最长 6 小时。
+ */
+export function personalPushRetryDelayMs(attempts: number): number {
+  const exponent = Math.min(8, Math.max(0, Math.floor(attempts) - 1))
+  return Math.min(PERSONAL_PUSH_RETRY_MAX_MS, PERSONAL_PUSH_RETRY_BASE_MS * 2 ** exponent)
+}
+
+function parsePendingDelivery(item: unknown): PushPendingDelivery | null {
+  if (!item || typeof item !== 'object') return null
+  const record = item as Record<string, unknown>
+  const id = typeof record.id === 'string' ? record.id : ''
+  const event = typeof record.event === 'string' && (PERSONAL_PUSH_EVENTS as readonly string[]).includes(record.event)
+    ? record.event as PersonalPushEvent
+    : null
+  const dedupeKey = typeof record.dedupeKey === 'string' ? record.dedupeKey : ''
+  const payload = record.payload && typeof record.payload === 'object'
+    ? record.payload as Record<string, unknown>
+    : null
+  if (!id || !event || !dedupeKey || !payload) return null
+  return {
+    id,
+    event,
+    dedupeKey,
+    payload,
+    attempts: typeof record.attempts === 'number' && Number.isFinite(record.attempts)
+      ? Math.max(1, Math.floor(record.attempts))
+      : 1,
+    nextAttemptAt: typeof record.nextAttemptAt === 'string' ? record.nextAttemptAt : '',
+    createdAt: typeof record.createdAt === 'string' ? record.createdAt : '',
+    lastError: typeof record.lastError === 'string' ? record.lastError.slice(0, 300) : '',
+  }
+}
+
+function parseDeliveryLogEntry(item: unknown): PersonalPushDeliveryLogEntry | null {
+  if (!item || typeof item !== 'object') return null
+  const record = item as Record<string, unknown>
+  const id = typeof record.id === 'string' ? record.id : ''
+  const event = typeof record.event === 'string' ? record.event : ''
+  if (!id || !event) return null
+  return {
+    id,
+    event,
+    dedupeKey: typeof record.dedupeKey === 'string' ? record.dedupeKey : '',
+    status: record.status === 'delivered' ? 'delivered' : 'failed',
+    attempts: typeof record.attempts === 'number' && Number.isFinite(record.attempts)
+      ? Math.max(1, Math.floor(record.attempts))
+      : 1,
+    error: typeof record.error === 'string' ? record.error.slice(0, 300) : '',
+    at: typeof record.at === 'string' ? record.at : '',
   }
 }
 
@@ -99,6 +184,18 @@ export function parsePushChannels(raw: string | null | undefined): StoredPushCha
         lastError: typeof record.lastError === 'string' ? record.lastError.slice(0, 300) : '',
         sentKeys: Array.isArray(record.sentKeys)
           ? record.sentKeys.filter((key): key is string => typeof key === 'string').slice(-PERSONAL_PUSH_MAX_SENT_KEYS)
+          : [],
+        pending: Array.isArray(record.pending)
+          ? record.pending
+            .map(parsePendingDelivery)
+            .filter((item): item is PushPendingDelivery => Boolean(item))
+            .slice(-PERSONAL_PUSH_MAX_PENDING)
+          : [],
+        history: Array.isArray(record.history)
+          ? record.history
+            .map(parseDeliveryLogEntry)
+            .filter((item): item is PersonalPushDeliveryLogEntry => Boolean(item))
+            .slice(-PERSONAL_PUSH_MAX_HISTORY)
           : [],
       })
     }
@@ -181,6 +278,8 @@ export async function createPersonalPushChannel(
     lastDeliveryAt: '',
     lastError: '',
     sentKeys: [],
+    pending: [],
+    history: [],
   }
   await savePushChannels(userId, [...channels, channel].slice(-PERSONAL_PUSH_MAX_CHANNELS))
   return { channel: toView(channel), secret }
@@ -218,11 +317,11 @@ async function deliverToChannel(
   event: string,
   payload: Record<string, unknown>,
   now: Date
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; deliveryId: string }> {
   const secret = readSecret(channel.secretEnc)
-  if (!secret) return { ok: false, error: '通道密钥无效' }
-  if (!isSSRFSafe(channel.url)) return { ok: false, error: '推送地址不合法或指向内网地址' }
   const deliveryId = `push_${randomBytes(8).toString('hex')}`
+  if (!secret) return { ok: false, error: '通道密钥无效', deliveryId }
+  if (!isSSRFSafe(channel.url)) return { ok: false, error: '推送地址不合法或指向内网地址', deliveryId }
   const body = JSON.stringify({
     id: deliveryId,
     event,
@@ -243,10 +342,10 @@ async function deliverToChannel(
       redirect: 'error',
       signal: AbortSignal.timeout(PERSONAL_PUSH_TIMEOUT_MS),
     })
-    if (!response.ok) return { ok: false, error: `接收端返回 ${response.status}` }
-    return { ok: true }
+    if (!response.ok) return { ok: false, error: `接收端返回 ${response.status}`, deliveryId }
+    return { ok: true, deliveryId }
   } catch (error) {
-    return { ok: false, error: (error as Error).message.slice(0, 300) }
+    return { ok: false, error: (error as Error).message.slice(0, 300), deliveryId }
   }
 }
 
@@ -286,6 +385,10 @@ export async function dispatchPersonalPush(
         skipped += 1
         continue
       }
+      if (channel.pending.some((item) => item.event === event && item.dedupeKey === dedupeKey)) {
+        skipped += 1
+        continue
+      }
       const result = await deliverToChannel(channel, event, body, now)
       changed = true
       if (result.ok) {
@@ -293,9 +396,38 @@ export async function dispatchPersonalPush(
         channel.lastDeliveryAt = now.toISOString()
         channel.lastError = ''
         channel.sentKeys = [...channel.sentKeys, key].slice(-PERSONAL_PUSH_MAX_SENT_KEYS)
+        channel.history = [...channel.history, {
+          id: result.deliveryId,
+          event,
+          dedupeKey,
+          status: 'delivered' as const,
+          attempts: 1,
+          error: '',
+          at: now.toISOString(),
+        }].slice(-PERSONAL_PUSH_MAX_HISTORY)
       } else {
         failed += 1
-        channel.lastError = (result.error || '推送失败').slice(0, 300)
+        const error = (result.error || '推送失败').slice(0, 300)
+        channel.lastError = error
+        channel.history = [...channel.history, {
+          id: result.deliveryId,
+          event,
+          dedupeKey,
+          status: 'failed' as const,
+          attempts: 1,
+          error,
+          at: now.toISOString(),
+        }].slice(-PERSONAL_PUSH_MAX_HISTORY)
+        channel.pending = [...channel.pending, {
+          id: result.deliveryId,
+          event,
+          dedupeKey,
+          payload: body,
+          attempts: 1,
+          nextAttemptAt: new Date(now.getTime() + personalPushRetryDelayMs(1)).toISOString(),
+          createdAt: now.toISOString(),
+          lastError: error,
+        }].slice(-PERSONAL_PUSH_MAX_PENDING)
       }
     }
     if (changed) await savePushChannels(userId, channels).catch(() => {})
@@ -303,6 +435,93 @@ export async function dispatchPersonalPush(
   } catch {
     return empty
   }
+}
+
+/**
+ * 调度器重试入口：扫描持有推送通道的用户，重试到期且未超过最大次数的失败投递。
+ * 通道暂停、免打扰时段内或尚未到下次重试时间的条目会保留在 pending 中。
+ */
+export async function retryPersonalPushes(
+  now = new Date()
+): Promise<{ users: number; retried: number; delivered: number }> {
+  const rows = await db.userPreference.findMany({
+    where: { key: PERSONAL_PUSH_PREF_KEY },
+    select: { userId: true, value: true },
+  }).catch(() => [] as Array<{ userId: string; value: string }>)
+  let users = 0
+  let retried = 0
+  let delivered = 0
+  for (const row of rows) {
+    const channels = parsePushChannels(row.value)
+    let touched = false
+    for (const channel of channels) {
+      if (!channel.enabled || channel.pending.length === 0) continue
+      const remaining: PushPendingDelivery[] = []
+      for (const item of channel.pending) {
+        const due = item.nextAttemptAt ? new Date(item.nextAttemptAt).getTime() : 0
+        if (Number.isFinite(due) && due > now.getTime()) {
+          remaining.push(item)
+          continue
+        }
+        const agentId = typeof item.payload.agentId === 'string' ? item.payload.agentId : ''
+        if (agentId) {
+          const quietHours = await resolveAgentQuietHours(agentId).catch(() => null)
+          if (quietHours && isQuietHours(now, quietHours)) {
+            remaining.push(item)
+            continue
+          }
+        }
+        const result = await deliverToChannel(channel, item.event, item.payload, now)
+        retried += 1
+        touched = true
+        if (result.ok) {
+          delivered += 1
+          channel.lastDeliveryAt = now.toISOString()
+          channel.lastError = ''
+          channel.sentKeys = [
+            ...channel.sentKeys,
+            `${item.event}:${item.dedupeKey}`.slice(0, 200),
+          ].slice(-PERSONAL_PUSH_MAX_SENT_KEYS)
+          channel.history = [...channel.history, {
+            id: result.deliveryId,
+            event: item.event,
+            dedupeKey: item.dedupeKey,
+            status: 'delivered' as const,
+            attempts: item.attempts + 1,
+            error: '',
+            at: now.toISOString(),
+          }].slice(-PERSONAL_PUSH_MAX_HISTORY)
+        } else {
+          const attempts = item.attempts + 1
+          const error = (result.error || '推送失败').slice(0, 300)
+          channel.lastError = error
+          channel.history = [...channel.history, {
+            id: result.deliveryId,
+            event: item.event,
+            dedupeKey: item.dedupeKey,
+            status: 'failed' as const,
+            attempts,
+            error,
+            at: now.toISOString(),
+          }].slice(-PERSONAL_PUSH_MAX_HISTORY)
+          if (attempts < PERSONAL_PUSH_MAX_ATTEMPTS) {
+            remaining.push({
+              ...item,
+              attempts,
+              lastError: error,
+              nextAttemptAt: new Date(now.getTime() + personalPushRetryDelayMs(attempts)).toISOString(),
+            })
+          }
+        }
+      }
+      channel.pending = remaining.slice(-PERSONAL_PUSH_MAX_PENDING)
+    }
+    if (touched) {
+      users += 1
+      await savePushChannels(row.userId, channels).catch(() => {})
+    }
+  }
+  return { users, retried, delivered }
 }
 
 export async function sendPersonalPushTest(
@@ -321,6 +540,16 @@ export async function sendPersonalPushTest(
   }, now)
   channel.lastDeliveryAt = now.toISOString()
   channel.lastError = result.ok ? '' : (result.error || '推送失败')
+  const entry: PersonalPushDeliveryLogEntry = {
+    id: result.deliveryId,
+    event: 'test',
+    dedupeKey: '',
+    status: result.ok ? 'delivered' : 'failed',
+    attempts: 1,
+    error: result.ok ? '' : (result.error || '推送失败').slice(0, 300),
+    at: now.toISOString(),
+  }
+  channel.history = [...channel.history, entry].slice(-PERSONAL_PUSH_MAX_HISTORY)
   await savePushChannels(userId, channels).catch(() => {})
-  return result
+  return result.ok ? { ok: true } : { ok: false, error: result.error || '推送失败' }
 }

@@ -224,6 +224,15 @@ interface PushChannel {
   createdAt: string
   lastDeliveryAt: string
   lastError: string
+  pendingCount?: number
+  deliveries?: Array<{
+    id: string
+    event: string
+    status: 'delivered' | 'failed'
+    attempts: number
+    error: string
+    at: string
+  }>
 }
 
 const PUSH_EVENT_LABELS: Array<{ key: string; label: string }> = [
@@ -2877,6 +2886,11 @@ export function PersonalView() {
                     <Badge variant={channel.enabled ? 'secondary' : 'outline'} className="h-4 px-1.5 text-[9px]">
                       {channel.enabled ? '启用中' : '已暂停'}
                     </Badge>
+                    {(channel.pendingCount ?? 0) > 0 && (
+                      <Badge variant="outline" className="h-4 px-1.5 text-[9px] border-amber-500/40 text-amber-600 dark:text-amber-400">
+                        待重试 {channel.pendingCount}
+                      </Badge>
+                    )}
                     {channel.events.map((event) => (
                       <Badge key={event} variant="outline" className="h-4 px-1.5 text-[9px]">
                         {PUSH_EVENT_LABELS.find((item) => item.key === event)?.label || event}
@@ -2888,6 +2902,25 @@ export function PersonalView() {
                   </div>
                   <p className="mt-1 truncate text-[10px] text-muted-foreground">{channel.url}</p>
                   {channel.lastError && <p className="mt-1 text-[10px] text-red-500">{channel.lastError}</p>}
+                  {(channel.deliveries ?? []).length > 0 && (
+                    <div className="mt-1.5 space-y-0.5">
+                      {(channel.deliveries ?? []).slice(0, 3).map((entry) => (
+                        <div key={entry.id} className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                          <Badge
+                            variant={entry.status === 'delivered' ? 'secondary' : 'outline'}
+                            className="h-4 px-1.5 text-[9px]"
+                          >
+                            {entry.status === 'delivered' ? `成功·第${entry.attempts}次` : '失败'}
+                          </Badge>
+                          <span>
+                            {PUSH_EVENT_LABELS.find((item) => item.key === entry.event)?.label || '测试推送'}
+                          </span>
+                          {entry.error && <span className="truncate text-red-500">{entry.error}</span>}
+                          <span className="ml-auto">{formatTime(entry.at)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="mt-2 flex flex-wrap items-center gap-1">
                     <Button
                       size="sm"

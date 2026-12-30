@@ -291,17 +291,19 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 
 ### 26. 主动推送通道
 
-- 用户偏好键 `personal.pushChannels` 保存最多 10 个外部推送通道：`{ id, name, url, secretEnc, events, enabled, createdAt, lastDeliveryAt, lastError, sentKeys }`，URL 必须通过 SSRF 校验，签名密钥用 AES-GCM 加密存储，列表只返回去掉查询串的地址。
+- 用户偏好键 `personal.pushChannels` 保存最多 10 个外部推送通道：`{ id, name, url, secretEnc, events, enabled, createdAt, lastDeliveryAt, lastError, sentKeys, pending, history }`，URL 必须通过 SSRF 校验，签名密钥用 AES-GCM 加密存储，列表只返回去掉查询串的地址。
 - 支持四类事件：`daily_plan`（每日计划）、`briefing`（今日简报）、`weekly_review`（周复盘）、`reminder`（静音收件箱唤醒）；未指定事件时默认订阅全部。
-- 投递时向通道 POST JSON `{ id, event, sentAt, data }`，请求头携带 `X-Tagent-Event`、`X-Tagent-Delivery` 与 `X-Tagent-Signature: sha256=<HMAC-SHA256(secret, body)>`，10 秒超时、禁止重定向。
+- 投递时向通道 POST JSON `{ id, event, sentAt, data }`，请求头携带 `X-Tagent-Event`、`X-Tagent-Delivery` 与 `X-Tagent-Signature: sha256=<HMAC-SHA256(secret, body)>`，10 秒超时、禁止重定向；每次尝试都会写入 `history`（保留最近 20 条，列表接口返回最近 5 条）。
 - 投递遵守免打扰时段，并按 `event:dedupeKey` 幂等去重（每通道保留最近 50 个已投递键），调度器重入或手动重复触发不会重复推送。
-- 通道状态记录 `lastDeliveryAt` 与 `lastError`；投递失败只记录错误，不影响主流程。
+- 投递失败会写入 `pending` 队列（最多 20 条/通道，保存载荷快照）并标记 `nextRetryAt`；调度器每 5 分钟扫描一次，重试到期且未超过 5 次的条目，退避 5 分钟起步、每次翻倍、最长 6 小时；重试成功后补入 `sentKeys` 并清空 `pending`。
+- 手动重复触发同一 `event:dedupeKey` 时，若该条目仍在 `pending` 中会直接跳过，避免与自动重试重复投递。
+- 通道状态记录 `lastDeliveryAt`、`lastError` 与 `pendingCount`；投递失败只记录错误与进入重试队列，不影响主流程。
 - 接口：
   - `GET/POST /api/agents/[id]/personal/push-channels`（创建时一次性返回 `secret`）
   - `PATCH/DELETE /api/agents/[id]/personal/push-channels/[channelId]`
   - `POST /api/agents/[id]/personal/push-channels/[channelId]/test`（发送签名测试推送）
-- 工作台新增“主动推送”卡片：添加通道、选择订阅事件、暂停/启用、删除与测试推送，并展示上次推送时间与最近错误。
+- 工作台新增“主动推送”卡片：添加通道、选择订阅事件、暂停/启用、删除与测试推送，展示上次推送时间、最近错误、待重试数量与最近 3 条投递记录。
 
 ## 下一阶段
 
-1. 为主动推送通道增加投递历史与失败自动重试。
+1. 为主动推送通道增加手动重发某条失败投递与投递历史按事件过滤。

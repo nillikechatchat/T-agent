@@ -310,6 +310,7 @@ let lastScheduleRulesAt = 0
 let lastWeeklyReviewPushKey = ''
 let lastDailyPlanAttemptAt = 0
 let lastConnectorHistoryPruneAt = 0
+let lastPushRetryAt = 0
 const FLYWHEEL_INTERVAL_MS = 5 * 60_000
 const GOAL_REVIEW_INTERVAL_MS = 60_000
 const CONNECTOR_HISTORY_PRUNE_INTERVAL_MS = 6 * 60 * 60_000
@@ -424,6 +425,15 @@ async function tick() {
       await syncDuePersonalConnectors(now)
     } catch (error) {
       logger.warn('Personal Agent 连接器同步失败', { error: (error as Error).message })
+    }
+    if (now.getTime() - lastPushRetryAt >= 5 * 60_000) {
+      lastPushRetryAt = now.getTime()
+      try {
+        const { retryPersonalPushes } = await import('@/lib/personal-push')
+        await retryPersonalPushes(now)
+      } catch (error) {
+        logger.warn('Personal Agent 主动推送重试失败', { error: (error as Error).message })
+      }
     }
     try {
       const { pruneWebhookBatches } = await import('@/lib/personal-webhooks')

@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   agentFindUnique: vi.fn(),
   prefFindUnique: vi.fn(),
   prefUpsert: vi.fn(),
+  prefFindMany: vi.fn(),
   resolveAgentQuietHours: vi.fn(),
   isQuietHours: vi.fn(),
 }))
@@ -11,7 +12,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({
   db: {
     agent: { findUnique: mocks.agentFindUnique },
-    userPreference: { findUnique: mocks.prefFindUnique, upsert: mocks.prefUpsert },
+    userPreference: {
+      findUnique: mocks.prefFindUnique,
+      upsert: mocks.prefUpsert,
+      findMany: mocks.prefFindMany,
+    },
   },
 }))
 vi.mock('@/lib/personal-quiet-hours', () => ({
@@ -28,6 +33,8 @@ import {
   parsePushChannels,
   PERSONAL_PUSH_EVENTS,
   PERSONAL_PUSH_PREF_KEY,
+  personalPushRetryDelayMs,
+  retryPersonalPushes,
   sendPersonalPushTest,
   signPersonalPushPayload,
   updatePersonalPushChannel,
@@ -52,6 +59,7 @@ describe('personal push channels', () => {
     mocks.agentFindUnique.mockResolvedValue({ createdBy: 'user-1' })
     mocks.prefFindUnique.mockResolvedValue(null)
     mocks.prefUpsert.mockResolvedValue({})
+    mocks.prefFindMany.mockResolvedValue([])
     mocks.resolveAgentQuietHours.mockResolvedValue({
       enabled: false,
       start: '22:00',
@@ -247,5 +255,94 @@ describe('personal push channels', () => {
         sentKeys: ['a', 'b'],
       }),
     ])
+  })
+
+  it('computes push retry backoff from five minutes up to six hours', () => {
+    expect(personalPushRetryDelayMs(1)).toBe(5 * 60_000)
+    expect(personalPushRetryDelayMs(2)).toBe(10 * 60_000)
+    expect(personalPushRetryDelayMs(3)).toBe(20 * 60_000)
+    expect(personalPushRetryDelayMs(30)).toBe(6 * 60 * 60_000)
+  })
+
+  it('queues failed deliveries and retries them once backoff expires', async () => {
+    await createPersonalPushChannel('user-1', {
+      url: 'https://hooks.example.com/a',
+      events: ['briefing'],
+    })
+    const [created] = savedChannels()
+    mockStored([created])
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: false, status: 503 })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const failed = await dispatchPersonalPush('agent-1', 'briefing', '2026-12-30', { summary: '简报' }, NOW)
+
+    expect(failed).toEqual({ delivered: 0, failed: 1, skipped: 0 })
+    const queuedList = savedChannels()
+    const queued = queuedList[0]
+    const pending = queued.pending as Array<Record<string, unknown>>
+    expect(pending).toHaveLength(1)
+    expect(pending[0].attempts).toBe(1)
+    expect(pending[0].nextAttemptAt).toBe(new Date(NOW.getTime() + 5 * 60_000).toISOString())
+    expect(queued.history).toEqual([
+      expect.objectContaining({ status: 'failed', attempts: 1, error: '接收端返回 503' }),
+    ])
+
+    mockStored(queuedList)
+    mocks.prefFindMany.mockResolvedValue([{ userId: 'user-1', value: JSON.stringify(queuedList) }])
+    const list = await listPersonalPushChannels('user-1')
+    expect(list[0].pendingCount).toBe(1)
+
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200 })
+    expect(await retryPersonalPushes(NOW)).toEqual({ users: 0, retried: 0, delivered: 0 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    expect(await retryPersonalPushes(new Date(NOW.getTime() + 5 * 60_000))).toEqual({
+      users: 1,
+      retried: 1,
+      delivered: 1,
+    })
+    const [recovered] = savedChannels()
+    expect(recovered.pending).toEqual([])
+    expect(recovered.lastError).toBe('')
+    expect(recovered.sentKeys).toEqual(['briefing:2026-12-30'])
+    const recoveredHistory = recovered.history as Array<Record<string, unknown>>
+    expect(recoveredHistory).toHaveLength(2)
+    expect(recoveredHistory[1]).toEqual(expect.objectContaining({
+      status: 'delivered',
+      attempts: 2,
+      error: '',
+    }))
+  })
+
+  it('drops a retry once it reaches the maximum attempts and skips during quiet hours', async () => {
+    await createPersonalPushChannel('user-1', { url: 'https://hooks.example.com/a' })
+    const [base] = savedChannels()
+    const pendingItem = {
+      id: 'push_p1',
+      event: 'daily_plan',
+      dedupeKey: '2026-12-30',
+      payload: { agentId: 'agent-1' },
+      attempts: 4,
+      nextAttemptAt: '2026-12-30T08:00:00.000Z',
+      createdAt: '2026-12-30T08:00:00.000Z',
+      lastError: '网络超时',
+    }
+    const stored = { ...base, pending: [pendingItem], history: [] }
+    mocks.prefFindMany.mockResolvedValue([{ userId: 'user-1', value: JSON.stringify([stored]) }])
+
+    mocks.isQuietHours.mockReturnValue(true)
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await retryPersonalPushes(NOW)).toEqual({ users: 0, retried: 0, delivered: 0 })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    mocks.isQuietHours.mockReturnValue(false)
+    fetchMock.mockResolvedValue({ ok: false, status: 502 })
+    expect(await retryPersonalPushes(NOW)).toEqual({ users: 1, retried: 1, delivered: 0 })
+    const [after] = savedChannels()
+    expect(after.pending).toEqual([])
+    const afterHistory = after.history as Array<Record<string, unknown>>
+    expect(afterHistory).toHaveLength(1)
+    expect(afterHistory[0]).toEqual(expect.objectContaining({ status: 'failed', attempts: 5 }))
   })
 })
