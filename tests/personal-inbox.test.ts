@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   updateMany: vi.fn(),
   taskCreate: vi.fn(),
   taskFindUnique: vi.fn(),
+  recordPersonalOutcome: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -26,6 +27,9 @@ vi.mock('@/lib/db', () => ({
       findUnique: mocks.taskFindUnique,
     },
   },
+}))
+vi.mock('@/lib/personal-flywheel', () => ({
+  recordPersonalOutcome: mocks.recordPersonalOutcome,
 }))
 
 import {
@@ -47,6 +51,7 @@ describe('personal inbox', () => {
     mocks.updateMany.mockResolvedValue({ count: 2 })
     mocks.taskCreate.mockResolvedValue({ id: 'task-1' })
     mocks.taskFindUnique.mockResolvedValue(null)
+    mocks.recordPersonalOutcome.mockResolvedValue({ id: 'candidate-1' })
   })
 
   it('creates an inbox event with normalized fields', async () => {
@@ -158,6 +163,12 @@ describe('personal inbox', () => {
         metadata: JSON.stringify({ convertedTaskId: 'task-1' }),
       }),
     })
+    expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
+      agentId: 'personal-1',
+      source: 'inbox_converted',
+      sourceId: 'inbox-1',
+      category: 'personal_inbox_email',
+    }))
     expect(result?.reused).toBe(false)
   })
 })

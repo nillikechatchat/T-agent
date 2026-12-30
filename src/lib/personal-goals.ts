@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
 import { executeScheduledTask } from '@/lib/scheduler'
+import { recordPersonalOutcome } from '@/lib/personal-flywheel'
 
 export const GOAL_AUTONOMY_LEVELS = ['suggest', 'confirm', 'autonomous'] as const
 export type GoalAutonomyLevel = (typeof GOAL_AUTONOMY_LEVELS)[number]
@@ -213,7 +214,33 @@ async function rememberCompletedGoal(
     data: { agentId: goal.agentId, ...data },
     select: { id: true },
   })
+  await recordGoalOutcome(goal, 'goal_completed', steps).catch(() => {})
   return memory.id
+}
+
+async function recordGoalOutcome(
+  goal: { id: string; agentId: string; title: string },
+  source: 'goal_completed' | 'goal_failed',
+  steps: Array<{ title: string; status: string; result: string }>
+) {
+  const summary = steps
+    .filter((step) => step.result.trim())
+    .slice(-3)
+    .map((step) => `${step.title}：${step.result.trim().slice(0, 200)}`)
+    .join('\n')
+  return recordPersonalOutcome({
+    agentId: goal.agentId,
+    source,
+    sourceId: goal.id,
+    inputSummary: `${goal.title}${summary ? `\n${summary}` : ''}`,
+    category: 'personal_goal',
+    outcome: {
+      goalTitle: goal.title,
+      status: source === 'goal_completed' ? 'completed' : 'failed',
+      completedSteps: steps.filter((step) => step.status === 'completed').length,
+      totalSteps: steps.length,
+    },
+  })
 }
 
 export async function retryPersonalGoal(goalId: string, stepId?: string) {
@@ -400,6 +427,8 @@ export async function advancePersonalGoal(goalId: string, now = new Date()) {
     })
     if (allCompleted) {
       await rememberCompletedGoal(goal, steps).catch(() => {})
+    } else if (!execution.success) {
+      await recordGoalOutcome(goal, 'goal_failed', steps).catch(() => {})
     }
     return {
       status: execution.success ? (allCompleted ? 'completed' as const : 'advanced' as const) : 'failed' as const,

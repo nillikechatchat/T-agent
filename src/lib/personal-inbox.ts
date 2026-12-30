@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { recordPersonalOutcome } from '@/lib/personal-flywheel'
 
 export const INBOX_SOURCES = ['email', 'matrix', 'calendar', 'document', 'manual', 'webhook'] as const
 export const INBOX_KINDS = ['message', 'event', 'document', 'mention', 'task'] as const
@@ -157,6 +158,19 @@ export async function convertInboxItemToTask(agentId: string, itemId: string) {
       metadata: JSON.stringify({ ...metadata, convertedTaskId: task.id }),
     },
   })
+  await recordPersonalOutcome({
+    agentId,
+    source: 'inbox_converted',
+    sourceId: item.id,
+    inputSummary: [item.title, item.summary || item.content].filter(Boolean).join('\n').slice(0, 1000),
+    category: `personal_inbox_${item.source}`,
+    outcome: {
+      source: item.source,
+      priority: item.priority,
+      taskId: task.id,
+      title: item.title,
+    },
+  }).catch(() => {})
   return { item: updated, task, reused: false }
 }
 

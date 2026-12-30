@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   memoryFindFirst: vi.fn(),
   memoryCreate: vi.fn(),
   memoryUpdate: vi.fn(),
+  recordPersonalOutcome: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -52,6 +53,9 @@ vi.mock('@/lib/llm', () => ({
 }))
 vi.mock('@/lib/scheduler', () => ({
   executeScheduledTask: mocks.executeScheduledTask,
+}))
+vi.mock('@/lib/personal-flywheel', () => ({
+  recordPersonalOutcome: mocks.recordPersonalOutcome,
 }))
 
 import {
@@ -89,6 +93,7 @@ describe('personal goals', () => {
     mocks.executeScheduledTask.mockResolvedValue({ success: true, reply: '资料已盘点' })
     mocks.memoryFindFirst.mockResolvedValue(null)
     mocks.memoryCreate.mockResolvedValue({ id: 'memory-1' })
+    mocks.recordPersonalOutcome.mockResolvedValue({ id: 'candidate-1' })
     mocks.stepFindMany.mockResolvedValue([
       { id: 'step-1', status: 'completed' },
       { id: 'step-2', status: 'pending' },
@@ -251,6 +256,12 @@ describe('personal goals', () => {
         sourceId: 'goal-1',
         tags: 'personal_goal,goal_completed',
       }),
+    }))
+    expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
+      agentId: 'personal-1',
+      source: 'goal_completed',
+      sourceId: 'goal-1',
+      category: 'personal_goal',
     }))
     expect(mocks.goalUpdateMany).toHaveBeenLastCalledWith({
       where: { id: 'goal-1', leaseExpiresAt: new Date(now.getTime() + 10 * 60_000) },

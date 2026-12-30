@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { recordPersonalOutcome } from '@/lib/personal-flywheel'
 
 export interface PersonalReview {
   agentId: string
@@ -204,11 +205,26 @@ export async function submitReviewFeedback(
   const key = reviewDateKey.trim().slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) throw new Error('reviewDateKey 格式应为 YYYY-MM-DD')
   const content = note.trim().slice(0, 1000)
-  return db.personalReviewFeedback.upsert({
+  const feedback = await db.personalReviewFeedback.upsert({
     where: { agentId_reviewDateKey: { agentId, reviewDateKey: key } },
     create: { agentId, reviewDateKey: key, helpfull, note: content },
     update: { helpfull, note: content },
   })
+  if (!helpfull) {
+    await recordPersonalOutcome({
+      agentId,
+      source: 'review_negative',
+      sourceId: `${agentId}:${key}`,
+      inputSummary: `周复盘 ${key} 反馈不太有用${content ? `：${content}` : ''}`,
+      category: 'personal_review',
+      outcome: {
+        reviewDateKey: key,
+        helpfull,
+        note: content,
+      },
+    }).catch(() => {})
+  }
+  return feedback
 }
 
 /**

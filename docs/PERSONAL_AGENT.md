@@ -138,6 +138,16 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 建议只作为候选返回，不自动写入；`POST /api/agents/[id]/personal/memory/curation` 应用时合并会写入首个 label 并删除其余块，全部通过现有记忆块版本与 `MemoryBlockRevision` 审计记录完成，可在隐私审计中回滚。
 - 工作台用户画像卡片新增“整理”按钮与整理建议卡片。
 
+### 14. Personal 结果回流 RSI 数据飞轮
+
+- `recordPersonalOutcome()` 把 Personal Agent 的执行结果写入 `EvaluationCandidate`（`source=execution_trace`），作为 RSI 数据飞轮的评估样本。
+- 回流点：
+  - 长期目标全部完成（`goal_completed`）与步骤执行失败（`goal_failed`）。
+  - 收件箱事件转为任务（`inbox_converted`，`category=personal_inbox_<source>`）。
+  - 周复盘标记“不太有用”（`review_negative`，`category=personal_review`）。
+- 以 `outcome.sourceId` 幂等去重：已有 pending 候选时复用，不重复创建；候选内容经现有 `redactEvolutionText` 脱敏后才落库。
+- 回流失败不影响主流程，所有调用点都做了容错。
+
 ## 下一阶段
 
 1. 增加 Email MCP 常驻同步适配器，把邮件自动送入统一收件箱。

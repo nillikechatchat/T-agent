@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   inboxUpsert: vi.fn(),
   feedbackFindMany: vi.fn(),
   feedbackUpsert: vi.fn(),
+  recordPersonalOutcome: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -24,6 +25,9 @@ vi.mock('@/lib/db', () => ({
       upsert: mocks.feedbackUpsert,
     },
   },
+}))
+vi.mock('@/lib/personal-flywheel', () => ({
+  recordPersonalOutcome: mocks.recordPersonalOutcome,
 }))
 
 import {
@@ -71,6 +75,7 @@ describe('personal review', () => {
     mocks.inboxUpsert.mockResolvedValue({ id: 'inbox-review-1' })
     mocks.feedbackFindMany.mockResolvedValue([])
     mocks.feedbackUpsert.mockResolvedValue({ id: 'feedback-1' })
+    mocks.recordPersonalOutcome.mockResolvedValue({ id: 'candidate-1' })
   })
 
   it('aggregates outcomes, risks, and next-week focus deterministically', async () => {
@@ -155,6 +160,18 @@ describe('personal review', () => {
       create: { agentId: 'personal-1', reviewDateKey: '2026-12-28', helpfull: true, note: '有帮助' },
       update: { helpfull: true, note: '有帮助' },
     })
+    expect(mocks.recordPersonalOutcome).not.toHaveBeenCalled()
+  })
+
+  it('records negative review feedback as a flywheel outcome', async () => {
+    await submitReviewFeedback('personal-1', '2026-12-28', false, '太笼统')
+
+    expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
+      agentId: 'personal-1',
+      source: 'review_negative',
+      sourceId: 'personal-1:2026-12-28',
+      category: 'personal_review',
+    }))
   })
 
   it('rejects malformed review feedback date keys', async () => {
