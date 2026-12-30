@@ -1,11 +1,20 @@
 import { db } from '@/lib/db'
+import { listActiveActionStates } from '@/lib/personal-action-states'
+import { pushDailyPlanForAgent } from '@/lib/personal-daily-plan'
 import {
   loadDailyPlanConfig,
+  saveDailyPlanConfig,
   type DailyPlanConfig,
   type DailyPlanDensity,
 } from '@/lib/personal-daily-plan-prefs'
+import {
+  advancePersonalGoal,
+  retryPersonalGoal,
+  updatePersonalGoalStatus,
+} from '@/lib/personal-goals'
+import { convertInboxItemToTask } from '@/lib/personal-inbox'
 import { buildPersonalInsights } from '@/lib/personal-insights'
-import { buildPersonalSchedule } from '@/lib/personal-schedule'
+import { acceptScheduleBlock, buildPersonalSchedule } from '@/lib/personal-schedule'
 
 export type PersonalActionPriority = 'urgent' | 'high' | 'medium' | 'low'
 
@@ -20,6 +29,8 @@ export type PersonalActionKind =
 
 export interface PersonalNextAction {
   id: string
+  /** 稳定标识：跨刷新、跨日期用于延后/屏蔽同一类建议 */
+  key: string
   kind: PersonalActionKind
   title: string
   detail: string
@@ -27,13 +38,33 @@ export interface PersonalNextAction {
   method: 'POST' | 'PUT' | 'PATCH'
   endpoint: string
   body: Record<string, unknown>
+  target: {
+    goalId?: string
+    stepId?: string
+    itemId?: string
+  }
 }
 
 export interface PersonalActionPlan {
   agentId: string
   generatedAt: string
+  /** 当前被延后而隐藏的建议数量 */
+  snoozed: number
   actions: PersonalNextAction[]
 }
+
+export type PersonalActionExecutionResult =
+  | {
+      ok: true
+      actionId: string
+      kind: PersonalActionKind
+      result: Record<string, unknown>
+    }
+  | {
+      ok: false
+      reason: 'not_available' | 'failed'
+      message: string
+    }
 
 const PRIORITY_ORDER: Record<PersonalActionPriority, number> = {
   urgent: 0,
@@ -129,6 +160,7 @@ export async function buildPersonalActions(
     if (today && !today.delivered) {
       push({
         id: `daily-plan:${todayKey}`,
+        key: `daily_plan:${todayKey}`,
         kind: 'daily_plan',
         title: '投递今日计划',
         detail: '今天还没有每日计划，一键把今日简报和建议专注块送进统一收件箱。',
@@ -136,6 +168,7 @@ export async function buildPersonalActions(
         method: 'POST',
         endpoint: `/api/agents/${agentId}/personal/daily-plan`,
         body: {},
+        target: {},
       })
     }
   }
@@ -145,6 +178,7 @@ export async function buildPersonalActions(
     if (next.density !== dailyConfig.density || next.focusMinutes !== dailyConfig.focusMinutes) {
       push({
         id: `daily-plan-density:${todayKey}`,
+        key: `daily_plan_density:${todayKey}`,
         kind: 'daily_plan_density',
         title: '降低每日计划密度',
         detail: `${insights.weekly.message || '本周计划完成率偏低'}。将密度从 ${dailyConfig.density} 调整为 ${next.density}，专注时长调整为 ${next.focusMinutes} 分钟。`,
@@ -152,6 +186,7 @@ export async function buildPersonalActions(
         method: 'PUT',
         endpoint: `/api/agents/${agentId}/personal/daily-plan/prefs`,
         body: { ...dailyConfig, ...next },
+        target: {},
       })
     }
   }
@@ -164,6 +199,7 @@ export async function buildPersonalActions(
     if (failed) {
       push({
         id: `goal-retry:${goal.id}:${failed.id}`,
+        key: `goal_retry:${goal.id}:${failed.id}`,
         kind: 'goal_retry',
         title: '重试失败的步骤',
         detail: `目标「${goal.title}」的步骤「${failed.title}」验收失败，重试会保留已完成步骤并重新执行该步骤。`,
@@ -171,12 +207,14 @@ export async function buildPersonalActions(
         method: 'POST',
         endpoint: `/api/agents/${agentId}/personal/goals/${goal.id}/retry`,
         body: { stepId: failed.id },
+        target: { goalId: goal.id, stepId: failed.id },
       })
       continue
     }
     if (goal.status === 'waiting_user') {
       push({
         id: `goal-confirm:${goal.id}`,
+        key: `goal_confirm:${goal.id}`,
         kind: 'goal_confirm',
         title: '确认并开始执行目标',
         detail: `目标「${goal.title}」在等待你的确认，确认后切换到自动推进模式。`,
@@ -184,6 +222,7 @@ export async function buildPersonalActions(
         method: 'PATCH',
         endpoint: `/api/agents/${agentId}/personal/goals/${goal.id}`,
         body: { status: 'active' },
+        target: { goalId: goal.id },
       })
       continue
     }
@@ -196,6 +235,7 @@ export async function buildPersonalActions(
     ) {
       push({
         id: `goal-advance:${goal.id}:${nextStep.id}`,
+        key: `goal_advance:${goal.id}:${nextStep.id}`,
         kind: 'goal_advance',
         title: '推进下一个目标步骤',
         detail: `目标「${goal.title}」下一步是「${nextStep.title}」。`,
@@ -203,6 +243,7 @@ export async function buildPersonalActions(
         method: 'POST',
         endpoint: `/api/agents/${agentId}/personal/goals/${goal.id}/advance`,
         body: {},
+        target: { goalId: goal.id, stepId: nextStep.id },
       })
     }
   }
@@ -221,6 +262,7 @@ export async function buildPersonalActions(
     if (candidate) {
       push({
         id: `schedule:${candidate.goalId}:${candidate.stepId}:${candidate.startAt}`,
+        key: `schedule_accept:${candidate.goalId}:${candidate.stepId}`,
         kind: 'schedule_accept',
         title: '接受建议专注时间块',
         detail: `为「${candidate.title}」安排 ${candidate.minutes} 分钟专注（${formatBlockTime(candidate.startAt, schedule.timezone)}）。`,
@@ -233,6 +275,7 @@ export async function buildPersonalActions(
           startAt: candidate.startAt,
           endAt: candidate.endAt,
         },
+        target: { goalId: candidate.goalId, stepId: candidate.stepId },
       })
     }
   }
@@ -240,6 +283,7 @@ export async function buildPersonalActions(
   if (urgentItem) {
     push({
       id: `inbox-convert:${urgentItem.id}`,
+      key: `inbox_convert:${urgentItem.id}`,
       kind: 'inbox_convert',
       title: '把高优先级事件转为任务',
       detail: `收件箱事件「${urgentItem.title.slice(0, 80)}」优先级为 ${urgentItem.priority}，转为任务后进入执行队列。`,
@@ -247,14 +291,138 @@ export async function buildPersonalActions(
       method: 'POST',
       endpoint: `/api/agents/${agentId}/personal/inbox/${urgentItem.id}/convert`,
       body: {},
+      target: { itemId: urgentItem.id },
     })
+  }
+
+  let snoozed = 0
+  if (ownerId && actions.length > 0) {
+    const states = await listActiveActionStates(ownerId, agentId, now).catch(() => [])
+    if (states.length > 0) {
+      const snoozedKeys = new Set(states.map((state) => state.key))
+      const visible = actions.filter((action) => !snoozedKeys.has(action.key))
+      snoozed = actions.length - visible.length
+      actions.splice(0, actions.length, ...visible)
+    }
   }
 
   return {
     agentId,
     generatedAt: now.toISOString(),
+    snoozed,
     actions: actions
       .sort((left, right) => PRIORITY_ORDER[left.priority] - PRIORITY_ORDER[right.priority])
       .slice(0, MAX_ACTIONS),
+  }
+}
+
+function executionFailure(message: string): PersonalActionExecutionResult {
+  return { ok: false, reason: 'failed', message }
+}
+
+/**
+ * 服务端重新推导建议并执行其中一条，客户端只提交 actionId。
+ * 已延后、已失效或不属于当前智能体的建议不会被执行。
+ */
+export async function executePersonalAction(
+  agentId: string,
+  actionId: string,
+  options: { now?: Date } = {}
+): Promise<PersonalActionExecutionResult> {
+  const now = options.now ?? new Date()
+  const plan = await buildPersonalActions(agentId, { now })
+  const action = plan.actions.find((item) => item.id === actionId)
+  if (!action) {
+    return { ok: false, reason: 'not_available', message: '该建议已失效或处于延后状态' }
+  }
+
+  if (action.kind === 'daily_plan') {
+    const delivery = await pushDailyPlanForAgent(agentId, now, true)
+    if (!delivery.delivered) {
+      return executionFailure(`投递未完成：${delivery.reason || 'unknown'}`)
+    }
+    return { ok: true, actionId, kind: action.kind, result: { delivered: true } }
+  }
+
+  if (action.kind === 'daily_plan_density') {
+    const agent = await db.agent.findUnique({
+      where: { id: agentId },
+      select: { createdBy: true },
+    })
+    if (!agent?.createdBy) return executionFailure('找不到智能体所有者')
+    const current = await loadDailyPlanConfig(agent.createdBy)
+    const saved = await saveDailyPlanConfig(agent.createdBy, {
+      ...current,
+      ...lowerDensityConfig(current),
+    })
+    return { ok: true, actionId, kind: action.kind, result: { config: saved } }
+  }
+
+  if (action.kind === 'goal_retry') {
+    const goalId = action.target.goalId
+    if (!goalId) return executionFailure('缺少目标标识')
+    const retried = await retryPersonalGoal(goalId, action.target.stepId)
+    if (!retried) return executionFailure('没有可重试的失败步骤')
+    return { ok: true, actionId, kind: action.kind, result: { goalId, status: retried.status } }
+  }
+
+  if (action.kind === 'goal_confirm') {
+    const goalId = action.target.goalId
+    if (!goalId) return executionFailure('缺少目标标识')
+    const goal = await updatePersonalGoalStatus(agentId, goalId, 'active')
+    if (!goal) return executionFailure('目标不存在或当前状态不允许此操作')
+    return { ok: true, actionId, kind: action.kind, result: { goalId, status: goal.status } }
+  }
+
+  if (action.kind === 'goal_advance') {
+    const goalId = action.target.goalId
+    if (!goalId) return executionFailure('缺少目标标识')
+    const outcome = await advancePersonalGoal(goalId, now)
+    if (outcome.status === 'skipped' || outcome.status === 'not_found') {
+      return executionFailure(
+        outcome.status === 'skipped' ? '目标未到期、已暂停或正在推进' : '目标不存在'
+      )
+    }
+    return { ok: true, actionId, kind: action.kind, result: { goalId, status: outcome.status } }
+  }
+
+  if (action.kind === 'schedule_accept') {
+    const { goalId, stepId, startAt, endAt } = action.body
+    if (
+      typeof goalId !== 'string'
+      || typeof stepId !== 'string'
+      || typeof startAt !== 'string'
+      || typeof endAt !== 'string'
+    ) {
+      return executionFailure('缺少时间块信息')
+    }
+    const accepted = await acceptScheduleBlock(agentId, { goalId, stepId, startAt, endAt })
+    if (!accepted.ok) {
+      const messages: Record<string, string> = {
+        invalid: '时间块范围无效或已过期',
+        past: '时间块范围无效或已过期',
+        not_found: '目标或步骤不存在',
+        closed: '步骤已完成，无法再接受',
+        calendar_conflict: '该时段已被日历事件占用',
+      }
+      return executionFailure(messages[accepted.reason] || '接受时间块失败')
+    }
+    return {
+      ok: true,
+      actionId,
+      kind: action.kind,
+      result: { taskId: accepted.task.id, reused: accepted.reused },
+    }
+  }
+
+  const itemId = action.target.itemId
+  if (!itemId) return executionFailure('缺少收件箱事件标识')
+  const converted = await convertInboxItemToTask(agentId, itemId)
+  if (!converted) return executionFailure('事件不存在')
+  return {
+    ok: true,
+    actionId,
+    kind: action.kind,
+    result: { taskId: converted.task.id, reused: converted.reused },
   }
 }

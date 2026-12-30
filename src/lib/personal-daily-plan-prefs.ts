@@ -78,6 +78,19 @@ export async function loadDailyPlanConfig(userId: string): Promise<DailyPlanConf
   return parseDailyPlanConfig(pref?.value)
 }
 
+export async function saveDailyPlanConfig(
+  userId: string,
+  config: DailyPlanConfig
+): Promise<DailyPlanConfig> {
+  const normalized = normalizeDailyPlanConfig(config)
+  await db.userPreference.upsert({
+    where: { userId_key: { userId, key: DAILY_PLAN_PREF_KEY } },
+    create: { userId, key: DAILY_PLAN_PREF_KEY, value: JSON.stringify(normalized) },
+    update: { value: JSON.stringify(normalized) },
+  })
+  return normalized
+}
+
 export async function resolveAgentDailyPlanConfig(agentId: string): Promise<DailyPlanConfig> {
   const agent = await db.agent.findUnique({
     where: { id: agentId },

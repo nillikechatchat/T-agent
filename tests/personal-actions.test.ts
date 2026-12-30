@@ -7,6 +7,14 @@ const mocks = vi.hoisted(() => ({
   buildPersonalInsights: vi.fn(),
   buildPersonalSchedule: vi.fn(),
   loadDailyPlanConfig: vi.fn(),
+  saveDailyPlanConfig: vi.fn(),
+  listActiveActionStates: vi.fn(),
+  pushDailyPlanForAgent: vi.fn(),
+  retryPersonalGoal: vi.fn(),
+  advancePersonalGoal: vi.fn(),
+  updatePersonalGoalStatus: vi.fn(),
+  acceptScheduleBlock: vi.fn(),
+  convertInboxItemToTask: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -21,12 +29,28 @@ vi.mock('@/lib/personal-insights', () => ({
 }))
 vi.mock('@/lib/personal-schedule', () => ({
   buildPersonalSchedule: mocks.buildPersonalSchedule,
+  acceptScheduleBlock: mocks.acceptScheduleBlock,
 }))
 vi.mock('@/lib/personal-daily-plan-prefs', () => ({
   loadDailyPlanConfig: mocks.loadDailyPlanConfig,
+  saveDailyPlanConfig: mocks.saveDailyPlanConfig,
+}))
+vi.mock('@/lib/personal-action-states', () => ({
+  listActiveActionStates: mocks.listActiveActionStates,
+}))
+vi.mock('@/lib/personal-daily-plan', () => ({
+  pushDailyPlanForAgent: mocks.pushDailyPlanForAgent,
+}))
+vi.mock('@/lib/personal-goals', () => ({
+  retryPersonalGoal: mocks.retryPersonalGoal,
+  advancePersonalGoal: mocks.advancePersonalGoal,
+  updatePersonalGoalStatus: mocks.updatePersonalGoalStatus,
+}))
+vi.mock('@/lib/personal-inbox', () => ({
+  convertInboxItemToTask: mocks.convertInboxItemToTask,
 }))
 
-import { buildPersonalActions } from '@/lib/personal-actions'
+import { buildPersonalActions, executePersonalAction } from '@/lib/personal-actions'
 
 const now = new Date(2026, 11, 30, 9, 0, 0)
 const TODAY = '2026-12-30'
@@ -109,6 +133,14 @@ describe('personal next actions', () => {
       unscheduled: [],
     })
     mocks.loadDailyPlanConfig.mockResolvedValue(dailyConfig())
+    mocks.saveDailyPlanConfig.mockImplementation(async (_userId: string, config: unknown) => config)
+    mocks.listActiveActionStates.mockResolvedValue([])
+    mocks.pushDailyPlanForAgent.mockResolvedValue({ delivered: true, itemId: 'inbox-plan' })
+    mocks.retryPersonalGoal.mockResolvedValue({ status: 'active' })
+    mocks.advancePersonalGoal.mockResolvedValue({ status: 'completed' })
+    mocks.updatePersonalGoalStatus.mockResolvedValue({ status: 'active' })
+    mocks.acceptScheduleBlock.mockResolvedValue({ ok: true, task: { id: 'task-block' }, reused: false })
+    mocks.convertInboxItemToTask.mockResolvedValue({ item: {}, task: { id: 'task-inbox' }, reused: false })
     mockInsights()
   })
 
@@ -327,5 +359,120 @@ describe('personal next actions', () => {
     const ranks = plan.actions.map((action) => order[action.priority])
     expect(ranks).toEqual([...ranks].sort((left, right) => left - right))
     expect(plan.actions.some((action) => action.kind === 'inbox_convert')).toBe(true)
+  })
+
+  it('hides snoozed actions and reports how many are hidden', async () => {
+    mockInsights({ delivered: false })
+    mocks.listActiveActionStates.mockResolvedValue([{
+      agentId: 'agent-1',
+      key: `daily_plan:${TODAY}`,
+      snoozedUntil: new Date(now.getTime() + 3_600_000).toISOString(),
+      updatedAt: now.toISOString(),
+    }])
+
+    const plan = await buildPersonalActions('agent-1', { now })
+
+    expect(mocks.listActiveActionStates).toHaveBeenCalledWith('user-1', 'agent-1', now)
+    expect(plan.actions.some((action) => action.kind === 'daily_plan')).toBe(false)
+    expect(plan.snoozed).toBe(1)
+  })
+
+  it('executes a re-derived daily plan action', async () => {
+    mockInsights({ delivered: false })
+
+    const outcome = await executePersonalAction('agent-1', `daily-plan:${TODAY}`, { now })
+
+    expect(outcome).toEqual({
+      ok: true,
+      actionId: `daily-plan:${TODAY}`,
+      kind: 'daily_plan',
+      result: { delivered: true },
+    })
+    expect(mocks.pushDailyPlanForAgent).toHaveBeenCalledWith('agent-1', now, true)
+  })
+
+  it('rejects actions that are no longer derived', async () => {
+    const outcome = await executePersonalAction('agent-1', 'missing-action', { now })
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'not_available',
+      message: '该建议已失效或处于延后状态',
+    })
+  })
+
+  it('executes density, goal, schedule, and inbox actions through domain helpers', async () => {
+    mockInsights({ riskLevel: 'risk', message: '完成率下降' })
+    mocks.goalFindMany.mockResolvedValue([
+      goal({ id: 'goal-ready', steps: [{ id: 'step-ready', title: '下一步', status: 'pending' }] }),
+    ])
+    mocks.inboxFindFirst.mockResolvedValue({ id: 'inbox-1', title: '紧急', priority: 'urgent' })
+    mocks.buildPersonalSchedule.mockResolvedValue({
+      agentId: 'agent-1',
+      timezone: 'UTC',
+      blocks: [block({
+        startAt: '2026-12-31T09:00:00.000Z',
+        endAt: '2026-12-31T09:50:00.000Z',
+        goalId: 'goal-low',
+        stepId: 'step-low',
+      })],
+      unscheduled: [],
+    })
+
+    const density = await executePersonalAction('agent-1', `daily-plan-density:${TODAY}`, { now })
+    expect(density).toEqual(expect.objectContaining({ ok: true, kind: 'daily_plan_density' }))
+    expect(mocks.saveDailyPlanConfig).toHaveBeenCalledWith('user-1', dailyConfig({
+      density: 'concise',
+      focusMinutes: 40,
+    }))
+
+    const advance = await executePersonalAction('agent-1', 'goal-advance:goal-ready:step-ready', { now })
+    expect(advance).toEqual(expect.objectContaining({
+      ok: true,
+      kind: 'goal_advance',
+      result: expect.objectContaining({ goalId: 'goal-ready', status: 'completed' }),
+    }))
+    expect(mocks.advancePersonalGoal).toHaveBeenCalledWith('goal-ready', now)
+
+    const accepted = await executePersonalAction('agent-1', 'schedule:goal-low:step-low:2026-12-31T09:00:00.000Z', { now })
+    expect(accepted).toEqual(expect.objectContaining({
+      ok: true,
+      kind: 'schedule_accept',
+      result: { taskId: 'task-block', reused: false },
+    }))
+    expect(mocks.acceptScheduleBlock).toHaveBeenCalledWith('agent-1', {
+      goalId: 'goal-low',
+      stepId: 'step-low',
+      startAt: '2026-12-31T09:00:00.000Z',
+      endAt: '2026-12-31T09:50:00.000Z',
+    })
+
+    const converted = await executePersonalAction('agent-1', 'inbox-convert:inbox-1', { now })
+    expect(converted).toEqual(expect.objectContaining({
+      ok: true,
+      kind: 'inbox_convert',
+      result: { taskId: 'task-inbox', reused: false },
+    }))
+  })
+
+  it('reports domain failures from schedule acceptance', async () => {
+    mocks.buildPersonalSchedule.mockResolvedValue({
+      agentId: 'agent-1',
+      timezone: 'UTC',
+      blocks: [block()],
+      unscheduled: [],
+    })
+    mocks.acceptScheduleBlock.mockResolvedValue({ ok: false, reason: 'calendar_conflict' })
+
+    const outcome = await executePersonalAction(
+      'agent-1',
+      'schedule:goal-1:step-1:2026-12-31T09:00:00.000Z',
+      { now }
+    )
+
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'failed',
+      message: '该时段已被日历事件占用',
+    })
   })
 })

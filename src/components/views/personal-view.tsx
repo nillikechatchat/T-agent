@@ -186,6 +186,7 @@ interface ConnectorSyncHistoryEntry {
 
 interface PersonalNextAction {
   id: string
+  key: string
   kind: string
   title: string
   detail: string
@@ -523,6 +524,7 @@ export function PersonalView() {
   const [connectorHistory, setConnectorHistory] = useState<ConnectorSyncHistoryEntry[]>([])
   const [insights, setInsights] = useState<PersonalInsights | null>(null)
   const [nextActions, setNextActions] = useState<PersonalNextAction[]>([])
+  const [snoozedActions, setSnoozedActions] = useState(0)
   const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
@@ -587,8 +589,8 @@ export function PersonalView() {
         api<PersonalInsights>(`/api/agents/${targetAgentId}/personal/insights?days=14`),
         api<{ mutes: ScheduleMuteEntry[] }>(`/api/agents/${targetAgentId}/personal/schedule/mutes`),
         api<{ entries: ConnectorSyncHistoryEntry[] }>(`/api/agents/${targetAgentId}/personal/connectors/history?limit=10`),
-        api<{ actions: PersonalNextAction[] }>(`/api/agents/${targetAgentId}/personal/actions`)
-          .catch(() => ({ actions: [] as PersonalNextAction[] })),
+        api<{ actions: PersonalNextAction[]; snoozed?: number }>(`/api/agents/${targetAgentId}/personal/actions`)
+          .catch(() => ({ actions: [] as PersonalNextAction[], snoozed: 0 })),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -608,6 +610,7 @@ export function PersonalView() {
       setScheduleMutes(mutesResult.mutes)
       setConnectorHistory(connectorHistoryResult.entries)
       setNextActions(actionsResult.actions)
+      setSnoozedActions(actionsResult.snoozed ?? 0)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -1020,14 +1023,31 @@ export function PersonalView() {
     if (!agentId) return
     setBusy(`action-${action.id}`)
     try {
-      await api(action.endpoint, {
-        method: action.method,
-        body: JSON.stringify(action.body ?? {}),
+      await api(`/api/agents/${agentId}/personal/actions/execute`, {
+        method: 'POST',
+        body: JSON.stringify({ actionId: action.id }),
       })
       toast.success(`已执行：${action.title}`)
       await loadData(agentId)
     } catch (error) {
       toast.error('执行下一步行动失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const snoozeNextAction = async (action: PersonalNextAction) => {
+    if (!agentId) return
+    setBusy(`action-${action.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/actions/snooze`, {
+        method: 'POST',
+        body: JSON.stringify({ key: action.key, hours: 24 }),
+      })
+      toast.success('已延后 24 小时', { description: action.title })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('延后建议失败', { description: (error as Error).message })
     } finally {
       setBusy('')
     }
@@ -1608,7 +1628,8 @@ export function PersonalView() {
                 下一步行动
               </CardTitle>
               <CardDescription>
-                由简报、目标、排期与飞轮数据本地推导；点击后调用已有写接口，并立即刷新工作台
+                由简报、目标、排期与飞轮数据本地推导；执行前服务端会重新校验并写入审计
+                {snoozedActions > 0 && ` · ${snoozedActions} 条已延后`}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
@@ -1636,6 +1657,16 @@ export function PersonalView() {
                     <p className="text-sm font-medium">{action.title}</p>
                     <p className="text-[11px] text-muted-foreground">{action.detail}</p>
                   </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-[11px]"
+                    onClick={() => void snoozeNextAction(action)}
+                    disabled={busy === `action-${action.id}`}
+                  >
+                    <Clock3 className="mr-1 h-3 w-3" />
+                    延后
+                  </Button>
                   <Button
                     size="sm"
                     variant="outline"
