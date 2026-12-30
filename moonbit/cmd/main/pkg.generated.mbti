@@ -34,6 +34,10 @@ pub fn selectOptimalRouteJson(String, String, String) -> String
 
 pub fn selectPersonalInboxPushAlertsJson(String, Int32) -> String
 
+pub fn selectPersonalPatrolPendingJson(String, Int32) -> String
+
+pub fn selectPersonalPatrolTriageIdsJson(String, Int32) -> String
+
 pub fn selectPersonalTriagePushResultsJson(String, Int32) -> String
 
 pub fn verifyReplyJson(String, String, String) -> String

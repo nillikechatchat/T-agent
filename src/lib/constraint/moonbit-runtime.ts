@@ -178,6 +178,21 @@ export type MoonBitTriagePushResult = {
   reason: string
 }
 
+export type MoonBitPatrolTriageCandidate = {
+  id: string
+  priority: string
+  untriaged?: boolean
+  stale?: boolean
+  dueSoon?: boolean
+}
+
+export type MoonBitPatrolPendingItem = {
+  id: string
+  priority: string
+  action: string
+  duplicate?: boolean
+}
+
 type MoonBitConstraintBridge = {
   transition: (from: string, to: string) => boolean
   detectors: (historyJson: string) => string
@@ -213,6 +228,8 @@ type MoonBitConstraintBridge = {
   adaptPersonalDailyPlan: (inputJson: string) => string
   selectInboxPushAlerts: (candidatesJson: string, limit: number) => string
   selectTriagePushResults: (itemsJson: string, limit: number) => string
+  selectPatrolTriageIds: (candidatesJson: string, limit: number) => string
+  selectPatrolPending: (itemsJson: string, limit: number) => string
 }
 
 declare global {
@@ -574,6 +591,27 @@ export function selectTriagePushResultsWithMoonBit(
   const output = getMoonBitBridge().selectTriagePushResults(JSON.stringify(items), limit)
   const parsed: unknown = JSON.parse(output)
   return parseMoonBitPushSelection<MoonBitTriagePushResult>(parsed, 'triage push result')
+}
+
+export function selectPatrolTriageIdsWithMoonBit(
+  candidates: MoonBitPatrolTriageCandidate[],
+  limit: number
+): string[] {
+  const output = getMoonBitBridge().selectPatrolTriageIds(JSON.stringify(candidates), limit)
+  const parsed: unknown = JSON.parse(output)
+  if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === 'string')) {
+    throw new Error('MoonBit personal runtime returned invalid patrol triage selection')
+  }
+  return parsed as string[]
+}
+
+export function selectPatrolPendingWithMoonBit(
+  items: MoonBitPatrolPendingItem[],
+  limit: number
+): MoonBitTriagePushResult[] {
+  const output = getMoonBitBridge().selectPatrolPending(JSON.stringify(items), limit)
+  const parsed: unknown = JSON.parse(output)
+  return parseMoonBitPushSelection<MoonBitTriagePushResult>(parsed, 'patrol pending selection')
 }
 
 function parseMoonBitPushSelection<T extends { id: string; score: number; reason: string }>(

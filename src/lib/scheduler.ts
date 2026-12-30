@@ -307,6 +307,7 @@ let lastFlywheelEvaluationAt = 0
 let lastGoalReviewAt = 0
 let lastInboxRulesAt = 0
 let lastInboxPushAt = 0
+let lastInboxPatrolKey = ''
 let lastScheduleRulesAt = 0
 let lastWeeklyReviewPushKey = ''
 let lastDailyPlanAttemptAt = 0
@@ -467,6 +468,16 @@ async function tick() {
         await notifyInboxPriorityPushes(now)
       } catch (error) {
         logger.warn('Personal Agent 高优收件推送失败', { error: (error as Error).message })
+      }
+    }
+    const patrolKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}-${now.getHours()}`
+    if (patrolKey !== lastInboxPatrolKey) {
+      lastInboxPatrolKey = patrolKey
+      try {
+        const { runInboxPatrols } = await import('@/lib/personal-inbox-patrol')
+        await runInboxPatrols(now)
+      } catch (error) {
+        logger.warn('Personal Agent 收件巡检失败', { error: (error as Error).message })
       }
     }
     if (now.getTime() - lastScheduleRulesAt >= 5 * 60_000) {

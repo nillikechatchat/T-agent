@@ -1,0 +1,32 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { requireAgentAccess, requireAgentWriteAccess } from '@/lib/agent-access'
+import { getInboxPatrolDigest, runInboxPatrolForAgent } from '@/lib/personal-inbox-patrol'
+import { requireSession } from '@/lib/session-guard'
+
+export const dynamic = 'force-dynamic'
+
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  const { id } = await params
+  if (!await requireAgentAccess(id, session)) {
+    return NextResponse.json({ error: '未找到' }, { status: 404 })
+  }
+  const digest = await getInboxPatrolDigest(id)
+  return NextResponse.json({ digest })
+}
+
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  const { id } = await params
+  if (!await requireAgentWriteAccess(id, session)) {
+    return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
+  }
+  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const maxTriage = typeof body.maxTriage === 'number' && Number.isFinite(body.maxTriage)
+    ? Math.min(5, Math.max(1, Math.floor(body.maxTriage)))
+    : undefined
+  const digest = await runInboxPatrolForAgent(id, { maxTriage })
+  return NextResponse.json({ digest })
+}

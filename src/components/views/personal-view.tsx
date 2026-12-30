@@ -105,6 +105,32 @@ interface InboxTriaged {
   generatedAt: string
 }
 
+interface InboxPatrolItem {
+  itemId: string
+  title: string
+  priority: 'low' | 'medium' | 'high' | 'urgent'
+  actionType: 'reply' | 'task' | 'schedule' | 'archive' | 'merge'
+  summary: string
+  reason: string
+  source: string
+  duplicateOf: string
+  linkedGoalId: string
+  hasReplyDraft: boolean
+}
+
+interface InboxPatrolDigest {
+  agentId: string
+  dateKey: string
+  ranAt: string
+  scanned: number
+  triaged: number
+  failed: number
+  remainingUntriaged: number
+  pendingConfirm: InboxPatrolItem[]
+  counts: Record<'reply' | 'task' | 'schedule' | 'archive' | 'merge', number>
+  pushed: boolean
+}
+
 interface ScheduleBlock {
   id: string
   kind: 'busy' | 'focus'
@@ -245,6 +271,7 @@ const PUSH_EVENT_LABELS: Array<{ key: string; label: string }> = [
   { key: 'reminder', label: '提醒唤醒' },
   { key: 'inbox_priority', label: '高优收件' },
   { key: 'triage_result', label: '分诊结果' },
+  { key: 'inbox_patrol', label: '巡检摘要' },
 ]
 
 interface MemoryRevision {
@@ -502,6 +529,8 @@ export function PersonalView() {
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([])
   const [batchSuggestions, setBatchSuggestions] = useState<InboxBatchSuggestion[]>([])
   const [batchBusy, setBatchBusy] = useState(false)
+  const [inboxPatrol, setInboxPatrol] = useState<InboxPatrolDigest | null>(null)
+  const [patrolBusy, setPatrolBusy] = useState(false)
   const [triageRules, setTriageRules] = useState<TriageRulesConfig>({ enabled: false, rules: [] })
   const [triageRulesBusy, setTriageRulesBusy] = useState(false)
   const [triageRuleForm, setTriageRuleForm] = useState<{
@@ -620,7 +649,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, pushChannelsResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult, connectorHistoryResult, actionsResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, pushChannelsResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult, connectorHistoryResult, actionsResult, patrolResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -641,6 +670,8 @@ export function PersonalView() {
         api<{ entries: ConnectorSyncHistoryEntry[] }>(`/api/agents/${targetAgentId}/personal/connectors/history?limit=10`),
         api<{ actions: PersonalNextAction[]; snoozed?: number }>(`/api/agents/${targetAgentId}/personal/actions`)
           .catch(() => ({ actions: [] as PersonalNextAction[], snoozed: 0 })),
+        api<{ digest: InboxPatrolDigest | null }>(`/api/agents/${targetAgentId}/personal/inbox/patrol`)
+          .catch(() => ({ digest: null as InboxPatrolDigest | null })),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -663,6 +694,7 @@ export function PersonalView() {
       setConnectorHistory(connectorHistoryResult.entries)
       setNextActions(actionsResult.actions)
       setSnoozedActions(actionsResult.snoozed ?? 0)
+      setInboxPatrol(patrolResult.digest)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -942,6 +974,26 @@ export function PersonalView() {
       toast.error('智能分诊失败', { description: (error as Error).message })
     } finally {
       setBusy('')
+    }
+  }
+
+  const runInboxPatrol = async () => {
+    if (!agentId) return
+    setPatrolBusy(true)
+    try {
+      const result = await api<{ digest: InboxPatrolDigest }>(
+        `/api/agents/${agentId}/personal/inbox/patrol`,
+        { method: 'POST', body: JSON.stringify({}) }
+      )
+      setInboxPatrol(result.digest)
+      await loadData(agentId)
+      toast.success('收件巡检完成', {
+        description: `新分诊 ${result.digest.triaged} 条，待确认 ${result.digest.pendingConfirm.length} 条。`,
+      })
+    } catch (error) {
+      toast.error('收件巡检失败', { description: (error as Error).message })
+    } finally {
+      setPatrolBusy(false)
     }
   }
 
@@ -2015,6 +2067,54 @@ export function PersonalView() {
               <CardDescription>邮件、IM、日历、文档和人工事件汇入同一处待处理队列</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
+              <div className="space-y-2 rounded-lg border border-sky-500/20 bg-sky-500/5 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium">每日主动巡检</p>
+                    <p className="text-[10px] text-muted-foreground">
+                      每天 08:00 后自动分诊高优收件并把待确认建议汇总成一条“巡检摘要”推送；不会自动发送、归档或执行。
+                    </p>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={runInboxPatrol} disabled={patrolBusy}>
+                    <RefreshCw className="mr-1 h-3 w-3" />立即巡检
+                  </Button>
+                </div>
+                {inboxPatrol ? (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] text-muted-foreground">
+                      最近巡检 {formatTime(inboxPatrol.ranAt)} · 扫描 {inboxPatrol.scanned} 条高优事件 · 新分诊 {inboxPatrol.triaged} 条
+                      {inboxPatrol.failed > 0 ? ` · 失败 ${inboxPatrol.failed} 条` : ''}
+                      {inboxPatrol.remainingUntriaged > 0 ? ` · 待下轮 ${inboxPatrol.remainingUntriaged} 条` : ''}
+                      {inboxPatrol.pushed ? ' · 已推送摘要' : ''}
+                    </p>
+                    {inboxPatrol.pendingConfirm.length > 0 ? (
+                      <div className="space-y-1">
+                        {inboxPatrol.pendingConfirm.map((item) => (
+                          <div key={item.itemId} className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <Badge variant="secondary" className="h-4 px-1.5 text-[9px]">
+                              {INBOX_TRIAGE_ACTION_LABEL[item.actionType]}
+                            </Badge>
+                            <span>{item.title}</span>
+                            <span className="text-muted-foreground">{PRIORITY_LABEL[item.priority]}</span>
+                            {item.hasReplyDraft && (
+                              <Badge variant="outline" className="h-4 px-1.5 text-[9px]">含回复草稿</Badge>
+                            )}
+                          </div>
+                        ))}
+                        <p className="text-[10px] text-muted-foreground">
+                          以上为待确认建议，请到下方收件箱逐条确认或合并。
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-muted-foreground">当前没有待确认的分诊建议。</p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground">
+                    尚无巡检记录，可点击“立即巡检”生成待确认摘要。
+                  </p>
+                )}
+              </div>
               <div className="space-y-2 rounded-lg border border-violet-500/20 bg-violet-500/5 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-medium">批量分诊</p>
@@ -2910,7 +3010,7 @@ export function PersonalView() {
                   <Send className="h-4 w-4 text-violet-500" />
                   主动推送
                 </CardTitle>
-                <CardDescription>把每日计划、简报、周复盘、提醒、高优收件与分诊结果推送到你的外部服务</CardDescription>
+                <CardDescription>把每日计划、简报、周复盘、提醒、高优收件、分诊结果与巡检摘要推送到你的外部服务</CardDescription>
               </div>
               <Button size="sm" variant="outline" onClick={() => setShowPushForm((value) => !value)}>
                 <Plus className="mr-1 h-3 w-3" />添加通道
@@ -3112,7 +3212,7 @@ export function PersonalView() {
               ))}
               {pushChannels.length === 0 && !showPushForm && (
                 <p className="text-sm text-muted-foreground">
-                  还没有推送通道。添加后每日计划、简报、周复盘、提醒、高优收件与分诊结果会主动推送到你的服务。
+                  还没有推送通道。添加后每日计划、简报、周复盘、提醒、高优收件、分诊结果与巡检摘要会主动推送到你的服务。
                 </p>
               )}
             </CardContent>

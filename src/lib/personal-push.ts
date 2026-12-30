@@ -11,6 +11,7 @@ export const PERSONAL_PUSH_EVENTS = [
   'reminder',
   'inbox_priority',
   'triage_result',
+  'inbox_patrol',
 ] as const
 export type PersonalPushEvent = (typeof PERSONAL_PUSH_EVENTS)[number]
 export const PERSONAL_PUSH_MAX_CHANNELS = 10

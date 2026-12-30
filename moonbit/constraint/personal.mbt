@@ -418,3 +418,111 @@ pub fn selectPersonalTriagePushResults(
   }
   results
 }
+
+///|
+pub(all) struct PersonalPatrolTriageCandidate {
+  id : String
+  priority : String
+  untriaged : Bool
+  stale : Bool
+  dueSoon : Bool
+}
+
+///|
+pub(all) struct PersonalPatrolPendingItem {
+  id : String
+  priority : String
+  action : String
+  duplicate : Bool
+}
+
+///|
+pub fn selectPersonalPatrolTriageIds(
+  candidates : Array[PersonalPatrolTriageCandidate],
+  limit : Int32,
+) -> Array[String] {
+  let maxItems = clampInt(limit, 1, 10)
+  let mut sorted : Array[RankedPushItem] = []
+  let mut index = 0
+  for candidate in candidates {
+    if candidate.untriaged || candidate.stale {
+      let mut score = priorityBase(candidate.priority)
+      if candidate.dueSoon {
+        score += 140
+      }
+      if candidate.untriaged {
+        score += 80
+      } else {
+        score += 20
+      }
+      sorted = insertRankedPush(sorted, {
+        score,
+        index,
+        id: candidate.id,
+        reason: "",
+      })
+    }
+    index += 1
+  }
+  let ids : Array[String] = []
+  for entry in sorted {
+    if ids.length() < maxItems {
+      ids.push(entry.id)
+    }
+  }
+  ids
+}
+
+///|
+fn patrolActionBoost(action : String) -> Int32 {
+  if action == "reply" {
+    120
+  } else if action == "task" {
+    90
+  } else if action == "schedule" {
+    70
+  } else if action == "merge" {
+    60
+  } else {
+    0
+  }
+}
+
+///|
+pub fn selectPersonalPatrolPending(
+  items : Array[PersonalPatrolPendingItem],
+  limit : Int32,
+) -> Array[PersonalTriagePushResult] {
+  let maxItems = clampInt(limit, 1, 10)
+  let mut sorted : Array[RankedPushItem] = []
+  let mut index = 0
+  for item in items {
+    let action = if item.duplicate || item.action == "merge" {
+      "merge"
+    } else {
+      item.action
+    }
+    let boost = patrolActionBoost(action)
+    if boost > 0 {
+      let reason = if action == "merge" {
+        "merge_suggested"
+      } else {
+        triagePushReason(action)
+      }
+      sorted = insertRankedPush(sorted, {
+        score: priorityBase(item.priority) + boost,
+        index,
+        id: item.id,
+        reason,
+      })
+    }
+    index += 1
+  }
+  let results : Array[PersonalTriagePushResult] = []
+  for entry in sorted {
+    if results.length() < maxItems {
+      results.push({ id: entry.id, score: entry.score, reason: entry.reason })
+    }
+  }
+  results
+}

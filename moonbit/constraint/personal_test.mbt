@@ -242,3 +242,57 @@ test "personal triage push selects actionable high priority suggestions only" {
   assert_eq(results[1].id, "c")
   assert_eq(results[1].reason, "reply_suggested")
 }
+
+///|
+test "personal patrol selects untriaged or stale candidates within limit" {
+  let ids = @constraint.selectPersonalPatrolTriageIds([
+    {
+      id: "a",
+      priority: "high",
+      untriaged: false,
+      stale: false,
+      dueSoon: true,
+    },
+    {
+      id: "b",
+      priority: "medium",
+      untriaged: true,
+      stale: false,
+      dueSoon: true,
+    },
+    {
+      id: "c",
+      priority: "urgent",
+      untriaged: true,
+      stale: false,
+      dueSoon: false,
+    },
+    {
+      id: "d",
+      priority: "high",
+      untriaged: false,
+      stale: true,
+      dueSoon: true,
+    },
+  ], 2)
+  assert_eq(ids.length(), 2)
+  assert_eq(ids[0], "c")
+  assert_eq(ids[1], "d")
+}
+
+///|
+test "personal patrol pending digest ranks reply, merge and task suggestions" {
+  let results = @constraint.selectPersonalPatrolPending([
+    { id: "a", priority: "low", action: "archive", duplicate: false },
+    { id: "b", priority: "medium", action: "task", duplicate: false },
+    { id: "c", priority: "urgent", action: "archive", duplicate: true },
+    { id: "d", priority: "high", action: "reply", duplicate: false },
+  ], 3)
+  assert_eq(results.length(), 3)
+  assert_eq(results[0].id, "c")
+  assert_eq(results[0].reason, "merge_suggested")
+  assert_eq(results[1].id, "d")
+  assert_eq(results[1].reason, "reply_suggested")
+  assert_eq(results[2].id, "b")
+  assert_eq(results[2].reason, "task_suggested")
+}

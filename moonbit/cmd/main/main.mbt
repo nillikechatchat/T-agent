@@ -713,6 +713,65 @@ pub fn selectPersonalTriagePushResultsJson(
 }
 
 ///|
+pub fn selectPersonalPatrolTriageIdsJson(
+  candidatesJson : String,
+  limit : Int32,
+) -> String {
+  let parsed = Some(@json.parse(candidatesJson)) catch { _ => None }
+  let candidates : Array[@constraint.PersonalPatrolTriageCandidate] = []
+  match parsed {
+    Some(Json::Array(rows)) =>
+      for item in rows {
+        candidates.push({
+          id: jsonString(jsonField(item, "id")).unwrap_or(""),
+          priority: jsonString(jsonField(item, "priority")).unwrap_or("medium"),
+          untriaged: jsonBool(jsonField(item, "untriaged")).unwrap_or(false),
+          stale: jsonBool(jsonField(item, "stale")).unwrap_or(false),
+          dueSoon: jsonBool(jsonField(item, "dueSoon")).unwrap_or(false),
+        })
+      }
+    _ => ()
+  }
+  let ids = @constraint.selectPersonalPatrolTriageIds(candidates, limit)
+  let rows : Array[Json] = []
+  for id in ids {
+    rows.push(Json::string(id))
+  }
+  Json::array(rows).stringify()
+}
+
+///|
+pub fn selectPersonalPatrolPendingJson(
+  itemsJson : String,
+  limit : Int32,
+) -> String {
+  let parsed = Some(@json.parse(itemsJson)) catch { _ => None }
+  let items : Array[@constraint.PersonalPatrolPendingItem] = []
+  match parsed {
+    Some(Json::Array(rows)) =>
+      for item in rows {
+        items.push({
+          id: jsonString(jsonField(item, "id")).unwrap_or(""),
+          priority: jsonString(jsonField(item, "priority")).unwrap_or("medium"),
+          action: jsonString(jsonField(item, "action")).unwrap_or(""),
+          duplicate: jsonBool(jsonField(item, "duplicate")).unwrap_or(false),
+        })
+      }
+    _ => ()
+  }
+  let results = @constraint.selectPersonalPatrolPending(items, limit)
+  let rows : Array[Json] = []
+  for result in results {
+    let fields : Map[String, Json] = Map([])
+    fields.set("id", Json::string(result.id))
+    fields.set("score", Json::number(result.score.to_double()))
+    fields.set("reason", Json::string(result.reason))
+    rows.push(Json::object(fields))
+  }
+  Json::array(rows).stringify()
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -732,8 +791,10 @@ extern "js" fn publishBridge(
   adaptPersonalDailyPlan : (String) -> String,
   selectInboxPushAlerts : (String, Int32) -> String,
   selectTriagePushResults : (String, Int32) -> String,
+  selectPatrolTriageIds : (String, Int32) -> String,
+  selectPatrolPending : (String, Int32) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -753,6 +814,8 @@ extern "js" fn publishBridge(
   #|     adaptPersonalDailyPlan,
   #|     selectInboxPushAlerts,
   #|     selectTriagePushResults,
+  #|     selectPatrolTriageIds,
+  #|     selectPatrolPending,
   #|   };
   #| }
 
@@ -771,5 +834,7 @@ fn main {
     adaptPersonalDailyPlanJson,
     selectPersonalInboxPushAlertsJson,
     selectPersonalTriagePushResultsJson,
+    selectPersonalPatrolTriageIdsJson,
+    selectPersonalPatrolPendingJson,
   )
 }

@@ -61,6 +61,10 @@ pub fn selectOptimalRoute(Array[RouteCandidateMetrics], String, String) -> Route
 
 pub fn selectPersonalInboxPushAlerts(Array[PersonalInboxPushCandidate], Int32) -> Array[PersonalInboxPushAlert]
 
+pub fn selectPersonalPatrolPending(Array[PersonalPatrolPendingItem], Int32) -> Array[PersonalTriagePushResult]
+
+pub fn selectPersonalPatrolTriageIds(Array[PersonalPatrolTriageCandidate], Int32) -> Array[String]
+
 pub fn selectPersonalTriagePushResults(Array[PersonalTriagePushItem], Int32) -> Array[PersonalTriagePushResult]
 
 pub fn verifyReply(String, String, Array[ToolExecutionSummary]) -> ReplyVerificationResult
@@ -212,6 +216,21 @@ pub(all) struct PersonalInboxPushCandidate {
   dueWithinHour : Bool
   escalated : Bool
   duplicate : Bool
+}
+
+pub(all) struct PersonalPatrolPendingItem {
+  id : String
+  priority : String
+  action : String
+  duplicate : Bool
+}
+
+pub(all) struct PersonalPatrolTriageCandidate {
+  id : String
+  priority : String
+  untriaged : Bool
+  stale : Bool
+  dueSoon : Bool
 }
 
 pub(all) struct PersonalTriagePushItem {
