@@ -266,6 +266,15 @@ interface TodayPlanStatus {
   feedback: { action: string; note: string } | null
 }
 
+interface ScheduleRulesConfig {
+  enabled: boolean
+  autoAccept: boolean
+  minPriority: 'urgent' | 'high' | 'medium' | 'low'
+  maxPerRun: number
+  snoozeLowPriority: boolean
+  snoozeHours: number
+}
+
 interface GoalStep {
   id: string
   position: number
@@ -410,6 +419,15 @@ export function PersonalView() {
   })
   const [dailyPlanConfigBusy, setDailyPlanConfigBusy] = useState(false)
   const [todayPlan, setTodayPlan] = useState<{ dateKey: string; plan: TodayPlanStatus | null } | null>(null)
+  const [scheduleRules, setScheduleRules] = useState<ScheduleRulesConfig>({
+    enabled: false,
+    autoAccept: false,
+    minPriority: 'high',
+    maxPerRun: 2,
+    snoozeLowPriority: false,
+    snoozeHours: 24,
+  })
+  const [scheduleRulesBusy, setScheduleRulesBusy] = useState(false)
   const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
@@ -457,7 +475,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -470,6 +488,7 @@ export function PersonalView() {
         api<{ quietHours: QuietHoursConfig }>(`/api/agents/${targetAgentId}/personal/quiet-hours`),
         api<{ config: DailyPlanConfig }>(`/api/agents/${targetAgentId}/personal/daily-plan/prefs`),
         api<{ dateKey: string; plan: TodayPlanStatus | null }>(`/api/agents/${targetAgentId}/personal/daily-plan`),
+        api<{ config: ScheduleRulesConfig }>(`/api/agents/${targetAgentId}/personal/schedule/rules`),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -484,6 +503,7 @@ export function PersonalView() {
       setQuietHours(quietHoursResult.quietHours)
       setDailyPlanConfig(dailyPlanResult.config)
       setTodayPlan(todayPlanResult)
+      setScheduleRules(scheduleRulesResult.config)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -791,6 +811,45 @@ export function PersonalView() {
       toast.error('接受时间块失败', { description: (error as Error).message })
     } finally {
       setBusy('')
+    }
+  }
+
+  const saveScheduleRules = async (next: ScheduleRulesConfig) => {
+    if (!agentId) return
+    setScheduleRulesBusy(true)
+    try {
+      const result = await api<{ config: ScheduleRulesConfig }>(
+        `/api/agents/${agentId}/personal/schedule/rules`,
+        { method: 'PUT', body: JSON.stringify(next) }
+      )
+      setScheduleRules(result.config)
+      toast.success('时间块规则已保存')
+    } catch (error) {
+      toast.error('保存时间块规则失败', { description: (error as Error).message })
+    } finally {
+      setScheduleRulesBusy(false)
+    }
+  }
+
+  const applyScheduleRulesNow = async () => {
+    if (!agentId) return
+    setScheduleRulesBusy(true)
+    try {
+      const result = await api<{
+        scanned: number
+        accepted: number
+        reused: number
+        snoozed: number
+        skipped: number
+      }>(`/api/agents/${agentId}/personal/schedule/rules/apply`, { method: 'POST' })
+      toast.success('时间块规则已应用', {
+        description: `扫描 ${result.scanned} 个建议 · 接受 ${result.accepted} · 复用 ${result.reused} · 静音 ${result.snoozed} · 跳过 ${result.skipped}`,
+      })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('应用时间块规则失败', { description: (error as Error).message })
+    } finally {
+      setScheduleRulesBusy(false)
     }
   }
 
@@ -1743,6 +1802,100 @@ export function PersonalView() {
               ) : (
                 <p className="text-sm text-muted-foreground">正在生成时间块建议…</p>
               )}
+              <div className="space-y-2 rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-medium">时间块自动规则</p>
+                    <p className="text-[10px] text-muted-foreground">
+                      自动接受达标的建议专注块，并把低优先级块静音一段时间；自动执行跳过免打扰时段，同一目标步骤只保留一个未完成任务。
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={scheduleRules.enabled ? 'secondary' : 'outline'}
+                    onClick={() => saveScheduleRules({ ...scheduleRules, enabled: !scheduleRules.enabled })}
+                    disabled={scheduleRulesBusy}
+                  >
+                    {scheduleRules.enabled ? '已开启' : '已关闭'}
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={scheduleRules.autoAccept}
+                      onChange={(event) => setScheduleRules((config) => ({
+                        ...config, autoAccept: event.target.checked,
+                      }))}
+                    />
+                    自动接受
+                  </label>
+                  <select
+                    value={scheduleRules.minPriority}
+                    onChange={(event) => setScheduleRules((config) => ({
+                      ...config,
+                      minPriority: event.target.value as ScheduleRulesConfig['minPriority'],
+                    }))}
+                    className="h-7 rounded border border-border bg-background px-1 text-[11px]"
+                  >
+                    <option value="urgent">紧急及以上</option>
+                    <option value="high">高及以上</option>
+                    <option value="medium">中及以上</option>
+                    <option value="low">全部优先级</option>
+                  </select>
+                  <span className="text-muted-foreground">单次最多</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={scheduleRules.maxPerRun}
+                    onChange={(event) => setScheduleRules((config) => ({
+                      ...config,
+                      maxPerRun: Number(event.target.value) || config.maxPerRun,
+                    }))}
+                    className="h-7 w-16 text-[11px]"
+                  />
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={scheduleRules.snoozeLowPriority}
+                      onChange={(event) => setScheduleRules((config) => ({
+                        ...config, snoozeLowPriority: event.target.checked,
+                      }))}
+                    />
+                    低优先级静音
+                  </label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={scheduleRules.snoozeHours}
+                    onChange={(event) => setScheduleRules((config) => ({
+                      ...config,
+                      snoozeHours: Number(event.target.value) || config.snoozeHours,
+                    }))}
+                    className="h-7 w-16 text-[11px]"
+                  />
+                  <span className="text-muted-foreground">小时</span>
+                  <Button
+                    size="sm"
+                    className="h-7 text-[11px]"
+                    onClick={() => saveScheduleRules(scheduleRules)}
+                    disabled={scheduleRulesBusy}
+                  >
+                    <Save className="mr-1 h-3 w-3" />保存规则
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-[11px]"
+                    onClick={() => void applyScheduleRulesNow()}
+                    disabled={scheduleRulesBusy}
+                  >
+                    立即应用
+                  </Button>
+                </div>
+              </div>
             </CardContent>
           </Card>
 

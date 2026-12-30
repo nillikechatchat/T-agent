@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   taskFindFirst: vi.fn(),
   taskCreate: vi.fn(),
   resolveAgentQuietHours: vi.fn(),
+  resolveActiveScheduleMutes: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -19,6 +20,9 @@ vi.mock('@/lib/db', () => ({
 vi.mock('@/lib/personal-quiet-hours', () => ({
   isQuietHours: () => false,
   resolveAgentQuietHours: mocks.resolveAgentQuietHours,
+}))
+vi.mock('@/lib/personal-schedule-mutes', () => ({
+  resolveActiveScheduleMutes: mocks.resolveActiveScheduleMutes,
 }))
 
 import {
@@ -61,6 +65,7 @@ describe('personal schedule planning', () => {
       end: '07:00',
       timezone: 'UTC',
     })
+    mocks.resolveActiveScheduleMutes.mockResolvedValue([])
     mocks.goalFindFirst.mockResolvedValue({
       id: 'goal-1',
       agentId: 'agent-1',
@@ -204,6 +209,31 @@ describe('personal schedule planning', () => {
     const focusBlocks = plan.blocks.filter((block) => block.kind === 'focus')
     expect(focusBlocks[0]?.goalId).toBe('goal-urgent')
     expect(focusBlocks.map((block) => block.goalId)).toEqual(['goal-urgent', 'goal-low'])
+  })
+
+  it('leaves muted steps unscheduled until their mute expires', async () => {
+    mocks.resolveActiveScheduleMutes.mockResolvedValue([
+      {
+        agentId: 'agent-1',
+        goalId: 'goal-1',
+        stepId: 'step-1',
+        until: '2026-12-31T00:00:00.000Z',
+      },
+    ])
+    const plan = await buildPersonalSchedule('agent-1', {
+      now: new Date('2026-12-30T00:00:00.000Z'),
+      days: 1,
+      focusMinutes: 50,
+    })
+
+    expect(plan.blocks.filter((block) => block.kind === 'focus')).toHaveLength(0)
+    expect(plan.unscheduled).toEqual([
+      expect.objectContaining({
+        goalId: 'goal-1',
+        stepId: 'step-1',
+        reason: expect.stringContaining('已静音至'),
+      }),
+    ])
   })
 
   it('accepts a focus block as an idempotent pending task', async () => {

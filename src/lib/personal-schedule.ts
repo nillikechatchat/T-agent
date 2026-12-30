@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
+import { resolveActiveScheduleMutes } from '@/lib/personal-schedule-mutes'
 
 export interface PersonalTimeBlock {
   id: string
@@ -171,7 +172,7 @@ export async function buildPersonalSchedule(
   const workEndHour = Math.min(24, Math.max(workStartHour + 1, Math.floor(options.workEndHour ?? 18)))
   const focusMinutes = Math.min(240, Math.max(15, Math.floor(options.focusMinutes ?? 50)))
 
-  const [goals, inbox, quietHours] = await Promise.all([
+  const [goals, inbox, quietHours, mutedSteps] = await Promise.all([
     db.personalGoal.findMany({
       where: { agentId, status: { in: ['active', 'waiting_user'] } },
       orderBy: [{ priority: 'desc' }, { deadline: 'asc' }],
@@ -186,6 +187,7 @@ export async function buildPersonalSchedule(
       take: 100,
     }),
     resolveAgentQuietHours(agentId).catch(() => null),
+    resolveActiveScheduleMutes(agentId, now),
   ])
 
   const timeZone = resolveTimeZone(quietHours?.timezone || '')
@@ -225,6 +227,10 @@ export async function buildPersonalSchedule(
     blocked.push({ start: startMs, end: endMs })
   }
 
+  const muteByStep = new Map(mutedSteps.map((mute) => [
+    `${mute.goalId}:${mute.stepId}`,
+    mute,
+  ]))
   const candidates = goals
     .flatMap((goal) => goal.steps.map((step) => ({
       goalId: goal.id,
@@ -238,6 +244,17 @@ export async function buildPersonalSchedule(
       deadline: goal.deadline?.getTime() ?? Number.POSITIVE_INFINITY,
       failed: step.status === 'failed',
     })))
+    .filter((candidate) => {
+      const mute = muteByStep.get(`${candidate.goalId}:${candidate.stepId}`)
+      if (!mute) return true
+      unscheduled.push({
+        title: candidate.title,
+        reason: `已静音至 ${mute.until}`,
+        goalId: candidate.goalId,
+        stepId: candidate.stepId,
+      })
+      return false
+    })
     .sort((left, right) =>
       PRIORITY_RANK[right.priority] - PRIORITY_RANK[left.priority]
       || left.deadline - right.deadline
