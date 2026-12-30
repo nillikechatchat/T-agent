@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   prefFindUnique: vi.fn(),
   prefUpsert: vi.fn(),
   triageInboxItem: vi.fn(),
+  applyInboxTriageBatch: vi.fn(),
   resolveAgentPushOwner: vi.fn(),
   dispatchPersonalPush: vi.fn(),
 }))
@@ -19,6 +20,7 @@ vi.mock('@/lib/db', () => ({
 }))
 vi.mock('@/lib/personal-inbox', () => ({
   triageInboxItem: mocks.triageInboxItem,
+  applyInboxTriageBatch: mocks.applyInboxTriageBatch,
 }))
 vi.mock('@/lib/personal-push', () => ({
   resolveAgentPushOwner: mocks.resolveAgentPushOwner,
@@ -26,7 +28,9 @@ vi.mock('@/lib/personal-push', () => ({
 }))
 
 import {
+  applyInboxPatrolDigest,
   getInboxPatrolDigest,
+  getInboxPatrolHistory,
   inboxPatrolDateKey,
   runInboxPatrolForAgent,
   runInboxPatrols,
@@ -60,6 +64,9 @@ describe('personal inbox daily patrol', () => {
     mocks.inboxFindMany.mockResolvedValue([])
     mocks.agentFindMany.mockResolvedValue([])
     mocks.triageInboxItem.mockResolvedValue(null)
+    mocks.applyInboxTriageBatch.mockResolvedValue({
+      processed: 0, skipped: 0, archived: 0, snoozed: 0, tasksCreated: 0, errors: [], actions: [],
+    })
   })
 
   it('triages untriaged high priority items by moonbit plan and pushes a pending digest', async () => {
@@ -317,5 +324,106 @@ describe('personal inbox daily patrol', () => {
       scanned: 2,
       triaged: 1,
     }))
+  })
+
+  it('appends patrol runs to history and returns newest entries first', async () => {
+    const oldDigest = {
+      agentId: 'agent-1',
+      dateKey: '2026-12-29',
+      ranAt: new Date(NOW.getTime() - 86_400_000).toISOString(),
+      scanned: 1, triaged: 0, failed: 0, remainingUntriaged: 0,
+      pendingConfirm: [],
+      counts: { reply: 0, task: 0, schedule: 0, archive: 0, merge: 0 },
+      pushed: false,
+    }
+    mocks.prefFindUnique.mockResolvedValue({
+      value: JSON.stringify({
+        agents: { 'agent-1': oldDigest },
+        history: { 'agent-1': [oldDigest] },
+      }),
+    })
+    mocks.inboxFindMany.mockResolvedValue([])
+
+    await runInboxPatrolForAgent('agent-1', { now: NOW })
+
+    expect(mocks.prefUpsert).toHaveBeenCalledTimes(1)
+    const saved = JSON.parse(mocks.prefUpsert.mock.calls[0][0].update.value) as {
+      agents: Record<string, { dateKey: string }>
+      history: Record<string, Array<{ dateKey: string }>>
+    }
+    expect(saved.history['agent-1'].map((entry) => entry.dateKey)).toEqual([
+      inboxPatrolDateKey(NOW),
+      '2026-12-29',
+    ])
+
+    mocks.prefFindUnique.mockResolvedValue({ value: JSON.stringify(saved) })
+    const history = await getInboxPatrolHistory('agent-1', 1)
+    expect(history).toHaveLength(1)
+    expect(history[0].dateKey).toBe(inboxPatrolDateKey(NOW))
+  })
+
+  it('applies low-risk suggestions from the latest digest and prunes processed items', async () => {
+    const digest = {
+      agentId: 'agent-1',
+      dateKey: inboxPatrolDateKey(NOW),
+      ranAt: NOW.toISOString(),
+      scanned: 3, triaged: 2, failed: 0, remainingUntriaged: 0,
+      pendingConfirm: [
+        {
+          itemId: 'inbox-task', title: '合同确认', priority: 'high', actionType: 'task',
+          summary: '转任务', reason: 'task_suggested', source: 'email', duplicateOf: '',
+          linkedGoalId: '', hasReplyDraft: false,
+        },
+        {
+          itemId: 'inbox-reply', title: '客户邮件', priority: 'urgent', actionType: 'reply',
+          summary: '回复', reason: 'reply_suggested', source: 'email', duplicateOf: '',
+          linkedGoalId: '', hasReplyDraft: true,
+        },
+      ],
+      counts: { reply: 1, task: 1, schedule: 0, archive: 0, merge: 0 },
+      pushed: true,
+    }
+    mocks.prefFindUnique.mockResolvedValue({
+      value: JSON.stringify({ agents: { 'agent-1': digest }, history: { 'agent-1': [digest] } }),
+    })
+    mocks.applyInboxTriageBatch.mockResolvedValue({
+      processed: 1,
+      skipped: 1,
+      archived: 0,
+      snoozed: 0,
+      tasksCreated: 1,
+      errors: [],
+      actions: [{
+        itemId: 'inbox-task',
+        title: '合同确认',
+        action: 'task_created',
+        detail: '已创建任务 task-1',
+      }],
+    })
+
+    const result = await applyInboxPatrolDigest('agent-1', { itemIds: ['inbox-task', 'other'] })
+
+    expect(mocks.applyInboxTriageBatch).toHaveBeenCalledWith('agent-1', {
+      itemIds: ['inbox-task'],
+      applyArchive: true,
+      applyTask: true,
+      applySnooze: false,
+      snoozeHours: undefined,
+    })
+    expect(result.applied?.tasksCreated).toBe(1)
+    expect(result.digest?.pendingConfirm.map((item) => item.itemId)).toEqual(['inbox-reply'])
+
+    const saved = JSON.parse(mocks.prefUpsert.mock.calls[0][0].update.value) as {
+      agents: Record<string, { pendingConfirm: Array<{ itemId: string }> }>
+      history: Record<string, Array<{ pendingConfirm: Array<{ itemId: string }> }>>
+    }
+    expect(saved.agents['agent-1'].pendingConfirm.map((item) => item.itemId)).toEqual(['inbox-reply'])
+    expect(saved.history['agent-1'][0].pendingConfirm.map((item) => item.itemId)).toEqual(['inbox-reply'])
+  })
+
+  it('returns a null apply result when no digest exists', async () => {
+    const result = await applyInboxPatrolDigest('agent-1')
+    expect(result).toEqual({ applied: null, digest: null })
+    expect(mocks.applyInboxTriageBatch).not.toHaveBeenCalled()
   })
 })

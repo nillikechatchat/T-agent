@@ -4,7 +4,9 @@ import {
 } from '@/lib/constraint/moonbit-runtime'
 import { db } from '@/lib/db'
 import {
+  applyInboxTriageBatch,
   triageInboxItem,
+  type ApplyInboxTriageResult,
   type InboxPriority,
   type InboxTriage,
   type InboxTriageAction,
@@ -16,6 +18,7 @@ export const INBOX_PATROL_HOUR = 8
 export const INBOX_PATROL_MAX_TRIAGE = 3
 export const INBOX_PATROL_MAX_PENDING = 5
 export const INBOX_PATROL_MAX_AGENTS = 20
+export const INBOX_PATROL_MAX_HISTORY = 10
 const STALE_TOLERANCE_MS = 10_000
 
 const PATROL_ACTIONS: readonly InboxTriageAction[] = ['reply', 'task', 'schedule', 'archive', 'merge']
@@ -58,6 +61,7 @@ export interface InboxPatrolSweepResult {
 
 interface InboxPatrolState {
   agents: Record<string, InboxPatrolDigest>
+  history: Record<string, InboxPatrolDigest[]>
 }
 
 interface PatrolInboxRow {
@@ -83,7 +87,7 @@ interface ParsedTriage {
 }
 
 function emptyState(): InboxPatrolState {
-  return { agents: {} }
+  return { agents: {}, history: {} }
 }
 
 function emptyCounts(): InboxPatrolActionCounts {
@@ -156,62 +160,78 @@ function normalizeAction(value: unknown): InboxTriageAction {
     : 'task'
 }
 
+function parseDigest(agentId: string, value: unknown): InboxPatrolDigest | null {
+  if (!agentId || !value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (typeof record.dateKey !== 'string' || typeof record.ranAt !== 'string') return null
+  return {
+    agentId,
+    dateKey: record.dateKey,
+    ranAt: record.ranAt,
+    scanned: Number.isFinite(Number(record.scanned)) ? Number(record.scanned) : 0,
+    triaged: Number.isFinite(Number(record.triaged)) ? Number(record.triaged) : 0,
+    failed: Number.isFinite(Number(record.failed)) ? Number(record.failed) : 0,
+    remainingUntriaged: Number.isFinite(Number(record.remainingUntriaged))
+      ? Number(record.remainingUntriaged)
+      : 0,
+    pendingConfirm: Array.isArray(record.pendingConfirm)
+      ? (record.pendingConfirm as unknown[])
+          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+          .map((item) => ({
+            itemId: typeof item.itemId === 'string' ? item.itemId : '',
+            title: typeof item.title === 'string' ? item.title.slice(0, 200) : '',
+            priority: normalizePriority(item.priority),
+            actionType: normalizeAction(item.actionType),
+            summary: typeof item.summary === 'string' ? item.summary.slice(0, 600) : '',
+            reason: typeof item.reason === 'string' ? item.reason.slice(0, 120) : '',
+            source: typeof item.source === 'string' ? item.source.slice(0, 40) : '',
+            duplicateOf: typeof item.duplicateOf === 'string' ? item.duplicateOf.slice(0, 100) : '',
+            linkedGoalId: typeof item.linkedGoalId === 'string' ? item.linkedGoalId.slice(0, 100) : '',
+            hasReplyDraft: item.hasReplyDraft === true,
+          }))
+          .filter((item) => Boolean(item.itemId))
+          .slice(0, 10)
+      : [],
+    counts: {
+      ...emptyCounts(),
+      ...(record.counts && typeof record.counts === 'object'
+        ? Object.fromEntries(
+            PATROL_ACTIONS.map((action) => {
+              const value = (record.counts as Record<string, unknown>)[action]
+              return [action, Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0]
+            })
+          )
+        : {}),
+    },
+    pushed: record.pushed === true,
+  }
+}
+
 function parseState(raw: string | null | undefined): InboxPatrolState {
   if (!raw) return emptyState()
   try {
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return emptyState()
-    const agentsRaw = (parsed as Record<string, unknown>).agents
+    const record = parsed as Record<string, unknown>
     const agents: Record<string, InboxPatrolDigest> = {}
-    if (agentsRaw && typeof agentsRaw === 'object' && !Array.isArray(agentsRaw)) {
-      for (const [agentId, value] of Object.entries(agentsRaw as Record<string, unknown>)) {
-        if (!agentId || !value || typeof value !== 'object' || Array.isArray(value)) continue
-        const record = value as Record<string, unknown>
-        if (typeof record.dateKey !== 'string' || typeof record.ranAt !== 'string') continue
-        agents[agentId] = {
-          agentId,
-          dateKey: record.dateKey,
-          ranAt: record.ranAt,
-          scanned: Number.isFinite(Number(record.scanned)) ? Number(record.scanned) : 0,
-          triaged: Number.isFinite(Number(record.triaged)) ? Number(record.triaged) : 0,
-          failed: Number.isFinite(Number(record.failed)) ? Number(record.failed) : 0,
-          remainingUntriaged: Number.isFinite(Number(record.remainingUntriaged))
-            ? Number(record.remainingUntriaged)
-            : 0,
-          pendingConfirm: Array.isArray(record.pendingConfirm)
-            ? (record.pendingConfirm as unknown[])
-                .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
-                .map((item) => ({
-                  itemId: typeof item.itemId === 'string' ? item.itemId : '',
-                  title: typeof item.title === 'string' ? item.title.slice(0, 200) : '',
-                  priority: normalizePriority(item.priority),
-                  actionType: normalizeAction(item.actionType),
-                  summary: typeof item.summary === 'string' ? item.summary.slice(0, 600) : '',
-                  reason: typeof item.reason === 'string' ? item.reason.slice(0, 120) : '',
-                  source: typeof item.source === 'string' ? item.source.slice(0, 40) : '',
-                  duplicateOf: typeof item.duplicateOf === 'string' ? item.duplicateOf.slice(0, 100) : '',
-                  linkedGoalId: typeof item.linkedGoalId === 'string' ? item.linkedGoalId.slice(0, 100) : '',
-                  hasReplyDraft: item.hasReplyDraft === true,
-                }))
-                .filter((item) => Boolean(item.itemId))
-                .slice(0, 10)
-            : [],
-          counts: {
-            ...emptyCounts(),
-            ...(record.counts && typeof record.counts === 'object'
-              ? Object.fromEntries(
-                  PATROL_ACTIONS.map((action) => {
-                    const value = (record.counts as Record<string, unknown>)[action]
-                    return [action, Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0]
-                  })
-                )
-              : {}),
-          },
-          pushed: record.pushed === true,
-        }
+    const history: Record<string, InboxPatrolDigest[]> = {}
+    if (record.agents && typeof record.agents === 'object' && !Array.isArray(record.agents)) {
+      for (const [agentId, value] of Object.entries(record.agents as Record<string, unknown>)) {
+        const digest = parseDigest(agentId, value)
+        if (digest) agents[agentId] = digest
       }
     }
-    return { agents }
+    if (record.history && typeof record.history === 'object' && !Array.isArray(record.history)) {
+      for (const [agentId, value] of Object.entries(record.history as Record<string, unknown>)) {
+        if (!agentId || !Array.isArray(value)) continue
+        const digests = value
+          .map((entry) => parseDigest(agentId, entry))
+          .filter((digest): digest is InboxPatrolDigest => Boolean(digest))
+          .slice(0, INBOX_PATROL_MAX_HISTORY)
+        if (digests.length > 0) history[agentId] = digests
+      }
+    }
+    return { agents, history }
   } catch {
     return emptyState()
   }
@@ -226,6 +246,15 @@ async function loadInboxPatrolState(userId: string): Promise<InboxPatrolState> {
   return parseState(pref?.value)
 }
 
+async function saveInboxPatrolStateRaw(userId: string, state: InboxPatrolState): Promise<void> {
+  if (!userId) return
+  await db.userPreference.upsert({
+    where: { userId_key: { userId, key: PERSONAL_INBOX_PATROL_PREF_KEY } },
+    create: { userId, key: PERSONAL_INBOX_PATROL_PREF_KEY, value: JSON.stringify(state) },
+    update: { value: JSON.stringify(state) },
+  }).catch(() => {})
+}
+
 async function saveInboxPatrolState(userId: string, agentId: string, digest: InboxPatrolDigest): Promise<void> {
   if (!userId) return
   const state = await loadInboxPatrolState(userId)
@@ -235,11 +264,14 @@ async function saveInboxPatrolState(userId: string, agentId: string, digest: Inb
   for (const [id, value] of ordered.slice(-INBOX_PATROL_MAX_AGENTS)) {
     agents[id] = value
   }
-  await db.userPreference.upsert({
-    where: { userId_key: { userId, key: PERSONAL_INBOX_PATROL_PREF_KEY } },
-    create: { userId, key: PERSONAL_INBOX_PATROL_PREF_KEY, value: JSON.stringify({ agents }) },
-    update: { value: JSON.stringify({ agents }) },
-  }).catch(() => {})
+  const history: Record<string, InboxPatrolDigest[]> = {}
+  for (const [id, entries] of Object.entries(state.history)) {
+    if (id !== agentId && entries.length > 0) history[id] = entries
+  }
+  const previous = state.history[agentId] ?? []
+  history[agentId] = [digest, ...previous.filter((entry) => entry.ranAt !== digest.ranAt)]
+    .slice(0, INBOX_PATROL_MAX_HISTORY)
+  await saveInboxPatrolStateRaw(userId, { agents, history })
 }
 
 export async function getInboxPatrolDigest(agentId: string): Promise<InboxPatrolDigest | null> {
@@ -248,6 +280,76 @@ export async function getInboxPatrolDigest(agentId: string): Promise<InboxPatrol
   if (!ownerId) return null
   const state = await loadInboxPatrolState(ownerId)
   return state.agents[agentId] ?? null
+}
+
+export async function getInboxPatrolHistory(
+  agentId: string,
+  limit = INBOX_PATROL_MAX_HISTORY
+): Promise<InboxPatrolDigest[]> {
+  if (!agentId) return []
+  const ownerId = await resolveAgentPushOwner(agentId)
+  if (!ownerId) return []
+  const state = await loadInboxPatrolState(ownerId)
+  const max = clampInt(limit, 1, INBOX_PATROL_MAX_HISTORY)
+  const stored = state.history[agentId] ?? []
+  if (stored.length > 0) return stored.slice(0, max)
+  const latest = state.agents[agentId]
+  return latest ? [latest] : []
+}
+
+export interface InboxPatrolApplyOptions {
+  applyArchive?: boolean
+  applyTask?: boolean
+  applySnooze?: boolean
+  snoozeHours?: number
+  itemIds?: string[]
+}
+
+/**
+ * 按用户确认，把最近一次巡检摘要中的低风险建议批量应用（归档/转任务/可选静音）。
+ * 回复、合并建议不会被自动处理；处理成功的条目会从最新摘要的待确认列表中移除。
+ */
+export async function applyInboxPatrolDigest(
+  agentId: string,
+  options: InboxPatrolApplyOptions = {}
+): Promise<{ applied: ApplyInboxTriageResult | null; digest: InboxPatrolDigest | null }> {
+  if (!agentId) return { applied: null, digest: null }
+  const ownerId = await resolveAgentPushOwner(agentId)
+  if (!ownerId) return { applied: null, digest: null }
+  const state = await loadInboxPatrolState(ownerId)
+  const digest = state.agents[agentId] ?? null
+  if (!digest || digest.pendingConfirm.length === 0) {
+    return { applied: null, digest }
+  }
+  const pendingIds = new Set(digest.pendingConfirm.map((item) => item.itemId))
+  const requested = Array.isArray(options.itemIds) && options.itemIds.length > 0
+    ? options.itemIds.filter((id) => typeof id === 'string' && pendingIds.has(id)).slice(0, 30)
+    : Array.from(pendingIds).slice(0, 30)
+  if (requested.length === 0) {
+    return { applied: null, digest }
+  }
+  const applied = await applyInboxTriageBatch(agentId, {
+    itemIds: requested,
+    applyArchive: options.applyArchive !== false,
+    applyTask: options.applyTask !== false,
+    applySnooze: options.applySnooze === true,
+    snoozeHours: options.snoozeHours,
+  })
+  const processedIds = new Set(applied.actions.map((action) => action.itemId))
+  if (processedIds.size === 0) {
+    return { applied, digest }
+  }
+  const updatedDigest: InboxPatrolDigest = {
+    ...digest,
+    pendingConfirm: digest.pendingConfirm.filter((item) => !processedIds.has(item.itemId)),
+  }
+  state.agents[agentId] = updatedDigest
+  const storedHistory = state.history[agentId]
+  if (storedHistory && storedHistory.length > 0 && storedHistory[0].ranAt === digest.ranAt) {
+    state.history[agentId] = [updatedDigest, ...storedHistory.slice(1)]
+  }
+  await saveInboxPatrolStateRaw(ownerId, state)
+  return { applied, digest: updatedDigest }
 }
 
 function itemFromTriage(

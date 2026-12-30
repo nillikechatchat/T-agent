@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAgentAccess, requireAgentWriteAccess } from '@/lib/agent-access'
-import { getInboxPatrolDigest, runInboxPatrolForAgent } from '@/lib/personal-inbox-patrol'
+import {
+  getInboxPatrolDigest,
+  getInboxPatrolHistory,
+  runInboxPatrolForAgent,
+} from '@/lib/personal-inbox-patrol'
 import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
@@ -12,8 +16,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!await requireAgentAccess(id, session)) {
     return NextResponse.json({ error: '未找到' }, { status: 404 })
   }
-  const digest = await getInboxPatrolDigest(id)
-  return NextResponse.json({ digest })
+  const [digest, history] = await Promise.all([
+    getInboxPatrolDigest(id),
+    getInboxPatrolHistory(id),
+  ])
+  return NextResponse.json({ digest, history })
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

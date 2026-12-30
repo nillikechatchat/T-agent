@@ -8,6 +8,7 @@ const agentAccess = vi.hoisted(() => ({
 }))
 const patrolLib = vi.hoisted(() => ({
   getInboxPatrolDigest: vi.fn(),
+  getInboxPatrolHistory: vi.fn(),
   runInboxPatrolForAgent: vi.fn(),
 }))
 
@@ -37,6 +38,7 @@ describe('personal inbox patrol route', () => {
     agentAccess.requireAgentAccess.mockResolvedValue(true)
     agentAccess.requireAgentWriteAccess.mockResolvedValue(true)
     patrolLib.getInboxPatrolDigest.mockResolvedValue(null)
+    patrolLib.getInboxPatrolHistory.mockResolvedValue([])
     patrolLib.runInboxPatrolForAgent.mockResolvedValue({
       agentId: 'agent-1',
       dateKey: '2026-12-30',
@@ -73,16 +75,19 @@ describe('personal inbox patrol route', () => {
   })
 
   it('returns the latest digest on GET', async () => {
-    patrolLib.getInboxPatrolDigest.mockResolvedValueOnce({
+    const latest = {
       agentId: 'agent-1', dateKey: '2026-12-30', ranAt: '2026-12-30T09:00:00.000Z',
       scanned: 3, triaged: 2, failed: 0, remainingUntriaged: 0,
       pendingConfirm: [], counts: { reply: 1, task: 1, schedule: 0, archive: 0, merge: 0 },
       pushed: false,
-    })
+    }
+    patrolLib.getInboxPatrolDigest.mockResolvedValueOnce(latest)
+    patrolLib.getInboxPatrolHistory.mockResolvedValueOnce([latest])
     const response = await GET(request('/api/agents/agent-1/personal/inbox/patrol'), params())
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({
-      digest: expect.objectContaining({ agentId: 'agent-1', scanned: 3, triaged: 2 }),
+      digest: latest,
+      history: [latest],
     })
   })
 

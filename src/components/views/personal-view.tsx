@@ -530,6 +530,7 @@ export function PersonalView() {
   const [batchSuggestions, setBatchSuggestions] = useState<InboxBatchSuggestion[]>([])
   const [batchBusy, setBatchBusy] = useState(false)
   const [inboxPatrol, setInboxPatrol] = useState<InboxPatrolDigest | null>(null)
+  const [inboxPatrolHistory, setInboxPatrolHistory] = useState<InboxPatrolDigest[]>([])
   const [patrolBusy, setPatrolBusy] = useState(false)
   const [triageRules, setTriageRules] = useState<TriageRulesConfig>({ enabled: false, rules: [] })
   const [triageRulesBusy, setTriageRulesBusy] = useState(false)
@@ -670,8 +671,9 @@ export function PersonalView() {
         api<{ entries: ConnectorSyncHistoryEntry[] }>(`/api/agents/${targetAgentId}/personal/connectors/history?limit=10`),
         api<{ actions: PersonalNextAction[]; snoozed?: number }>(`/api/agents/${targetAgentId}/personal/actions`)
           .catch(() => ({ actions: [] as PersonalNextAction[], snoozed: 0 })),
-        api<{ digest: InboxPatrolDigest | null }>(`/api/agents/${targetAgentId}/personal/inbox/patrol`)
-          .catch(() => ({ digest: null as InboxPatrolDigest | null })),
+        api<{ digest: InboxPatrolDigest | null; history?: InboxPatrolDigest[] }>(
+          `/api/agents/${targetAgentId}/personal/inbox/patrol`
+        ).catch(() => ({ digest: null as InboxPatrolDigest | null, history: [] as InboxPatrolDigest[] })),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -695,6 +697,7 @@ export function PersonalView() {
       setNextActions(actionsResult.actions)
       setSnoozedActions(actionsResult.snoozed ?? 0)
       setInboxPatrol(patrolResult.digest)
+      setInboxPatrolHistory(patrolResult.history ?? [])
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -992,6 +995,28 @@ export function PersonalView() {
       })
     } catch (error) {
       toast.error('收件巡检失败', { description: (error as Error).message })
+    } finally {
+      setPatrolBusy(false)
+    }
+  }
+
+  const applyInboxPatrol = async () => {
+    if (!agentId) return
+    setPatrolBusy(true)
+    try {
+      const result = await api<{
+        result: { processed: number; archived: number; tasksCreated: number; snoozed: number }
+        digest: InboxPatrolDigest | null
+      }>(
+        `/api/agents/${agentId}/personal/inbox/patrol/apply`,
+        { method: 'POST', body: JSON.stringify({}) }
+      )
+      toast.success('已应用巡检建议', {
+        description: `处理 ${result.result.processed} 条，新建任务 ${result.result.tasksCreated} 个，归档 ${result.result.archived} 条。`,
+      })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('应用巡检建议失败', { description: (error as Error).message })
     } finally {
       setPatrolBusy(false)
     }
@@ -2075,9 +2100,18 @@ export function PersonalView() {
                       每天 08:00 后自动分诊高优收件并把待确认建议汇总成一条“巡检摘要”推送；不会自动发送、归档或执行。
                     </p>
                   </div>
-                  <Button size="sm" variant="outline" onClick={runInboxPatrol} disabled={patrolBusy}>
-                    <RefreshCw className="mr-1 h-3 w-3" />立即巡检
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={runInboxPatrol} disabled={patrolBusy}>
+                      <RefreshCw className="mr-1 h-3 w-3" />立即巡检
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={applyInboxPatrol}
+                      disabled={patrolBusy || !inboxPatrol || inboxPatrol.pendingConfirm.length === 0}
+                    >
+                      <CheckCircle2 className="mr-1 h-3 w-3" />确认应用
+                    </Button>
+                  </div>
                 </div>
                 {inboxPatrol ? (
                   <div className="space-y-1.5">
@@ -2102,11 +2136,28 @@ export function PersonalView() {
                           </div>
                         ))}
                         <p className="text-[10px] text-muted-foreground">
-                          以上为待确认建议，请到下方收件箱逐条确认或合并。
+                          确认应用会把“转任务”建议批量转为任务；回复、合并与静音仍由你手动确认。
                         </p>
                       </div>
                     ) : (
                       <p className="text-[11px] text-muted-foreground">当前没有待确认的分诊建议。</p>
+                    )}
+                    {inboxPatrolHistory.length > 1 && (
+                      <div className="space-y-1 border-t border-border/60 pt-1.5">
+                        <p className="text-[10px] text-muted-foreground">最近巡检历史</p>
+                        {inboxPatrolHistory.slice(0, 5).map((entry) => (
+                          <div
+                            key={`${entry.dateKey}-${entry.ranAt}`}
+                            className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground"
+                          >
+                            <span>{entry.dateKey}</span>
+                            <span>扫描 {entry.scanned}</span>
+                            <span>新分诊 {entry.triaged}</span>
+                            <span>待确认 {entry.pendingConfirm.length}</span>
+                            {entry.pushed && <span>已推送</span>}
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
                 ) : (
