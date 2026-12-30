@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { buildPersonalBrief } from '@/lib/personal-agent'
 import { buildPersonalSchedule } from '@/lib/personal-schedule'
+import { dispatchPersonalPush } from '@/lib/personal-push'
 import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
 import {
   adaptDailyPlanConfig,
@@ -189,6 +190,16 @@ export async function pushDailyPlanForAgent(
       metadata,
     },
   })
+  void dispatchPersonalPush(agentId, 'daily_plan', dateKey, {
+    dateKey,
+    itemId: item.id,
+    title: `今日计划 · ${dateKey}`,
+    summary,
+    priority,
+    density: effectiveDensity,
+    focusMinutes: effectiveFocusMinutes,
+    focusBlockCount: focusBlocks.length,
+  }, now).catch(() => {})
   return { delivered: true, itemId: item.id }
 }
 

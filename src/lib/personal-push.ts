@@ -1,0 +1,326 @@
+import { createHmac, randomBytes } from 'node:crypto'
+import { decryptApiKey, encryptApiKey, isSSRFSafe } from '@/lib/crypto'
+import { db } from '@/lib/db'
+import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
+
+export const PERSONAL_PUSH_PREF_KEY = 'personal.pushChannels'
+export const PERSONAL_PUSH_EVENTS = ['briefing', 'daily_plan', 'weekly_review', 'reminder'] as const
+export type PersonalPushEvent = (typeof PERSONAL_PUSH_EVENTS)[number]
+export const PERSONAL_PUSH_MAX_CHANNELS = 10
+export const PERSONAL_PUSH_TIMEOUT_MS = 10_000
+export const PERSONAL_PUSH_MAX_SENT_KEYS = 50
+
+interface StoredPushChannel {
+  id: string
+  name: string
+  url: string
+  secretEnc: string
+  events: PersonalPushEvent[]
+  enabled: boolean
+  createdAt: string
+  lastDeliveryAt: string
+  lastError: string
+  sentKeys: string[]
+}
+
+export interface PersonalPushChannelView {
+  id: string
+  name: string
+  url: string
+  events: PersonalPushEvent[]
+  enabled: boolean
+  createdAt: string
+  lastDeliveryAt: string
+  lastError: string
+}
+
+export interface PersonalPushDispatchResult {
+  delivered: number
+  failed: number
+  skipped: number
+}
+
+function maskPushUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}`
+  } catch {
+    return ''
+  }
+}
+
+function normalizePushEvents(value: unknown): PersonalPushEvent[] {
+  if (!Array.isArray(value)) return [...PERSONAL_PUSH_EVENTS]
+  const picked: PersonalPushEvent[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    if ((PERSONAL_PUSH_EVENTS as readonly string[]).includes(item) && !picked.includes(item as PersonalPushEvent)) {
+      picked.push(item as PersonalPushEvent)
+    }
+  }
+  return picked.length > 0 ? picked : [...PERSONAL_PUSH_EVENTS]
+}
+
+function toView(channel: StoredPushChannel): PersonalPushChannelView {
+  return {
+    id: channel.id,
+    name: channel.name,
+    url: maskPushUrl(channel.url),
+    events: channel.events,
+    enabled: channel.enabled,
+    createdAt: channel.createdAt,
+    lastDeliveryAt: channel.lastDeliveryAt,
+    lastError: channel.lastError,
+  }
+}
+
+export function parsePushChannels(raw: string | null | undefined): StoredPushChannel[] {
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const channels: StoredPushChannel[] = []
+    for (const item of parsed.slice(-PERSONAL_PUSH_MAX_CHANNELS)) {
+      if (!item || typeof item !== 'object') continue
+      const record = item as Record<string, unknown>
+      const id = typeof record.id === 'string' ? record.id : ''
+      const url = typeof record.url === 'string' ? record.url : ''
+      const secretEnc = typeof record.secretEnc === 'string' ? record.secretEnc : ''
+      if (!id || !url || !secretEnc) continue
+      channels.push({
+        id,
+        name: typeof record.name === 'string' ? record.name.slice(0, 120) : '推送通道',
+        url,
+        secretEnc,
+        events: normalizePushEvents(record.events),
+        enabled: record.enabled !== false,
+        createdAt: typeof record.createdAt === 'string' ? record.createdAt : '',
+        lastDeliveryAt: typeof record.lastDeliveryAt === 'string' ? record.lastDeliveryAt : '',
+        lastError: typeof record.lastError === 'string' ? record.lastError.slice(0, 300) : '',
+        sentKeys: Array.isArray(record.sentKeys)
+          ? record.sentKeys.filter((key): key is string => typeof key === 'string').slice(-PERSONAL_PUSH_MAX_SENT_KEYS)
+          : [],
+      })
+    }
+    return channels
+  } catch {
+    return []
+  }
+}
+
+function readSecret(secretEnc: string): string {
+  try {
+    return decryptApiKey(secretEnc)
+  } catch {
+    return ''
+  }
+}
+
+export function signPersonalPushPayload(secret: string, body: string): string {
+  return createHmac('sha256', secret).update(body, 'utf8').digest('hex')
+}
+
+export async function resolveAgentPushOwner(agentId: string): Promise<string | null> {
+  try {
+    const agent = await db.agent.findUnique({
+      where: { id: agentId },
+      select: { createdBy: true },
+    })
+    return agent?.createdBy || null
+  } catch {
+    return null
+  }
+}
+
+async function loadPushChannels(userId: string): Promise<StoredPushChannel[]> {
+  if (!userId) return []
+  const pref = await db.userPreference.findUnique({
+    where: { userId_key: { userId, key: PERSONAL_PUSH_PREF_KEY } },
+    select: { value: true },
+  })
+  return parsePushChannels(pref?.value)
+}
+
+async function savePushChannels(userId: string, channels: StoredPushChannel[]): Promise<void> {
+  await db.userPreference.upsert({
+    where: { userId_key: { userId, key: PERSONAL_PUSH_PREF_KEY } },
+    create: { userId, key: PERSONAL_PUSH_PREF_KEY, value: JSON.stringify(channels) },
+    update: { value: JSON.stringify(channels) },
+  })
+}
+
+export async function listPersonalPushChannels(userId: string): Promise<PersonalPushChannelView[]> {
+  if (!userId) return []
+  return (await loadPushChannels(userId)).map(toView)
+}
+
+export async function createPersonalPushChannel(
+  userId: string,
+  input: { name?: string; url: string; events?: unknown }
+): Promise<{ channel: PersonalPushChannelView; secret: string }> {
+  if (!userId) throw new Error('缺少用户信息')
+  const url = input.url.trim()
+  if (!url) throw new Error('推送地址不能为空')
+  if (url.length > 2048) throw new Error('推送地址过长')
+  if (!isSSRFSafe(url)) throw new Error('推送地址不合法或指向内网地址')
+  const channels = await loadPushChannels(userId)
+  if (channels.length >= PERSONAL_PUSH_MAX_CHANNELS) {
+    throw new Error(`最多配置 ${PERSONAL_PUSH_MAX_CHANNELS} 个推送通道`)
+  }
+  const secret = `pwhsec_${randomBytes(24).toString('hex')}`
+  const channel: StoredPushChannel = {
+    id: `push_${randomBytes(8).toString('hex')}`,
+    name: typeof input.name === 'string' && input.name.trim()
+      ? input.name.trim().slice(0, 120)
+      : '主动推送',
+    url,
+    secretEnc: encryptApiKey(secret),
+    events: normalizePushEvents(input.events),
+    enabled: true,
+    createdAt: new Date().toISOString(),
+    lastDeliveryAt: '',
+    lastError: '',
+    sentKeys: [],
+  }
+  await savePushChannels(userId, [...channels, channel].slice(-PERSONAL_PUSH_MAX_CHANNELS))
+  return { channel: toView(channel), secret }
+}
+
+export async function updatePersonalPushChannel(
+  userId: string,
+  channelId: string,
+  input: { name?: string; enabled?: boolean; events?: unknown }
+): Promise<PersonalPushChannelView | null> {
+  if (!userId) return null
+  const channels = await loadPushChannels(userId)
+  const target = channels.find((channel) => channel.id === channelId)
+  if (!target) return null
+  if (typeof input.name === 'string' && input.name.trim()) {
+    target.name = input.name.trim().slice(0, 120)
+  }
+  if (typeof input.enabled === 'boolean') target.enabled = input.enabled
+  if (input.events !== undefined) target.events = normalizePushEvents(input.events)
+  await savePushChannels(userId, channels)
+  return toView(target)
+}
+
+export async function deletePersonalPushChannel(userId: string, channelId: string): Promise<boolean> {
+  if (!userId) return false
+  const channels = await loadPushChannels(userId)
+  const next = channels.filter((channel) => channel.id !== channelId)
+  if (next.length === channels.length) return false
+  await savePushChannels(userId, next)
+  return true
+}
+
+async function deliverToChannel(
+  channel: StoredPushChannel,
+  event: string,
+  payload: Record<string, unknown>,
+  now: Date
+): Promise<{ ok: boolean; error?: string }> {
+  const secret = readSecret(channel.secretEnc)
+  if (!secret) return { ok: false, error: '通道密钥无效' }
+  if (!isSSRFSafe(channel.url)) return { ok: false, error: '推送地址不合法或指向内网地址' }
+  const deliveryId = `push_${randomBytes(8).toString('hex')}`
+  const body = JSON.stringify({
+    id: deliveryId,
+    event,
+    sentAt: now.toISOString(),
+    data: payload,
+  })
+  try {
+    const response = await fetch(channel.url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'user-agent': 'T-agent-personal-push/1.0',
+        'x-tagent-event': event,
+        'x-tagent-delivery': deliveryId,
+        'x-tagent-signature': `sha256=${signPersonalPushPayload(secret, body)}`,
+      },
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(PERSONAL_PUSH_TIMEOUT_MS),
+    })
+    if (!response.ok) return { ok: false, error: `接收端返回 ${response.status}` }
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: (error as Error).message.slice(0, 300) }
+  }
+}
+
+/**
+ * 把 Personal 事件主动推送到用户配置的外部通道：
+ * 只在非免打扰时段发送、按 event+dedupeKey 幂等去重，失败不影响主流程。
+ */
+export async function dispatchPersonalPush(
+  agentId: string,
+  event: PersonalPushEvent,
+  dedupeKey: string,
+  payload: Record<string, unknown>,
+  now = new Date()
+): Promise<PersonalPushDispatchResult> {
+  const empty = { delivered: 0, failed: 0, skipped: 0 }
+  try {
+    const userId = await resolveAgentPushOwner(agentId)
+    if (!userId) return empty
+    const channels = await loadPushChannels(userId)
+    if (channels.length === 0) return empty
+    const quietHours = await resolveAgentQuietHours(agentId).catch(() => null)
+    if (quietHours && isQuietHours(now, quietHours)) {
+      return { delivered: 0, failed: 0, skipped: channels.length }
+    }
+    const key = `${event}:${dedupeKey}`.slice(0, 200)
+    const body = { agentId, ...payload }
+    let delivered = 0
+    let failed = 0
+    let skipped = 0
+    let changed = false
+    for (const channel of channels) {
+      if (!channel.enabled || !channel.events.includes(event)) {
+        skipped += 1
+        continue
+      }
+      if (channel.sentKeys.includes(key)) {
+        skipped += 1
+        continue
+      }
+      const result = await deliverToChannel(channel, event, body, now)
+      changed = true
+      if (result.ok) {
+        delivered += 1
+        channel.lastDeliveryAt = now.toISOString()
+        channel.lastError = ''
+        channel.sentKeys = [...channel.sentKeys, key].slice(-PERSONAL_PUSH_MAX_SENT_KEYS)
+      } else {
+        failed += 1
+        channel.lastError = (result.error || '推送失败').slice(0, 300)
+      }
+    }
+    if (changed) await savePushChannels(userId, channels).catch(() => {})
+    return { delivered, failed, skipped }
+  } catch {
+    return empty
+  }
+}
+
+export async function sendPersonalPushTest(
+  userId: string,
+  channelId: string,
+  now = new Date()
+): Promise<{ ok: boolean; error?: string }> {
+  if (!userId) return { ok: false, error: '缺少用户信息' }
+  const channels = await loadPushChannels(userId)
+  const channel = channels.find((item) => item.id === channelId)
+  if (!channel) return { ok: false, error: '推送通道不存在' }
+  const result = await deliverToChannel(channel, 'test', {
+    agentId: '',
+    test: true,
+    message: '这是一条来自 T-agent 的测试推送',
+  }, now)
+  channel.lastDeliveryAt = now.toISOString()
+  channel.lastError = result.ok ? '' : (result.error || '推送失败')
+  await savePushChannels(userId, channels).catch(() => {})
+  return result
+}

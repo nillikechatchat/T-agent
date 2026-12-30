@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
 import { recordPersonalOutcome } from '@/lib/personal-flywheel'
+import { dispatchPersonalPush } from '@/lib/personal-push'
 import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
 
 export const INBOX_SOURCES = ['email', 'matrix', 'calendar', 'document', 'manual', 'webhook'] as const
@@ -717,7 +718,7 @@ export async function convertInboxItemToTask(agentId: string, itemId: string) {
 export async function wakeSnoozedInboxItems(now = new Date()): Promise<number> {
   const due = await db.personalInboxItem.findMany({
     where: { status: 'snoozed', snoozedUntil: { not: null, lte: now } },
-    select: { id: true, agentId: true },
+    select: { id: true, agentId: true, title: true },
     take: 200,
   })
   if (due.length === 0) return 0
@@ -735,5 +736,22 @@ export async function wakeSnoozedInboxItems(now = new Date()): Promise<number> {
     where: { id: { in: wakeIds }, status: 'snoozed' },
     data: { status: 'unread', snoozedUntil: null },
   })
+  const wakeSet = new Set(wakeIds)
+  const byAgent = new Map<string, Array<{ id: string; title: string }>>()
+  for (const item of due) {
+    if (!wakeSet.has(item.id)) continue
+    const list = byAgent.get(item.agentId) ?? []
+    list.push({
+      id: item.id,
+      title: typeof item.title === 'string' ? item.title.slice(0, 200) : '',
+    })
+    byAgent.set(item.agentId, list)
+  }
+  for (const [agentId, items] of byAgent) {
+    void dispatchPersonalPush(agentId, 'reminder', items.map((item) => item.id).join(',').slice(0, 200), {
+      count: items.length,
+      items: items.slice(0, 10),
+    }, now).catch(() => {})
+  }
   return result.count
 }

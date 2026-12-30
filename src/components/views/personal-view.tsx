@@ -22,6 +22,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Send,
   Sparkles,
   Target,
   TrendingUp,
@@ -213,6 +214,24 @@ interface WebhookBatch {
   skipped: number
   receivedAt: string
 }
+
+interface PushChannel {
+  id: string
+  name: string
+  url: string
+  events: string[]
+  enabled: boolean
+  createdAt: string
+  lastDeliveryAt: string
+  lastError: string
+}
+
+const PUSH_EVENT_LABELS: Array<{ key: string; label: string }> = [
+  { key: 'daily_plan', label: '每日计划' },
+  { key: 'briefing', label: '今日简报' },
+  { key: 'weekly_review', label: '周复盘' },
+  { key: 'reminder', label: '提醒唤醒' },
+]
 
 interface MemoryRevision {
   id: string
@@ -484,6 +503,13 @@ export function PersonalView() {
   const [webhookLabel, setWebhookLabel] = useState('')
   const [webhookSecretCreated, setWebhookSecretCreated] = useState('')
   const [webhookBusy, setWebhookBusy] = useState('')
+  const [pushChannels, setPushChannels] = useState<PushChannel[]>([])
+  const [showPushForm, setShowPushForm] = useState(false)
+  const [pushName, setPushName] = useState('')
+  const [pushUrl, setPushUrl] = useState('')
+  const [pushEvents, setPushEvents] = useState<string[]>(PUSH_EVENT_LABELS.map((item) => item.key))
+  const [pushSecretCreated, setPushSecretCreated] = useState('')
+  const [pushBusy, setPushBusy] = useState('')
   const [showConnectorForm, setShowConnectorForm] = useState(false)
   const [connectorForm, setConnectorForm] = useState({
     name: '',
@@ -576,7 +602,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult, connectorHistoryResult, actionsResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, pushChannelsResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult, mutesResult, connectorHistoryResult, actionsResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -586,6 +612,8 @@ export function PersonalView() {
         api<{ revisions: MemoryRevision[] }>(`/api/agents/${targetAgentId}/personal/privacy?limit=50`),
         api<{ connectors: PersonalConnector[] }>(`/api/agents/${targetAgentId}/personal/connectors`),
         api<{ secrets: WebhookSecret[]; batches: WebhookBatch[] }>(`/api/agents/${targetAgentId}/personal/webhooks`),
+        api<{ channels: PushChannel[] }>(`/api/agents/${targetAgentId}/personal/push-channels`)
+          .catch(() => ({ channels: [] as PushChannel[] })),
         api<{ quietHours: QuietHoursConfig }>(`/api/agents/${targetAgentId}/personal/quiet-hours`),
         api<{ config: DailyPlanConfig }>(`/api/agents/${targetAgentId}/personal/daily-plan/prefs`),
         api<{ dateKey: string; plan: TodayPlanStatus | null }>(`/api/agents/${targetAgentId}/personal/daily-plan`),
@@ -606,6 +634,7 @@ export function PersonalView() {
       setConnectors(connectorsResult.connectors)
       setWebhookSecrets(webhooksResult.secrets)
       setWebhookBatches(webhooksResult.batches)
+      setPushChannels(pushChannelsResult.channels)
       setQuietHours(quietHoursResult.quietHours)
       setDailyPlanConfig(dailyPlanResult.config)
       setTodayPlan(todayPlanResult)
@@ -1369,6 +1398,67 @@ export function PersonalView() {
       toast.error('撤销 Webhook 密钥失败', { description: (error as Error).message })
     } finally {
       setWebhookBusy('')
+    }
+  }
+
+  const togglePushEvent = (key: string) => {
+    setPushEvents((events) => (
+      events.includes(key) ? events.filter((item) => item !== key) : [...events, key]
+    ))
+  }
+
+  const createPushChannel = async () => {
+    if (!agentId) return
+    if (!pushName.trim() || !pushUrl.trim()) {
+      toast.error('请填写推送通道名称与地址')
+      return
+    }
+    setPushBusy('create')
+    try {
+      const result = await api<{ channel: PushChannel; secret: string }>(
+        `/api/agents/${agentId}/personal/push-channels`,
+        { method: 'POST', body: JSON.stringify({ name: pushName, url: pushUrl, events: pushEvents }) }
+      )
+      setPushSecretCreated(result.secret)
+      setPushName('')
+      setPushUrl('')
+      setShowPushForm(false)
+      await loadData(agentId)
+      toast.success('推送通道已创建', { description: '签名密钥只显示一次，请立即保存。' })
+    } catch (error) {
+      toast.error('创建推送通道失败', { description: (error as Error).message })
+    } finally {
+      setPushBusy('')
+    }
+  }
+
+  const pushChannelAction = async (channel: PushChannel, action: 'toggle' | 'delete' | 'test') => {
+    if (!agentId) return
+    setPushBusy(`${action}-${channel.id}`)
+    try {
+      if (action === 'toggle') {
+        await api(`/api/agents/${agentId}/personal/push-channels/${channel.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ enabled: !channel.enabled }),
+        })
+        await loadData(agentId)
+        toast.success(channel.enabled ? '推送通道已暂停' : '推送通道已启用')
+      } else if (action === 'delete') {
+        await api(`/api/agents/${agentId}/personal/push-channels/${channel.id}`, { method: 'DELETE' })
+        setPushSecretCreated('')
+        await loadData(agentId)
+        toast.success('推送通道已删除')
+      } else {
+        await api(`/api/agents/${agentId}/personal/push-channels/${channel.id}/test`, { method: 'POST' })
+        await loadData(agentId)
+        toast.success('测试推送已发送')
+      }
+    } catch (error) {
+      toast.error(action === 'test' ? '测试推送失败' : '操作推送通道失败', {
+        description: (error as Error).message,
+      })
+    } finally {
+      setPushBusy('')
     }
   }
 
@@ -2717,6 +2807,122 @@ export function PersonalView() {
                     ))}
                   </div>
                 </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Send className="h-4 w-4 text-violet-500" />
+                  主动推送
+                </CardTitle>
+                <CardDescription>把每日计划、简报、周复盘与提醒推送到你的外部服务</CardDescription>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setShowPushForm((value) => !value)}>
+                <Plus className="mr-1 h-3 w-3" />添加通道
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {showPushForm && (
+                <div className="space-y-2 rounded-lg border border-violet-500/20 bg-violet-500/5 p-3">
+                  <Input
+                    placeholder="通道名称，例如 我的机器人"
+                    value={pushName}
+                    onChange={(event) => setPushName(event.target.value)}
+                  />
+                  <Input
+                    placeholder="https://hooks.example.com/tagent"
+                    value={pushUrl}
+                    onChange={(event) => setPushUrl(event.target.value)}
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {PUSH_EVENT_LABELS.map((option) => (
+                      <Button
+                        key={option.key}
+                        type="button"
+                        size="sm"
+                        variant={pushEvents.includes(option.key) ? 'secondary' : 'ghost'}
+                        className="h-6 text-[10px]"
+                        onClick={() => togglePushEvent(option.key)}
+                      >
+                        {option.label}
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => setShowPushForm(false)}>取消</Button>
+                    <Button size="sm" onClick={createPushChannel} disabled={pushBusy === 'create'}>
+                      <Plus className="mr-1 h-3 w-3" />保存通道
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {pushSecretCreated && (
+                <div className="rounded-lg border border-violet-500/30 bg-violet-500/10 p-3">
+                  <div className="text-xs font-medium">请立即保存该签名密钥（只显示一次）</div>
+                  <code className="mt-1 block break-all rounded bg-background/60 p-2 text-[10px]">
+                    {pushSecretCreated}
+                  </code>
+                  <div className="mt-1 text-[10px] text-muted-foreground">
+                    请求头携带 X-Tagent-Signature: sha256=HMAC_SHA256(secret, body)、X-Tagent-Event 与 X-Tagent-Delivery。
+                  </div>
+                </div>
+              )}
+              {pushChannels.map((channel) => (
+                <div key={channel.id} className="rounded-lg border border-border/60 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">{channel.name}</span>
+                    <Badge variant={channel.enabled ? 'secondary' : 'outline'} className="h-4 px-1.5 text-[9px]">
+                      {channel.enabled ? '启用中' : '已暂停'}
+                    </Badge>
+                    {channel.events.map((event) => (
+                      <Badge key={event} variant="outline" className="h-4 px-1.5 text-[9px]">
+                        {PUSH_EVENT_LABELS.find((item) => item.key === event)?.label || event}
+                      </Badge>
+                    ))}
+                    <span className="ml-auto text-[10px] text-muted-foreground">
+                      {channel.lastDeliveryAt ? `上次推送 ${formatTime(channel.lastDeliveryAt)}` : '尚未推送'}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate text-[10px] text-muted-foreground">{channel.url}</p>
+                  {channel.lastError && <p className="mt-1 text-[10px] text-red-500">{channel.lastError}</p>}
+                  <div className="mt-2 flex flex-wrap items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 text-[10px]"
+                      onClick={() => pushChannelAction(channel, 'test')}
+                      disabled={pushBusy === `test-${channel.id}`}
+                    >
+                      测试推送
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 text-[10px]"
+                      onClick={() => pushChannelAction(channel, 'toggle')}
+                      disabled={pushBusy === `toggle-${channel.id}`}
+                    >
+                      {channel.enabled ? '暂停' : '启用'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 text-[10px] text-red-500"
+                      onClick={() => pushChannelAction(channel, 'delete')}
+                      disabled={pushBusy === `delete-${channel.id}`}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                </div>
+              ))}
+              {pushChannels.length === 0 && !showPushForm && (
+                <p className="text-sm text-muted-foreground">
+                  还没有推送通道。添加后每日计划、简报、周复盘与提醒会主动推送到你的服务。
+                </p>
               )}
             </CardContent>
           </Card>

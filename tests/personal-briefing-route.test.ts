@@ -5,11 +5,13 @@ const sessionGuard = vi.hoisted(() => ({ requireSession: vi.fn() }))
 const agentAccess = vi.hoisted(() => ({ requireAgentWriteAccess: vi.fn() }))
 const personalAgent = vi.hoisted(() => ({ buildPersonalBrief: vi.fn() }))
 const personalInbox = vi.hoisted(() => ({ upsertInboxItem: vi.fn() }))
+const personalPush = vi.hoisted(() => ({ dispatchPersonalPush: vi.fn() }))
 
 vi.mock('@/lib/session-guard', () => sessionGuard)
 vi.mock('@/lib/agent-access', () => agentAccess)
 vi.mock('@/lib/personal-agent', () => personalAgent)
 vi.mock('@/lib/personal-inbox', () => personalInbox)
+vi.mock('@/lib/personal-push', () => personalPush)
 
 import { POST } from '@/app/api/agents/[id]/personal/briefings/route'
 
@@ -40,6 +42,7 @@ describe('personal briefing delivery route', () => {
       id: 'inbox-briefing',
       externalId: 'briefing:2026-12-30',
     })
+    personalPush.dispatchPersonalPush.mockResolvedValue({ delivered: 1, failed: 0, skipped: 0 })
   })
 
   it('rejects anonymous requests', async () => {
@@ -81,6 +84,17 @@ describe('personal briefing delivery route', () => {
       await expect(response.json()).resolves.toEqual(expect.objectContaining({
         item: expect.objectContaining({ id: 'inbox-briefing' }),
       }))
+      expect(personalPush.dispatchPersonalPush).toHaveBeenCalledWith(
+        'agent-1',
+        'briefing',
+        '2026-12-30',
+        expect.objectContaining({
+          dateKey: '2026-12-30',
+          itemId: 'inbox-briefing',
+          priority: 'high',
+        }),
+        expect.any(Date)
+      )
     } finally {
       vi.useRealTimers()
     }

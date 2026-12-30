@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAgentWriteAccess } from '@/lib/agent-access'
 import { buildPersonalBrief } from '@/lib/personal-agent'
 import { upsertInboxItem } from '@/lib/personal-inbox'
+import { dispatchPersonalPush } from '@/lib/personal-push'
 import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
@@ -19,13 +20,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const brief = await buildPersonalBrief(id, { now, windowHours })
   const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   const externalId = `briefing:${dateKey}`
+  const priority = brief.counts.overdueTasks > 0 || brief.counts.pendingApprovals > 0
+    ? 'high'
+    : brief.counts.inboxItems > 0 || brief.counts.activeGoals > 0
+      ? 'medium'
+      : 'low'
+  const summary = brief.nextActions.slice(0, 3).join('；').slice(0, 1000)
   const item = await upsertInboxItem({
     agentId: id,
     source: 'manual',
     externalId,
     kind: 'task',
     title: `今日简报 · ${dateKey}`,
-    summary: brief.nextActions.slice(0, 3).join('；').slice(0, 1000),
+    summary,
     content: JSON.stringify({
       type: 'personal_briefing',
       dateKey,
@@ -35,11 +42,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       attention: brief.attention,
       nextActions: brief.nextActions,
     }),
-    priority: brief.counts.overdueTasks > 0 || brief.counts.pendingApprovals > 0
-      ? 'high'
-      : brief.counts.inboxItems > 0 || brief.counts.activeGoals > 0
-        ? 'medium'
-        : 'low',
+    priority,
     dueAt: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59),
     metadata: {
       type: 'personal_briefing',
@@ -49,5 +52,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       nextActions: brief.nextActions,
     },
   })
+  void dispatchPersonalPush(id, 'briefing', dateKey, {
+    dateKey,
+    itemId: item.id,
+    title: `今日简报 · ${dateKey}`,
+    summary,
+    priority,
+    counts: brief.counts,
+    nextActions: brief.nextActions.slice(0, 5),
+  }, now).catch(() => {})
   return NextResponse.json({ item }, { status: 201 })
 }

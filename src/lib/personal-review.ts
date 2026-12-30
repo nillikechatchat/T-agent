@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { recordPersonalOutcome } from '@/lib/personal-flywheel'
+import { dispatchPersonalPush } from '@/lib/personal-push'
 import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
 
 export interface PersonalReview {
@@ -302,6 +303,15 @@ export async function pushWeeklyReviews(now = new Date()): Promise<number> {
           priority,
         },
       })
+      void dispatchPersonalPush(agent.id, 'weekly_review', dateKey, {
+        dateKey,
+        title: `本周复盘 · ${dateKey}`,
+        summary,
+        priority,
+        highlights: review.highlights.slice(0, 5),
+        risks: review.risks.slice(0, 5),
+        nextWeekFocus: review.nextWeekFocus.slice(0, 5),
+      }, now).catch(() => {})
       delivered++
     } catch {
       // 单个智能体失败不影响其他智能体
