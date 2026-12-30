@@ -627,6 +627,27 @@ pub fn rankPersonalActionsJson(candidatesJson : String) -> String {
 }
 
 ///|
+pub fn adaptPersonalDailyPlanJson(inputJson : String) -> String {
+  let parsed = Some(@json.parse(inputJson)) catch { _ => None }
+  let input = parsed.unwrap_or(Json::null())
+  let adaptation = @constraint.adaptPersonalDailyPlan({
+    density: jsonString(jsonField(input, "density")).unwrap_or("standard"),
+    focusMinutes: jsonInt(jsonField(input, "focusMinutes"), 50),
+    doneCount: jsonInt(jsonField(input, "doneCount"), 0),
+    skipCount: jsonInt(jsonField(input, "skipCount"), 0),
+  })
+  let fields : Map[String, Json] = Map([])
+  fields.set("density", Json::string(adaptation.density))
+  fields.set(
+    "focusMinutes",
+    Json::number(adaptation.focusMinutes.to_double()),
+  )
+  fields.set("applied", Json::boolean(adaptation.applied))
+  fields.set("reason", Json::string(adaptation.reason))
+  Json::object(fields).stringify()
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -643,8 +664,9 @@ extern "js" fn publishBridge(
   evaluateEvolutionFlywheel : (String) -> String,
   assessPersonalWeeklyRisk : (String) -> String,
   rankPersonalActions : (String) -> String,
+  adaptPersonalDailyPlan : (String) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -661,6 +683,7 @@ extern "js" fn publishBridge(
   #|     evaluateEvolutionFlywheel,
   #|     assessPersonalWeeklyRisk,
   #|     rankPersonalActions,
+  #|     adaptPersonalDailyPlan,
   #|   };
   #| }
 
@@ -676,5 +699,6 @@ fn main {
     evaluateEvolutionFlywheelJson,
     assessPersonalWeeklyRiskJson,
     rankPersonalActionsJson,
+    adaptPersonalDailyPlanJson,
   )
 }

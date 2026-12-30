@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { adaptPersonalDailyPlanWithMoonBit } from '@/lib/constraint/moonbit-runtime'
 
 export const DAILY_PLAN_PREF_KEY = 'personal.dailyPlan'
 
@@ -21,7 +22,6 @@ export const DEFAULT_DAILY_PLAN_CONFIG: DailyPlanConfig = {
 }
 
 const DENSITIES: DailyPlanDensity[] = ['concise', 'standard', 'detailed']
-const DENSITY_LADDER: DailyPlanDensity[] = ['concise', 'standard', 'detailed']
 
 function isValidClock(value: string): boolean {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
@@ -115,6 +115,8 @@ export interface DailyPlanAdaptation {
  * 根据最近 5 次反馈自适应调整下一次投递的密度与专注时长。
  * 跳过多于完成时降一档，完成多于跳过时升一档；变化限制在配置允许的范围内。
  * 输入按时间从新到旧排列，只影响本次投递，不改写用户偏好。
+ * 升降档与边界钳制由 MoonBit 组件 `moonbit/constraint/personal.mbt` 的
+ * `adaptPersonalDailyPlan()` 统一决策，TypeScript 只负责统计反馈与结果校验。
  */
 export function adaptDailyPlanConfig(
   base: DailyPlanConfig,
@@ -123,33 +125,18 @@ export function adaptDailyPlanConfig(
   const window = recentActions.slice(0, 5)
   const doneCount = window.filter((action) => action === 'done').length
   const skipCount = window.filter((action) => action === 'skip').length
-  const currentIndex = DENSITY_LADDER.indexOf(base.density)
-  if (skipCount >= 2 && skipCount > doneCount) {
-    return {
-      density: DENSITY_LADDER[Math.max(0, currentIndex - 1)],
-      focusMinutes: Math.max(20, base.focusMinutes - 10),
-      applied: true,
-      doneCount,
-      skipCount,
-      reason: 'skip_streak',
-    }
-  }
-  if (doneCount >= 2 && doneCount > skipCount) {
-    return {
-      density: DENSITY_LADDER[Math.min(DENSITY_LADDER.length - 1, currentIndex + 1)],
-      focusMinutes: Math.min(90, base.focusMinutes + 10),
-      applied: true,
-      doneCount,
-      skipCount,
-      reason: 'done_streak',
-    }
-  }
-  return {
+  const adaptation = adaptPersonalDailyPlanWithMoonBit({
     density: base.density,
     focusMinutes: base.focusMinutes,
-    applied: false,
     doneCount,
     skipCount,
-    reason: 'balanced',
+  })
+  return {
+    density: adaptation.density,
+    focusMinutes: adaptation.focusMinutes,
+    applied: adaptation.applied,
+    doneCount,
+    skipCount,
+    reason: adaptation.reason,
   }
 }

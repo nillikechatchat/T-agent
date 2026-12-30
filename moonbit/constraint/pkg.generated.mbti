@@ -7,6 +7,8 @@ import {
 }
 
 // Values
+pub fn adaptPersonalDailyPlan(PersonalDailyPlanInput) -> PersonalDailyPlanAdaptation
+
 pub fn analyzeToolCall(String, @json.Json?) -> ToolCallRisk
 
 pub fn assessPersonalWeeklyRisk(PersonalWeeklyRiskInput) -> PersonalWeeklyRiskDecision
@@ -176,6 +178,20 @@ pub(all) struct PersonalActionCandidate {
   priority : String
   staleMinutes : Int32
   withinHour : Bool
+}
+
+pub(all) struct PersonalDailyPlanAdaptation {
+  density : String
+  focusMinutes : Int32
+  applied : Bool
+  reason : String
+}
+
+pub(all) struct PersonalDailyPlanInput {
+  density : String
+  focusMinutes : Int32
+  doneCount : Int32
+  skipCount : Int32
 }
 
 pub(all) struct PersonalWeeklyRiskDecision {

@@ -74,3 +74,62 @@ test "personal action ranking keeps original order for equal candidates" {
   ])
   assert_eq(ranked, ["first", "second", "third"])
 }
+
+///|
+test "personal daily plan adaptation lowers and raises within bounds" {
+  let lowered = @constraint.adaptPersonalDailyPlan({
+    density: "standard",
+    focusMinutes: 50,
+    doneCount: 1,
+    skipCount: 3,
+  })
+  assert_eq(lowered.density, "concise")
+  assert_eq(lowered.focusMinutes, 40)
+  assert_true(lowered.applied)
+  assert_eq(lowered.reason, "skip_streak")
+
+  let raised = @constraint.adaptPersonalDailyPlan({
+    density: "concise",
+    focusMinutes: 50,
+    doneCount: 3,
+    skipCount: 1,
+  })
+  assert_eq(raised.density, "standard")
+  assert_eq(raised.focusMinutes, 60)
+  assert_true(raised.applied)
+  assert_eq(raised.reason, "done_streak")
+
+  let balanced = @constraint.adaptPersonalDailyPlan({
+    density: "detailed",
+    focusMinutes: 90,
+    doneCount: 1,
+    skipCount: 1,
+  })
+  assert_eq(balanced.density, "detailed")
+  assert_eq(balanced.focusMinutes, 90)
+  assert_false(balanced.applied)
+  assert_eq(balanced.reason, "balanced")
+}
+
+///|
+test "personal daily plan adaptation clamps density and focus floors and ceilings" {
+  let atFloor = @constraint.adaptPersonalDailyPlan({
+    density: "concise",
+    focusMinutes: 20,
+    doneCount: 0,
+    skipCount: 4,
+  })
+  assert_eq(atFloor.density, "concise")
+  assert_eq(atFloor.focusMinutes, 20)
+  assert_true(atFloor.applied)
+
+  let atCeiling = @constraint.adaptPersonalDailyPlan({
+    density: "detailed",
+    focusMinutes: 90,
+    doneCount: 4,
+    skipCount: 0,
+  })
+  assert_eq(atCeiling.density, "detailed")
+  assert_eq(atCeiling.focusMinutes, 90)
+  assert_true(atCeiling.applied)
+}

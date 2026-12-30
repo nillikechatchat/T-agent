@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   adaptDailyPlanConfig,
   clockToMinutes,
@@ -114,5 +114,29 @@ describe('personal daily plan preferences', () => {
     })
     expect(adaptDailyPlanConfig(base, ['skip', 'done']).applied).toBe(false)
     expect(adaptDailyPlanConfig(base, ['done']).applied).toBe(false)
+  })
+
+  it('delegates the adaptation decision to the MoonBit component', async () => {
+    const runtime = await import('@/lib/constraint/moonbit-runtime')
+    const spy = vi.spyOn(runtime, 'adaptPersonalDailyPlanWithMoonBit')
+    const base = { ...DEFAULT_DAILY_PLAN_CONFIG, density: 'standard' as const, focusMinutes: 50 }
+
+    const adapted = adaptDailyPlanConfig(base, ['skip', 'skip', 'skip', 'done', 'done', 'skip'])
+
+    expect(spy).toHaveBeenCalledWith({
+      density: 'standard',
+      focusMinutes: 50,
+      doneCount: 2,
+      skipCount: 3,
+    })
+    expect(adapted).toEqual({
+      density: 'concise',
+      focusMinutes: 40,
+      applied: true,
+      doneCount: 2,
+      skipCount: 3,
+      reason: 'skip_streak',
+    })
+    spy.mockRestore()
   })
 })

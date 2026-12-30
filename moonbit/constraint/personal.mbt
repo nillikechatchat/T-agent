@@ -24,6 +24,22 @@ pub(all) struct PersonalActionCandidate {
 }
 
 ///|
+pub(all) struct PersonalDailyPlanInput {
+  density : String
+  focusMinutes : Int32
+  doneCount : Int32
+  skipCount : Int32
+}
+
+///|
+pub(all) struct PersonalDailyPlanAdaptation {
+  density : String
+  focusMinutes : Int32
+  applied : Bool
+  reason : String
+}
+
+///|
 priv struct RankedAction {
   score : Int32
   index : Int32
@@ -150,4 +166,65 @@ pub fn rankPersonalActions(
     ordered.push(item.id)
   }
   ordered
+}
+
+///|
+fn clampInt(value : Int32, lower : Int32, upper : Int32) -> Int32 {
+  if value < lower {
+    lower
+  } else if value > upper {
+    upper
+  } else {
+    value
+  }
+}
+
+///|
+fn densityIndex(density : String) -> Int32 {
+  match density {
+    "concise" => 0
+    "detailed" => 2
+    _ => 1
+  }
+}
+
+///|
+fn densityLabel(index : Int32) -> String {
+  match index {
+    0 => "concise"
+    2 => "detailed"
+    _ => "standard"
+  }
+}
+
+///|
+pub fn adaptPersonalDailyPlan(
+  input : PersonalDailyPlanInput,
+) -> PersonalDailyPlanAdaptation {
+  let currentIndex = densityIndex(input.density)
+  let baseFocus = clampInt(input.focusMinutes, 20, 90)
+  if input.skipCount >= 2 && input.skipCount > input.doneCount {
+    let nextIndex = if currentIndex > 0 { currentIndex - 1 } else { 0 }
+    {
+      density: densityLabel(nextIndex),
+      focusMinutes: clampInt(baseFocus - 10, 20, 90),
+      applied: true,
+      reason: "skip_streak",
+    }
+  } else if input.doneCount >= 2 && input.doneCount > input.skipCount {
+    let nextIndex = if currentIndex < 2 { currentIndex + 1 } else { 2 }
+    {
+      density: densityLabel(nextIndex),
+      focusMinutes: clampInt(baseFocus + 10, 20, 90),
+      applied: true,
+      reason: "done_streak",
+    }
+  } else {
+    {
+      density: densityLabel(currentIndex),
+      focusMinutes: baseFocus,
+      applied: false,
+      reason: "balanced",
+    }
+  }
 }

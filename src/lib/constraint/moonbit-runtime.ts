@@ -135,6 +135,20 @@ export type MoonBitPersonalActionCandidate = {
   withinHour: boolean
 }
 
+export type MoonBitPersonalDailyPlanInput = {
+  density: 'concise' | 'standard' | 'detailed'
+  focusMinutes: number
+  doneCount: number
+  skipCount: number
+}
+
+export type MoonBitPersonalDailyPlanAdaptation = {
+  density: 'concise' | 'standard' | 'detailed'
+  focusMinutes: number
+  applied: boolean
+  reason: 'skip_streak' | 'done_streak' | 'balanced'
+}
+
 type MoonBitConstraintBridge = {
   transition: (from: string, to: string) => boolean
   detectors: (historyJson: string) => string
@@ -167,6 +181,7 @@ type MoonBitConstraintBridge = {
   evaluateEvolutionFlywheel: (inputJson: string) => string
   assessPersonalWeeklyRisk: (inputJson: string) => string
   rankPersonalActions: (candidatesJson: string) => string
+  adaptPersonalDailyPlan: (inputJson: string) => string
 }
 
 declare global {
@@ -483,6 +498,33 @@ export function rankPersonalActionsWithMoonBit(
     throw new Error('MoonBit personal runtime returned invalid action ranking')
   }
   return parsed as string[]
+}
+
+export function adaptPersonalDailyPlanWithMoonBit(
+  input: MoonBitPersonalDailyPlanInput
+): MoonBitPersonalDailyPlanAdaptation {
+  const output = getMoonBitBridge().adaptPersonalDailyPlan(JSON.stringify(input))
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('MoonBit personal runtime returned invalid daily plan adaptation')
+  }
+  const adaptation = parsed as Partial<MoonBitPersonalDailyPlanAdaptation>
+  const densities: MoonBitPersonalDailyPlanAdaptation['density'][] = ['concise', 'standard', 'detailed']
+  const reasons: MoonBitPersonalDailyPlanAdaptation['reason'][] = ['skip_streak', 'done_streak', 'balanced']
+  if (
+    !densities.includes(adaptation.density as MoonBitPersonalDailyPlanAdaptation['density'])
+    || !reasons.includes(adaptation.reason as MoonBitPersonalDailyPlanAdaptation['reason'])
+    || !Number.isFinite(Number(adaptation.focusMinutes))
+    || typeof adaptation.applied !== 'boolean'
+  ) {
+    throw new Error('MoonBit personal runtime returned invalid daily plan adaptation fields')
+  }
+  return {
+    density: adaptation.density as MoonBitPersonalDailyPlanAdaptation['density'],
+    focusMinutes: Number(adaptation.focusMinutes),
+    applied: adaptation.applied,
+    reason: adaptation.reason as MoonBitPersonalDailyPlanAdaptation['reason'],
+  }
 }
 
 function serializeToolArguments(args: unknown): string {

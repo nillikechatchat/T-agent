@@ -227,7 +227,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 优先级根据简报信号判定：存在待审批、逾期任务或紧急收件箱时为 `high`；有活跃目标或建议专注块时为 `medium`；否则为 `low`。
 - 事件正文保存 `{ dateKey, generatedAt, brief, schedule }` 的 JSON 快照，摘要包含首个优先行动、首个建议专注块与关注项数量；截止时间设为当天 23:59。
 - 用户偏好键 `personal.dailyPlan` 保存 `{ enabled, start, end, focusMinutes, density }`：`focusMinutes` 限制在 20–90，`density` 只允许 `concise`/`standard`/`detailed`；精简密度只保留前 2 条行动、前 3 条关注和前 6 个时间块。
-- 投递前会读取最近最多 5 次（按日期去重）完成/跳过反馈自适应调整本次投递：跳过 ≥2 且多于完成时降低一档密度并缩短 10 分钟专注（下限精简/20 分钟）；完成 ≥2 且多于跳过时提高一档并延长 10 分钟（上限详细/90 分钟）；混合反馈保持不变。自适应只影响本次投递，不改写用户偏好，结果写入 `content.adaptation` 与 `metadata.adaptation`。
+- 投递前会读取最近最多 5 次（按日期去重）完成/跳过反馈自适应调整本次投递：跳过 ≥2 且多于完成时降低一档密度并缩短 10 分钟专注（下限精简/20 分钟）；完成 ≥2 且多于跳过时提高一档并延长 10 分钟（上限详细/90 分钟）；混合反馈保持不变。升降档与边界钳制由 MoonBit 组件 `moonbit/constraint/personal.mbt` 的 `adaptPersonalDailyPlan()` 统一决策，TypeScript 只负责统计反馈与结果校验。自适应只影响本次投递，不改写用户偏好，结果写入 `content.adaptation` 与 `metadata.adaptation`。
 - `GET/PUT /api/agents/[id]/personal/daily-plan/prefs` 读取与更新投递偏好；写入需要智能体写权限，工作台“每日计划投递”卡片可调整开关、时间窗口、专注时长与内容密度。
 - 自动投递遵守免打扰时段；窗口外或已关闭时不投递，免打扰结束后调度器会在窗口内重新评估。
 - `POST /api/agents/[id]/personal/daily-plan` 需要智能体写权限，供工作台“投递到收件箱”按钮手动补发；手动投递会显式绕过时间窗口与免打扰。
