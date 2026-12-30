@@ -13,7 +13,11 @@ import {
   updatePersonalGoalStatus,
 } from '@/lib/personal-goals'
 import { convertInboxItemToTask } from '@/lib/personal-inbox'
-import { runInboxPatrolForAgent } from '@/lib/personal-inbox-patrol'
+import {
+  getInboxPatrolPolicy,
+  runInboxPatrolForAgent,
+  saveInboxPatrolPolicy,
+} from '@/lib/personal-inbox-patrol'
 import { buildPersonalInsights } from '@/lib/personal-insights'
 import { acceptScheduleBlock, buildPersonalSchedule } from '@/lib/personal-schedule'
 import { rankPersonalActionsWithMoonBit } from '@/lib/constraint/moonbit-runtime'
@@ -27,6 +31,7 @@ export type PersonalActionKind =
   | 'goal_retry'
   | 'goal_confirm'
   | 'patrol_run'
+  | 'patrol_policy'
   | 'schedule_accept'
   | 'inbox_convert'
 
@@ -196,6 +201,27 @@ export async function buildPersonalActions(
       method: 'POST',
       endpoint: `/api/agents/${agentId}/personal/inbox/patrol`,
       body: {},
+      target: {},
+    })
+  }
+
+  const policyRecommendation = insights.patrol.recommendation
+  if (
+    policyRecommendation.minPriority !== policyRecommendation.currentMinPriority
+    && policyRecommendation.confidence >= 45
+  ) {
+    push({
+      id: `patrol:adopt-policy:${policyRecommendation.minPriority}`,
+      key: `patrol_policy:${policyRecommendation.currentMinPriority}:${policyRecommendation.minPriority}`,
+      kind: 'patrol_policy',
+      title: '采纳巡检自动应用阈值',
+      detail: `数据画像建议把自动应用门槛调整为${policyRecommendation.minPriority}及以上（置信度 ${policyRecommendation.confidence}%），保持已有动作开关不变。`,
+      priority: 'medium',
+      method: 'PUT',
+      endpoint: `/api/agents/${agentId}/personal/inbox/patrol/policy`,
+      body: {
+        minPriority: policyRecommendation.minPriority,
+      },
       target: {},
     })
   }
@@ -400,6 +426,27 @@ export async function executePersonalAction(
         triaged: digest.triaged,
         pendingConfirm: digest.pendingConfirm.length,
         pushed: digest.pushed,
+      },
+    }
+  }
+
+  if (action.kind === 'patrol_policy') {
+    const recommendedPriority = action.body.minPriority
+    if (typeof recommendedPriority !== 'string') {
+      return executionFailure('缺少巡检策略阈值')
+    }
+    const currentPolicy = await getInboxPatrolPolicy(agentId)
+    const savedPolicy = await saveInboxPatrolPolicy(agentId, {
+      ...currentPolicy,
+      minPriority: recommendedPriority,
+    })
+    return {
+      ok: true,
+      actionId,
+      kind: action.kind,
+      result: {
+        enabled: savedPolicy.enabled,
+        minPriority: savedPolicy.minPriority,
       },
     }
   }

@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   acceptScheduleBlock: vi.fn(),
   convertInboxItemToTask: vi.fn(),
   runInboxPatrolForAgent: vi.fn(),
+  getInboxPatrolPolicy: vi.fn(),
+  saveInboxPatrolPolicy: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -52,6 +54,8 @@ vi.mock('@/lib/personal-inbox', () => ({
 }))
 vi.mock('@/lib/personal-inbox-patrol', () => ({
   runInboxPatrolForAgent: mocks.runInboxPatrolForAgent,
+  getInboxPatrolPolicy: mocks.getInboxPatrolPolicy,
+  saveInboxPatrolPolicy: mocks.saveInboxPatrolPolicy,
 }))
 
 import { buildPersonalActions, executePersonalAction } from '@/lib/personal-actions'
@@ -435,6 +439,82 @@ describe('personal next actions', () => {
 
     expect(plan.actions.some((action) => action.kind === 'daily_plan')).toBe(true)
     expect(plan.actions.some((action) => action.kind === 'schedule_accept')).toBe(false)
+  })
+
+  it('suggests and adopts a data-driven patrol policy threshold', async () => {
+    mockInsights()
+    mocks.buildPersonalInsights.mockImplementation(async () => {
+      return {
+        dailyPlan: {
+          trend: [{
+            dateKey: TODAY,
+            delivered: true,
+            outcome: 'pending',
+            density: 'standard',
+            focusMinutes: 50,
+            adaptationReason: '',
+          }],
+        },
+        weekly: { riskLevel: 'none', message: '' },
+        patrol: {
+          runs: 3,
+          scanned: 8,
+          triaged: 5,
+          autoApplied: 1,
+          pendingConfirm: 3,
+          applyCandidates: 4,
+          waiting: 3,
+          autoApplyRate: 25,
+          lastRunAt: now.toISOString(),
+          deliveryPending: 0,
+          byAction: {
+            archive: { applied: 1, waiting: 2, adoptionRate: 33 },
+            task: { applied: 0, waiting: 1, adoptionRate: 0 },
+          },
+          bySource: [],
+          recommendation: {
+            minPriority: 'medium',
+            reasonCode: 'coverage_gap',
+            confidence: 75,
+            currentMinPriority: 'high',
+          },
+        },
+      }
+    })
+    mocks.getInboxPatrolPolicy.mockResolvedValue({
+      enabled: true,
+      minPriority: 'high',
+      autoArchive: true,
+      autoTask: true,
+      maxPerRun: 10,
+    })
+    mocks.saveInboxPatrolPolicy.mockImplementation(async (_agentId, policy) => policy)
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'patrol_policy')
+    expect(action).toEqual(expect.objectContaining({
+      priority: 'medium',
+      method: 'PUT',
+      endpoint: '/api/agents/agent-1/personal/inbox/patrol/policy',
+    }))
+
+    const outcome = await executePersonalAction('agent-1', action!.id, { now })
+    expect(outcome).toEqual({
+      ok: true,
+      actionId: action!.id,
+      kind: 'patrol_policy',
+      result: {
+        enabled: true,
+        minPriority: 'medium',
+      },
+    })
+    expect(mocks.saveInboxPatrolPolicy).toHaveBeenCalledWith('agent-1', expect.objectContaining({
+      enabled: true,
+      minPriority: 'medium',
+      autoArchive: true,
+      autoTask: true,
+      maxPerRun: 10,
+    }))
   })
 
   it('orders actions by priority and caps the list at six', async () => {
