@@ -99,6 +99,7 @@ examples/
 !.env.example
 
 # SQLite 运行时数据库与 WAL/SHM 临时文件
+prisma/prisma/*.db
 prisma/prisma/*.db-shm
 prisma/prisma/*.db-wal
 prisma/prisma/*.db-journal
