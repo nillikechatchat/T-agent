@@ -21,6 +21,10 @@ import {
   type InboxPatrolPolicyVersionEvaluation,
 } from '@/lib/personal-patrol-policy'
 import { resolveActiveScheduleMutes } from '@/lib/personal-schedule-mutes'
+import {
+  buildPersonalPreferenceMemory,
+  type PersonalPreferenceMemory,
+} from '@/lib/personal-preference-memory'
 
 export interface DailyPlanTrendEntry {
   dateKey: string
@@ -117,6 +121,7 @@ export interface PersonalInsights {
       createdAt: string
     }>
   }
+  preferenceMemory?: PersonalPreferenceMemory
   insights: string[]
 }
 
@@ -415,6 +420,11 @@ export async function buildPersonalInsights(
   }
   const weekly = compareWeeklyPlanProgress(comparisonDays)
   const patrolHistory = patrolOverview?.history ?? []
+  const preferenceMemory = await buildPersonalPreferenceMemory(agentId, {
+    now,
+    windowDays: Math.max(windowDays, 30),
+    patrolHistory,
+  }).catch(() => null)
   const patrolPolicy = patrolOverview?.policy ?? { ...DEFAULT_INBOX_PATROL_POLICY }
   const policyHistory = patrolOverview?.policyHistory ?? []
   const patrolRuns = patrolHistory.filter((entry) => {
@@ -686,6 +696,7 @@ export async function buildPersonalInsights(
     schedule,
     patrol,
     flywheel,
+    ...(preferenceMemory ? { preferenceMemory } : {}),
     insights: derivePersonalInsights({
       dailyPlan: trend,
       inbox,

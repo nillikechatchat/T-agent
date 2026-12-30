@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   candidateFindMany: vi.fn(),
   resolveActiveScheduleMutes: vi.fn(),
   getInboxPatrolOverview: vi.fn(),
+  reviewFindMany: vi.fn(),
+  traceFindMany: vi.fn(),
+  memoryFindMany: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -19,6 +22,9 @@ vi.mock('@/lib/db', () => ({
     personalGoal: { count: mocks.goalCount },
     personalGoalStep: { count: mocks.stepCount },
     task: { count: mocks.taskCount },
+    personalReviewFeedback: { findMany: mocks.reviewFindMany },
+    executionTrace: { findMany: mocks.traceFindMany },
+    memoryBlock: { findMany: mocks.memoryFindMany },
     evaluationCandidate: {
       count: mocks.candidateCount,
       groupBy: mocks.candidateGroupBy,
@@ -49,15 +55,17 @@ import {
 const now = new Date(2026, 11, 30, 9, 0, 0)
 
 function planItem(dateKey: string, outcome: 'done' | 'skip' | null, extra: Record<string, unknown> = {}) {
+  const updatedAt = `${dateKey}T09:00:00.000Z`
   return {
     externalId: `daily-plan:${dateKey}`,
     status: outcome === 'done' ? 'done' : outcome === 'skip' ? 'archived' : 'unread',
+    updatedAt: new Date(updatedAt),
     metadata: JSON.stringify({
       type: 'daily_plan',
       dateKey,
       density: 'standard',
       focusMinutes: 50,
-      ...(outcome ? { dailyPlanFeedback: { action: outcome, note: '' } } : {}),
+      ...(outcome ? { dailyPlanFeedback: { action: outcome, note: '', at: updatedAt } } : {}),
       ...extra,
     }),
   }
@@ -106,6 +114,9 @@ describe('personal insights', () => {
     mocks.resolveActiveScheduleMutes.mockResolvedValue([
       { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T00:00:00.000Z' },
     ])
+    mocks.reviewFindMany.mockResolvedValue([])
+    mocks.traceFindMany.mockResolvedValue([])
+    mocks.memoryFindMany.mockResolvedValue([])
     mocks.getInboxPatrolOverview.mockResolvedValue({
       policy: {
         version: 4,
@@ -351,6 +362,17 @@ describe('personal insights', () => {
         createdAt: '2026-12-28T09:00:00.000Z',
       },
     ])
+    expect(insights.preferenceMemory).toBeDefined()
+    expect(insights.preferenceMemory?.signals[0]).toEqual(expect.objectContaining({
+      id: 'schedule:acceptance',
+      kind: 'schedule_acceptance',
+      status: 'positive',
+      confidence: 69,
+    }))
+    expect(insights.preferenceMemory?.signals.some((signal) => (
+      signal.kind === 'plan_density' && signal.status === 'mixed'
+    ))).toBe(true)
+    expect(insights.preferenceMemory?.clarifications.length).toBeGreaterThan(0)
     expect(mocks.candidateFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { agentId: 'agent-1', status: 'pending' },
       take: 5,

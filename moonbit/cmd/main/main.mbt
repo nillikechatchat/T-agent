@@ -1072,6 +1072,54 @@ pub fn evaluatePersonalPatrolExperimentJson(
 }
 
 ///|
+fn parsePersonalPreferenceEvidenceItems(
+  value : Json?,
+) -> Array[@constraint.PersonalPreferenceEvidenceItem] {
+  let items : Array[@constraint.PersonalPreferenceEvidenceItem] = []
+  match value {
+    Some(Json::Array(rows)) =>
+      for row in rows {
+        if items.length() < 64 {
+          let id = jsonString(jsonField(row, "id")).unwrap_or("")
+          if !id.is_empty() {
+            items.push({
+              id,
+              supports: jsonInt(jsonField(row, "supports"), 0),
+              contradicts: jsonInt(jsonField(row, "contradicts"), 0),
+              explicit: jsonBool(jsonField(row, "explicit")).unwrap_or(false),
+            })
+          }
+        }
+      }
+    _ => ()
+  }
+  items
+}
+
+///|
+pub fn scorePersonalPreferenceEvidenceJson(inputJson : String) -> String {
+  let parsed = Some(@json.parse(inputJson)) catch { _ => None }
+  let input = parsed.unwrap_or(Json::null())
+  let scores = @constraint.scorePersonalPreferenceEvidence({
+    items: parsePersonalPreferenceEvidenceItems(jsonField(input, "items")),
+  })
+  let rows : Array[Json] = []
+  for score in scores {
+    let fields : Map[String, Json] = Map([])
+    fields.set("id", Json::string(score.id))
+    fields.set("supports", Json::number(score.supports.to_double()))
+    fields.set("contradicts", Json::number(score.contradicts.to_double()))
+    fields.set("total", Json::number(score.total.to_double()))
+    fields.set("supportRate", Json::number(score.supportRate.to_double()))
+    fields.set("confidence", Json::number(score.confidence.to_double()))
+    fields.set("status", Json::string(score.status))
+    fields.set("needsClarification", Json::boolean(score.needsClarification))
+    rows.push(Json::object(fields))
+  }
+  Json::array(rows).stringify()
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -1097,8 +1145,9 @@ extern "js" fn publishBridge(
   recommendPatrolPolicy : (String) -> String,
   evaluatePatrolPolicyVersions : (String) -> String,
   evaluatePatrolExperiment : (String) -> String,
+  scorePreferenceEvidence : (String) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions, evaluatePatrolExperiment) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions, evaluatePatrolExperiment, scorePreferenceEvidence) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -1124,6 +1173,7 @@ extern "js" fn publishBridge(
   #|     recommendPatrolPolicy,
   #|     evaluatePatrolPolicyVersions,
   #|     evaluatePatrolExperiment,
+  #|     scorePreferenceEvidence,
   #|   };
   #| }
 
@@ -1148,5 +1198,6 @@ fn main {
     recommendPersonalPatrolPolicyJson,
     evaluatePersonalPatrolPolicyVersionsJson,
     evaluatePersonalPatrolExperimentJson,
+    scorePersonalPreferenceEvidenceJson,
   )
 }

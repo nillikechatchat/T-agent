@@ -15,6 +15,55 @@ function localDateKey(date: Date): string {
   ].join('-')
 }
 
+const PREFERENCE_STATUSES = ['positive', 'negative', 'mixed', 'insufficient']
+
+function readPreferenceSignals(value: unknown) {
+  if (!Array.isArray(value)) return []
+  const signals: Array<Record<string, unknown>> = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const record = entry as Record<string, unknown>
+    if (
+      typeof record.id !== 'string'
+      || typeof record.kind !== 'string'
+      || typeof record.label !== 'string'
+      || typeof record.statement !== 'string'
+      || typeof record.status !== 'string'
+      || !PREFERENCE_STATUSES.includes(record.status)
+      || typeof record.confidence !== 'number'
+      || typeof record.sampleSize !== 'number'
+    ) continue
+    signals.push({
+      id: record.id,
+      kind: record.kind,
+      label: record.label,
+      status: record.status,
+      confidence: record.confidence,
+      sampleSize: record.sampleSize,
+      statement: record.statement,
+    })
+  }
+  return signals.slice(0, 5)
+}
+
+function readClarification(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (
+    typeof record.id !== 'string'
+    || typeof record.question !== 'string'
+    || typeof record.reason !== 'string'
+    || typeof record.confidence !== 'number'
+  ) return null
+  return {
+    id: record.id,
+    signalId: typeof record.signalId === 'string' ? record.signalId : record.id,
+    question: record.question,
+    reason: record.reason,
+    confidence: record.confidence,
+  }
+}
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -47,6 +96,9 @@ export async function GET(
       id: item.id,
       status: item.status,
       priority: item.priority,
+      planConfidence: typeof metadata.planConfidence === 'number' ? metadata.planConfidence : null,
+      preferenceSignals: readPreferenceSignals(metadata.preferenceSignals),
+      clarification: readClarification(metadata.clarification),
       feedback: rawFeedback
         ? {
             action: typeof rawFeedback.action === 'string' ? rawFeedback.action : '',

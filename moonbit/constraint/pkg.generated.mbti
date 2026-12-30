@@ -61,6 +61,8 @@ pub fn recommendPersonalPatrolPolicy(PersonalPatrolPolicyInput) -> PersonalPatro
 
 pub fn runAllDetectors(Array[RunHistoryEntry]) -> Array[DetectionResult]
 
+pub fn scorePersonalPreferenceEvidence(PersonalPreferenceEvidenceInput) -> Array[PersonalPreferenceEvidenceScore]
+
 pub fn scoreRouteCandidate(RouteCandidateMetrics, String, String, Int32) -> RouteCandidateScore
 
 pub fn selectOptimalRoute(Array[RouteCandidateMetrics], String, String) -> RouteSelectionResult
@@ -361,6 +363,28 @@ pub(all) struct PersonalPatrolTriageCandidate {
   untriaged : Bool
   stale : Bool
   dueSoon : Bool
+}
+
+pub(all) struct PersonalPreferenceEvidenceInput {
+  items : Array[PersonalPreferenceEvidenceItem]
+}
+
+pub(all) struct PersonalPreferenceEvidenceItem {
+  id : String
+  supports : Int32
+  contradicts : Int32
+  explicit : Bool
+}
+
+pub(all) struct PersonalPreferenceEvidenceScore {
+  id : String
+  supports : Int32
+  contradicts : Int32
+  total : Int32
+  supportRate : Int32
+  confidence : Int32
+  status : String
+  needsClarification : Bool
 }
 
 pub(all) struct PersonalTriagePushItem {

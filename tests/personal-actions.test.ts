@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   discardInboxPatrolExperiment: vi.fn(),
   reviewPersonalCandidate: vi.fn(),
   candidateFindFirst: vi.fn(),
+  recordPersonalOutcome: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -71,6 +72,9 @@ vi.mock('@/lib/personal-inbox-patrol', () => ({
 vi.mock('@/lib/personal-candidate-review', () => ({
   reviewPersonalCandidate: mocks.reviewPersonalCandidate,
 }))
+vi.mock('@/lib/personal-flywheel', () => ({
+  recordPersonalOutcome: mocks.recordPersonalOutcome,
+}))
 
 import { buildPersonalActions, executePersonalAction } from '@/lib/personal-actions'
 
@@ -109,6 +113,7 @@ function mockInsights(options: {
   delivered?: boolean
   riskLevel?: 'none' | 'watch' | 'risk'
   message?: string
+  preferenceMemory?: unknown
 } = {}) {
   const insights = {
     dailyPlan: {
@@ -161,6 +166,7 @@ function mockInsights(options: {
         metrics: [],
       },
     },
+    ...(options.preferenceMemory ? { preferenceMemory: options.preferenceMemory } : {}),
   }
   mocks.buildPersonalInsights.mockResolvedValue(insights)
   return insights
@@ -208,6 +214,28 @@ function block(overrides: Record<string, unknown> = {}) {
   }
 }
 
+function preferenceMemory(signals: Array<Record<string, unknown>>) {
+  return {
+    generatedAt: now.toISOString(),
+    windowDays: 30,
+    summary: '已从行为与反馈形成 1 条带置信度的偏好信号',
+    signals: signals.map((signal) => ({
+      id: 'density:concise',
+      kind: 'plan_density',
+      label: '计划密度',
+      statement: '最近「精简」计划完成率 100%（4/4），高于「标准」的 25%',
+      status: 'positive',
+      confidence: 69,
+      sampleSize: 4,
+      supportRate: 100,
+      evidence: [],
+      needsClarification: false,
+      ...signal,
+    })),
+    clarifications: [],
+  }
+}
+
 describe('personal next actions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -244,6 +272,7 @@ describe('personal next actions', () => {
       datasetVersion: 2,
       advanced: true,
     })
+    mocks.recordPersonalOutcome.mockResolvedValue({ id: 'candidate-1' })
     mocks.rollbackInboxPatrolPolicy.mockResolvedValue({
       version: 4,
       enabled: true,
@@ -311,6 +340,61 @@ describe('personal next actions', () => {
     const plan = await buildPersonalActions('agent-1', { now })
 
     expect(plan.actions.some((action) => action.kind === 'daily_plan_density')).toBe(false)
+  })
+
+  it('suggests preference-evidence plan adjustments with confidence and signal ids', async () => {
+    mockInsights({
+      preferenceMemory: preferenceMemory([
+        { id: 'density:concise', suggestion: { density: 'concise' } },
+      ]),
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'daily_plan_preference')
+
+    expect(action).toEqual(expect.objectContaining({
+      id: 'daily-plan-preference:concise:50',
+      key: 'daily_plan_preference:concise:50',
+      priority: 'medium',
+      method: 'PUT',
+      endpoint: '/api/agents/agent-1/personal/daily-plan/prefs',
+    }))
+    expect(action?.detail).toContain('最近「精简」计划完成率 100%')
+    expect(action?.body).toEqual({
+      ...dailyConfig(),
+      density: 'concise',
+      focusMinutes: 50,
+      preferenceSignalIds: ['density:concise'],
+      planConfidence: 69,
+    })
+  })
+
+  it('ignores low-confidence or non-positive preference signals', async () => {
+    mockInsights({
+      preferenceMemory: preferenceMemory([
+        { id: 'density:concise', suggestion: { density: 'concise' }, confidence: 59 },
+        { id: 'focus:25', kind: 'plan_focus', suggestion: { focusMinutes: 25 }, status: 'mixed' },
+      ]),
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+
+    expect(plan.actions.some((action) => action.kind === 'daily_plan_preference')).toBe(false)
+  })
+
+  it('lets weekly risk density reduction win over preference evidence', async () => {
+    mockInsights({
+      riskLevel: 'risk',
+      message: '本周完成率下降明显',
+      preferenceMemory: preferenceMemory([
+        { id: 'density:concise', suggestion: { density: 'concise' } },
+      ]),
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+
+    expect(plan.actions.some((action) => action.kind === 'daily_plan_density')).toBe(true)
+    expect(plan.actions.some((action) => action.kind === 'daily_plan_preference')).toBe(false)
   })
 
   it('derives retry, confirm, and advance actions while skipping running goals', async () => {
@@ -1218,6 +1302,44 @@ describe('personal next actions', () => {
       reason: 'not_available',
       message: '该建议已失效或处于延后状态',
     })
+  })
+
+  it('executes a preference-evidence plan adjustment and records the RSI outcome', async () => {
+    mockInsights({
+      preferenceMemory: preferenceMemory([
+        { id: 'density:concise', suggestion: { density: 'concise' } },
+      ]),
+    })
+
+    const outcome = await executePersonalAction(
+      'agent-1',
+      'daily-plan-preference:concise:50',
+      { now }
+    )
+
+    expect(outcome).toEqual(expect.objectContaining({
+      ok: true,
+      kind: 'daily_plan_preference',
+      result: {
+        config: dailyConfig({ density: 'concise', focusMinutes: 50 }),
+      },
+    }))
+    expect(mocks.saveDailyPlanConfig).toHaveBeenCalledWith('user-1', dailyConfig({
+      density: 'concise',
+      focusMinutes: 50,
+    }))
+    expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
+      agentId: 'agent-1',
+      source: 'preference_plan_applied',
+      category: 'personal_preference_memory',
+      sourceId: `agent-1:${TODAY}:standard:50->concise:50`,
+      outcome: expect.objectContaining({
+        from: { density: 'standard', focusMinutes: 50 },
+        to: { density: 'concise', focusMinutes: 50 },
+        signalIds: ['density:concise'],
+        planConfidence: 69,
+      }),
+    }))
   })
 
   it('executes density, goal, schedule, and inbox actions through domain helpers', async () => {

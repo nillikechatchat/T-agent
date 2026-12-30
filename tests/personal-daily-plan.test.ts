@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   isQuietHours: vi.fn(),
   resolveAgentQuietHours: vi.fn(),
   resolveConfig: vi.fn(),
+  preferenceMemory: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -31,6 +32,9 @@ vi.mock('@/lib/personal-schedule', () => ({
 vi.mock('@/lib/personal-quiet-hours', () => ({
   isQuietHours: mocks.isQuietHours,
   resolveAgentQuietHours: mocks.resolveAgentQuietHours,
+}))
+vi.mock('@/lib/personal-preference-memory', () => ({
+  buildPersonalPreferenceMemory: mocks.preferenceMemory,
 }))
 vi.mock('@/lib/personal-daily-plan-prefs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/personal-daily-plan-prefs')>()
@@ -86,6 +90,67 @@ describe('personal daily plan delivery', () => {
         { id: 'busy-1', kind: 'busy', title: '产品评审', minutes: 60 },
       ],
     })
+    mocks.preferenceMemory.mockResolvedValue({
+      generatedAt: localDate(8).toISOString(),
+      windowDays: 30,
+      summary: '已从行为与反馈形成 2 条带置信度的偏好信号',
+      signals: [
+        {
+          id: 'density:standard',
+          kind: 'plan_density',
+          label: '计划密度',
+          statement: '最近「标准」计划完成率 75%（3/4）',
+          status: 'positive',
+          confidence: 69,
+          sampleSize: 8,
+          supportRate: 75,
+          evidence: [],
+          needsClarification: false,
+          suggestion: { density: 'standard' },
+        },
+        {
+          id: 'focus:50',
+          kind: 'plan_focus',
+          label: '专注时长',
+          statement: '最近 50 分钟专注完成率 75%（3/4）',
+          status: 'positive',
+          confidence: 69,
+          sampleSize: 8,
+          supportRate: 75,
+          evidence: [],
+          needsClarification: false,
+          suggestion: { focusMinutes: 50 },
+        },
+        {
+          id: 'patrol:autonomy',
+          kind: 'patrol_autonomy',
+          label: '巡检自主度',
+          statement: '巡检自动应用 3 条，待确认 3 条',
+          status: 'mixed',
+          confidence: 49,
+          sampleSize: 6,
+          supportRate: 50,
+          evidence: [],
+          needsClarification: true,
+        },
+      ],
+      clarifications: [
+        {
+          id: 'density:standard',
+          signalId: 'density:standard',
+          question: '是否希望把「标准」设为默认密度？',
+          reason: '最近「标准」计划完成率 75%（3/4）（置信度 69%）',
+          confidence: 69,
+        },
+        {
+          id: 'patrol:autonomy',
+          signalId: 'patrol:autonomy',
+          question: '巡检建议的自动应用与待确认比例接近，是否全部先确认？',
+          reason: '巡检自动应用 3 条，待确认 3 条（置信度 49%）',
+          confidence: 49,
+        },
+      ],
+    })
   })
 
   it('delivers the morning plan into the inbox with idempotent key', async () => {
@@ -133,6 +198,34 @@ describe('personal daily plan delivery', () => {
         doneCount: 0,
         skipCount: 0,
       },
+      planConfidence: 69,
+      preferenceSignals: [
+        {
+          id: 'density:standard',
+          kind: 'plan_density',
+          label: '计划密度',
+          status: 'positive',
+          confidence: 69,
+          sampleSize: 8,
+          statement: '最近「标准」计划完成率 75%（3/4）',
+        },
+        {
+          id: 'focus:50',
+          kind: 'plan_focus',
+          label: '专注时长',
+          status: 'positive',
+          confidence: 69,
+          sampleSize: 8,
+          statement: '最近 50 分钟专注完成率 75%（3/4）',
+        },
+      ],
+      clarification: {
+        id: 'density:standard',
+        signalId: 'density:standard',
+        question: '是否希望把「标准」设为默认密度？',
+        reason: '最近「标准」计划完成率 75%（3/4）（置信度 69%）',
+        confidence: 69,
+      },
       focusBlockCount: 1,
       briefAttentionCount: 2,
     })
@@ -140,6 +233,9 @@ describe('personal daily plan delivery', () => {
     expect(content.dateKey).toBe('2026-12-30')
     expect(content.density).toBe('standard')
     expect(content.adaptation.applied).toBe(false)
+    expect(content.planConfidence).toBe(69)
+    expect(content.preferenceSignals).toHaveLength(2)
+    expect(content.clarifications).toEqual([expect.objectContaining({ signalId: 'density:standard' })])
     expect(content.brief).toBeDefined()
     expect(content.schedule).toBeDefined()
   })

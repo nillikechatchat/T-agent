@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import {
   AlertTriangle,
+  BrainCircuit,
   CalendarClock,
   CheckCircle2,
   Clock3,
@@ -380,7 +381,28 @@ interface TodayPlanStatus {
   id: string
   status: string
   priority: string
+  planConfidence?: number | null
+  preferenceSignals?: TodayPlanPreferenceSignal[]
+  clarification?: TodayPlanClarification | null
   feedback: { action: string; note: string } | null
+}
+
+interface TodayPlanPreferenceSignal {
+  id: string
+  kind: string
+  label: string
+  status: string
+  confidence: number
+  sampleSize: number
+  statement: string
+}
+
+interface TodayPlanClarification {
+  id: string
+  signalId?: string
+  question: string
+  reason: string
+  confidence: number
 }
 
 interface ScheduleRulesConfig {
@@ -477,6 +499,31 @@ interface PersonalInsights {
     byCategory: Array<{ category: string; count: number }>
     recent: Array<{ id: string; category: string; source: string; summary: string; createdAt: string }>
   }
+  preferenceMemory?: {
+    generatedAt: string
+    windowDays: number
+    summary: string
+    signals: Array<{
+      id: string
+      kind: string
+      label: string
+      statement: string
+      status: 'positive' | 'negative' | 'mixed' | 'insufficient'
+      confidence: number
+      sampleSize: number
+      supportRate: number
+      evidence: Array<{ source: string; summary: string; count?: number; at?: string }>
+      needsClarification: boolean
+      suggestion?: { density?: string; focusMinutes?: number }
+    }>
+    clarifications: Array<{
+      id: string
+      signalId: string
+      question: string
+      reason: string
+      confidence: number
+    }>
+  }
   insights: string[]
 }
 
@@ -543,6 +590,12 @@ const PATROL_RECOMMENDATION_LABEL: Record<string, string> = {
   balanced: '当前自动应用覆盖平稳',
   insufficient_data: '样本不足，继续积累巡检记录',
   policy_disabled: '自动应用策略尚未开启',
+}
+const PREFERENCE_STATUS_LABEL: Record<string, string> = {
+  positive: '倾向支持',
+  negative: '倾向反对',
+  mixed: '证据混合',
+  insufficient: '样本不足',
 }
 const AUTONOMY_LABEL = { suggest: '只建议', confirm: '确认后推进', autonomous: '后台自主推进' }
 const INBOX_TRIAGE_ACTION_LABEL: Record<InboxTriaged['actionType'], string> = {
@@ -2129,6 +2182,67 @@ export function PersonalView() {
         </section>
       )}
 
+      {insights?.preferenceMemory
+        && (insights.preferenceMemory.signals.length > 0 || insights.preferenceMemory.clarifications.length > 0) && (
+        <section>
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <BrainCircuit className="h-4 w-4 text-violet-500" />
+                偏好因果记忆
+              </CardTitle>
+              <CardDescription>
+                最近 {insights.preferenceMemory.windowDays} 天 · 由每日计划反馈、周复盘、巡检与明确纠正推导，不修改用户明文设定
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <p className="text-xs text-muted-foreground">{insights.preferenceMemory.summary}</p>
+              {insights.preferenceMemory.signals.slice(0, 5).map((signal) => (
+                <div key={signal.id} className="rounded-md border border-border/60 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className="h-4 px-1.5 text-[9px]">{signal.label}</Badge>
+                    <Badge
+                      variant={signal.status === 'negative' ? 'destructive' : 'outline'}
+                      className={cn(
+                        'h-4 px-1.5 text-[9px]',
+                        signal.status === 'positive' && 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400',
+                        signal.status === 'mixed' && 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                      )}
+                    >
+                      {PREFERENCE_STATUS_LABEL[signal.status] || signal.status} · {signal.confidence}%
+                    </Badge>
+                    <span className="text-[10px] text-muted-foreground">
+                      样本 {signal.sampleSize} · 支持率 {signal.supportRate}%
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs">{signal.statement}</p>
+                  {signal.evidence.length > 0 && (
+                    <div className="mt-1 space-y-0.5">
+                      {signal.evidence.slice(0, 3).map((evidence, index) => (
+                        <p key={`${signal.id}-evidence-${index}`} className="text-[10px] text-muted-foreground">
+                          · {evidence.summary}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {insights.preferenceMemory.clarifications.length > 0 && (
+                <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2">
+                  <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">待主动澄清</p>
+                  {insights.preferenceMemory.clarifications.map((clarification) => (
+                    <div key={clarification.id} className="mt-1 text-[11px]">
+                      <p>{clarification.question}</p>
+                      <p className="text-[10px] text-muted-foreground">{clarification.reason}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </section>
+      )}
+
       {nextActions.length > 0 && (
         <section>
           <Card>
@@ -2253,6 +2367,37 @@ export function PersonalView() {
                         跳过
                       </Button>
                     </div>
+                  )}
+                </div>
+              )}
+              {todayPlan?.plan && (
+                (todayPlan.plan.preferenceSignals?.length ?? 0) > 0
+                || todayPlan.plan.clarification
+                || typeof todayPlan.plan.planConfidence === 'number'
+              ) && (
+                <div className="space-y-1.5 rounded-lg border border-border/60 bg-background/40 p-3 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">计划来源置信度</span>
+                    {typeof todayPlan.plan.planConfidence === 'number' && (
+                      <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                        {todayPlan.plan.planConfidence}%
+                      </Badge>
+                    )}
+                    {(todayPlan.plan.preferenceSignals || []).map((signal) => (
+                      <Badge key={signal.id} variant="outline" className="h-4 px-1.5 text-[9px]">
+                        {signal.label} · {PREFERENCE_STATUS_LABEL[signal.status] || signal.status} · 样本 {signal.sampleSize}
+                      </Badge>
+                    ))}
+                  </div>
+                  {(todayPlan.plan.preferenceSignals || []).slice(0, 2).map((signal) => (
+                    <p key={`${signal.id}-statement`} className="text-muted-foreground">
+                      {signal.statement}
+                    </p>
+                  ))}
+                  {todayPlan.plan.clarification && (
+                    <p className="text-amber-600 dark:text-amber-400">
+                      待澄清：{todayPlan.plan.clarification.question}
+                    </p>
                   )}
                 </div>
               )}

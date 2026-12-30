@@ -1243,3 +1243,103 @@ pub fn evaluatePersonalPatrolExperiment(
     qualityDelta,
   }
 }
+
+///|
+pub(all) struct PersonalPreferenceEvidenceItem {
+  id : String
+  supports : Int32
+  contradicts : Int32
+  explicit : Bool
+}
+
+///|
+pub(all) struct PersonalPreferenceEvidenceInput {
+  items : Array[PersonalPreferenceEvidenceItem]
+}
+
+///|
+pub(all) struct PersonalPreferenceEvidenceScore {
+  id : String
+  supports : Int32
+  contradicts : Int32
+  total : Int32
+  supportRate : Int32
+  confidence : Int32
+  status : String
+  needsClarification : Bool
+}
+
+///|
+pub fn scorePersonalPreferenceEvidence(
+  input : PersonalPreferenceEvidenceInput,
+) -> Array[PersonalPreferenceEvidenceScore] {
+  let scores : Array[PersonalPreferenceEvidenceScore] = []
+  for raw in input.items {
+    if scores.length() >= 64 {
+      break
+    }
+    if raw.id.is_empty() {
+      continue
+    }
+    let supports = clampInt(raw.supports, 0, 1_000_000)
+    let contradicts = clampInt(raw.contradicts, 0, 1_000_000)
+    let total = supports + contradicts
+    if total <= 0 {
+      scores.push({
+        id: raw.id,
+        supports: 0,
+        contradicts: 0,
+        total: 0,
+        supportRate: 0,
+        confidence: 0,
+        status: "insufficient",
+        needsClarification: false,
+      })
+      continue
+    }
+    let supportRate = (supports * 100 + total / 2) / total
+    let margin = if supports >= contradicts {
+      supports - contradicts
+    } else {
+      contradicts - supports
+    }
+    let agreement = (margin * 100 + total / 2) / total
+    let base = if total >= 6 {
+      90
+    } else {
+      25 + total * 12
+    }
+    let explicitBonus = if raw.explicit {
+      8
+    } else {
+      0
+    }
+    let confidence = clampInt(
+      base * (55 + agreement * 45 / 100) / 100 + explicitBonus,
+      0,
+      95,
+    )
+    let status = if total < 2 {
+      "insufficient"
+    } else if supportRate >= 70 {
+      "positive"
+    } else if supportRate <= 30 {
+      "negative"
+    } else {
+      "mixed"
+    }
+    let needsClarification = total >= 2 &&
+      (status == "mixed" || (raw.explicit && supportRate < 60))
+    scores.push({
+      id: raw.id,
+      supports,
+      contradicts,
+      total,
+      supportRate,
+      confidence,
+      status,
+      needsClarification,
+    })
+  }
+  scores
+}

@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { buildPersonalPreferenceMemory } from '@/lib/personal-preference-memory'
 
 export interface PersonalBriefItem {
   id: string
@@ -225,7 +226,7 @@ export async function buildPersonalContext(
   const maxGoals = Math.min(20, Math.max(1, Math.floor(options.maxGoals ?? 6)))
   const maxInbox = Math.min(30, Math.max(1, Math.floor(options.maxInbox ?? 8)))
 
-  const [brief, goals, inbox] = await Promise.all([
+  const [brief, goals, inbox, preferenceMemory] = await Promise.all([
     buildPersonalBrief(agentId, { now, windowHours: options.windowHours }),
     db.personalGoal.findMany({
       where: { agentId, status: { in: ['active', 'waiting_user', 'paused'] } },
@@ -239,6 +240,7 @@ export async function buildPersonalContext(
       select: { id: true, title: true, source: true, priority: true, status: true, summary: true },
       take: maxInbox,
     }),
+    buildPersonalPreferenceMemory(agentId, { now, windowDays: 30 }).catch(() => null),
   ])
 
   const lines: string[] = ['## Personal Agent 当前状态（实时，按需使用，不要逐条复述）']
@@ -263,6 +265,20 @@ export async function buildPersonalContext(
     lines.push('### 待处理收件箱')
     for (const item of inbox) {
       lines.push(`- [${item.source}/${item.priority}/${item.status}] ${item.title}${item.summary ? `：${item.summary.slice(0, 160)}` : ''}`)
+    }
+  }
+  if (preferenceMemory && preferenceMemory.signals.length > 0) {
+    lines.push('### 偏好因果记忆（由行为与反馈推导，非用户明文设定）')
+    for (const signal of preferenceMemory.signals.slice(0, 3)) {
+      lines.push(
+        `- [${signal.kind}/${signal.status}/置信度 ${signal.confidence}%/样本 ${signal.sampleSize}] ${signal.statement}`
+      )
+    }
+    if (preferenceMemory.clarifications.length > 0) {
+      lines.push('### 待澄清（与当前请求相关时先问用户确认）')
+      for (const clarification of preferenceMemory.clarifications.slice(0, 2)) {
+        lines.push(`- ${clarification.question}（${clarification.reason}）`)
+      }
     }
   }
   lines.push('使用规则：涉及发送、购买、删除或权限变更时仍必须先请求用户确认；不要声称未实际完成的操作已经完成。')

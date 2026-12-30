@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   memoryBlockFindMany: vi.fn(),
   personalGoalFindMany: vi.fn(),
   personalInboxFindMany: vi.fn(),
+  buildPersonalPreferenceMemory: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -20,6 +21,9 @@ vi.mock('@/lib/db', () => ({
     personalGoal: { findMany: mocks.personalGoalFindMany },
     personalInboxItem: { findMany: mocks.personalInboxFindMany },
   },
+}))
+vi.mock('@/lib/personal-preference-memory', () => ({
+  buildPersonalPreferenceMemory: mocks.buildPersonalPreferenceMemory,
 }))
 
 import { buildPersonalBrief, buildPersonalContext } from '@/lib/personal-agent'
@@ -102,6 +106,31 @@ describe('personal agent brief', () => {
         occurredAt: new Date('2026-12-12T06:30:00.000Z'),
       },
     ])
+    mocks.buildPersonalPreferenceMemory.mockResolvedValue({
+      generatedAt: now.toISOString(),
+      windowDays: 30,
+      summary: '已从行为与反馈形成 1 条带置信度的偏好信号',
+      signals: [{
+        id: 'density:standard',
+        kind: 'plan_density',
+        label: '计划密度',
+        statement: '最近「标准」计划完成率 75%（3/4）',
+        status: 'positive',
+        confidence: 69,
+        sampleSize: 4,
+        supportRate: 75,
+        evidence: [],
+        needsClarification: true,
+        clarificationQuestion: '是否希望把标准设为默认密度？',
+      }],
+      clarifications: [{
+        id: 'density:standard',
+        signalId: 'density:standard',
+        question: '是否希望把「标准」设为默认密度？',
+        reason: '最近「标准」计划完成率 75%（3/4）（置信度 69%）',
+        confidence: 69,
+      }],
+    })
   })
 
   it('builds a prioritized personal brief from isolated agent data', async () => {
@@ -149,6 +178,10 @@ describe('personal agent brief', () => {
     expect(context).toContain('提交周报')
     expect(context).toContain('活跃长期目标')
     expect(context).toContain('待处理收件箱')
+    expect(context).toContain('偏好因果记忆（由行为与反馈推导，非用户明文设定）')
+    expect(context).toContain('[plan_density/positive/置信度 69%/样本 4]')
+    expect(context).toContain('待澄清（与当前请求相关时先问用户确认）')
+    expect(context).toContain('是否希望把「标准」设为默认密度？')
     expect(context).toContain('必须先请求用户确认')
   })
 })

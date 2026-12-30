@@ -706,3 +706,32 @@ test "personal patrol experiment expires without a decision" {
   assert_eq(notExpired.remainingDays, 1)
   assert_false(notExpired.expired)
 }
+
+///|
+test "personal preference evidence scores support, confidence, and clarification" {
+  let scores = @constraint.scorePersonalPreferenceEvidence({
+    items: [
+      { id: "density:concise", supports: 4, contradicts: 1, explicit: false },
+      { id: "focus:50", supports: 5, contradicts: 0, explicit: true },
+      { id: "density:standard", supports: 2, contradicts: 2, explicit: false },
+      { id: "patrol:autonomy", supports: 1, contradicts: 0, explicit: false },
+      { id: "", supports: 4, contradicts: 0, explicit: false },
+    ],
+  })
+  assert_eq(scores.length(), 4)
+  assert_eq(scores[0].id, "density:concise")
+  assert_eq(scores[0].total, 5)
+  assert_eq(scores[0].supportRate, 80)
+  assert_eq(scores[0].confidence, 69)
+  assert_eq(scores[0].status, "positive")
+  assert_false(scores[0].needsClarification)
+  assert_eq(scores[1].confidence, 93)
+  assert_eq(scores[1].status, "positive")
+  assert_eq(scores[2].supportRate, 50)
+  assert_eq(scores[2].confidence, 40)
+  assert_eq(scores[2].status, "mixed")
+  assert_true(scores[2].needsClarification)
+  assert_eq(scores[3].status, "insufficient")
+  assert_eq(scores[3].confidence, 37)
+  assert_false(scores[3].needsClarification)
+}

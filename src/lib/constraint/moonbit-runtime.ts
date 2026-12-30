@@ -159,6 +159,30 @@ export type MoonBitPersonalDailyPlanAdaptation = {
   reason: 'skip_streak' | 'done_streak' | 'balanced'
 }
 
+export type MoonBitPreferenceEvidenceStatus =
+  | 'positive'
+  | 'negative'
+  | 'mixed'
+  | 'insufficient'
+
+export type MoonBitPreferenceEvidenceItem = {
+  id: string
+  supports: number
+  contradicts: number
+  explicit: boolean
+}
+
+export type MoonBitPreferenceEvidenceScore = {
+  id: string
+  supports: number
+  contradicts: number
+  total: number
+  supportRate: number
+  confidence: number
+  status: MoonBitPreferenceEvidenceStatus
+  needsClarification: boolean
+}
+
 export type MoonBitInboxPushCandidate = {
   id: string
   priority: string
@@ -253,6 +277,7 @@ type MoonBitConstraintBridge = {
   recommendPatrolPolicy: (inputJson: string) => string
   evaluatePatrolPolicyVersions: (inputJson: string) => string
   evaluatePatrolExperiment: (inputJson: string) => string
+  scorePreferenceEvidence: (inputJson: string) => string
 }
 
 declare global {
@@ -860,6 +885,49 @@ export function evaluatePatrolPolicyExperimentWithMoonBit(input: {
     adoptionDelta: Math.round(Number(record.adoptionDelta)),
     qualityDelta: Math.round(Number(record.qualityDelta)),
   }
+}
+
+const PREFERENCE_EVIDENCE_STATUSES: readonly MoonBitPreferenceEvidenceStatus[] = [
+  'positive',
+  'negative',
+  'mixed',
+  'insufficient',
+]
+
+export function scorePersonalPreferenceEvidenceWithMoonBit(
+  items: MoonBitPreferenceEvidenceItem[]
+): MoonBitPreferenceEvidenceScore[] {
+  const output = getMoonBitBridge().scorePreferenceEvidence(JSON.stringify({ items }))
+  const parsed: unknown = JSON.parse(output)
+  if (!Array.isArray(parsed)) {
+    throw new Error('MoonBit personal runtime returned invalid preference evidence scores')
+  }
+  return parsed.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error('MoonBit personal runtime returned invalid preference evidence score')
+    }
+    const record = entry as Record<string, unknown>
+    const numericFields = ['supports', 'contradicts', 'total', 'supportRate', 'confidence'] as const
+    if (
+      typeof record.id !== 'string'
+      || !record.id
+      || !(PREFERENCE_EVIDENCE_STATUSES as readonly string[]).includes(String(record.status))
+      || typeof record.needsClarification !== 'boolean'
+      || numericFields.some((field) => !Number.isFinite(Number(record[field])))
+    ) {
+      throw new Error('MoonBit personal runtime returned invalid preference evidence score fields')
+    }
+    return {
+      id: record.id,
+      supports: Math.max(0, Math.round(Number(record.supports))),
+      contradicts: Math.max(0, Math.round(Number(record.contradicts))),
+      total: Math.max(0, Math.round(Number(record.total))),
+      supportRate: Math.min(100, Math.max(0, Math.round(Number(record.supportRate)))),
+      confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
+      status: record.status as MoonBitPreferenceEvidenceStatus,
+      needsClarification: record.needsClarification,
+    }
+  })
 }
 
 const INBOX_PATROL_PRIORITY_VALUES: readonly InboxPatrolPriority[] = [

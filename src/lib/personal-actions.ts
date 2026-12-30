@@ -34,12 +34,14 @@ import {
 import { buildPersonalInsights } from '@/lib/personal-insights'
 import { acceptScheduleBlock, buildPersonalSchedule } from '@/lib/personal-schedule'
 import { rankPersonalActionsWithMoonBit } from '@/lib/constraint/moonbit-runtime'
+import { recordPersonalOutcome } from '@/lib/personal-flywheel'
 
 export type PersonalActionPriority = 'urgent' | 'high' | 'medium' | 'low'
 
 export type PersonalActionKind =
   | 'daily_plan'
   | 'daily_plan_density'
+  | 'daily_plan_preference'
   | 'goal_advance'
   | 'goal_retry'
   | 'goal_confirm'
@@ -377,6 +379,52 @@ export async function buildPersonalActions(
         method: 'PUT',
         endpoint: `/api/agents/${agentId}/personal/daily-plan/prefs`,
         body: { ...dailyConfig, ...next },
+        target: {},
+      })
+    }
+  }
+
+  if (dailyConfig) {
+    const hasDensityAction = actions.some((action) => action.kind === 'daily_plan_density')
+    const preferenceSignals = (insights.preferenceMemory?.signals ?? []).filter((signal) => (
+      (signal.kind === 'plan_density' || signal.kind === 'plan_focus')
+      && signal.status === 'positive'
+      && signal.confidence >= 60
+    ))
+    const densitySignal = hasDensityAction
+      ? undefined
+      : preferenceSignals.find((signal) => (
+          signal.suggestion?.density && signal.suggestion.density !== dailyConfig.density
+        ))
+    const focusSignal = preferenceSignals.find((signal) => (
+      typeof signal.suggestion?.focusMinutes === 'number'
+      && signal.suggestion.focusMinutes !== dailyConfig.focusMinutes
+    ))
+    if (densitySignal || focusSignal) {
+      const usedSignals = [densitySignal, focusSignal]
+        .filter((signal): signal is NonNullable<typeof signal> => Boolean(signal))
+      const nextDensity = densitySignal?.suggestion?.density ?? dailyConfig.density
+      const nextFocusMinutes = focusSignal?.suggestion?.focusMinutes ?? dailyConfig.focusMinutes
+      const minConfidence = Math.min(...usedSignals.map((signal) => signal.confidence))
+      const changes: string[] = []
+      if (densitySignal) changes.push(`密度 ${dailyConfig.density} → ${nextDensity}`)
+      if (focusSignal) changes.push(`专注 ${dailyConfig.focusMinutes} → ${nextFocusMinutes} 分钟`)
+      push({
+        id: `daily-plan-preference:${nextDensity}:${nextFocusMinutes}`,
+        key: `daily_plan_preference:${nextDensity}:${nextFocusMinutes}`,
+        kind: 'daily_plan_preference',
+        title: '按偏好证据调整每日计划',
+        detail: `依据 ${usedSignals.length} 条偏好信号（最低置信度 ${minConfidence}%）：${usedSignals.map((signal) => signal.statement).join('；')}。调整：${changes.join('，')}。`,
+        priority: 'medium',
+        method: 'PUT',
+        endpoint: `/api/agents/${agentId}/personal/daily-plan/prefs`,
+        body: {
+          ...dailyConfig,
+          density: nextDensity,
+          focusMinutes: nextFocusMinutes,
+          preferenceSignalIds: usedSignals.map((signal) => signal.id),
+          planConfidence: minConfidence,
+        },
         target: {},
       })
     }
@@ -767,6 +815,50 @@ export async function executePersonalAction(
       ...current,
       ...lowerDensityConfig(current),
     })
+    return { ok: true, actionId, kind: action.kind, result: { config: saved } }
+  }
+
+  if (action.kind === 'daily_plan_preference') {
+    const agent = await db.agent.findUnique({
+      where: { id: agentId },
+      select: { createdBy: true },
+    })
+    if (!agent?.createdBy) return executionFailure('找不到智能体所有者')
+    const current = await loadDailyPlanConfig(agent.createdBy)
+    const rawDensity = action.body.density
+    const density = typeof rawDensity === 'string'
+      && DENSITY_LADDER.includes(rawDensity as DailyPlanDensity)
+      ? rawDensity as DailyPlanDensity
+      : current.density
+    const rawFocus = action.body.focusMinutes
+    const focusMinutes = typeof rawFocus === 'number' && Number.isFinite(rawFocus)
+      ? Math.min(180, Math.max(10, Math.round(rawFocus)))
+      : current.focusMinutes
+    if (density === current.density && focusMinutes === current.focusMinutes) {
+      return executionFailure('偏好调整与当前设置一致')
+    }
+    const saved = await saveDailyPlanConfig(agent.createdBy, { ...current, density, focusMinutes })
+    const signalIds = Array.isArray(action.body.preferenceSignalIds)
+      ? action.body.preferenceSignalIds.filter((value): value is string => typeof value === 'string')
+      : []
+    const planConfidence = typeof action.body.planConfidence === 'number'
+      && Number.isFinite(action.body.planConfidence)
+      ? Math.round(action.body.planConfidence)
+      : null
+    await recordPersonalOutcome({
+      agentId,
+      source: 'preference_plan_applied',
+      sourceId: `${agentId}:${localDateKey(now)}:${current.density}:${current.focusMinutes}->${saved.density}:${saved.focusMinutes}`,
+      inputSummary: `按偏好证据调整每日计划 ${localDateKey(now)}：${current.density} ${current.focusMinutes} 分钟 → ${saved.density} ${saved.focusMinutes} 分钟（信号 ${signalIds.join(',') || 'none'}）`,
+      category: 'personal_preference_memory',
+      outcome: {
+        dateKey: localDateKey(now),
+        from: { density: current.density, focusMinutes: current.focusMinutes },
+        to: { density: saved.density, focusMinutes: saved.focusMinutes },
+        signalIds,
+        planConfidence,
+      },
+    }).catch(() => {})
     return { ok: true, actionId, kind: action.kind, result: { config: saved } }
   }
 

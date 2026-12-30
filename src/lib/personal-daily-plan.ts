@@ -3,6 +3,7 @@ import { buildPersonalBrief } from '@/lib/personal-agent'
 import { buildPersonalSchedule } from '@/lib/personal-schedule'
 import { dispatchPersonalPush } from '@/lib/personal-push'
 import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
+import { buildPersonalPreferenceMemory } from '@/lib/personal-preference-memory'
 import {
   adaptDailyPlanConfig,
   clockToMinutes,
@@ -106,10 +107,39 @@ export async function pushDailyPlanForAgent(
   const adaptation = adaptDailyPlanConfig(config, recentActions)
   const effectiveDensity = adaptation.density
   const effectiveFocusMinutes = adaptation.focusMinutes
-  const [brief, schedule] = await Promise.all([
+  const [brief, schedule, preferenceMemory] = await Promise.all([
     buildPersonalBrief(agentId, { now, windowHours: 24 }),
     buildPersonalSchedule(agentId, { now, days: 1, focusMinutes: effectiveFocusMinutes }),
+    buildPersonalPreferenceMemory(agentId, { now, windowDays: 30 }).catch(() => null),
   ])
+  const planPreferenceSignals = (preferenceMemory?.signals ?? [])
+    .filter((signal) => (
+      signal.kind === 'plan_density'
+      || signal.kind === 'plan_focus'
+      || signal.kind === 'schedule_acceptance'
+    ))
+    .filter((signal) => signal.status !== 'insufficient')
+    .slice(0, 3)
+  const planConfidence = planPreferenceSignals.length > 0
+    ? Math.round(
+        planPreferenceSignals.reduce((total, signal) => total + signal.confidence, 0)
+        / planPreferenceSignals.length
+      )
+    : null
+  const preferenceSignals = planPreferenceSignals.map((signal) => ({
+    id: signal.id,
+    kind: signal.kind,
+    label: signal.label,
+    status: signal.status,
+    confidence: signal.confidence,
+    sampleSize: signal.sampleSize,
+    statement: signal.statement,
+  }))
+  const planSignalIds = new Set(planPreferenceSignals.map((signal) => signal.id))
+  const clarifications = (preferenceMemory?.clarifications ?? [])
+    .filter((entry) => planSignalIds.has(entry.signalId))
+    .slice(0, 2)
+  const clarification = clarifications[0] ?? null
   const focusBlocks = schedule.blocks.filter((block) => block.kind === 'focus')
   const urgentSignals = brief.counts.pendingApprovals
     + brief.counts.overdueTasks
@@ -146,6 +176,9 @@ export async function pushDailyPlanForAgent(
     generatedAt: now.toISOString(),
     density: effectiveDensity,
     adaptation,
+    preferenceSignals,
+    planConfidence,
+    clarifications,
     brief: contentBrief,
     schedule: contentSchedule,
   }).slice(0, 50000)
@@ -163,6 +196,9 @@ export async function pushDailyPlanForAgent(
       doneCount: adaptation.doneCount,
       skipCount: adaptation.skipCount,
     },
+    planConfidence,
+    preferenceSignals,
+    clarification,
     focusBlockCount: focusBlocks.length,
     briefAttentionCount: brief.attention.length,
   })

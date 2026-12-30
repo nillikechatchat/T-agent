@@ -7,6 +7,7 @@ export type PersonalOutcomeSource =
   | 'inbox_converted'
   | 'review_negative'
   | 'daily_plan_feedback'
+  | 'preference_plan_applied'
   | 'inbox_patrol_applied'
   | 'patrol_experiment_decided'
 

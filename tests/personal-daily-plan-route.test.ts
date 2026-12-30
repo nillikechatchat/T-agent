@@ -134,7 +134,68 @@ describe('personal daily plan route', () => {
       id: 'item-1',
       status: 'done',
       priority: 'high',
+      planConfidence: null,
+      preferenceSignals: [],
+      clarification: null,
       feedback: { action: 'done', note: '很好' },
+    })
+  })
+
+  it('GET exposes plan confidence, preference signals and clarification', async () => {
+    inboxDb.findUnique.mockResolvedValue({
+      id: 'item-2',
+      status: 'unread',
+      priority: 'medium',
+      metadata: JSON.stringify({
+        type: 'daily_plan',
+        dateKey: '2026-12-30',
+        planConfidence: 69,
+        preferenceSignals: [{
+          id: 'density:standard',
+          kind: 'plan_density',
+          label: '计划密度',
+          status: 'positive',
+          confidence: 69,
+          sampleSize: 8,
+          statement: '最近「标准」计划完成率 75%（3/4）',
+          extra: 'ignored',
+        }],
+        clarification: {
+          id: 'density:standard',
+          signalId: 'density:standard',
+          question: '是否希望把「标准」设为默认密度？',
+          reason: '最近「标准」计划完成率 75%（3/4）（置信度 69%）',
+          confidence: 69,
+        },
+      }),
+    })
+    const response = await getTodayPlan(
+      request('/api/agents/agent-1/personal/daily-plan'),
+      params()
+    )
+    const body = await response.json()
+    expect(body.plan).toEqual({
+      id: 'item-2',
+      status: 'unread',
+      priority: 'medium',
+      planConfidence: 69,
+      preferenceSignals: [{
+        id: 'density:standard',
+        kind: 'plan_density',
+        label: '计划密度',
+        status: 'positive',
+        confidence: 69,
+        sampleSize: 8,
+        statement: '最近「标准」计划完成率 75%（3/4）',
+      }],
+      clarification: {
+        id: 'density:standard',
+        signalId: 'density:standard',
+        question: '是否希望把「标准」设为默认密度？',
+        reason: '最近「标准」计划完成率 75%（3/4）（置信度 69%）',
+        confidence: 69,
+      },
+      feedback: null,
     })
   })
 })
