@@ -467,6 +467,48 @@ describe('personal insights', () => {
     expect(insights.insights.join('\n')).toContain('收紧探索')
   })
 
+  it('replays weekly review cadence and surfaces reminder replay insights', async () => {
+    const weeks = [
+      '2026-10-05', '2026-10-12', '2026-10-19', '2026-10-26',
+      '2026-11-02', '2026-11-09', '2026-11-16', '2026-11-23',
+      '2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21',
+      '2026-12-28',
+    ]
+    const negativeWeeks = new Set(['2026-10-12', '2026-11-09', '2026-12-07'])
+    mocks.inboxFindMany.mockResolvedValue([
+      ...weeks.map((dateKey) => ({
+        externalId: `weekly-review:${dateKey}`,
+        status: 'done',
+        updatedAt: new Date(`${dateKey}T09:00:00.000Z`),
+        metadata: JSON.stringify({ type: 'weekly_review', cadenceWeeks: 1 }),
+      })),
+      planItem('2026-12-29', 'done'),
+    ])
+    mocks.reviewFindMany.mockResolvedValue(
+      weeks.map((dateKey) => ({
+        reviewDateKey: dateKey,
+        helpfull: !negativeWeeks.has(dateKey),
+        note: '',
+        createdAt: new Date(`${dateKey}T10:00:00.000Z`),
+      }))
+    )
+
+    const insights = await buildPersonalInsights('agent-1', { now, windowDays: 14 })
+    const replay = insights.reminderReplay?.replays[0]
+
+    expect(replay).toEqual(expect.objectContaining({
+      kind: 'reminder_cadence',
+      verdict: 'not_beneficial',
+      recommendation: 'hold',
+      judgedDays: 13,
+      matchedDays: 7,
+      mismatchDays: 6,
+    }))
+    expect(replay?.statement).toContain('建议保持每周投递')
+    expect(insights.reminderReplay?.summary).toContain('降频未显示收益')
+    expect(insights.insights.join('\n')).toContain('提醒频率离线回放显示降频未显示收益')
+  })
+
   it('explains when there is not enough feedback yet', () => {
     const lines = derivePersonalInsights({
       dailyPlan: [{

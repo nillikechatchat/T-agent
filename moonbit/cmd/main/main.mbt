@@ -1423,6 +1423,28 @@ pub fn selectPersonalGoalAdvanceGateJson(inputJson : String) -> String {
 }
 
 ///|
+pub fn selectPersonalReminderCadenceGateJson(inputJson : String) -> String {
+  let parsed = Some(@json.parse(inputJson)) catch { _ => None }
+  let input = parsed.unwrap_or(Json::null())
+  let result = @constraint.selectPersonalReminderCadenceGate({
+    replayVerdict: jsonString(jsonField(input, "replayVerdict")).unwrap_or(""),
+    replayConfidence: jsonInt(jsonField(input, "replayConfidence"), 0),
+    judgedDays: jsonInt(jsonField(input, "judgedDays"), 0),
+    matchedDays: jsonInt(jsonField(input, "matchedDays"), 0),
+    mismatchDays: jsonInt(jsonField(input, "mismatchDays"), 0),
+    requestedCadenceWeeks: jsonInt(jsonField(input, "requestedCadenceWeeks"), 1),
+    lowFrequencyNote: jsonBool(jsonField(input, "lowFrequencyNote")).unwrap_or(false),
+  })
+  let fields : Map[String, Json] = Map([])
+  fields.set("cadenceWeeks", Json::number(result.cadenceWeeks.to_double()))
+  fields.set("gate", Json::string(result.gate))
+  fields.set("reasonCode", Json::string(result.reasonCode))
+  fields.set("confidence", Json::number(result.confidence.to_double()))
+  fields.set("reduced", Json::boolean(result.reduced))
+  Json::object(fields).stringify()
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -1453,8 +1475,9 @@ extern "js" fn publishBridge(
   evaluatePreferenceReplay : (String) -> String,
   selectGoalAdvanceGate : (String) -> String,
   deriveExplorationBudget : (String) -> String,
+  selectReminderCadenceGate : (String) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions, evaluatePatrolExperiment, selectPatrolExperimentCandidate, scorePreferenceEvidence, evaluatePreferenceReplay, selectGoalAdvanceGate, deriveExplorationBudget) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions, evaluatePatrolExperiment, selectPatrolExperimentCandidate, scorePreferenceEvidence, evaluatePreferenceReplay, selectGoalAdvanceGate, deriveExplorationBudget, selectReminderCadenceGate) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -1485,6 +1508,7 @@ extern "js" fn publishBridge(
   #|     evaluatePreferenceReplay,
   #|     selectGoalAdvanceGate,
   #|     deriveExplorationBudget,
+  #|     selectReminderCadenceGate,
   #|   };
   #| }
 
@@ -1514,5 +1538,6 @@ fn main {
     evaluatePersonalPreferenceReplayJson,
     selectPersonalGoalAdvanceGateJson,
     derivePersonalExplorationBudgetJson,
+    selectPersonalReminderCadenceGateJson,
   )
 }

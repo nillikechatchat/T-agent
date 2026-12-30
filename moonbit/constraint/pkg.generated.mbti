@@ -89,6 +89,8 @@ pub fn selectPersonalPatrolPending(Array[PersonalPatrolPendingItem], Int32) -> A
 
 pub fn selectPersonalPatrolTriageIds(Array[PersonalPatrolTriageCandidate], Int32) -> Array[String]
 
+pub fn selectPersonalReminderCadenceGate(PersonalReminderCadenceGateInput) -> PersonalReminderCadenceGateDecision
+
 pub fn selectPersonalTriagePushResults(Array[PersonalTriagePushItem], Int32) -> Array[PersonalTriagePushResult]
 
 pub fn verifyReply(String, String, Array[ToolExecutionSummary]) -> ReplyVerificationResult
@@ -550,6 +552,24 @@ pub(all) struct PersonalPreferenceReplayInput {
   baselineScores : Array[Int32]
   matchedDays : Int32
   mismatchDays : Int32
+}
+
+pub(all) struct PersonalReminderCadenceGateDecision {
+  cadenceWeeks : Int32
+  gate : String
+  reasonCode : String
+  confidence : Int32
+  reduced : Bool
+}
+
+pub(all) struct PersonalReminderCadenceGateInput {
+  replayVerdict : String
+  replayConfidence : Int32
+  judgedDays : Int32
+  matchedDays : Int32
+  mismatchDays : Int32
+  requestedCadenceWeeks : Int32
+  lowFrequencyNote : Bool
 }
 
 pub(all) struct PersonalTriagePushItem {

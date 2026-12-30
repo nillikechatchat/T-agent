@@ -2346,3 +2346,95 @@ pub fn selectPersonalGoalAdvanceGate(
     suppressed: false,
   }
 }
+
+///|
+pub(all) struct PersonalReminderCadenceGateInput {
+  replayVerdict : String
+  replayConfidence : Int32
+  judgedDays : Int32
+  matchedDays : Int32
+  mismatchDays : Int32
+  requestedCadenceWeeks : Int32
+  lowFrequencyNote : Bool
+}
+
+///|
+pub(all) struct PersonalReminderCadenceGateDecision {
+  cadenceWeeks : Int32
+  gate : String
+  reasonCode : String
+  confidence : Int32
+  reduced : Bool
+}
+
+///|
+pub fn selectPersonalReminderCadenceGate(
+  input : PersonalReminderCadenceGateInput,
+) -> PersonalReminderCadenceGateDecision {
+  let requested = clampInt(input.requestedCadenceWeeks, 1, 2)
+  let confidence = clampInt(input.replayConfidence, 0, 100)
+  let judged = clampInt(input.judgedDays, 0, 1_000)
+  let matched = clampInt(input.matchedDays, 0, judged)
+  let mismatch = clampInt(input.mismatchDays, 0, judged)
+  if requested <= 1 {
+    return {
+      cadenceWeeks: 1,
+      gate: "allow",
+      reasonCode: "keep_weekly",
+      confidence: 100,
+      reduced: false,
+    }
+  }
+  if input.lowFrequencyNote {
+    return {
+      cadenceWeeks: 2,
+      gate: "allow",
+      reasonCode: "explicit_low_frequency_request",
+      confidence: 100,
+      reduced: true,
+    }
+  }
+  if input.replayVerdict == "not_beneficial" && confidence >= 60 {
+    return {
+      cadenceWeeks: 1,
+      gate: "block",
+      reasonCode: "replay_hold",
+      confidence,
+      reduced: false,
+    }
+  }
+  if input.replayVerdict == "not_beneficial" {
+    return {
+      cadenceWeeks: 1,
+      gate: "confirm",
+      reasonCode: "replay_hold_low_confidence",
+      confidence: clampInt(confidence, 30, 90),
+      reduced: false,
+    }
+  }
+  if input.replayVerdict == "promising" {
+    return {
+      cadenceWeeks: 2,
+      gate: "allow",
+      reasonCode: "replay_support",
+      confidence,
+      reduced: true,
+    }
+  }
+  if judged < 8 || matched < 2 || mismatch < 2 {
+    return {
+      cadenceWeeks: 2,
+      gate: "allow",
+      reasonCode: "replay_insufficient",
+      confidence,
+      reduced: true,
+    }
+  }
+  {
+    cadenceWeeks: 2,
+    gate: "allow",
+    reasonCode: "replay_inconclusive",
+    confidence,
+    reduced: true,
+  }
+}

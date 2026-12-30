@@ -1598,3 +1598,105 @@ test "personal goal advance gate allows advancement when evidence is neutral or 
   assert_eq(sparse.gate, "allow")
   assert_eq(sparse.reasonCode, "evidence_ok")
 }
+
+///|
+test "personal reminder cadence gate blocks cadence reduction on negative replay" {
+  let blocked = @constraint.selectPersonalReminderCadenceGate({
+    replayVerdict: "not_beneficial",
+    replayConfidence: 74,
+    judgedDays: 10,
+    matchedDays: 6,
+    mismatchDays: 4,
+    requestedCadenceWeeks: 2,
+    lowFrequencyNote: false,
+  })
+  assert_eq(blocked.cadenceWeeks, 1)
+  assert_eq(blocked.gate, "block")
+  assert_eq(blocked.reasonCode, "replay_hold")
+  assert_eq(blocked.confidence, 74)
+  assert_false(blocked.reduced)
+
+  let confirm = @constraint.selectPersonalReminderCadenceGate({
+    replayVerdict: "not_beneficial",
+    replayConfidence: 48,
+    judgedDays: 10,
+    matchedDays: 6,
+    mismatchDays: 4,
+    requestedCadenceWeeks: 2,
+    lowFrequencyNote: false,
+  })
+  assert_eq(confirm.cadenceWeeks, 1)
+  assert_eq(confirm.gate, "confirm")
+  assert_eq(confirm.reasonCode, "replay_hold_low_confidence")
+  assert_false(confirm.reduced)
+
+  let promising = @constraint.selectPersonalReminderCadenceGate({
+    replayVerdict: "promising",
+    replayConfidence: 72,
+    judgedDays: 10,
+    matchedDays: 6,
+    mismatchDays: 4,
+    requestedCadenceWeeks: 2,
+    lowFrequencyNote: false,
+  })
+  assert_eq(promising.cadenceWeeks, 2)
+  assert_eq(promising.gate, "allow")
+  assert_eq(promising.reasonCode, "replay_support")
+  assert_true(promising.reduced)
+
+  let keepWeekly = @constraint.selectPersonalReminderCadenceGate({
+    replayVerdict: "promising",
+    replayConfidence: 72,
+    judgedDays: 10,
+    matchedDays: 6,
+    mismatchDays: 4,
+    requestedCadenceWeeks: 1,
+    lowFrequencyNote: false,
+  })
+  assert_eq(keepWeekly.cadenceWeeks, 1)
+  assert_eq(keepWeekly.gate, "allow")
+  assert_eq(keepWeekly.reasonCode, "keep_weekly")
+  assert_false(keepWeekly.reduced)
+
+  let explicit = @constraint.selectPersonalReminderCadenceGate({
+    replayVerdict: "not_beneficial",
+    replayConfidence: 80,
+    judgedDays: 10,
+    matchedDays: 6,
+    mismatchDays: 4,
+    requestedCadenceWeeks: 2,
+    lowFrequencyNote: true,
+  })
+  assert_eq(explicit.cadenceWeeks, 2)
+  assert_eq(explicit.gate, "allow")
+  assert_eq(explicit.reasonCode, "explicit_low_frequency_request")
+  assert_true(explicit.reduced)
+
+  let thin = @constraint.selectPersonalReminderCadenceGate({
+    replayVerdict: "insufficient",
+    replayConfidence: 42,
+    judgedDays: 5,
+    matchedDays: 4,
+    mismatchDays: 1,
+    requestedCadenceWeeks: 2,
+    lowFrequencyNote: false,
+  })
+  assert_eq(thin.cadenceWeeks, 2)
+  assert_eq(thin.gate, "allow")
+  assert_eq(thin.reasonCode, "replay_insufficient")
+  assert_true(thin.reduced)
+
+  let uncertain = @constraint.selectPersonalReminderCadenceGate({
+    replayVerdict: "inconclusive",
+    replayConfidence: 55,
+    judgedDays: 10,
+    matchedDays: 6,
+    mismatchDays: 4,
+    requestedCadenceWeeks: 2,
+    lowFrequencyNote: false,
+  })
+  assert_eq(uncertain.cadenceWeeks, 2)
+  assert_eq(uncertain.gate, "allow")
+  assert_eq(uncertain.reasonCode, "replay_inconclusive")
+  assert_true(uncertain.reduced)
+}

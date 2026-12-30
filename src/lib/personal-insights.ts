@@ -16,6 +16,10 @@ import {
   type PersonalExplorationBudget,
 } from '@/lib/personal-exploration-budget'
 import {
+  buildPersonalReminderReplay,
+  type ReminderReplayReport,
+} from '@/lib/personal-reminder-replay'
+import {
   inboxPatrolExperimentTimeState,
   inboxPatrolRecommendationConfidence,
   summarizeInboxPatrolPolicyExperiment,
@@ -141,6 +145,7 @@ export interface PersonalInsights {
   preferenceMemory?: PersonalPreferenceMemory
   preferenceReplay?: PreferenceReplayReport
   goalReplay?: GoalReplayReport
+  reminderReplay?: ReminderReplayReport
   explorationBudget?: PersonalExplorationBudget
   insights: string[]
 }
@@ -181,6 +186,7 @@ export function derivePersonalInsights(input: {
   flywheel: PersonalInsights['flywheel']
   weeklyMessage?: string
   goalReplay?: GoalReplayReport
+  reminderReplay?: ReminderReplayReport
   explorationBudget?: PersonalExplorationBudget
 }): string[] {
   const lines: string[] = []
@@ -205,6 +211,12 @@ export function derivePersonalInsights(input: {
   }
   if (input.explorationBudget && input.explorationBudget.percent !== 100) {
     lines.push(`巡检实验${input.explorationBudget.statement}`)
+  }
+  const reminderEntry = input.reminderReplay?.replays[0]
+  if (reminderEntry?.verdict === 'not_beneficial') {
+    lines.push(`提醒频率离线回放显示降频未显示收益，自动降频已被拦截（置信度 ${reminderEntry.confidence}%）`)
+  } else if (reminderEntry?.verdict === 'promising') {
+    lines.push(`提醒频率离线回放支持在负反馈后降频（置信度 ${reminderEntry.confidence}%）`)
   }
   if (input.goalReplay && input.goalReplay.replays.length > 0) {
     const held = input.goalReplay.replays.filter((entry) => entry.suppressed)
@@ -542,6 +554,7 @@ export async function buildPersonalInsights(
     preferenceReplay,
     goalReplay,
   })
+  const reminderReplay = await buildPersonalReminderReplay(agentId, { now }).catch(() => null)
   const patrolPolicy = patrolOverview?.policy ?? { ...DEFAULT_INBOX_PATROL_POLICY }
   const policyHistory = patrolOverview?.policyHistory ?? []
   const patrolRuns = patrolHistory.filter((entry) => {
@@ -910,6 +923,9 @@ export async function buildPersonalInsights(
     ...(goalReplay && (goalReplay.replays.length > 0 || activeGoals > 0)
       ? { goalReplay }
       : {}),
+    ...(reminderReplay && (reminderReplay.replays.length > 0 || reminderReplay.totalFeedback > 0)
+      ? { reminderReplay }
+      : {}),
     explorationBudget,
     insights: derivePersonalInsights({
       dailyPlan: trend,
@@ -920,6 +936,7 @@ export async function buildPersonalInsights(
       flywheel,
       weeklyMessage: weekly.riskLevel === 'none' ? undefined : weekly.message,
       goalReplay: goalReplay ?? undefined,
+      reminderReplay: reminderReplay ?? undefined,
       explorationBudget,
     }),
   }

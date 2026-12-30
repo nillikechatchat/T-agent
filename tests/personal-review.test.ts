@@ -13,6 +13,18 @@ const mocks = vi.hoisted(() => ({
   resolveAgentQuietHours: vi.fn(),
 }))
 
+const reminderMocks = vi.hoisted(() => ({
+  buildReminderReplay: vi.fn(),
+}))
+
+vi.mock('@/lib/personal-reminder-replay', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/personal-reminder-replay')>()
+  return {
+    ...actual,
+    buildPersonalReminderReplay: reminderMocks.buildReminderReplay,
+  }
+})
+
 vi.mock('@/lib/db', () => ({
   db: {
     personalGoal: { findMany: mocks.goalFindMany },
@@ -91,6 +103,7 @@ describe('personal review', () => {
     mocks.feedbackFindMany.mockResolvedValue([])
     mocks.feedbackUpsert.mockResolvedValue({ id: 'feedback-1' })
     mocks.recordPersonalOutcome.mockResolvedValue({ id: 'candidate-1' })
+    reminderMocks.buildReminderReplay.mockResolvedValue(null)
     mocks.resolveAgentQuietHours.mockResolvedValue({
       enabled: false,
       start: '22:00',
@@ -239,6 +252,59 @@ describe('personal review', () => {
 
     expect(delivered).toBe(0)
     expect(mocks.inboxUpsert).not.toHaveBeenCalled()
+  })
+
+  it('blocks automatic cadence reduction when reminder replay holds', async () => {
+    mocks.feedbackFindMany.mockResolvedValue([
+      { reviewDateKey: '2026-12-21', helpfull: false, note: '' },
+    ])
+    reminderMocks.buildReminderReplay.mockResolvedValue({
+      generatedAt: '2026-12-28T08:00:00.000Z',
+      windowDays: 180,
+      totalReviews: 10,
+      totalFeedback: 10,
+      summary: '提醒频率离线回放判定 10 周：降频未显示收益',
+      replays: [{
+        kind: 'reminder_cadence',
+        label: '提醒频率',
+        candidate: 'feedback_cadence',
+        candidateLabel: '反馈驱动降频（隔周）',
+        totalReviews: 10,
+        coverage: 100,
+        judgedDays: 10,
+        matchedDays: 6,
+        mismatchDays: 4,
+        policyEstimatedRate: 40,
+        baselineActualRate: 55,
+        uplift: -15,
+        lowerBound: -28,
+        upperBound: -4,
+        verdict: 'not_beneficial',
+        reasonCode: 'negative_uplift',
+        recommendation: 'hold',
+        confidence: 70,
+        statement: '提醒频率回放判定 10 周：降频未显示收益',
+      }],
+    })
+
+    const mondayWeek53 = new Date(2026, 11, 28, 8, 0, 0)
+    const delivered = await pushWeeklyReviews(mondayWeek53)
+
+    expect(delivered).toBe(1)
+    const create = mocks.inboxUpsert.mock.calls.at(-1)?.[0]?.create as { metadata: string }
+    const metadata = JSON.parse(create.metadata) as Record<string, unknown>
+    expect(metadata.cadenceWeeks).toBe(1)
+    expect(metadata.requestedCadenceWeeks).toBe(2)
+    expect(metadata.cadenceGate).toEqual({
+      gate: 'block',
+      reasonCode: 'replay_hold',
+      confidence: 70,
+    })
+    expect(metadata.reminderReplay).toEqual({
+      verdict: 'not_beneficial',
+      uplift: -15,
+      judgedDays: 10,
+    })
   })
 
   it('skips weekly review delivery during quiet hours', async () => {

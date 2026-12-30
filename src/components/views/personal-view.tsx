@@ -592,6 +592,34 @@ interface PersonalInsights {
       statement: string
     }>
   }
+  reminderReplay?: {
+    generatedAt: string
+    windowDays: number
+    totalReviews: number
+    totalFeedback: number
+    summary: string
+    replays: Array<{
+      kind: 'reminder_cadence'
+      label: string
+      candidate: string
+      candidateLabel: string
+      totalReviews: number
+      coverage: number
+      judgedDays: number
+      matchedDays: number
+      mismatchDays: number
+      policyEstimatedRate: number
+      baselineActualRate: number
+      uplift: number
+      lowerBound: number
+      upperBound: number
+      verdict: 'promising' | 'not_beneficial' | 'inconclusive' | 'insufficient'
+      reasonCode: string
+      recommendation: 'suggest' | 'clarify' | 'hold'
+      confidence: number
+      statement: string
+    }>
+  }
   explorationBudget?: {
     percent: number
     status: 'cautious' | 'neutral' | 'exploratory'
@@ -2421,6 +2449,46 @@ export function PersonalView() {
                     </Badge>
                     <span className="text-[10px] text-muted-foreground">
                       判定 {replay.judgedAttempts}/{replay.totalAttempts} 次（一致 {replay.matchedAttempts} / 不一致 {replay.mismatchAttempts}）· 成功率 {replay.successRate}%
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">{replay.statement}</p>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </section>
+      )}
+
+      {insights?.reminderReplay && (
+        <section>
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <CalendarClock className="h-4 w-4 text-blue-500" />
+                提醒频率离线回放
+              </CardTitle>
+              <CardDescription>
+                最近 {insights.reminderReplay.windowDays} 天 · 走步式配对回放周复盘投递频率，降频未显示收益时拦截自动降频
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <p className="text-xs text-muted-foreground">{insights.reminderReplay.summary}</p>
+              {insights.reminderReplay.replays.map((replay) => (
+                <div key={replay.kind} className="rounded-md border border-border/60 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant="outline" className="h-4 px-1.5 text-[9px]">{replay.label}</Badge>
+                    <Badge
+                      variant={replay.verdict === 'not_beneficial' ? 'destructive' : 'outline'}
+                      className={cn(
+                        'h-4 px-1.5 text-[9px]',
+                        replay.verdict === 'promising' && 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400',
+                        replay.verdict === 'inconclusive' && 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                      )}
+                    >
+                      {REPLAY_VERDICT_LABEL[replay.verdict] || replay.verdict} · {replay.confidence}%
+                    </Badge>
+                    <span className="text-[10px] text-muted-foreground">
+                      判定 {replay.judgedDays}/{replay.totalReviews} 周（一致 {replay.matchedDays} / 不一致 {replay.mismatchDays}）· 覆盖 {replay.coverage}%
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-muted-foreground">{replay.statement}</p>

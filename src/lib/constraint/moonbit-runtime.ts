@@ -259,6 +259,26 @@ export type MoonBitExplorationBudgetDecision = {
   uncertainSignals: number
 }
 
+export type MoonBitReminderCadenceGate = 'allow' | 'confirm' | 'block'
+
+export type MoonBitReminderCadenceGateInput = {
+  replayVerdict: string
+  replayConfidence: number
+  judgedDays: number
+  matchedDays: number
+  mismatchDays: number
+  requestedCadenceWeeks: number
+  lowFrequencyNote: boolean
+}
+
+export type MoonBitReminderCadenceGateDecision = {
+  cadenceWeeks: number
+  gate: MoonBitReminderCadenceGate
+  reasonCode: string
+  confidence: number
+  reduced: boolean
+}
+
 export type MoonBitInboxPushCandidate = {
   id: string
   priority: string
@@ -358,6 +378,7 @@ type MoonBitConstraintBridge = {
   evaluatePreferenceReplay: (inputJson: string) => string
   selectGoalAdvanceGate: (inputJson: string) => string
   deriveExplorationBudget: (inputJson: string) => string
+  selectReminderCadenceGate: (inputJson: string) => string
 }
 
 declare global {
@@ -1341,6 +1362,39 @@ export function derivePersonalExplorationBudgetWithMoonBit(
     negativeSignals: Math.max(0, Math.round(Number(record.negativeSignals))),
     positiveSignals: Math.max(0, Math.round(Number(record.positiveSignals))),
     uncertainSignals: Math.max(0, Math.round(Number(record.uncertainSignals))),
+  }
+}
+
+const REMINDER_CADENCE_GATES: readonly MoonBitReminderCadenceGate[] = [
+  'allow',
+  'confirm',
+  'block',
+]
+
+export function selectPersonalReminderCadenceGateWithMoonBit(
+  input: MoonBitReminderCadenceGateInput
+): MoonBitReminderCadenceGateDecision {
+  const output = getMoonBitBridge().selectReminderCadenceGate(JSON.stringify(input))
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('MoonBit personal runtime returned invalid reminder cadence gate')
+  }
+  const record = parsed as Record<string, unknown>
+  if (
+    !(REMINDER_CADENCE_GATES as readonly string[]).includes(String(record.gate))
+    || typeof record.reasonCode !== 'string'
+    || !Number.isFinite(Number(record.cadenceWeeks))
+    || !Number.isFinite(Number(record.confidence))
+    || typeof record.reduced !== 'boolean'
+  ) {
+    throw new Error('MoonBit personal runtime returned invalid reminder cadence gate fields')
+  }
+  return {
+    cadenceWeeks: Math.min(2, Math.max(1, Math.round(Number(record.cadenceWeeks)))),
+    gate: record.gate as MoonBitReminderCadenceGate,
+    reasonCode: record.reasonCode,
+    confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
+    reduced: record.reduced,
   }
 }
 

@@ -430,8 +430,15 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 探索预算接入两个选择入口：个人洞察的系列实验展示/采纳建议与每日巡检的真实候选选择都携带同一个 `explorationBudgetPercent`；系列明细 `series.explorationBudget` 与洞察根字段 `explorationBudget` 同步输出 `{ percent, status, reasonCode, statement, signals }`，工作台实验卡片展示“探索预算 x% · 状态 · 原因码”，洞察摘要生成“巡检实验收紧/扩大探索…”提示。
 - 长期效果归因：巡检实验启动时把当时的探索预算快照写入实验记录（`explorationBudget`），巡检摘要 `digest.explorationBudget` 随历史持久化并在读取时校验；巡检应用回流 `inbox_patrol_applied` 与实验决策回流 `patrol_experiment_decided` 的 RSI outcome 都附带当时的 `explorationBudget`，配合既有候选/实验字段可回看“某一轮探索预算下采纳的候选，长期应用效果如何”；实验决策与候选采纳行动详情附带回放探索预算，便于人工审阅。
 
+### 36. 提醒频率离线回放与降频门控
+
+- 新增 `buildPersonalReminderReplay()` 与个人洞察字段 `reminderReplay`，对周复盘投递频率做走步式（walk-forward）离线回放：读取最近 180 天内 `weekly-review:` 收件箱条目与 `personalReviewFeedback` 反馈，按周升序推进，每周只用严格更早的反馈（最近 5 条）模拟 `resolveReviewDeliveryPolicy()` 是否要求降频隔周投递。
+- 回放把“按反馈降频（隔周）”作为候选策略、“每周投递”作为基线：候选会跳过投递的周记为不一致样本（mismatch），候选得分取中性 50（既不贡献帮助也不造成打扰），每周投递按真实反馈得分（有帮助 100 / 无帮助 0）；候选会投递的周记为一致样本（matched），两侧都取真实得分；复用 MoonBit `evaluatePersonalPreferenceReplay()` 计算配对差分的 95% 区间、置信度与 `promising / not_beneficial / inconclusive / insufficient`。
+- 新增 MoonBit 组件 `selectPersonalReminderCadenceGate()`：输入回放结论/置信度/判定周数/一致与不一致周数、反馈启发式请求的 `requestedCadenceWeeks` 与“太频繁/别每周/降低频率”等显式备注标记，输出 `cadenceWeeks`、`gate`（`allow / confirm / block`）、原因码、置信度与是否降频。规则顺序：未请求降频 → 保持每周（`keep_weekly`）；显式降频备注 → 尊重用户意图允许降频（`explicit_low_frequency_request`）；回放 `not_beneficial` 且置信度 ≥60 → `block` 并保持每周（`replay_hold`）；低置信度负向 → `confirm` 并保持每周（`replay_hold_low_confidence`）；回放 `promising` → `allow` 降频（`replay_support`）；证据不足或不确定 → 沿用反馈启发式（`replay_insufficient / replay_inconclusive`）。
+- 周复盘投递（`pushWeeklyReviews`）在跳过隔周之前先过门控：回放 `hold` 时不再自动降频，继续每周投递；周复盘条目 `metadata` 记录 `requestedCadenceWeeks`、`cadenceGate`（门控结论/原因/置信度）与 `reminderReplay`（回放结论/提升值/判定周数），形成从反馈、回放到投递频率调整的长期归因；回放构建或门控异常时降级为反馈启发式，不阻塞周复盘投递。
+- 个人洞察与工作台新增“提醒频率离线回放”卡片，展示判定周数、覆盖、一致/不一致周数、结论与置信度；洞察摘要对 `not_beneficial` 提示“自动降频已被拦截”，对 `promising` 提示支持降频。
+
 ## 下一阶段
 
 1. 将多候选实验扩展到跨策略族/跨任务的序列化调度，并按策略族聚合指纹先验，进一步校准提前收敛阈值。
-2. 把离线回放门控扩展到提醒频率维度（周复盘投递频率）。
-3. 在已有“在线暂存升级 + 启动校验 + 重启切换”（见 `docs/ONLINE_UPDATE.md`）基础上，演进为双进程蓝绿/滚动切换，在不中断活跃会话的前提下完成版本替换与自动回退。
+2. 在已有“在线暂存升级 + 启动校验 + 重启切换”（见 `docs/ONLINE_UPDATE.md`）基础上，演进为双进程蓝绿/滚动切换，在不中断活跃会话的前提下完成版本替换与自动回退。

@@ -1,7 +1,24 @@
 import { db } from '@/lib/db'
 import { recordPersonalOutcome } from '@/lib/personal-flywheel'
+import {
+  isoWeekNumber,
+  LOW_FREQUENCY_PATTERN,
+  resolveReviewDeliveryPolicy,
+  type ReviewDeliveryPolicy,
+} from '@/lib/personal-review-policy'
 import { dispatchPersonalPush } from '@/lib/personal-push'
 import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
+import {
+  buildPersonalReminderReplay,
+  resolveReminderCadenceGate,
+} from '@/lib/personal-reminder-replay'
+
+export {
+  isoWeekNumber,
+  LOW_FREQUENCY_PATTERN,
+  resolveReviewDeliveryPolicy,
+  type ReviewDeliveryPolicy,
+}
 
 export interface PersonalReview {
   agentId: string
@@ -34,43 +51,6 @@ const PRIORITY_RANK: Record<string, number> = {
   high: 3,
   medium: 2,
   low: 1,
-}
-
-export interface ReviewDeliveryPolicy {
-  cadenceWeeks: number
-  priority: 'high' | 'medium' | 'low'
-  reason: string
-}
-
-const LOW_FREQUENCY_PATTERN = /太频繁|别每周|减少频率|降低频率|少一点|太多|不用每周|隔周/
-
-/**
- * 根据最近反馈决定周复盘投递频率与基础优先级。
- * 连续负反馈会降频降优先级，连续正向反馈保持每周投递。
- */
-export function resolveReviewDeliveryPolicy(
-  recentFeedback: Array<{ reviewDateKey: string; helpfull: boolean; note: string }>
-): ReviewDeliveryPolicy {
-  const negativeCount = recentFeedback.filter((item) => !item.helpfull).length
-  const latestNote = recentFeedback[0]?.note || ''
-  if (negativeCount >= 2 || LOW_FREQUENCY_PATTERN.test(latestNote)) {
-    return { cadenceWeeks: 2, priority: 'low', reason: '连续负反馈或明确要求降频，改为隔周投递并降低优先级' }
-  }
-  if (negativeCount === 1) {
-    return { cadenceWeeks: 2, priority: 'low', reason: '上次复盘帮助有限，改为隔周投递并降低优先级' }
-  }
-  if (recentFeedback.length >= 2 && recentFeedback.every((item) => item.helpfull)) {
-    return { cadenceWeeks: 1, priority: 'high', reason: '连续正向反馈，保持每周投递' }
-  }
-  return { cadenceWeeks: 1, priority: 'medium', reason: '默认每周投递' }
-}
-
-function isoWeekNumber(date: Date): number {
-  const target = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
-  const dayNumber = target.getUTCDay() || 7
-  target.setUTCDate(target.getUTCDate() + 4 - dayNumber)
-  const yearStart = new Date(Date.UTC(target.getUTCFullYear(), 0, 1))
-  return Math.ceil(((target.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7)
 }
 
 function resolveDeliveryPriority(riskCount: number, policy: ReviewDeliveryPolicy): 'high' | 'medium' | 'low' {
@@ -258,16 +238,24 @@ export async function pushWeeklyReviews(now = new Date()): Promise<number> {
         take: 5,
       })
       const policy = resolveReviewDeliveryPolicy(recentFeedback)
-      if (policy.cadenceWeeks > 1 && isoWeekNumber(now) % policy.cadenceWeeks !== 0) {
+      const reminderReplay = await buildPersonalReminderReplay(agent.id, { now }).catch(() => null)
+      const { decision: cadenceGate, policy: gatedPolicy } = resolveReminderCadenceGate({
+        policy,
+        replay: reminderReplay,
+        lowFrequencyNote: LOW_FREQUENCY_PATTERN.test(recentFeedback[0]?.note || ''),
+      })
+      if (gatedPolicy.cadenceWeeks > 1 && isoWeekNumber(now) % gatedPolicy.cadenceWeeks !== 0) {
         continue
       }
       const review = await buildPersonalReview(agent.id, { now, days: 7 })
-      const priority = resolveDeliveryPriority(review.risks.length, policy)
+      const priority = resolveDeliveryPriority(review.risks.length, gatedPolicy)
       const summary = [
         review.highlights[0],
         review.risks[0],
         review.nextWeekFocus[0] ? `下周重点：${review.nextWeekFocus[0]}` : '',
-        policy.cadenceWeeks > 1 ? `投递策略：${policy.reason}` : '',
+        gatedPolicy.cadenceWeeks > 1 || cadenceGate.gate !== 'allow'
+          ? `投递策略：${gatedPolicy.reason}`
+          : '',
       ].filter(Boolean).join('；')
       await db.personalInboxItem.upsert({
         where: {
@@ -291,8 +279,27 @@ export async function pushWeeklyReviews(now = new Date()): Promise<number> {
           metadata: JSON.stringify({
             type: 'weekly_review',
             windowDays: review.windowDays,
-            cadenceWeeks: policy.cadenceWeeks,
-            policyReason: policy.reason,
+            cadenceWeeks: gatedPolicy.cadenceWeeks,
+            requestedCadenceWeeks: policy.cadenceWeeks,
+            policyReason: gatedPolicy.reason,
+            ...(cadenceGate.gate !== 'allow' || cadenceGate.reasonCode === 'replay_support'
+              ? {
+                  cadenceGate: {
+                    gate: cadenceGate.gate,
+                    reasonCode: cadenceGate.reasonCode,
+                    confidence: cadenceGate.confidence,
+                  },
+                }
+              : {}),
+            ...(reminderReplay?.replays[0]
+              ? {
+                  reminderReplay: {
+                    verdict: reminderReplay.replays[0].verdict,
+                    uplift: reminderReplay.replays[0].uplift,
+                    judgedDays: reminderReplay.replays[0].judgedDays,
+                  },
+                }
+              : {}),
           }),
         },
         update: {

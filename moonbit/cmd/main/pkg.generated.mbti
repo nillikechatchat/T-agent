@@ -56,6 +56,8 @@ pub fn selectPersonalPatrolPendingJson(String, Int32) -> String
 
 pub fn selectPersonalPatrolTriageIdsJson(String, Int32) -> String
 
+pub fn selectPersonalReminderCadenceGateJson(String) -> String
+
 pub fn selectPersonalTriagePushResultsJson(String, Int32) -> String
 
 pub fn verifyReplyJson(String, String, String) -> String
