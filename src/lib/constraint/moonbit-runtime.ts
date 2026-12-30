@@ -1,5 +1,7 @@
 import '../../../moonbit/_build/js/release/build/cmd/main/main.js'
 import type {
+  InboxPatrolPolicyExperimentDecision,
+  InboxPatrolPolicyExperimentSignal,
   InboxPatrolPolicyRecommendation,
   InboxPatrolPolicyVersionSignal,
   InboxPatrolPriority,
@@ -250,6 +252,7 @@ type MoonBitConstraintBridge = {
   ) => string
   recommendPatrolPolicy: (inputJson: string) => string
   evaluatePatrolPolicyVersions: (inputJson: string) => string
+  evaluatePatrolExperiment: (inputJson: string) => string
 }
 
 declare global {
@@ -726,6 +729,7 @@ export function evaluatePatrolPolicyVersionsWithMoonBit(input: {
     version: number
     runs: number
     autoApplied: number
+    manualApplied: number
     waiting: number
     failed: number
   }>
@@ -745,6 +749,9 @@ export function evaluatePatrolPolicyVersionsWithMoonBit(input: {
     || !Number.isFinite(Number(record.baselineVersion))
     || !Number.isFinite(Number(record.currentAdoptionRate))
     || !Number.isFinite(Number(record.baselineAdoptionRate))
+    || !Number.isFinite(Number(record.currentQualityScore))
+    || !Number.isFinite(Number(record.baselineQualityScore))
+    || !Number.isFinite(Number(record.qualityDelta))
     || !Number.isFinite(Number(record.delta))
     || !Number.isFinite(Number(record.rollbackVersion))
   ) {
@@ -765,8 +772,83 @@ export function evaluatePatrolPolicyVersionsWithMoonBit(input: {
     baselineAdoptionRate: baselineVersion > 0
       ? Math.min(100, Math.max(0, Math.round(Number(record.baselineAdoptionRate))))
       : null,
+    currentQualityScore: Math.min(100, Math.max(
+      0,
+      Math.round(Number(record.currentQualityScore))
+    )),
+    baselineQualityScore: baselineVersion > 0
+      ? Math.min(100, Math.max(0, Math.round(Number(record.baselineQualityScore))))
+      : null,
+    qualityDelta: baselineVersion > 0 ? Math.round(Number(record.qualityDelta)) : null,
     delta: baselineVersion > 0 ? Math.round(Number(record.delta)) : null,
     rollbackVersion: rollbackVersion > 0 ? rollbackVersion : null,
+  }
+}
+
+const INBOX_PATROL_EXPERIMENT_DECISIONS: readonly InboxPatrolPolicyExperimentDecision[] = [
+  'keep_running',
+  'adopt',
+  'discard',
+]
+
+export function evaluatePatrolPolicyExperimentWithMoonBit(input: {
+  experimentId: string
+  stats: Array<{
+    arm: 'control' | 'candidate'
+    runs: number
+    autoApplied: number
+    manualApplied: number
+    waiting: number
+    failed: number
+  }>
+}): InboxPatrolPolicyExperimentSignal {
+  const output = getMoonBitBridge().evaluatePatrolExperiment(JSON.stringify(input))
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('MoonBit personal runtime returned invalid patrol experiment evaluation')
+  }
+  const record = parsed as Record<string, unknown>
+  if (
+    typeof record.experimentId !== 'string'
+    || typeof record.status !== 'string'
+    || !(INBOX_PATROL_VERSION_STATUSES as readonly string[]).includes(record.status)
+    || typeof record.decision !== 'string'
+    || !(INBOX_PATROL_EXPERIMENT_DECISIONS as readonly string[]).includes(record.decision)
+    || typeof record.reasonCode !== 'string'
+    || !Number.isFinite(Number(record.confidence))
+    || !Number.isFinite(Number(record.controlAdoptionRate))
+    || !Number.isFinite(Number(record.candidateAdoptionRate))
+    || !Number.isFinite(Number(record.controlQualityScore))
+    || !Number.isFinite(Number(record.candidateQualityScore))
+    || !Number.isFinite(Number(record.adoptionDelta))
+    || !Number.isFinite(Number(record.qualityDelta))
+  ) {
+    throw new Error('MoonBit personal runtime returned invalid patrol experiment evaluation fields')
+  }
+  return {
+    experimentId: record.experimentId,
+    status: record.status as InboxPatrolPolicyExperimentSignal['status'],
+    decision: record.decision as InboxPatrolPolicyExperimentDecision,
+    reasonCode: record.reasonCode,
+    confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
+    controlAdoptionRate: Math.min(100, Math.max(
+      0,
+      Math.round(Number(record.controlAdoptionRate))
+    )),
+    candidateAdoptionRate: Math.min(100, Math.max(
+      0,
+      Math.round(Number(record.candidateAdoptionRate))
+    )),
+    controlQualityScore: Math.min(100, Math.max(
+      0,
+      Math.round(Number(record.controlQualityScore))
+    )),
+    candidateQualityScore: Math.min(100, Math.max(
+      0,
+      Math.round(Number(record.candidateQualityScore))
+    )),
+    adoptionDelta: Math.round(Number(record.adoptionDelta)),
+    qualityDelta: Math.round(Number(record.qualityDelta)),
   }
 }
 

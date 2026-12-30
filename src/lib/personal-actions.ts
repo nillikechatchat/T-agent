@@ -15,14 +15,19 @@ import {
 } from '@/lib/personal-goals'
 import { convertInboxItemToTask } from '@/lib/personal-inbox'
 import {
+  adoptInboxPatrolExperiment,
+  discardInboxPatrolExperiment,
   getInboxPatrolPolicy,
   rollbackInboxPatrolPolicy,
   runInboxPatrolForAgent,
   saveInboxPatrolPolicy,
+  startInboxPatrolExperiment,
 } from '@/lib/personal-inbox-patrol'
 import {
+  buildInboxPatrolPolicyCandidate,
   buildInboxPatrolPolicyPatch,
   inboxPatrolRecommendationConfidence,
+  type InboxPatrolPolicyPatch,
   type InboxPatrolPriority,
 } from '@/lib/personal-patrol-policy'
 import { buildPersonalInsights } from '@/lib/personal-insights'
@@ -40,6 +45,9 @@ export type PersonalActionKind =
   | 'patrol_run'
   | 'patrol_policy'
   | 'patrol_policy_rollback'
+  | 'patrol_experiment_start'
+  | 'patrol_experiment_adopt'
+  | 'patrol_experiment_discard'
   | 'candidate_accept'
   | 'schedule_accept'
   | 'inbox_convert'
@@ -61,6 +69,7 @@ export interface PersonalNextAction {
     itemId?: string
     candidateId?: string
     policyVersion?: number
+    experimentId?: string
   }
 }
 
@@ -230,56 +239,110 @@ export async function buildPersonalActions(
   const policyRecommendation = insights.patrol.recommendation
   const policyRecommendationConfidence = inboxPatrolRecommendationConfidence(policyRecommendation)
   const policyEffect = insights.patrol.policyEffect
-  const rollbackVersion = policyEffect?.status === 'regressed'
-    ? policyEffect.rollbackVersion
-    : null
-  if (rollbackVersion !== null && rollbackVersion !== undefined) {
+  const activeExperiment = insights.patrol.experiment?.active ?? null
+  if (activeExperiment?.evaluation.decision === 'adopt') {
+    const evaluation = activeExperiment.evaluation
     push({
-      id: `patrol:rollback-policy:v${policyEffect.currentVersion}-v${rollbackVersion}`,
-      key: `patrol_policy_rollback:${policyEffect.currentVersion}:${rollbackVersion}`,
-      kind: 'patrol_policy_rollback',
-      title: '回滚巡检自动应用策略',
-      detail: `策略 v${policyEffect.currentVersion} 自动覆盖率 ${policyEffect.currentAdoptionRate}%，较 v${policyEffect.baselineVersion} 的 ${policyEffect.baselineAdoptionRate ?? 0}% 下降 ${Math.abs(policyEffect.delta ?? 0)} 个百分点（置信度 ${policyEffect.confidence}%）。回滚后会生成新的策略版本。`,
+      id: `patrol:experiment-adopt:${activeExperiment.experiment.id}`,
+      key: `patrol_experiment_adopt:${activeExperiment.experiment.id}`,
+      kind: 'patrol_experiment_adopt',
+      title: '采纳巡检策略 A/B 实验候选',
+      detail: `候选组质量分 ${evaluation.candidateQualityScore}（自动覆盖率 ${evaluation.candidateAdoptionRate}%），控制组 ${evaluation.controlQualityScore}（${evaluation.controlAdoptionRate}%），质量分提升 ${evaluation.qualityDelta} 分（置信度 ${evaluation.confidence}%）。采纳后会生成新的策略版本。`,
       priority: 'high',
-      method: 'PUT',
-      endpoint: `/api/agents/${agentId}/personal/inbox/patrol/policy`,
-      body: { rollbackFromVersion: rollbackVersion },
-      target: { policyVersion: rollbackVersion },
+      method: 'POST',
+      endpoint: `/api/agents/${agentId}/personal/inbox/patrol/experiment`,
+      body: { action: 'adopt', experimentId: activeExperiment.experiment.id },
+      target: { experimentId: activeExperiment.experiment.id },
     })
-  }
-  if (policyRecommendationConfidence >= 45 && rollbackVersion == null) {
-    const policyPatch = buildInboxPatrolPolicyPatch(policyRecommendation)
-    const changedSources = policyRecommendation.sources.filter(
-      (source) => source.minPriority !== source.currentMinPriority
-    )
-    const sourceSignature = changedSources
-      .map((source) => `${source.source}:${source.minPriority}`)
-      .join(',')
-    const policySignature = [
-      policyRecommendation.currentMinPriority,
-      policyPatch.minPriority,
-      policyRecommendation.archive.currentMinPriority,
-      policyPatch.archiveMinPriority,
-      policyRecommendation.task.currentMinPriority,
-      policyPatch.taskMinPriority,
-      sourceSignature,
-    ].join(':')
+  } else if (activeExperiment?.evaluation.decision === 'discard') {
+    const evaluation = activeExperiment.evaluation
     push({
-      id: `patrol:adopt-policy:${policySignature}`,
-      key: `patrol_policy:${policySignature}`,
-      kind: 'patrol_policy',
-      title: '采纳巡检自动应用完整策略',
-      detail: `数据画像建议把全局门槛调整为${PATROL_PRIORITY_LABELS[policyPatch.minPriority]}、归档调整为${PATROL_PRIORITY_LABELS[policyPatch.archiveMinPriority]}、转任务调整为${PATROL_PRIORITY_LABELS[policyPatch.taskMinPriority]}${changedSources.length > 0 ? `，并细化 ${changedSources.length} 个来源门槛` : ''}（置信度 ${policyRecommendationConfidence}%）。`,
+      id: `patrol:experiment-discard:${activeExperiment.experiment.id}`,
+      key: `patrol_experiment_discard:${activeExperiment.experiment.id}`,
+      kind: 'patrol_experiment_discard',
+      title: '停止巡检策略 A/B 实验',
+      detail: `候选组质量分 ${evaluation.candidateQualityScore}，较控制组 ${evaluation.controlQualityScore} 下降 ${Math.abs(evaluation.qualityDelta)} 分；自动覆盖率 ${evaluation.candidateAdoptionRate}%，控制组 ${evaluation.controlAdoptionRate}%（置信度 ${evaluation.confidence}%）。停止后继续使用当前策略。`,
       priority: 'medium',
-      method: 'PUT',
-      endpoint: `/api/agents/${agentId}/personal/inbox/patrol/policy`,
-      body: {
-        ...policyPatch,
-        reasonCode: policyRecommendation.reasonCode,
-        confidence: policyRecommendationConfidence,
-      },
-      target: {},
+      method: 'POST',
+      endpoint: `/api/agents/${agentId}/personal/inbox/patrol/experiment`,
+      body: { action: 'discard', experimentId: activeExperiment.experiment.id },
+      target: { experimentId: activeExperiment.experiment.id },
     })
+  } else if (!activeExperiment) {
+    const rollbackVersion = policyEffect?.status === 'regressed'
+      ? policyEffect.rollbackVersion
+      : null
+    if (rollbackVersion !== null && rollbackVersion !== undefined) {
+      push({
+        id: `patrol:rollback-policy:v${policyEffect.currentVersion}-v${rollbackVersion}`,
+        key: `patrol_policy_rollback:${policyEffect.currentVersion}:${rollbackVersion}`,
+        kind: 'patrol_policy_rollback',
+        title: '回滚巡检自动应用策略',
+        detail: `策略 v${policyEffect.currentVersion} 自动覆盖率 ${policyEffect.currentAdoptionRate}%，较 v${policyEffect.baselineVersion} 的 ${policyEffect.baselineAdoptionRate ?? 0}% 下降 ${Math.abs(policyEffect.delta ?? 0)} 个百分点；质量分 ${policyEffect.currentQualityScore}，较基线 ${policyEffect.baselineQualityScore ?? 0} 下降 ${Math.abs(policyEffect.qualityDelta ?? 0)} 分（置信度 ${policyEffect.confidence}%）。回滚后会生成新的策略版本。`,
+        priority: 'high',
+        method: 'PUT',
+        endpoint: `/api/agents/${agentId}/personal/inbox/patrol/policy`,
+        body: { rollbackFromVersion: rollbackVersion },
+        target: { policyVersion: rollbackVersion },
+      })
+    }
+    if (policyRecommendationConfidence >= 45 && rollbackVersion == null) {
+      const policyPatch = buildInboxPatrolPolicyPatch(policyRecommendation)
+      const changedSources = policyRecommendation.sources.filter(
+        (source) => source.minPriority !== source.currentMinPriority
+      )
+      const sourceSignature = changedSources
+        .map((source) => `${source.source}:${source.minPriority}`)
+        .join(',')
+      const policySignature = [
+        policyRecommendation.currentMinPriority,
+        policyPatch.minPriority,
+        policyRecommendation.archive.currentMinPriority,
+        policyPatch.archiveMinPriority,
+        policyRecommendation.task.currentMinPriority,
+        policyPatch.taskMinPriority,
+        sourceSignature,
+      ].join(':')
+      push({
+        id: `patrol:adopt-policy:${policySignature}`,
+        key: `patrol_policy:${policySignature}`,
+        kind: 'patrol_policy',
+        title: '采纳巡检自动应用完整策略',
+        detail: `数据画像建议把全局门槛调整为${PATROL_PRIORITY_LABELS[policyPatch.minPriority]}、归档调整为${PATROL_PRIORITY_LABELS[policyPatch.archiveMinPriority]}、转任务调整为${PATROL_PRIORITY_LABELS[policyPatch.taskMinPriority]}${changedSources.length > 0 ? `，并细化 ${changedSources.length} 个来源门槛` : ''}（置信度 ${policyRecommendationConfidence}%）。`,
+        priority: 'medium',
+        method: 'PUT',
+        endpoint: `/api/agents/${agentId}/personal/inbox/patrol/policy`,
+        body: {
+          ...policyPatch,
+          reasonCode: policyRecommendation.reasonCode,
+          confidence: policyRecommendationConfidence,
+        },
+        target: {},
+      })
+      if (
+        policyRecommendation.reasonCode !== 'policy_disabled'
+        && policyRecommendationConfidence >= 55
+      ) {
+        const experimentSignature = `${policySignature}:v${policyEffect?.currentVersion ?? insights.patrol.policyVersion}`
+        push({
+          id: `patrol:start-experiment:${experimentSignature}`,
+          key: `patrol_experiment_start:${experimentSignature}`,
+          kind: 'patrol_experiment_start',
+          title: '启动巡检策略 A/B 实验',
+          detail: `控制组继续运行 v${policyEffect?.currentVersion ?? insights.patrol.policyVersion}，候选组采用完整推荐阈值；按实验 ID 与日期稳定哈希分流，两组各至少 4 条尝试样本后比较质量分与覆盖率（置信度 ${policyRecommendationConfidence}%）。`,
+          priority: 'medium',
+          method: 'POST',
+          endpoint: `/api/agents/${agentId}/personal/inbox/patrol/experiment`,
+          body: {
+            action: 'start',
+            policyPatch,
+            reasonCode: policyRecommendation.reasonCode,
+            confidence: policyRecommendationConfidence,
+          },
+          target: {},
+        })
+      }
+    }
   }
 
   if (pendingCandidate) {
@@ -566,6 +629,101 @@ export async function executePersonalAction(
         archiveMinPriority: savedPolicy.archiveMinPriority,
         taskMinPriority: savedPolicy.taskMinPriority,
         sourceMinPriority: savedPolicy.sourceMinPriority,
+      },
+    }
+  }
+
+  if (action.kind === 'patrol_experiment_start') {
+    const rawPatch = action.body.policyPatch
+    if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) {
+      return executionFailure('缺少巡检策略 A/B 候选阈值')
+    }
+    const currentPolicy = await getInboxPatrolPolicy(agentId)
+    const candidatePolicy = buildInboxPatrolPolicyCandidate(
+      currentPolicy,
+      rawPatch as InboxPatrolPolicyPatch
+    )
+    const started = await startInboxPatrolExperiment(agentId, candidatePolicy, { now })
+    if (!started.ok) {
+      const messages: Record<typeof started.reason, string> = {
+        owner_unavailable: '无法解析智能体所有者',
+        policy_disabled: '请先开启巡检自动应用策略再启动 A/B 实验',
+        candidate_unchanged: '候选阈值与当前策略一致，无需实验',
+        experiment_already_running: '当前已有运行中的巡检策略实验',
+      }
+      return executionFailure(messages[started.reason])
+    }
+    return {
+      ok: true,
+      actionId,
+      kind: action.kind,
+      result: {
+        experimentId: started.experiment.id,
+        status: started.experiment.status,
+        controlVersion: started.experiment.controlVersion,
+        candidatePolicy: started.experiment.candidatePolicy,
+      },
+    }
+  }
+
+  if (action.kind === 'patrol_experiment_adopt') {
+    const experimentId = action.target.experimentId
+    if (!experimentId) return executionFailure('缺少巡检策略实验标识')
+    const insights = await buildPersonalInsights(agentId, { now, windowDays: 14 })
+    const active = insights.patrol.experiment?.active
+    if (!active || active.experiment.id !== experimentId) {
+      return executionFailure('巡检策略实验已结束或不存在')
+    }
+    if (active.evaluation.decision !== 'adopt') {
+      return executionFailure('A/B 实验尚未达到采纳条件')
+    }
+    const adopted = await adoptInboxPatrolExperiment(agentId, experimentId, {
+      reasonCode: active.evaluation.reasonCode,
+      confidence: active.evaluation.confidence,
+      now,
+      evaluation: active.evaluation,
+    })
+    if (!adopted.ok) return executionFailure('巡检策略实验无法采纳')
+    return {
+      ok: true,
+      actionId,
+      kind: action.kind,
+      result: {
+        experimentId,
+        policyVersion: adopted.policy?.version ?? null,
+        adoptedVersion: adopted.experiment.adoptedVersion ?? null,
+        qualityDelta: active.evaluation.qualityDelta,
+        adoptionDelta: active.evaluation.adoptionDelta,
+      },
+    }
+  }
+
+  if (action.kind === 'patrol_experiment_discard') {
+    const experimentId = action.target.experimentId
+    if (!experimentId) return executionFailure('缺少巡检策略实验标识')
+    const insights = await buildPersonalInsights(agentId, { now, windowDays: 14 })
+    const active = insights.patrol.experiment?.active
+    if (!active || active.experiment.id !== experimentId) {
+      return executionFailure('巡检策略实验已结束或不存在')
+    }
+    if (active.evaluation.decision !== 'discard') {
+      return executionFailure('A/B 实验尚未达到停止条件')
+    }
+    const discarded = await discardInboxPatrolExperiment(agentId, experimentId, {
+      reasonCode: active.evaluation.reasonCode,
+      confidence: active.evaluation.confidence,
+      now,
+      evaluation: active.evaluation,
+    })
+    if (!discarded.ok) return executionFailure('巡检策略实验无法停止')
+    return {
+      ok: true,
+      actionId,
+      kind: action.kind,
+      result: {
+        experimentId,
+        status: discarded.experiment.status,
+        controlVersion: discarded.experiment.controlVersion,
       },
     }
   }

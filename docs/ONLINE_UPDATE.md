@@ -34,6 +34,16 @@
 - Prisma schema 差异检查可执行。
 - 脏工作区会被预检拒绝，避免覆盖当前开发或运行数据。
 
+本次校验使用以下只读命令与自动化用例，不会触发代码同步或构建替换：
+
+- `git fetch origin main` 成功，远程 `main` 可读取。
+- `git rev-list --left-right --count HEAD...origin/main` 能返回领先/落后计数。
+- `git diff --name-only HEAD origin/main -- prisma/schema.prisma prisma/schema.postgresql.prisma prisma/migrations` 在无数据库变更时返回空结果。
+- `tests/updater.test.ts` 覆盖允许升级、分支不匹配、脏工作区、已是最新、本地领先、历史分叉、数据库变更以及预检优先级；诊断测试共 7 项通过。
+- 当前工作区有未提交改动时，预检会按设计返回 `dirty_worktree`，因此不会在开发工作区执行真实的 `performUpdate()`。
+
+上线前应在干净发布工作区执行一次真实升级演练，并验证进程管理器能在构建完成后安全重启；当前自动化只保证“暂存构建成功后等待重启”的流程，不把重启前状态宣称为已切换完成。
+
 ## 回滚
 
 - 构建或依赖安装失败：自动恢复旧提交与旧 `.next`。

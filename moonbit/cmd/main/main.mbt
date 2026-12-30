@@ -832,6 +832,34 @@ fn parsePersonalPatrolPolicyVersionStats(
               version,
               runs: jsonInt(jsonField(item, "runs"), 0),
               autoApplied: jsonInt(jsonField(item, "autoApplied"), 0),
+              manualApplied: jsonInt(jsonField(item, "manualApplied"), 0),
+              waiting: jsonInt(jsonField(item, "waiting"), 0),
+              failed: jsonInt(jsonField(item, "failed"), 0),
+            })
+          }
+        }
+      }
+    _ => ()
+  }
+  stats
+}
+
+///|
+fn parsePersonalPatrolExperimentStats(
+  value : Json?,
+) -> Array[@constraint.PersonalPatrolExperimentArmStat] {
+  let stats : Array[@constraint.PersonalPatrolExperimentArmStat] = []
+  match value {
+    Some(Json::Array(items)) =>
+      for item in items {
+        if stats.length() < 8 {
+          let arm = jsonString(jsonField(item, "arm")).unwrap_or("")
+          if arm == "control" || arm == "candidate" {
+            stats.push({
+              arm,
+              runs: jsonInt(jsonField(item, "runs"), 0),
+              autoApplied: jsonInt(jsonField(item, "autoApplied"), 0),
+              manualApplied: jsonInt(jsonField(item, "manualApplied"), 0),
               waiting: jsonInt(jsonField(item, "waiting"), 0),
               failed: jsonInt(jsonField(item, "failed"), 0),
             })
@@ -983,8 +1011,57 @@ pub fn evaluatePersonalPatrolPolicyVersionsJson(
     "baselineAdoptionRate",
     Json::number(result.baselineAdoptionRate.to_double()),
   )
+  fields.set(
+    "currentQualityScore",
+    Json::number(result.currentQualityScore.to_double()),
+  )
+  fields.set(
+    "baselineQualityScore",
+    Json::number(result.baselineQualityScore.to_double()),
+  )
+  fields.set(
+    "qualityDelta",
+    Json::number(result.qualityDelta.to_double()),
+  )
   fields.set("delta", Json::number(result.delta.to_double()))
   fields.set("rollbackVersion", Json::number(result.rollbackVersion.to_double()))
+  Json::object(fields).stringify()
+}
+
+///|
+pub fn evaluatePersonalPatrolExperimentJson(
+  inputJson : String,
+) -> String {
+  let parsed = Some(@json.parse(inputJson)) catch { _ => None }
+  let input = parsed.unwrap_or(Json::null())
+  let result = @constraint.evaluatePersonalPatrolExperiment({
+    experimentId: jsonString(jsonField(input, "experimentId")).unwrap_or(""),
+    stats: parsePersonalPatrolExperimentStats(jsonField(input, "stats")),
+  })
+  let fields : Map[String, Json] = Map([])
+  fields.set("experimentId", Json::string(result.experimentId))
+  fields.set("status", Json::string(result.status))
+  fields.set("decision", Json::string(result.decision))
+  fields.set("reasonCode", Json::string(result.reasonCode))
+  fields.set("confidence", Json::number(result.confidence.to_double()))
+  fields.set(
+    "controlAdoptionRate",
+    Json::number(result.controlAdoptionRate.to_double()),
+  )
+  fields.set(
+    "candidateAdoptionRate",
+    Json::number(result.candidateAdoptionRate.to_double()),
+  )
+  fields.set(
+    "controlQualityScore",
+    Json::number(result.controlQualityScore.to_double()),
+  )
+  fields.set(
+    "candidateQualityScore",
+    Json::number(result.candidateQualityScore.to_double()),
+  )
+  fields.set("adoptionDelta", Json::number(result.adoptionDelta.to_double()))
+  fields.set("qualityDelta", Json::number(result.qualityDelta.to_double()))
   Json::object(fields).stringify()
 }
 
@@ -1013,8 +1090,9 @@ extern "js" fn publishBridge(
   selectPatrolAutoApply : (String, String, String, String, Bool, Bool, Int32) -> String,
   recommendPatrolPolicy : (String) -> String,
   evaluatePatrolPolicyVersions : (String) -> String,
+  evaluatePatrolExperiment : (String) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions, evaluatePatrolExperiment) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -1039,6 +1117,7 @@ extern "js" fn publishBridge(
   #|     selectPatrolAutoApply,
   #|     recommendPatrolPolicy,
   #|     evaluatePatrolPolicyVersions,
+  #|     evaluatePatrolExperiment,
   #|   };
   #| }
 
@@ -1062,5 +1141,6 @@ fn main {
     selectPersonalPatrolAutoApplyJson,
     recommendPersonalPatrolPolicyJson,
     evaluatePersonalPatrolPolicyVersionsJson,
+    evaluatePersonalPatrolExperimentJson,
   )
 }

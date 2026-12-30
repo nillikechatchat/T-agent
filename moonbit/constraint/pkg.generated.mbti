@@ -41,6 +41,8 @@ pub fn evaluateHarnessTrajectory(String, String, Array[ToolExecutionSummary], Do
 
 pub fn evaluateLoopProgress(Array[LoopRoundSummary], Int32, Int32) -> String?
 
+pub fn evaluatePersonalPatrolExperiment(PersonalPatrolExperimentInput) -> PersonalPatrolExperimentEvaluation
+
 pub fn evaluatePersonalPatrolPolicyVersions(PersonalPatrolPolicyVersionInput) -> PersonalPatrolPolicyVersionEvaluation
 
 pub fn isLegalTransition(AgentRunState, AgentRunState) -> Bool
@@ -224,6 +226,34 @@ pub(all) struct PersonalInboxPushCandidate {
   duplicate : Bool
 }
 
+pub(all) struct PersonalPatrolExperimentArmStat {
+  arm : String
+  runs : Int32
+  autoApplied : Int32
+  manualApplied : Int32
+  waiting : Int32
+  failed : Int32
+}
+
+pub(all) struct PersonalPatrolExperimentEvaluation {
+  experimentId : String
+  status : String
+  decision : String
+  reasonCode : String
+  confidence : Int32
+  controlAdoptionRate : Int32
+  candidateAdoptionRate : Int32
+  controlQualityScore : Int32
+  candidateQualityScore : Int32
+  adoptionDelta : Int32
+  qualityDelta : Int32
+}
+
+pub(all) struct PersonalPatrolExperimentInput {
+  experimentId : String
+  stats : Array[PersonalPatrolExperimentArmStat]
+}
+
 pub(all) struct PersonalPatrolPendingItem {
   id : String
   priority : String
@@ -270,6 +300,9 @@ pub(all) struct PersonalPatrolPolicyVersionEvaluation {
   baselineVersion : Int32
   currentAdoptionRate : Int32
   baselineAdoptionRate : Int32
+  currentQualityScore : Int32
+  baselineQualityScore : Int32
+  qualityDelta : Int32
   delta : Int32
   rollbackVersion : Int32
 }
@@ -283,6 +316,7 @@ pub(all) struct PersonalPatrolPolicyVersionStat {
   version : Int32
   runs : Int32
   autoApplied : Int32
+  manualApplied : Int32
   waiting : Int32
   failed : Int32
 }

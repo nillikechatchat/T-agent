@@ -168,6 +168,9 @@ describe('personal insights', () => {
         baselineVersion: null,
         currentAdoptionRate: 50,
         baselineAdoptionRate: null,
+        currentQualityScore: 0,
+        baselineQualityScore: null,
+        qualityDelta: null,
         delta: null,
         rollbackVersion: null,
         metrics: [{
@@ -265,6 +268,9 @@ describe('personal insights', () => {
         baselineVersion: null,
         currentAdoptionRate: 50,
         baselineAdoptionRate: null,
+        currentQualityScore: 0,
+        baselineQualityScore: null,
+        qualityDelta: null,
         delta: null,
         rollbackVersion: null,
         metrics: [{
@@ -586,12 +592,15 @@ describe('personal insights', () => {
 
     expect(insights.patrol.policyEffect).toEqual({
       status: 'regressed',
-      reasonCode: 'adoption_regression',
+      reasonCode: 'quality_and_adoption_regression',
       confidence: 95,
       currentVersion: 3,
       baselineVersion: 2,
       currentAdoptionRate: 20,
       baselineAdoptionRate: 70,
+      currentQualityScore: 20,
+      baselineQualityScore: 70,
+      qualityDelta: -50,
       delta: -50,
       rollbackVersion: 2,
       metrics: [
@@ -630,6 +639,152 @@ describe('personal insights', () => {
     expect(withoutSnapshot.patrol.policyEffect.status).toBe('regressed')
     expect(withoutSnapshot.patrol.policyEffect.rollbackVersion).toBeNull()
     expect(withoutSnapshot.insights.join('\n')).toContain('暂无可回滚快照')
+  })
+
+  it('evaluates control and candidate patrol arms while excluding candidate runs from version metrics', async () => {
+    const makeDigest = (
+      arm: 'control' | 'candidate',
+      index: number,
+      autoApplied: number,
+      waiting: number
+    ) => {
+      const ranAt = `2026-12-${String(21 + index).padStart(2, '0')}T09:00:00.000Z`
+      const waitingItems = Array.from({ length: waiting }, (_, itemIndex) => ({
+        itemId: `${arm}-${index}-${itemIndex}`,
+        title: `待处理 ${itemIndex}`,
+        priority: 'high' as const,
+        actionType: 'archive' as const,
+        summary: '',
+        reason: 'archive',
+        source: 'email',
+        duplicateOf: '',
+        linkedGoalId: '',
+        hasReplyDraft: false,
+      }))
+      return {
+        agentId: 'agent-1',
+        dateKey: ranAt.slice(0, 10),
+        ranAt,
+        policyVersion: 2,
+        policyExperiment: {
+          id: 'exp-1',
+          arm,
+          controlVersion: 2,
+        },
+        scanned: autoApplied + waiting,
+        triaged: 0,
+        failed: 0,
+        remainingUntriaged: 0,
+        pendingConfirm: [],
+        applyCandidates: waitingItems,
+        counts: {},
+        pushed: false,
+        autoApplied: {
+          processed: autoApplied,
+          archived: autoApplied,
+          tasksCreated: 0,
+          skipped: 0,
+          failed: 0,
+          policyVersion: 2,
+          byAction: { archive: autoApplied, task: 0 },
+          bySource: { email: autoApplied },
+        },
+      }
+    }
+    const history = [
+      ...Array.from({ length: 4 }, (_, index) => makeDigest('candidate', index, 9, 1)),
+      ...Array.from({ length: 4 }, (_, index) => makeDigest('control', index + 4, 5, 5)),
+    ]
+    mocks.getInboxPatrolOverview.mockResolvedValue({
+      policy: {
+        version: 2,
+        enabled: true,
+        minPriority: 'high',
+        autoArchive: true,
+        autoTask: true,
+        archiveMinPriority: 'high',
+        taskMinPriority: 'high',
+        sourceMinPriority: {},
+        maxPerRun: 5,
+      },
+      history,
+      policyHistory: [{
+        version: 2,
+        capturedAt: '2026-12-20T08:00:00.000Z',
+        actor: 'personal_action',
+        previous: { version: 1 },
+        policy: { version: 2 },
+      }],
+      experiments: [{
+        id: 'exp-1',
+        status: 'running',
+        startedAt: '2026-12-20T08:00:00.000Z',
+        controlVersion: 2,
+        controlPolicy: {
+          version: 2,
+          enabled: true,
+          minPriority: 'high',
+          autoArchive: true,
+          autoTask: true,
+          archiveMinPriority: 'high',
+          taskMinPriority: 'high',
+          sourceMinPriority: {},
+          maxPerRun: 5,
+        },
+        candidatePolicy: {
+          version: 2,
+          enabled: true,
+          minPriority: 'medium',
+          autoArchive: true,
+          autoTask: true,
+          archiveMinPriority: 'medium',
+          taskMinPriority: 'high',
+          sourceMinPriority: {},
+          maxPerRun: 5,
+        },
+        candidateFingerprint: 'fingerprint',
+      }],
+    })
+
+    const insights = await buildPersonalInsights('agent-1', { now, windowDays: 14 })
+    const active = insights.patrol.experiment?.active
+
+    expect(active?.experiment.id).toBe('exp-1')
+    expect(active?.evaluation).toEqual(expect.objectContaining({
+      experimentId: 'exp-1',
+      status: 'improving',
+      decision: 'adopt',
+      reasonCode: 'quality_gain',
+      confidence: 95,
+      controlAdoptionRate: 50,
+      candidateAdoptionRate: 90,
+      controlQualityScore: 50,
+      candidateQualityScore: 90,
+      adoptionDelta: 40,
+      qualityDelta: 40,
+    }))
+    expect(active?.evaluation.controlMetrics).toEqual(expect.objectContaining({
+      arm: 'control',
+      runs: 4,
+      autoApplied: 20,
+      waiting: 20,
+      adoptionRate: 50,
+    }))
+    expect(active?.evaluation.candidateMetrics).toEqual(expect.objectContaining({
+      arm: 'candidate',
+      runs: 4,
+      autoApplied: 36,
+      waiting: 4,
+      adoptionRate: 90,
+    }))
+    expect(insights.patrol.policyEffect.metrics[0]).toEqual(expect.objectContaining({
+      version: 2,
+      runs: 4,
+      autoApplied: 20,
+      waiting: 20,
+      adoptionRate: 50,
+    }))
+    expect(insights.insights.join('\n')).toContain('巡检 A/B 实验候选质量分 90')
   })
 
   it('compares weekly buckets with watch and low-rate rules', () => {

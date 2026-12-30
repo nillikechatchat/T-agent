@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   getInboxPatrolPolicy: vi.fn(),
   saveInboxPatrolPolicy: vi.fn(),
   rollbackInboxPatrolPolicy: vi.fn(),
+  startInboxPatrolExperiment: vi.fn(),
+  adoptInboxPatrolExperiment: vi.fn(),
+  discardInboxPatrolExperiment: vi.fn(),
   reviewPersonalCandidate: vi.fn(),
   candidateFindFirst: vi.fn(),
 }))
@@ -61,6 +64,9 @@ vi.mock('@/lib/personal-inbox-patrol', () => ({
   getInboxPatrolPolicy: mocks.getInboxPatrolPolicy,
   saveInboxPatrolPolicy: mocks.saveInboxPatrolPolicy,
   rollbackInboxPatrolPolicy: mocks.rollbackInboxPatrolPolicy,
+  startInboxPatrolExperiment: mocks.startInboxPatrolExperiment,
+  adoptInboxPatrolExperiment: mocks.adoptInboxPatrolExperiment,
+  discardInboxPatrolExperiment: mocks.discardInboxPatrolExperiment,
 }))
 vi.mock('@/lib/personal-candidate-review', () => ({
   reviewPersonalCandidate: mocks.reviewPersonalCandidate,
@@ -629,6 +635,288 @@ describe('personal next actions', () => {
       sourceMinPriority: { email: 'medium' },
       maxPerRun: 10,
     }), expect.objectContaining({ actor: 'personal_action' }))
+  })
+
+  it('suggests and starts a reproducible patrol policy experiment', async () => {
+    const base = mockInsights()
+    const recommendation = patrolRecommendation({
+      minPriority: 'medium',
+      reasonCode: 'coverage_gap',
+      confidence: 75,
+      currentMinPriority: 'high',
+      archive: {
+        minPriority: 'medium',
+        currentMinPriority: 'high',
+        reasonCode: 'coverage_gap',
+        confidence: 60,
+      },
+      task: {
+        minPriority: 'high',
+        currentMinPriority: 'high',
+        reasonCode: 'balanced',
+        confidence: 50,
+      },
+      sourceMinPriority: [{ source: 'email', minPriority: 'medium' }],
+    })
+    mocks.buildPersonalInsights.mockResolvedValue({
+      ...base,
+      patrol: {
+        ...base.patrol,
+        runs: 3,
+        policyVersion: 2,
+        recommendation,
+      },
+    })
+    const currentPolicy = {
+      version: 2,
+      enabled: true,
+      minPriority: 'high',
+      autoArchive: true,
+      autoTask: true,
+      archiveMinPriority: 'high',
+      taskMinPriority: 'high',
+      sourceMinPriority: {},
+      maxPerRun: 5,
+    }
+    mocks.getInboxPatrolPolicy.mockResolvedValue(currentPolicy)
+    mocks.startInboxPatrolExperiment.mockImplementation(async (
+      _agentId: string,
+      candidatePolicy: Record<string, unknown>
+    ) => ({
+      ok: true,
+      experiment: {
+        id: 'exp-1',
+        status: 'running',
+        startedAt: now.toISOString(),
+        controlVersion: 2,
+        controlPolicy: currentPolicy,
+        candidatePolicy,
+        candidateFingerprint: 'fingerprint',
+      },
+    }))
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'patrol_experiment_start')
+
+    expect(action).toEqual(expect.objectContaining({
+      priority: 'medium',
+      method: 'POST',
+      endpoint: '/api/agents/agent-1/personal/inbox/patrol/experiment',
+      target: {},
+    }))
+    expect(action?.body).toEqual(expect.objectContaining({
+      action: 'start',
+      reasonCode: 'coverage_gap',
+      confidence: 75,
+      policyPatch: expect.objectContaining({
+        minPriority: 'medium',
+        archiveMinPriority: 'medium',
+        sourceMinPriority: { email: 'medium' },
+      }),
+    }))
+
+    const outcome = await executePersonalAction('agent-1', action!.id, { now })
+    expect(outcome).toEqual({
+      ok: true,
+      actionId: action!.id,
+      kind: 'patrol_experiment_start',
+      result: {
+        experimentId: 'exp-1',
+        status: 'running',
+        controlVersion: 2,
+        candidatePolicy: expect.objectContaining({
+          minPriority: 'medium',
+          enabled: true,
+          maxPerRun: 5,
+        }),
+      },
+    })
+    expect(mocks.startInboxPatrolExperiment).toHaveBeenCalledWith(
+      'agent-1',
+      expect.objectContaining({
+        minPriority: 'medium',
+        archiveMinPriority: 'medium',
+        sourceMinPriority: { email: 'medium' },
+      }),
+      { now }
+    )
+  })
+
+  it('suggests and adopts a winning patrol experiment', async () => {
+    const base = mockInsights()
+    const active = {
+      experiment: {
+        id: 'exp-adopt',
+        status: 'running',
+        startedAt: '2026-12-20T09:00:00.000Z',
+        controlVersion: 2,
+        candidateFingerprint: 'fingerprint',
+      },
+      evaluation: {
+        experimentId: 'exp-adopt',
+        status: 'improving',
+        decision: 'adopt',
+        reasonCode: 'quality_gain',
+        confidence: 95,
+        controlAdoptionRate: 50,
+        candidateAdoptionRate: 90,
+        controlQualityScore: 50,
+        candidateQualityScore: 90,
+        adoptionDelta: 40,
+        qualityDelta: 40,
+        controlMetrics: {
+          arm: 'control',
+          runs: 4,
+          scanned: 40,
+          triaged: 0,
+          autoApplied: 20,
+          manualApplied: 0,
+          waiting: 20,
+          failed: 0,
+          adoptionRate: 50,
+        },
+        candidateMetrics: {
+          arm: 'candidate',
+          runs: 4,
+          scanned: 40,
+          triaged: 0,
+          autoApplied: 36,
+          manualApplied: 0,
+          waiting: 4,
+          failed: 0,
+          adoptionRate: 90,
+        },
+      },
+    }
+    mocks.buildPersonalInsights.mockResolvedValue({
+      ...base,
+      patrol: {
+        ...base.patrol,
+        runs: 8,
+        policyVersion: 2,
+        experiment: { active, history: [active] },
+      },
+    })
+    const adoptedExperiment = {
+      ...active.experiment,
+      status: 'adopted',
+      adoptedVersion: 3,
+      decidedAt: now.toISOString(),
+      decisionReasonCode: 'quality_gain',
+    }
+    mocks.adoptInboxPatrolExperiment.mockResolvedValue({
+      ok: true,
+      experiment: adoptedExperiment,
+      policy: { version: 3, enabled: true, minPriority: 'medium' },
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'patrol_experiment_adopt')
+
+    expect(plan.actions.some((item) => item.kind === 'patrol_policy')).toBe(false)
+    expect(action).toEqual(expect.objectContaining({
+      priority: 'high',
+      method: 'POST',
+      endpoint: '/api/agents/agent-1/personal/inbox/patrol/experiment',
+      body: { action: 'adopt', experimentId: 'exp-adopt' },
+      target: { experimentId: 'exp-adopt' },
+    }))
+
+    const outcome = await executePersonalAction('agent-1', action!.id, { now })
+    expect(outcome).toEqual({
+      ok: true,
+      actionId: action!.id,
+      kind: 'patrol_experiment_adopt',
+      result: {
+        experimentId: 'exp-adopt',
+        policyVersion: 3,
+        adoptedVersion: 3,
+        qualityDelta: 40,
+        adoptionDelta: 40,
+      },
+    })
+    expect(mocks.adoptInboxPatrolExperiment).toHaveBeenCalledWith(
+      'agent-1',
+      'exp-adopt',
+      {
+        reasonCode: 'quality_gain',
+        confidence: 95,
+        now,
+        evaluation: active.evaluation,
+      }
+    )
+  })
+
+  it('suggests and discards a regressed patrol experiment', async () => {
+    const base = mockInsights()
+    const active = {
+      experiment: {
+        id: 'exp-discard',
+        status: 'running',
+        startedAt: '2026-12-20T09:00:00.000Z',
+        controlVersion: 2,
+        candidateFingerprint: 'fingerprint',
+      },
+      evaluation: {
+        experimentId: 'exp-discard',
+        status: 'regressed',
+        decision: 'discard',
+        reasonCode: 'quality_regression',
+        confidence: 85,
+        controlAdoptionRate: 60,
+        candidateAdoptionRate: 80,
+        controlQualityScore: 60,
+        candidateQualityScore: 30,
+        adoptionDelta: 20,
+        qualityDelta: -30,
+        controlMetrics: {
+          arm: 'control', runs: 4, scanned: 40, triaged: 0, autoApplied: 24,
+          manualApplied: 0, waiting: 16, failed: 0, adoptionRate: 60,
+        },
+        candidateMetrics: {
+          arm: 'candidate', runs: 4, scanned: 40, triaged: 0, autoApplied: 32,
+          manualApplied: 20, waiting: 8, failed: 0, adoptionRate: 80,
+        },
+      },
+    }
+    mocks.buildPersonalInsights.mockResolvedValue({
+      ...base,
+      patrol: {
+        ...base.patrol,
+        runs: 8,
+        policyVersion: 2,
+        experiment: { active, history: [active] },
+      },
+    })
+    mocks.discardInboxPatrolExperiment.mockResolvedValue({
+      ok: true,
+      experiment: {
+        ...active.experiment,
+        status: 'discarded',
+        decidedAt: now.toISOString(),
+        decisionReasonCode: 'quality_regression',
+      },
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'patrol_experiment_discard')
+
+    expect(action).toEqual(expect.objectContaining({
+      priority: 'medium',
+      body: { action: 'discard', experimentId: 'exp-discard' },
+      target: { experimentId: 'exp-discard' },
+    }))
+    const outcome = await executePersonalAction('agent-1', action!.id, { now })
+    expect(outcome).toEqual({
+      ok: true,
+      actionId: action!.id,
+      kind: 'patrol_experiment_discard',
+      result: {
+        experimentId: 'exp-discard',
+        status: 'discarded',
+        controlVersion: 2,
+      },
+    })
   })
 
   it('suggests and executes a patrol policy rollback after adoption regression', async () => {

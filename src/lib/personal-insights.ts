@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import {
   assessPersonalWeeklyRiskWithMoonBit,
+  evaluatePatrolPolicyExperimentWithMoonBit,
   evaluatePatrolPolicyVersionsWithMoonBit,
   recommendPatrolPolicyWithMoonBit,
 } from '@/lib/constraint/moonbit-runtime'
@@ -10,7 +11,10 @@ import {
 } from '@/lib/personal-inbox-patrol'
 import {
   inboxPatrolRecommendationConfidence,
+  summarizeInboxPatrolPolicyExperiment,
   summarizeInboxPatrolPolicyVersions,
+  type InboxPatrolPolicyExperimentEvaluation,
+  type InboxPatrolPolicyExperimentView,
   type InboxPatrolPolicyRecommendation,
   type InboxPatrolPolicyRevision,
   type InboxPatrolPolicyVersionEvaluation,
@@ -96,6 +100,10 @@ export interface PersonalInsights {
     policyVersion: number
     policyHistory: InboxPatrolPolicyRevision[]
     policyEffect: InboxPatrolPolicyVersionEvaluation
+    experiment?: {
+      active: InboxPatrolPolicyExperimentView | null
+      history: InboxPatrolPolicyExperimentView[]
+    }
   }
   flywheel: {
     pendingCandidates: number
@@ -197,6 +205,26 @@ export function derivePersonalInsights(input: {
         `策略 v${effect.currentVersion} 自动覆盖率 ${effect.currentAdoptionRate}%，`
         + `较 v${effect.baselineVersion} 提升 ${effect.delta} 个百分点`
       )
+    }
+    const experiment = input.patrol.experiment?.active
+    if (experiment) {
+      const evaluation = experiment.evaluation
+      if (evaluation.decision === 'adopt') {
+        lines.push(
+          `巡检 A/B 实验候选质量分 ${evaluation.candidateQualityScore}，`
+          + `较控制组 ${evaluation.controlQualityScore} 提升 ${evaluation.qualityDelta} 分，建议采纳候选（置信度 ${evaluation.confidence}%）`
+        )
+      } else if (evaluation.decision === 'discard') {
+        lines.push(
+          `巡检 A/B 实验候选质量分 ${evaluation.candidateQualityScore}，`
+          + `较控制组 ${evaluation.controlQualityScore} 下降 ${Math.abs(evaluation.qualityDelta)} 分，建议停止实验（置信度 ${evaluation.confidence}%）`
+        )
+      } else {
+        lines.push(
+          `巡检 A/B 实验运行中：控制组覆盖率 ${evaluation.controlAdoptionRate}%，`
+          + `候选组 ${evaluation.candidateAdoptionRate}%，继续收集样本（置信度 ${evaluation.confidence}%）`
+        )
+      }
     }
   }
   if (input.flywheel.pendingCandidates > 0) {
@@ -482,7 +510,7 @@ export async function buildPersonalInsights(
     })),
   })
   const policyVersionMetrics = summarizeInboxPatrolPolicyVersions(
-    patrolHistory,
+    patrolHistory.filter((entry) => entry.policyExperiment?.arm !== 'candidate'),
     patrolPolicy.version
   )
   const policyVersionSignal = evaluatePatrolPolicyVersionsWithMoonBit({
@@ -491,6 +519,7 @@ export async function buildPersonalInsights(
       version: metrics.version,
       runs: metrics.runs,
       autoApplied: metrics.autoApplied,
+      manualApplied: metrics.manualApplied,
       waiting: metrics.waiting,
       failed: metrics.failed,
     })),
@@ -504,6 +533,64 @@ export async function buildPersonalInsights(
     rollbackVersion,
     metrics: policyVersionMetrics,
   }
+  const experimentRuns = patrolHistory.map((entry) => ({
+    ...entry,
+    ...(entry.policyExperiment
+      ? {
+          experiment: {
+            id: entry.policyExperiment.id,
+            arm: entry.policyExperiment.arm,
+          },
+        }
+      : {}),
+  }))
+  const experimentViews: InboxPatrolPolicyExperimentView[] = (
+    patrolOverview?.experiments ?? []
+  ).slice(0, 4).map((experiment) => {
+    const metrics = summarizeInboxPatrolPolicyExperiment(experiment.id, experimentRuns)
+    const controlMetrics = metrics.find((entry) => entry.arm === 'control') ?? {
+      arm: 'control' as const,
+      runs: 0,
+      scanned: 0,
+      triaged: 0,
+      autoApplied: 0,
+      manualApplied: 0,
+      waiting: 0,
+      failed: 0,
+      adoptionRate: 0,
+    }
+    const candidateMetrics = metrics.find((entry) => entry.arm === 'candidate') ?? {
+      arm: 'candidate' as const,
+      runs: 0,
+      scanned: 0,
+      triaged: 0,
+      autoApplied: 0,
+      manualApplied: 0,
+      waiting: 0,
+      failed: 0,
+      adoptionRate: 0,
+    }
+    const evaluationSignal = evaluatePatrolPolicyExperimentWithMoonBit({
+      experimentId: experiment.id,
+      stats: [controlMetrics, candidateMetrics].map((entry) => ({
+        arm: entry.arm,
+        runs: entry.runs,
+        autoApplied: entry.autoApplied,
+        manualApplied: entry.manualApplied,
+        waiting: entry.waiting,
+        failed: entry.failed,
+      })),
+    })
+    const evaluation: InboxPatrolPolicyExperimentEvaluation = {
+      ...evaluationSignal,
+      controlMetrics,
+      candidateMetrics,
+    }
+    return { experiment, evaluation }
+  })
+  const activeExperiment = experimentViews.find(
+    (entry) => entry.experiment.status === 'running'
+  ) ?? null
   const patrol = {
     runs: patrolRuns.length,
     scanned: patrolRuns.reduce((total, entry) => total + entry.scanned, 0),
@@ -534,6 +621,14 @@ export async function buildPersonalInsights(
     policyVersion: patrolPolicy.version,
     policyHistory,
     policyEffect,
+    ...(experimentViews.length > 0
+      ? {
+          experiment: {
+            active: activeExperiment,
+            history: experimentViews,
+          },
+        }
+      : {}),
   }
   const done = trend.filter((entry) => entry.outcome === 'done').length
   const skipped = trend.filter((entry) => entry.outcome === 'skip').length

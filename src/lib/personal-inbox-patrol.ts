@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import {
   selectPatrolAutoApplyWithMoonBit,
   selectPatrolPendingWithMoonBit,
@@ -6,10 +7,20 @@ import {
 import { db } from '@/lib/db'
 import {
   DEFAULT_INBOX_PATROL_POLICY,
+  INBOX_PATROL_EXPERIMENT_ARMS,
+  INBOX_PATROL_EXPERIMENT_MAX_HISTORY,
+  INBOX_PATROL_EXPERIMENT_STATUSES,
   INBOX_PATROL_POLICY_MAX_PER_RUN,
   INBOX_PATROL_POLICY_MAX_HISTORY,
   INBOX_PATROL_POLICY_ACTORS,
+  assignInboxPatrolExperimentArm,
+  inboxPatrolExperimentCandidateFingerprint,
+  inboxPatrolPoliciesDiffer,
   normalizeInboxPatrolPolicy,
+  type InboxPatrolPolicyExperiment,
+  type InboxPatrolPolicyExperimentArm,
+  type InboxPatrolPolicyExperimentEvaluation,
+  type InboxPatrolPolicyExperimentStatus,
   type InboxPatrolPolicyActor,
   type InboxPatrolPolicyChangeContext,
   type InboxPatrolPolicy,
@@ -39,6 +50,7 @@ const PATROL_PRIORITIES: readonly InboxPriority[] = ['low', 'medium', 'high', 'u
 
 export {
   DEFAULT_INBOX_PATROL_POLICY,
+  INBOX_PATROL_EXPERIMENT_MAX_HISTORY,
   INBOX_PATROL_POLICY_MAX_PER_RUN,
   INBOX_PATROL_POLICY_MAX_HISTORY,
   INBOX_PATROL_POLICY_ACTORS,
@@ -46,6 +58,7 @@ export {
   type InboxPatrolPolicy,
   type InboxPatrolPolicyActor,
   type InboxPatrolPolicyChangeContext,
+  type InboxPatrolPolicyExperiment,
   type InboxPatrolPolicyRevision,
 }
 
@@ -88,6 +101,11 @@ export interface InboxPatrolDigest {
   counts: InboxPatrolActionCounts
   pushed: boolean
   policyVersion?: number
+  policyExperiment?: {
+    id: string
+    arm: InboxPatrolPolicyExperimentArm
+    controlVersion: number
+  }
   autoApplied?: InboxPatrolAutoApplySummary
   appliedItems?: Array<{
     itemId: string
@@ -111,6 +129,36 @@ interface InboxPatrolState {
   history: Record<string, InboxPatrolDigest[]>
   policies: Record<string, InboxPatrolPolicy>
   policyHistory: Record<string, InboxPatrolPolicyRevision[]>
+  experiments: Record<string, InboxPatrolPolicyExperiment[]>
+}
+
+export type InboxPatrolExperimentStartResult =
+  | { ok: true; experiment: InboxPatrolPolicyExperiment }
+  | {
+      ok: false
+      reason:
+        | 'owner_unavailable'
+        | 'policy_disabled'
+        | 'candidate_unchanged'
+        | 'experiment_already_running'
+    }
+
+export type InboxPatrolExperimentDecisionResult =
+  | {
+      ok: true
+      experiment: InboxPatrolPolicyExperiment
+      policy?: InboxPatrolPolicy
+    }
+  | {
+      ok: false
+      reason: 'owner_unavailable' | 'experiment_not_found' | 'experiment_not_running'
+    }
+
+interface InboxPatrolExperimentDecisionContext {
+  reasonCode?: string
+  confidence?: number
+  now?: Date
+  evaluation?: InboxPatrolPolicyExperimentEvaluation
 }
 
 interface PatrolInboxRow {
@@ -136,7 +184,13 @@ interface ParsedTriage {
 }
 
 function emptyState(): InboxPatrolState {
-  return { agents: {}, history: {}, policies: {}, policyHistory: {} }
+  return {
+    agents: {},
+    history: {},
+    policies: {},
+    policyHistory: {},
+    experiments: {},
+  }
 }
 
 function emptyCounts(): InboxPatrolActionCounts {
@@ -250,6 +304,65 @@ function parsePolicyRevision(value: unknown): InboxPatrolPolicyRevision | null {
   }
 }
 
+function parseExperimentArm(value: unknown): InboxPatrolPolicyExperimentArm | null {
+  return typeof value === 'string'
+    && (INBOX_PATROL_EXPERIMENT_ARMS as readonly string[]).includes(value)
+    ? value as InboxPatrolPolicyExperimentArm
+    : null
+}
+
+function parseExperimentStatus(value: unknown): InboxPatrolPolicyExperimentStatus | null {
+  return typeof value === 'string'
+    && (INBOX_PATROL_EXPERIMENT_STATUSES as readonly string[]).includes(value)
+    ? value as InboxPatrolPolicyExperimentStatus
+    : null
+}
+
+function parsePolicyExperiment(value: unknown): InboxPatrolPolicyExperiment | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const status = parseExperimentStatus(record.status)
+  const controlVersion = Number(record.controlVersion)
+  if (
+    typeof record.id !== 'string'
+    || !record.id
+    || !status
+    || typeof record.startedAt !== 'string'
+    || !Number.isFinite(controlVersion)
+    || controlVersion < 1
+    || !record.controlPolicy
+    || !record.candidatePolicy
+  ) return null
+  const controlPolicy = normalizeInboxPatrolPolicy(record.controlPolicy)
+  const candidatePolicy = normalizeInboxPatrolPolicy(record.candidatePolicy)
+  return {
+    id: record.id.slice(0, 80),
+    status,
+    startedAt: record.startedAt,
+    controlVersion: Math.floor(controlVersion),
+    controlPolicy,
+    candidatePolicy,
+    candidateFingerprint: typeof record.candidateFingerprint === 'string'
+      ? record.candidateFingerprint.slice(0, 1000)
+      : inboxPatrolExperimentCandidateFingerprint(candidatePolicy),
+    ...(typeof record.decidedAt === 'string' ? { decidedAt: record.decidedAt } : {}),
+    ...(typeof record.decisionReasonCode === 'string'
+      ? { decisionReasonCode: record.decisionReasonCode.slice(0, 80) }
+      : {}),
+    ...(Number.isFinite(Number(record.decisionConfidence))
+      ? {
+          decisionConfidence: Math.min(100, Math.max(
+            0,
+            Math.round(Number(record.decisionConfidence))
+          )),
+        }
+      : {}),
+    ...(Number.isFinite(Number(record.adoptedVersion)) && Number(record.adoptedVersion) >= 1
+      ? { adoptedVersion: Math.floor(Number(record.adoptedVersion)) }
+      : {}),
+  }
+}
+
 function parseAutoApplied(value: unknown): InboxPatrolAutoApplySummary | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const record = value as Record<string, unknown>
@@ -354,6 +467,28 @@ function parseDigest(agentId: string, value: unknown): InboxPatrolDigest | null 
     ...(Number.isFinite(Number(record.policyVersion)) && Number(record.policyVersion) >= 1
       ? { policyVersion: Math.floor(Number(record.policyVersion)) }
       : {}),
+    ...(record.policyExperiment && typeof record.policyExperiment === 'object'
+      && !Array.isArray(record.policyExperiment)
+      ? (() => {
+          const experiment = record.policyExperiment as Record<string, unknown>
+          const arm = parseExperimentArm(experiment.arm)
+          const controlVersion = Number(experiment.controlVersion)
+          if (
+            typeof experiment.id !== 'string'
+            || !experiment.id
+            || !arm
+            || !Number.isFinite(controlVersion)
+            || controlVersion < 1
+          ) return {}
+          return {
+            policyExperiment: {
+              id: experiment.id.slice(0, 80),
+              arm,
+              controlVersion: Math.floor(controlVersion),
+            },
+          }
+        })()
+      : {}),
     ...(autoApplied ? { autoApplied } : {}),
     ...(Array.isArray(record.appliedItems)
       ? {
@@ -386,6 +521,7 @@ function parseState(raw: string | null | undefined): InboxPatrolState {
     const history: Record<string, InboxPatrolDigest[]> = {}
     const policies: Record<string, InboxPatrolPolicy> = {}
     const policyHistory: Record<string, InboxPatrolPolicyRevision[]> = {}
+    const experiments: Record<string, InboxPatrolPolicyExperiment[]> = {}
     if (record.agents && typeof record.agents === 'object' && !Array.isArray(record.agents)) {
       for (const [agentId, value] of Object.entries(record.agents as Record<string, unknown>)) {
         const digest = parseDigest(agentId, value)
@@ -421,7 +557,23 @@ function parseState(raw: string | null | undefined): InboxPatrolState {
         if (revisions.length > 0) policyHistory[agentId] = revisions
       }
     }
-    return { agents, history, policies, policyHistory }
+    if (
+      record.experiments
+      && typeof record.experiments === 'object'
+      && !Array.isArray(record.experiments)
+    ) {
+      for (const [agentId, value] of Object.entries(
+        record.experiments as Record<string, unknown>
+      )) {
+        if (!agentId || !Array.isArray(value)) continue
+        const entries = value
+          .map((entry) => parsePolicyExperiment(entry))
+          .filter((experiment): experiment is InboxPatrolPolicyExperiment => Boolean(experiment))
+          .slice(0, INBOX_PATROL_EXPERIMENT_MAX_HISTORY)
+        if (entries.length > 0) experiments[agentId] = entries
+      }
+    }
+    return { agents, history, policies, policyHistory, experiments }
   } catch {
     return emptyState()
   }
@@ -466,6 +618,7 @@ async function saveInboxPatrolState(userId: string, agentId: string, digest: Inb
     history,
     policies: state.policies,
     policyHistory: state.policyHistory,
+    experiments: state.experiments,
   })
 }
 
@@ -490,11 +643,13 @@ export async function getInboxPatrolOverview(
   history: InboxPatrolDigest[]
   policy: InboxPatrolPolicy
   policyHistory: InboxPatrolPolicyRevision[]
+  experiments: InboxPatrolPolicyExperiment[]
 }> {
   const fallback = {
     history: [] as InboxPatrolDigest[],
     policy: { ...DEFAULT_INBOX_PATROL_POLICY },
     policyHistory: [] as InboxPatrolPolicyRevision[],
+    experiments: [] as InboxPatrolPolicyExperiment[],
   }
   if (!agentId) return fallback
   const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
@@ -507,6 +662,7 @@ export async function getInboxPatrolOverview(
     history: stored.length > 0 ? stored.slice(0, max) : latest ? [latest] : [],
     policy: policyFromState(state, agentId),
     policyHistory: state.policyHistory[agentId] ?? [],
+    experiments: state.experiments[agentId] ?? [],
   }
 }
 
@@ -564,6 +720,23 @@ export async function saveInboxPatrolPolicy(
     INBOX_PATROL_POLICY_MAX_HISTORY
   )
   state.policyHistory = policyHistory
+  const agentExperiments = state.experiments[agentId] ?? []
+  if (agentExperiments.some((experiment) => experiment.status === 'running')) {
+    const decidedAt = new Date().toISOString()
+    state.experiments = {
+      ...state.experiments,
+      [agentId]: agentExperiments.map((experiment) => (
+        experiment.status === 'running'
+          ? {
+              ...experiment,
+              status: 'discarded',
+              decidedAt,
+              decisionReasonCode: 'policy_changed',
+            }
+          : experiment
+      )),
+    }
+  }
   await saveInboxPatrolStateRaw(ownerId, state)
   return policy
 }
@@ -583,6 +756,171 @@ export async function rollbackInboxPatrolPolicy(
     actor: 'rollback',
     rollbackFromVersion: revision.version,
   })
+}
+
+export async function getInboxPatrolExperiments(
+  agentId: string,
+  limit = INBOX_PATROL_EXPERIMENT_MAX_HISTORY
+): Promise<InboxPatrolPolicyExperiment[]> {
+  if (!agentId) return []
+  const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
+  if (!ownerId) return []
+  const state = await loadInboxPatrolState(ownerId)
+  return (state.experiments[agentId] ?? []).slice(
+    0,
+    clampInt(limit, 1, INBOX_PATROL_EXPERIMENT_MAX_HISTORY)
+  )
+}
+
+export async function startInboxPatrolExperiment(
+  agentId: string,
+  value: unknown,
+  options: { now?: Date } = {}
+): Promise<InboxPatrolExperimentStartResult> {
+  if (!agentId) return { ok: false, reason: 'owner_unavailable' }
+  const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
+  if (!ownerId) return { ok: false, reason: 'owner_unavailable' }
+  const state = await loadInboxPatrolState(ownerId)
+  const current = policyFromState(state, agentId)
+  if (!current.enabled) return { ok: false, reason: 'policy_disabled' }
+  const parsedCandidate = normalizeInboxPatrolPolicy(value)
+  const candidatePolicy = normalizeInboxPatrolPolicy({
+    ...parsedCandidate,
+    version: current.version,
+    enabled: true,
+    maxPerRun: current.maxPerRun,
+  })
+  if (!inboxPatrolPoliciesDiffer(current, candidatePolicy)) {
+    return { ok: false, reason: 'candidate_unchanged' }
+  }
+  const existing = state.experiments[agentId] ?? []
+  if (existing.some((experiment) => experiment.status === 'running')) {
+    return { ok: false, reason: 'experiment_already_running' }
+  }
+  const now = options.now ?? new Date()
+  const experiment: InboxPatrolPolicyExperiment = {
+    id: `patrol-exp-${randomUUID().slice(0, 8)}`,
+    status: 'running',
+    startedAt: now.toISOString(),
+    controlVersion: current.version,
+    controlPolicy: normalizeInboxPatrolPolicy(current),
+    candidatePolicy,
+    candidateFingerprint: inboxPatrolExperimentCandidateFingerprint(candidatePolicy),
+  }
+  state.experiments = {
+    ...state.experiments,
+    [agentId]: [experiment, ...existing].slice(0, INBOX_PATROL_EXPERIMENT_MAX_HISTORY),
+  }
+  await saveInboxPatrolStateRaw(ownerId, state)
+  return { ok: true, experiment }
+}
+
+export async function adoptInboxPatrolExperiment(
+  agentId: string,
+  experimentId: string,
+  context: InboxPatrolExperimentDecisionContext = {}
+): Promise<InboxPatrolExperimentDecisionResult> {
+  if (!agentId) return { ok: false, reason: 'owner_unavailable' }
+  const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
+  if (!ownerId) return { ok: false, reason: 'owner_unavailable' }
+  const state = await loadInboxPatrolState(ownerId)
+  const entries = state.experiments[agentId] ?? []
+  const target = entries.find((experiment) => experiment.id === experimentId)
+  if (!target) return { ok: false, reason: 'experiment_not_found' }
+  if (target.status !== 'running') return { ok: false, reason: 'experiment_not_running' }
+  const now = context.now ?? new Date()
+  const adoptedBeforeSave: InboxPatrolPolicyExperiment = {
+    ...target,
+    status: 'adopted',
+    decidedAt: now.toISOString(),
+    decisionReasonCode: context.reasonCode?.trim().slice(0, 80) || 'experiment_adopt',
+    ...(Number.isFinite(Number(context.confidence))
+      ? {
+          decisionConfidence: Math.min(100, Math.max(
+            0,
+            Math.round(Number(context.confidence))
+          )),
+        }
+      : {}),
+  }
+  state.experiments = {
+    ...state.experiments,
+    [agentId]: entries.map((experiment) => (
+      experiment.id === experimentId ? adoptedBeforeSave : experiment
+    )),
+  }
+  await saveInboxPatrolStateRaw(ownerId, state)
+  const policy = await saveInboxPatrolPolicy(agentId, target.candidatePolicy, {
+    actor: 'experiment',
+    recommendationReasonCode: adoptedBeforeSave.decisionReasonCode,
+    recommendationConfidence: adoptedBeforeSave.decisionConfidence,
+  })
+  const latestState = await loadInboxPatrolState(ownerId)
+  const latestEntries = latestState.experiments[agentId] ?? []
+  const adoptedExperiment: InboxPatrolPolicyExperiment = {
+    ...adoptedBeforeSave,
+    adoptedVersion: policy.version,
+  }
+  if (latestEntries.some((experiment) => experiment.id === experimentId)) {
+    latestState.experiments = {
+      ...latestState.experiments,
+      [agentId]: latestEntries.map((experiment) => (
+        experiment.id === experimentId ? adoptedExperiment : experiment
+      )),
+    }
+    await saveInboxPatrolStateRaw(ownerId, latestState)
+  }
+  await recordPatrolExperimentOutcome({
+    agentId,
+    experiment: adoptedExperiment,
+    decision: 'adopted',
+    evaluation: context.evaluation,
+  })
+  return { ok: true, experiment: adoptedExperiment, policy }
+}
+
+export async function discardInboxPatrolExperiment(
+  agentId: string,
+  experimentId: string,
+  context: InboxPatrolExperimentDecisionContext = {}
+): Promise<InboxPatrolExperimentDecisionResult> {
+  if (!agentId) return { ok: false, reason: 'owner_unavailable' }
+  const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
+  if (!ownerId) return { ok: false, reason: 'owner_unavailable' }
+  const state = await loadInboxPatrolState(ownerId)
+  const entries = state.experiments[agentId] ?? []
+  const target = entries.find((experiment) => experiment.id === experimentId)
+  if (!target) return { ok: false, reason: 'experiment_not_found' }
+  if (target.status !== 'running') return { ok: false, reason: 'experiment_not_running' }
+  const now = context.now ?? new Date()
+  const discarded: InboxPatrolPolicyExperiment = {
+    ...target,
+    status: 'discarded',
+    decidedAt: now.toISOString(),
+    decisionReasonCode: context.reasonCode?.trim().slice(0, 80) || 'experiment_stopped',
+    ...(Number.isFinite(Number(context.confidence))
+      ? {
+          decisionConfidence: Math.min(100, Math.max(
+            0,
+            Math.round(Number(context.confidence))
+          )),
+        }
+      : {}),
+  }
+  state.experiments = {
+    ...state.experiments,
+    [agentId]: entries.map((experiment) => (
+      experiment.id === experimentId ? discarded : experiment
+    )),
+  }
+  await saveInboxPatrolStateRaw(ownerId, state)
+  await recordPatrolExperimentOutcome({
+    agentId,
+    experiment: discarded,
+    decision: 'discarded',
+    evaluation: context.evaluation,
+  })
+  return { ok: true, experiment: discarded }
 }
 
 export async function getInboxPatrolDigest(agentId: string): Promise<InboxPatrolDigest | null> {
@@ -648,6 +986,50 @@ async function recordPatrolApplyOutcome(input: {
         action: action.action,
       })),
       auditItems: input.digest.appliedItems?.slice(-10) ?? [],
+    },
+  }).catch(() => {})
+}
+
+async function recordPatrolExperimentOutcome(input: {
+  agentId: string
+  experiment: InboxPatrolPolicyExperiment
+  decision: 'adopted' | 'discarded'
+  evaluation?: InboxPatrolPolicyExperimentEvaluation
+}): Promise<void> {
+  await recordPersonalOutcome({
+    agentId: input.agentId,
+    source: 'patrol_experiment_decided',
+    sourceId: `${input.agentId}:${input.experiment.id}:${input.decision}`,
+    inputSummary: input.decision === 'adopted'
+      ? `巡检策略 A/B 实验候选已采纳：v${input.experiment.controlVersion} → v${input.experiment.adoptedVersion ?? '?'}`
+      : `巡检策略 A/B 实验已停止：保留 v${input.experiment.controlVersion}`,
+    category: 'personal_patrol_experiment',
+    outcome: {
+      experimentId: input.experiment.id,
+      status: input.experiment.status,
+      decision: input.decision,
+      controlVersion: input.experiment.controlVersion,
+      candidateFingerprint: input.experiment.candidateFingerprint,
+      ...(input.experiment.decidedAt ? { decidedAt: input.experiment.decidedAt } : {}),
+      ...(input.experiment.decisionReasonCode
+        ? { reasonCode: input.experiment.decisionReasonCode }
+        : {}),
+      ...(input.experiment.decisionConfidence !== undefined
+        ? { confidence: input.experiment.decisionConfidence }
+        : {}),
+      ...(input.experiment.adoptedVersion !== undefined
+        ? { adoptedVersion: input.experiment.adoptedVersion }
+        : {}),
+      ...(input.evaluation
+        ? {
+            controlQualityScore: input.evaluation.controlQualityScore,
+            candidateQualityScore: input.evaluation.candidateQualityScore,
+            qualityDelta: input.evaluation.qualityDelta,
+            controlAdoptionRate: input.evaluation.controlAdoptionRate,
+            candidateAdoptionRate: input.evaluation.candidateAdoptionRate,
+            adoptionDelta: input.evaluation.adoptionDelta,
+          }
+        : {}),
     },
   }).catch(() => {})
 }
@@ -922,14 +1304,38 @@ export async function runInboxPatrolForAgent(
   }
 
   if (ownerId) {
-    const policy = await getInboxPatrolPolicy(agentId).catch(() => ({
-      ...DEFAULT_INBOX_PATROL_POLICY,
+    const overview = await getInboxPatrolOverview(agentId, 1).catch(() => ({
+      history: [] as InboxPatrolDigest[],
+      policy: { ...DEFAULT_INBOX_PATROL_POLICY },
+      policyHistory: [] as InboxPatrolPolicyRevision[],
+      experiments: [] as InboxPatrolPolicyExperiment[],
     }))
-    digest.policyVersion = policy.version
+    const policy = overview.policy
+    const activeExperiment = overview.experiments.find(
+      (experiment) => experiment.status === 'running'
+    )
+    const experimentArm = activeExperiment
+      ? assignInboxPatrolExperimentArm(activeExperiment.id, dateKey)
+      : null
+    const effectivePolicy = activeExperiment && experimentArm
+      ? experimentArm === 'candidate'
+        ? activeExperiment.candidatePolicy
+        : activeExperiment.controlPolicy
+      : policy
+    digest.policyVersion = activeExperiment
+      ? activeExperiment.controlVersion
+      : policy.version
+    if (activeExperiment && experimentArm) {
+      digest.policyExperiment = {
+        id: activeExperiment.id,
+        arm: experimentArm,
+        controlVersion: activeExperiment.controlVersion,
+      }
+    }
     if (
       digest.applyCandidates.length > 0
-      && policy.enabled
-      && (policy.autoArchive || policy.autoTask)
+      && effectivePolicy.enabled
+      && (effectivePolicy.autoArchive || effectivePolicy.autoTask)
     ) {
       try {
         const autoApplyIds = selectPatrolAutoApplyWithMoonBit(
@@ -940,15 +1346,15 @@ export async function runInboxPatrolForAgent(
             duplicate: Boolean(item.duplicateOf),
             source: item.source || 'unknown',
           })),
-          policy.archiveMinPriority,
-          policy.taskMinPriority,
-          Object.entries(policy.sourceMinPriority).map(([source, minPriority]) => ({
+          effectivePolicy.archiveMinPriority,
+          effectivePolicy.taskMinPriority,
+          Object.entries(effectivePolicy.sourceMinPriority).map(([source, minPriority]) => ({
             source,
             minPriority,
           })),
-          policy.autoArchive,
-          policy.autoTask,
-          policy.maxPerRun
+          effectivePolicy.autoArchive,
+          effectivePolicy.autoTask,
+          effectivePolicy.maxPerRun
         )
         if (autoApplyIds.length > 0) {
           const applied = await applyPatrolPendingItems({
@@ -956,8 +1362,8 @@ export async function runInboxPatrolForAgent(
             digest,
             itemIds: autoApplyIds,
             options: {
-              applyArchive: policy.autoArchive,
-              applyTask: policy.autoTask,
+              applyArchive: effectivePolicy.autoArchive,
+              applyTask: effectivePolicy.autoTask,
               applySnooze: false,
             },
             automatic: true,
@@ -975,7 +1381,7 @@ export async function runInboxPatrolForAgent(
               tasksCreated: applied.tasksCreated,
               skipped: applied.skipped,
               failed: applied.errors.length,
-              policyVersion: policy.version,
+              policyVersion: digest.policyVersion,
               byAction: {
                 archive: applied.archived,
                 task: applied.tasksCreated,

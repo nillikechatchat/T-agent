@@ -824,6 +824,7 @@ pub(all) struct PersonalPatrolPolicyVersionStat {
   version : Int32
   runs : Int32
   autoApplied : Int32
+  manualApplied : Int32
   waiting : Int32
   failed : Int32
 }
@@ -843,6 +844,9 @@ pub(all) struct PersonalPatrolPolicyVersionEvaluation {
   baselineVersion : Int32
   currentAdoptionRate : Int32
   baselineAdoptionRate : Int32
+  currentQualityScore : Int32
+  baselineQualityScore : Int32
+  qualityDelta : Int32
   delta : Int32
   rollbackVersion : Int32
 }
@@ -854,6 +858,19 @@ fn patrolPolicyAdoptionRate(applied : Int32, waiting : Int32) -> Int32 {
     0
   } else {
     (applied * 100 + sample / 2) / sample
+  }
+}
+
+///|
+fn patrolPolicyQualityScore(stat : PersonalPatrolPolicyVersionStat) -> Int32 {
+  let attempted = stat.autoApplied + stat.waiting
+  if attempted <= 0 {
+    0
+  } else {
+    let failurePenalty = (stat.failed * 100 + attempted - 1) / attempted
+    let manualPenalty = (stat.manualApplied * 100 + attempted - 1) / attempted
+    let score = ((stat.autoApplied * 100 + attempted / 2) / attempted) - failurePenalty * 2 - manualPenalty
+    clampInt(score, 0, 100)
   }
 }
 
@@ -879,6 +896,7 @@ pub fn evaluatePersonalPatrolPolicyVersions(
       version: clampInt(raw.version, 1, 1_000_000),
       runs: clampInt(raw.runs, 0, 1_000_000),
       autoApplied: clampInt(raw.autoApplied, 0, 1_000_000),
+      manualApplied: clampInt(raw.manualApplied, 0, 1_000_000),
       waiting: clampInt(raw.waiting, 0, 1_000_000),
       failed: clampInt(raw.failed, 0, 1_000_000),
     }
@@ -905,6 +923,9 @@ pub fn evaluatePersonalPatrolPolicyVersions(
         baselineVersion: 0,
         currentAdoptionRate: 0,
         baselineAdoptionRate: 0,
+        currentQualityScore: 0,
+        baselineQualityScore: 0,
+        qualityDelta: 0,
         delta: 0,
         rollbackVersion: 0,
       }
@@ -928,6 +949,9 @@ pub fn evaluatePersonalPatrolPolicyVersions(
           baselineVersion: 0,
           currentAdoptionRate: currentRate,
           baselineAdoptionRate: 0,
+        currentQualityScore: 0,
+        baselineQualityScore: 0,
+        qualityDelta: 0,
           delta: 0,
           rollbackVersion: 0,
         }
@@ -942,6 +966,9 @@ pub fn evaluatePersonalPatrolPolicyVersions(
               baselineVersion: 0,
               currentAdoptionRate: currentRate,
               baselineAdoptionRate: 0,
+              currentQualityScore: 0,
+              baselineQualityScore: 0,
+              qualityDelta: 0,
               delta: 0,
               rollbackVersion: 0,
             }
@@ -952,19 +979,31 @@ pub fn evaluatePersonalPatrolPolicyVersions(
               baseline.waiting,
             )
             let delta = currentRate - baselineRate
+            let currentQuality = patrolPolicyQualityScore(current)
+            let baselineQuality = patrolPolicyQualityScore(baseline)
+            let qualityDelta = currentQuality - baselineQuality
             let confidence = patrolPolicyVersionConfidence(
               currentSample,
               baselineSample,
             )
-            if delta <= -20 {
+            if qualityDelta <= -15 || delta <= -20 {
               {
                 status: "regressed",
-                reasonCode: "adoption_regression",
+                reasonCode: if delta <= -20 && qualityDelta <= -15 {
+                  "quality_and_adoption_regression"
+                } else if delta <= -20 {
+                  "adoption_regression"
+                } else {
+                  "manual_correction_or_failure_spike"
+                },
                 confidence,
                 currentVersion,
                 baselineVersion: baseline.version,
                 currentAdoptionRate: currentRate,
                 baselineAdoptionRate: baselineRate,
+                currentQualityScore: currentQuality,
+                baselineQualityScore: baselineQuality,
+                qualityDelta,
                 delta,
                 rollbackVersion: baseline.version,
               }
@@ -977,6 +1016,9 @@ pub fn evaluatePersonalPatrolPolicyVersions(
                 baselineVersion: baseline.version,
                 currentAdoptionRate: currentRate,
                 baselineAdoptionRate: baselineRate,
+                currentQualityScore: currentQuality,
+                baselineQualityScore: baselineQuality,
+                qualityDelta,
                 delta,
                 rollbackVersion: 0,
               }
@@ -989,6 +1031,9 @@ pub fn evaluatePersonalPatrolPolicyVersions(
                 baselineVersion: baseline.version,
                 currentAdoptionRate: currentRate,
                 baselineAdoptionRate: baselineRate,
+                currentQualityScore: currentQuality,
+                baselineQualityScore: baselineQuality,
+                qualityDelta,
                 delta,
                 rollbackVersion: 0,
               }
@@ -996,6 +1041,249 @@ pub fn evaluatePersonalPatrolPolicyVersions(
           }
         }
       }
+    }
+  }
+}
+
+///|
+pub(all) struct PersonalPatrolExperimentArmStat {
+  arm : String
+  runs : Int32
+  autoApplied : Int32
+  manualApplied : Int32
+  waiting : Int32
+  failed : Int32
+}
+
+///|
+pub(all) struct PersonalPatrolExperimentInput {
+  experimentId : String
+  stats : Array[PersonalPatrolExperimentArmStat]
+}
+
+///|
+pub(all) struct PersonalPatrolExperimentEvaluation {
+  experimentId : String
+  status : String
+  decision : String
+  reasonCode : String
+  confidence : Int32
+  controlAdoptionRate : Int32
+  candidateAdoptionRate : Int32
+  controlQualityScore : Int32
+  candidateQualityScore : Int32
+  adoptionDelta : Int32
+  qualityDelta : Int32
+}
+
+///|
+fn patrolExperimentQualityScore(
+  autoApplied : Int32,
+  manualApplied : Int32,
+  waiting : Int32,
+  failed : Int32,
+) -> Int32 {
+  let attempted = autoApplied + waiting
+  if attempted <= 0 {
+    0
+  } else {
+    let failurePenalty = (failed * 100 + attempted - 1) / attempted
+    let manualPenalty = (manualApplied * 100 + attempted - 1) / attempted
+    let score = ((autoApplied * 100 + attempted / 2) / attempted) - failurePenalty * 2 - manualPenalty
+    clampInt(score, 0, 100)
+  }
+}
+
+///|
+pub fn evaluatePersonalPatrolExperiment(
+  input : PersonalPatrolExperimentInput,
+) -> PersonalPatrolExperimentEvaluation {
+  let mut control : PersonalPatrolExperimentArmStat = {
+    arm: "control",
+    runs: 0,
+    autoApplied: 0,
+    manualApplied: 0,
+    waiting: 0,
+    failed: 0,
+  }
+  let mut candidate : PersonalPatrolExperimentArmStat = {
+    arm: "candidate",
+    runs: 0,
+    autoApplied: 0,
+    manualApplied: 0,
+    waiting: 0,
+    failed: 0,
+  }
+  let mut hasControl = false
+  let mut hasCandidate = false
+  for raw in input.stats {
+    let stat = {
+      arm: raw.arm,
+      runs: clampInt(raw.runs, 0, 1_000_000),
+      autoApplied: clampInt(raw.autoApplied, 0, 1_000_000),
+      manualApplied: clampInt(raw.manualApplied, 0, 1_000_000),
+      waiting: clampInt(raw.waiting, 0, 1_000_000),
+      failed: clampInt(raw.failed, 0, 1_000_000),
+    }
+    if stat.arm == "control" {
+      control = stat
+      hasControl = true
+    } else if stat.arm == "candidate" {
+      candidate = stat
+      hasCandidate = true
+    }
+  }
+  let controlSample = control.autoApplied + control.waiting
+  let candidateSample = candidate.autoApplied + candidate.waiting
+  let minSample = if controlSample < candidateSample {
+    controlSample
+  } else {
+    candidateSample
+  }
+  let confidence = if minSample < 4 {
+    clampInt(minSample * 10, 0, 30)
+  } else {
+    clampInt(45 + minSample * 5, 45, 95)
+  }
+  let controlRate = patrolPolicyAdoptionRate(
+    control.autoApplied,
+    control.waiting,
+  )
+  let candidateRate = patrolPolicyAdoptionRate(
+    candidate.autoApplied,
+    candidate.waiting,
+  )
+  let controlQuality = patrolExperimentQualityScore(
+    control.autoApplied,
+    control.manualApplied,
+    control.waiting,
+    control.failed,
+  )
+  let candidateQuality = patrolExperimentQualityScore(
+    candidate.autoApplied,
+    candidate.manualApplied,
+    candidate.waiting,
+    candidate.failed,
+  )
+  let adoptionDelta = candidateRate - controlRate
+  let qualityDelta = candidateQuality - controlQuality
+  if !hasControl {
+    {
+      experimentId: input.experimentId,
+      status: "insufficient_data",
+      decision: "keep_running",
+      reasonCode: "missing_control_arm",
+      confidence: 0,
+      controlAdoptionRate: controlRate,
+      candidateAdoptionRate: candidateRate,
+      controlQualityScore: controlQuality,
+      candidateQualityScore: candidateQuality,
+      adoptionDelta,
+      qualityDelta,
+    }
+  } else if !hasCandidate {
+    {
+      experimentId: input.experimentId,
+      status: "insufficient_data",
+      decision: "keep_running",
+      reasonCode: "missing_candidate_arm",
+      confidence: 0,
+      controlAdoptionRate: controlRate,
+      candidateAdoptionRate: candidateRate,
+      controlQualityScore: controlQuality,
+      candidateQualityScore: candidateQuality,
+      adoptionDelta,
+      qualityDelta,
+    }
+  } else if controlSample < 4 {
+    {
+      experimentId: input.experimentId,
+      status: "insufficient_data",
+      decision: "keep_running",
+      reasonCode: "thin_control_samples",
+      confidence,
+      controlAdoptionRate: controlRate,
+      candidateAdoptionRate: candidateRate,
+      controlQualityScore: controlQuality,
+      candidateQualityScore: candidateQuality,
+      adoptionDelta,
+      qualityDelta,
+    }
+  } else if candidateSample < 4 {
+    {
+      experimentId: input.experimentId,
+      status: "insufficient_data",
+      decision: "keep_running",
+      reasonCode: "thin_candidate_samples",
+      confidence,
+      controlAdoptionRate: controlRate,
+      candidateAdoptionRate: candidateRate,
+      controlQualityScore: controlQuality,
+      candidateQualityScore: candidateQuality,
+      adoptionDelta,
+      qualityDelta,
+    }
+  } else if qualityDelta >= 8 && adoptionDelta >= -5 {
+    {
+      experimentId: input.experimentId,
+      status: "improving",
+      decision: "adopt",
+      reasonCode: "quality_gain",
+      confidence,
+      controlAdoptionRate: controlRate,
+      candidateAdoptionRate: candidateRate,
+      controlQualityScore: controlQuality,
+      candidateQualityScore: candidateQuality,
+      adoptionDelta,
+      qualityDelta,
+    }
+  } else if adoptionDelta >= 15 && qualityDelta >= 0 {
+    {
+      experimentId: input.experimentId,
+      status: "improving",
+      decision: "adopt",
+      reasonCode: "adoption_gain",
+      confidence,
+      controlAdoptionRate: controlRate,
+      candidateAdoptionRate: candidateRate,
+      controlQualityScore: controlQuality,
+      candidateQualityScore: candidateQuality,
+      adoptionDelta,
+      qualityDelta,
+    }
+  } else if qualityDelta <= -10 || (adoptionDelta <= -20 && qualityDelta < 0) {
+    {
+      experimentId: input.experimentId,
+      status: "regressed",
+      decision: "discard",
+      reasonCode: if qualityDelta <= -10 && adoptionDelta <= -20 {
+        "quality_and_adoption_regression"
+      } else if qualityDelta <= -10 {
+        "quality_regression"
+      } else {
+        "adoption_regression"
+      },
+      confidence,
+      controlAdoptionRate: controlRate,
+      candidateAdoptionRate: candidateRate,
+      controlQualityScore: controlQuality,
+      candidateQualityScore: candidateQuality,
+      adoptionDelta,
+      qualityDelta,
+    }
+  } else {
+    {
+      experimentId: input.experimentId,
+      status: "stable",
+      decision: "keep_running",
+      reasonCode: "no_significant_difference",
+      confidence,
+      controlAdoptionRate: controlRate,
+      candidateAdoptionRate: candidateRate,
+      controlQualityScore: controlQuality,
+      candidateQualityScore: candidateQuality,
+      adoptionDelta,
+      qualityDelta,
     }
   }
 }

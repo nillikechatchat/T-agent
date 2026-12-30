@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_INBOX_PATROL_POLICY,
+  assignInboxPatrolExperimentArm,
+  buildInboxPatrolPolicyCandidate,
   buildInboxPatrolPolicyPatch,
   inboxPatrolRecommendationConfidence,
+  inboxPatrolPoliciesDiffer,
+  normalizeInboxPatrolPolicy,
+  summarizeInboxPatrolPolicyExperiment,
   summarizeInboxPatrolPolicyVersions,
   type InboxPatrolPolicyRecommendation,
 } from '@/lib/personal-patrol-policy'
+import { evaluatePatrolPolicyExperimentWithMoonBit } from '@/lib/constraint/moonbit-runtime'
 
 function recommendation(
   overrides: Partial<InboxPatrolPolicyRecommendation> = {}
@@ -173,5 +180,138 @@ describe('personal patrol policy adoption', () => {
         adoptionRate: 100,
       },
     ])
+  })
+})
+
+describe('personal patrol policy experiments', () => {
+  it('assigns reproducible date-stable arms across both buckets', () => {
+    expect(assignInboxPatrolExperimentArm('exp-1', '2026-12-30'))
+      .toBe(assignInboxPatrolExperimentArm('exp-1', '2026-12-30'))
+    const arms = new Set(
+      Array.from({ length: 24 }, (_, index) => (
+        assignInboxPatrolExperimentArm('exp-1', `2027-01-${String(index + 1).padStart(2, '0')}`)
+      ))
+    )
+    expect(arms).toEqual(new Set(['control', 'candidate']))
+  })
+
+  it('builds a candidate snapshot without changing the control version', () => {
+    const current = normalizeInboxPatrolPolicy({
+      ...DEFAULT_INBOX_PATROL_POLICY,
+      version: 4,
+      enabled: true,
+      minPriority: 'high',
+    })
+    const candidate = buildInboxPatrolPolicyCandidate(current, {
+      minPriority: 'medium',
+      autoArchive: true,
+      autoTask: false,
+      archiveMinPriority: 'medium',
+      taskMinPriority: 'high',
+      sourceMinPriority: { email: 'medium' },
+    })
+
+    expect(candidate).toEqual(expect.objectContaining({
+      version: 4,
+      enabled: true,
+      minPriority: 'medium',
+      autoTask: false,
+      sourceMinPriority: { email: 'medium' },
+    }))
+    expect(inboxPatrolPoliciesDiffer(current, candidate)).toBe(true)
+    expect(inboxPatrolPoliciesDiffer(current, current)).toBe(false)
+  })
+
+  it('summarizes each experiment arm with manual corrections and waiting items', () => {
+    const metrics = summarizeInboxPatrolPolicyExperiment('exp-1', [
+      {
+        experiment: { id: 'exp-1', arm: 'control' },
+        scanned: 12,
+        triaged: 4,
+        pendingConfirm: [{ itemId: 'wait-1' }],
+        applyCandidates: [{ itemId: 'wait-1' }, { itemId: 'wait-2' }],
+        autoApplied: { processed: 5, failed: 1 },
+        appliedItems: [{ itemId: 'manual-1', mode: 'manual', at: '2026-12-30T09:00:00.000Z' }],
+      },
+      {
+        experiment: { id: 'exp-1', arm: 'candidate' },
+        scanned: 10,
+        triaged: 3,
+        pendingConfirm: [],
+        applyCandidates: [{ itemId: 'wait-c' }],
+        autoApplied: { processed: 9, failed: 0 },
+      },
+      {
+        experiment: { id: 'other', arm: 'candidate' },
+        scanned: 99,
+        triaged: 99,
+        pendingConfirm: [],
+        applyCandidates: [],
+        autoApplied: { processed: 99, failed: 0 },
+      },
+    ])
+
+    expect(metrics).toEqual([
+      {
+        arm: 'control',
+        runs: 1,
+        scanned: 12,
+        triaged: 4,
+        autoApplied: 5,
+        manualApplied: 1,
+        waiting: 2,
+        failed: 1,
+        adoptionRate: 71,
+      },
+      {
+        arm: 'candidate',
+        runs: 1,
+        scanned: 10,
+        triaged: 3,
+        autoApplied: 9,
+        manualApplied: 0,
+        waiting: 1,
+        failed: 0,
+        adoptionRate: 90,
+      },
+    ])
+  })
+
+  it('evaluates quality-weighted experiment results through MoonBit', () => {
+    const result = evaluatePatrolPolicyExperimentWithMoonBit({
+      experimentId: 'exp-1',
+      stats: [
+        {
+          arm: 'control',
+          runs: 4,
+          autoApplied: 6,
+          manualApplied: 0,
+          waiting: 4,
+          failed: 0,
+        },
+        {
+          arm: 'candidate',
+          runs: 4,
+          autoApplied: 9,
+          manualApplied: 0,
+          waiting: 1,
+          failed: 0,
+        },
+      ],
+    })
+
+    expect(result).toEqual({
+      experimentId: 'exp-1',
+      status: 'improving',
+      decision: 'adopt',
+      reasonCode: 'quality_gain',
+      confidence: 95,
+      controlAdoptionRate: 60,
+      candidateAdoptionRate: 90,
+      controlQualityScore: 60,
+      candidateQualityScore: 90,
+      adoptionDelta: 30,
+      qualityDelta: 30,
+    })
   })
 })

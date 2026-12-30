@@ -460,13 +460,13 @@ test "personal patrol policy version evaluation detects adoption regression and 
   let regressed = @constraint.evaluatePersonalPatrolPolicyVersions({
     currentVersion: 3,
     stats: [
-      { version: 3, runs: 2, autoApplied: 2, waiting: 8, failed: 1 },
-      { version: 2, runs: 3, autoApplied: 7, waiting: 3, failed: 0 },
-      { version: 1, runs: 2, autoApplied: 2, waiting: 1, failed: 0 },
+      { version: 3, runs: 2, autoApplied: 2, manualApplied: 0, waiting: 8, failed: 1 },
+      { version: 2, runs: 3, autoApplied: 7, manualApplied: 0, waiting: 3, failed: 0 },
+      { version: 1, runs: 2, autoApplied: 2, manualApplied: 0, waiting: 1, failed: 0 },
     ],
   })
   assert_eq(regressed.status, "regressed")
-  assert_eq(regressed.reasonCode, "adoption_regression")
+  assert_eq(regressed.reasonCode, "quality_and_adoption_regression")
   assert_eq(regressed.currentVersion, 3)
   assert_eq(regressed.baselineVersion, 2)
   assert_eq(regressed.currentAdoptionRate, 20)
@@ -478,8 +478,8 @@ test "personal patrol policy version evaluation detects adoption regression and 
   let improving = @constraint.evaluatePersonalPatrolPolicyVersions({
     currentVersion: 4,
     stats: [
-      { version: 4, runs: 2, autoApplied: 8, waiting: 2, failed: 0 },
-      { version: 3, runs: 3, autoApplied: 6, waiting: 4, failed: 0 },
+      { version: 4, runs: 2, autoApplied: 8, manualApplied: 0, waiting: 2, failed: 0 },
+      { version: 3, runs: 3, autoApplied: 6, manualApplied: 0, waiting: 4, failed: 0 },
     ],
   })
   assert_eq(improving.status, "improving")
@@ -490,12 +490,44 @@ test "personal patrol policy version evaluation detects adoption regression and 
 }
 
 ///|
+test "personal patrol policy version evaluation penalizes manual corrections and failures" {
+  let qualityRegressed = @constraint.evaluatePersonalPatrolPolicyVersions({
+    currentVersion: 3,
+    stats: [
+      { version: 3, runs: 2, autoApplied: 4, manualApplied: 3, waiting: 0, failed: 0 },
+      { version: 2, runs: 3, autoApplied: 4, manualApplied: 0, waiting: 0, failed: 0 },
+    ],
+  })
+  assert_eq(qualityRegressed.status, "regressed")
+  assert_eq(qualityRegressed.reasonCode, "manual_correction_or_failure_spike")
+  assert_eq(qualityRegressed.currentAdoptionRate, 100)
+  assert_eq(qualityRegressed.baselineAdoptionRate, 100)
+  assert_eq(qualityRegressed.currentQualityScore, 25)
+  assert_eq(qualityRegressed.baselineQualityScore, 100)
+  assert_eq(qualityRegressed.qualityDelta, -75)
+  assert_eq(qualityRegressed.rollbackVersion, 2)
+
+  let failureRegressed = @constraint.evaluatePersonalPatrolPolicyVersions({
+    currentVersion: 4,
+    stats: [
+      { version: 4, runs: 2, autoApplied: 4, manualApplied: 0, waiting: 0, failed: 2 },
+      { version: 3, runs: 3, autoApplied: 4, manualApplied: 0, waiting: 0, failed: 0 },
+    ],
+  })
+  assert_eq(failureRegressed.status, "regressed")
+  assert_eq(failureRegressed.reasonCode, "manual_correction_or_failure_spike")
+  assert_eq(failureRegressed.currentQualityScore, 0)
+  assert_eq(failureRegressed.baselineQualityScore, 100)
+  assert_eq(failureRegressed.rollbackVersion, 3)
+}
+
+///|
 test "personal patrol policy version evaluation requires comparable samples" {
   let thin = @constraint.evaluatePersonalPatrolPolicyVersions({
     currentVersion: 2,
     stats: [
-      { version: 2, runs: 1, autoApplied: 1, waiting: 1, failed: 0 },
-      { version: 1, runs: 3, autoApplied: 5, waiting: 1, failed: 0 },
+      { version: 2, runs: 1, autoApplied: 1, manualApplied: 0, waiting: 1, failed: 0 },
+      { version: 1, runs: 3, autoApplied: 5, manualApplied: 0, waiting: 1, failed: 0 },
     ],
   })
   assert_eq(thin.status, "insufficient_data")
@@ -506,8 +538,8 @@ test "personal patrol policy version evaluation requires comparable samples" {
   let noBaseline = @constraint.evaluatePersonalPatrolPolicyVersions({
     currentVersion: 3,
     stats: [
-      { version: 3, runs: 2, autoApplied: 5, waiting: 1, failed: 0 },
-      { version: 2, runs: 1, autoApplied: 1, waiting: 1, failed: 0 },
+      { version: 3, runs: 2, autoApplied: 5, manualApplied: 0, waiting: 1, failed: 0 },
+      { version: 2, runs: 1, autoApplied: 1, manualApplied: 0, waiting: 1, failed: 0 },
     ],
   })
   assert_eq(noBaseline.status, "insufficient_data")
@@ -517,10 +549,87 @@ test "personal patrol policy version evaluation requires comparable samples" {
   let stable = @constraint.evaluatePersonalPatrolPolicyVersions({
     currentVersion: 2,
     stats: [
-      { version: 2, runs: 3, autoApplied: 6, waiting: 2, failed: 0 },
-      { version: 1, runs: 3, autoApplied: 5, waiting: 2, failed: 0 },
+      { version: 2, runs: 3, autoApplied: 6, manualApplied: 0, waiting: 2, failed: 0 },
+      { version: 1, runs: 3, autoApplied: 5, manualApplied: 0, waiting: 2, failed: 0 },
     ],
   })
   assert_eq(stable.status, "stable")
   assert_eq(stable.reasonCode, "performance_stable")
+}
+
+///|
+test "personal patrol experiment adopts a quality gain" {
+  let result = @constraint.evaluatePersonalPatrolExperiment({
+    experimentId: "exp-1",
+    stats: [
+      { arm: "control", runs: 4, autoApplied: 6, manualApplied: 0, waiting: 4, failed: 0 },
+      { arm: "candidate", runs: 4, autoApplied: 9, manualApplied: 0, waiting: 1, failed: 0 },
+    ],
+  })
+  assert_eq(result.experimentId, "exp-1")
+  assert_eq(result.status, "improving")
+  assert_eq(result.decision, "adopt")
+  assert_eq(result.reasonCode, "quality_gain")
+  assert_eq(result.confidence, 95)
+  assert_eq(result.controlAdoptionRate, 60)
+  assert_eq(result.candidateAdoptionRate, 90)
+  assert_eq(result.controlQualityScore, 60)
+  assert_eq(result.candidateQualityScore, 90)
+  assert_eq(result.adoptionDelta, 30)
+  assert_eq(result.qualityDelta, 30)
+}
+
+///|
+test "personal patrol experiment discards quality and adoption regressions" {
+  let qualityRegression = @constraint.evaluatePersonalPatrolExperiment({
+    experimentId: "exp-2",
+    stats: [
+      { arm: "control", runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
+      { arm: "candidate", runs: 4, autoApplied: 8, manualApplied: 5, waiting: 2, failed: 0 },
+    ],
+  })
+  assert_eq(qualityRegression.status, "regressed")
+  assert_eq(qualityRegression.decision, "discard")
+  assert_eq(qualityRegression.reasonCode, "quality_regression")
+  assert_eq(qualityRegression.adoptionDelta, 30)
+  assert_eq(qualityRegression.qualityDelta, -20)
+
+  let bothRegression = @constraint.evaluatePersonalPatrolExperiment({
+    experimentId: "exp-3",
+    stats: [
+      { arm: "control", runs: 4, autoApplied: 7, manualApplied: 0, waiting: 3, failed: 0 },
+      { arm: "candidate", runs: 4, autoApplied: 1, manualApplied: 0, waiting: 9, failed: 0 },
+    ],
+  })
+  assert_eq(bothRegression.status, "regressed")
+  assert_eq(bothRegression.decision, "discard")
+  assert_eq(bothRegression.reasonCode, "quality_and_adoption_regression")
+  assert_eq(bothRegression.adoptionDelta, -60)
+  assert_eq(bothRegression.qualityDelta, -60)
+}
+
+///|
+test "personal patrol experiment keeps running until both arms have samples" {
+  let thin = @constraint.evaluatePersonalPatrolExperiment({
+    experimentId: "exp-4",
+    stats: [
+      { arm: "control", runs: 2, autoApplied: 2, manualApplied: 0, waiting: 1, failed: 0 },
+      { arm: "candidate", runs: 4, autoApplied: 8, manualApplied: 0, waiting: 0, failed: 0 },
+    ],
+  })
+  assert_eq(thin.status, "insufficient_data")
+  assert_eq(thin.decision, "keep_running")
+  assert_eq(thin.reasonCode, "thin_control_samples")
+  assert_eq(thin.confidence, 30)
+
+  let stable = @constraint.evaluatePersonalPatrolExperiment({
+    experimentId: "exp-5",
+    stats: [
+      { arm: "control", runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
+      { arm: "candidate", runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
+    ],
+  })
+  assert_eq(stable.status, "stable")
+  assert_eq(stable.decision, "keep_running")
+  assert_eq(stable.reasonCode, "no_significant_difference")
 }

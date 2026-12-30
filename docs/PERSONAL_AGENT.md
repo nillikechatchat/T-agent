@@ -167,6 +167,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
   - 周复盘标记“不太有用”（`review_negative`，`category=personal_review`）。
   - 每日计划完成或跳过（`daily_plan_feedback`，`category=personal_daily_plan`）。
   - 巡检建议被自动或手动应用（`inbox_patrol_applied`，`category=personal_patrol_apply`）。
+  - 巡检策略 A/B 实验被采纳或停止（`patrol_experiment_decided`，`category=personal_patrol_experiment`，记录实验 ID、版本、决策与两组质量/覆盖率差值）。
 - 以 `outcome.sourceId` 幂等去重：已有 pending 候选时复用，不重复创建；候选内容经现有 `redactEvolutionText` 脱敏后才落库。
 - 回流失败不影响主流程，所有调用点都做了容错。
 
@@ -257,6 +258,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 返回待进入下一轮进化的评估候选数与按分类的前 6 名分布（`EvaluationCandidate` 按 `agentId + status=pending` 分组）。
 - 返回最近 5 条待确认候选（id、分类、来源、摘要截断 160 字、创建时间）。
 - 返回按周对比 `weekly`：最近 7 天与之前 7 天的投递/完成/跳过数与完成率、`completionRateDelta`、`riskLevel`（`none`/`watch`/`risk`）与提示文案；阈值判定由 MoonBit 组件 `moonbit/constraint/personal.mbt` 的 `assessPersonalWeeklyRisk()` 统一执行，TypeScript 只负责输入编排、结果校验与中文文案；两周样本均 ≥2 时完成率下降 ≥20 个百分点判为 `risk`、小幅下降为 `watch`，本周判定 ≥3 且完成率 <50% 也判为 `risk`；风险提示会置顶到 `insights`。
+- 存在策略 A/B 实验时返回 `patrol.experiment`，包含最近最多 4 个实验的控制组/候选组指标、质量分、覆盖率差值、决策与置信度；候选臂运行不进入 `policyEffect` 的版本对比，避免实验流量污染控制版本评估。
 - `derivePersonalInsights()` 生成最多 6 条可读洞察：完成率、最近自适应、静音步骤、已转任务、待评估候选；无数据时提示继续收集样本。
 - 辅助查询失败（步骤计数、候选分组、静音读取）会降级为 0/空数组，不影响主面板返回。
 - 工作台顶部新增“个人数据飞轮”卡片：5 个指标、7 天趋势色块、洞察列表与候选分类 Badge。
@@ -276,7 +278,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - `GET /api/agents/[id]/personal/actions` 读取当前智能体的可执行下一步建议；所有查询按 `agentId` 隔离，接口需要智能体读权限。
 - 建议完全由本地状态确定性推导，不调用模型；每条建议包含 `kind`、标题、说明、优先级、`method`、`endpoint` 与请求体，直接对应一个已有写接口。
 - 每条建议带稳定的 `key` 与 `target`（目标/步骤/收件箱事件 ID），用于跨刷新识别同一类建议。
-- 覆盖 11 类行动：投递今日计划、按周风险降低每日计划密度与专注时长、重试失败步骤、确认等待中的目标、推进到期目标步骤、接受优先级最高的建议专注时间块、把高优先级收件箱事件转为任务、重试未完成投递的巡检摘要、采纳数据驱动的巡检自动应用完整策略、在版本回归时回滚巡检策略、接受待确认的 RSI 评测候选。
+- 覆盖 14 类行动：投递今日计划、按周风险降低每日计划密度与专注时长、重试失败步骤、确认等待中的目标、推进到期目标步骤、接受优先级最高的建议专注时间块、把高优先级收件箱事件转为任务、重试未完成投递的巡检摘要、采纳数据驱动的巡检自动应用完整策略、在版本回归时回滚巡检策略、启动巡检策略 A/B 实验、采纳实验候选、停止回归实验、接受待确认的 RSI 评测候选。
 - 目标步骤正在运行时不会重复建议推进；`suggest` 自主级别不会自动推进，只在 `waiting_user` 时建议用户确认；周风险调整会合并现有偏好后整体写回，不会重置时间窗口。
 - 建议按 `urgent → high → medium → low` 排序，排序决策由 MoonBit 组件 `moonbit/constraint/personal.mbt` 的 `rankPersonalActions()` 统一执行；最多返回 6 条；排期查询失败时降级跳过时间块建议，不影响其他行动。
 - 用户偏好键 `personal.actionStates` 保存延后状态（最多 200 条，自动清理过期项）；`POST /api/agents/[id]/personal/actions/snooze` 接收 `{ key, hours? }`，默认 24 小时、限制在 1–168 小时，延后期间建议被过滤并返回 `snoozed` 计数。
@@ -355,11 +357,25 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 每次保存策略都会记录 `{ version, actor, previous, policy }` 修订记录；手动保存、行动中心采纳、推荐应用与回滚分别标记来源，回滚记录 `rollbackFromVersion`。历史按智能体最多保留 20 条，工作台展示最近 3 条并提供一键回滚。
 - 自动应用摘要与巡检摘要记录当时的 `policyVersion`，实际应用回流 RSI 候选时携带同一版本，便于后续按策略版本评估效果并定位回滚点。
 - 个人洞察按 `policyVersion` 聚合最近巡检历史，输出每版本的运行次数、自动应用、人工纠正、待处理、失败与自动覆盖率；旧摘要缺少版本时归入 `v1`。
-- MoonBit 组件 `evaluatePersonalPatrolPolicyVersions()` 对当前版本与最近一个样本充足的基线版本做对比：当前样本少于 3 条或没有可用基线时返回 `insufficient_data`；自动覆盖率下降至少 20 个百分点时返回 `regressed` 并给出 `rollbackVersion`；提升至少 15 个百分点返回 `improving`，其余为 `stable`。
+- MoonBit 组件 `evaluatePersonalPatrolPolicyVersions()` 对当前版本与最近一个样本充足的基线版本做质量加权对比：质量分以自动覆盖率为基础，按尝试样本计算失败率（每 1% 扣 2 分）与人工纠正率（每 1% 扣 1 分），限制在 `0..100`；当前样本少于 3 条或没有可用基线时返回 `insufficient_data`，质量分下降至少 15 分或自动覆盖率下降至少 20 个百分点时返回 `regressed` 并给出 `rollbackVersion`，覆盖率提升至少 15 个百分点时返回 `improving`，其余为 `stable`。
 - 回归结果会进入洞察提示和行动中心：若目标版本仍在修订历史中，生成高优先级 `patrol_policy_rollback` 行动；执行后通过回滚接口生成新的策略版本，保留旧版本用于后续审计。缺少历史快照时只提示效果，不提供无法执行的自动回滚。
-- 工作台“策略版本效果”面板展示状态、置信度、当前/基线覆盖率与最近 4 个版本的指标，并在回归时提供直接回滚按钮。
+- 工作台“策略版本效果”面板展示状态、置信度、当前/基线覆盖率、质量分与最近 4 个版本的指标，并在回归时提供直接回滚按钮。
 - 个人数据飞轮新增“巡检自动应用”指标与采用率 Badge，并在洞察列表中提示待处理建议数量；所有统计按 `agentId` 与时间窗口过滤。
+
+### 30. 巡检策略在线 A/B 实验
+
+- `personal.inboxPatrol` 状态新增按智能体隔离的 `experiments`，最多保留 10 条；每个实验保存控制策略快照、候选策略快照、控制版本、候选指纹、开始时间和决策记录。同一智能体同时只允许一个 `running` 实验。
+- 实验候选来自完整策略建议，但不会直接改写控制策略；仅当策略已启用且候选阈值确实变化时才能启动。保存或回滚控制策略会自动把运行中的实验标记为 `discarded`（`policy_changed`），避免控制组漂移。
+- 实验采用确定性 FNV-1a 哈希对 `${experimentId}:${dateKey}` 分流，同一实验同一天的巡检稳定进入 `control` 或 `candidate`，重复运行与重放可复现；实验 ID 与分流臂写入巡检摘要 `policyExperiment`，候选臂使用候选策略阈值执行自动应用，但摘要仍记录控制版本并携带实验标识。
+- 个人洞察按实验 ID 与臂聚合运行次数、扫描/分诊、自动应用、人工纠正、待处理与失败；候选臂运行不进入策略版本效果对比，防止实验流量污染 control 版本指标。
+- MoonBit 组件 `evaluatePersonalPatrolExperiment()` 统一输出实验评估：两组各至少 4 条尝试样本后才比较质量分与覆盖率，置信度按较小样本数增长并限制在 `45..95`；候选质量分提升至少 8 分且覆盖率最多下降 5 个百分点，或覆盖率提升至少 15 分且质量分不下降时返回 `improving/adopt`；质量分下降至少 10 分，或覆盖率下降至少 20 分且质量分同时下降时返回 `regressed/discard`；其余返回 `stable/keep_running`。
+- 接口 `GET/POST /api/agents/[id]/personal/inbox/patrol/experiment` 读取实验状态并执行 `start` / `adopt` / `discard`。`start` 可由服务端根据当前完整推荐策略生成候选；`adopt` 仅在 MoonBit 评估建议采纳时允许，写入候选策略并生成新版本，修订来源为 `experiment`；`discard` 停止实验并继续使用控制策略。所有写操作遵循智能体写权限。
+- 行动中心新增 `patrol_experiment_start`（策略已启用且推荐置信度不低于 55%）、`patrol_experiment_adopt`（评估建议采纳）与 `patrol_experiment_discard`（评估建议停止）；运行中实验会抑制直接策略采纳和版本回滚建议，避免多个策略变更竞争。
+- 采纳与停止决策都会以 `patrol_experiment_decided` 回流 RSI 评估候选，携带实验 ID、候选指纹、控制/采纳版本、置信度与两组质量分/覆盖率差值；同一实验同一决策按 `agentId + experimentId + decision` 幂等，失败不阻塞策略落库。
+- 工作台策略面板新增“巡检策略 A/B 实验”卡片：展示控制/候选两组覆盖率、质量分、人工纠正、失败、置信度、候选阈值与最近一次巡检分流臂，并提供“启动 A/B 实验”“采纳候选”“停止实验”操作；个人洞察会同步生成实验状态提示。
 
 ## 下一阶段
 
-1. 将版本级失败率与人工纠正率纳入策略调参权重，并在多个候选阈值之间执行可复现的在线 A/B 评估。
+1. 将当前二臂按日分流扩展为多候选序列化实验与上下文 bandit，并加入最长运行期、自动收敛与实验效果回流 RSI 的长期归因。
+2. 面向 Personal Agent 增加跨会话偏好因果记忆、主动澄清与带来源置信度的个性化计划，并用影子执行和离线回放约束自主度扩张。
+3. 将现有“在线暂存升级 + 重启切换”演进为双进程蓝绿/滚动切换，在不中断活跃会话的前提下完成版本替换与自动回退。

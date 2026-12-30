@@ -1,6 +1,7 @@
 export const INBOX_PATROL_POLICY_MAX_PER_RUN = 10
 export const INBOX_PATROL_POLICY_MAX_SOURCES = 20
 export const INBOX_PATROL_POLICY_MAX_HISTORY = 20
+export const INBOX_PATROL_EXPERIMENT_MAX_HISTORY = 10
 
 export const INBOX_PATROL_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 export type InboxPatrolPriority = (typeof INBOX_PATROL_PRIORITIES)[number]
@@ -9,6 +10,7 @@ export const INBOX_PATROL_POLICY_ACTORS = [
   'recommendation',
   'personal_action',
   'rollback',
+  'experiment',
 ] as const
 export type InboxPatrolPolicyActor = (typeof INBOX_PATROL_POLICY_ACTORS)[number]
 
@@ -122,6 +124,9 @@ export interface InboxPatrolPolicyVersionSignal {
   baselineVersion: number | null
   currentAdoptionRate: number
   baselineAdoptionRate: number | null
+  currentQualityScore: number
+  baselineQualityScore: number | null
+  qualityDelta: number | null
   delta: number | null
   rollbackVersion: number | null
 }
@@ -146,6 +151,84 @@ export interface InboxPatrolPolicyVersionRunInput {
     mode: 'automatic' | 'manual'
     at: string
   }>
+}
+
+export const INBOX_PATROL_EXPERIMENT_ARMS = ['control', 'candidate'] as const
+export type InboxPatrolPolicyExperimentArm = (typeof INBOX_PATROL_EXPERIMENT_ARMS)[number]
+
+export const INBOX_PATROL_EXPERIMENT_STATUSES = [
+  'running',
+  'adopted',
+  'discarded',
+] as const
+export type InboxPatrolPolicyExperimentStatus =
+  (typeof INBOX_PATROL_EXPERIMENT_STATUSES)[number]
+
+export const INBOX_PATROL_EXPERIMENT_DECISIONS = [
+  'keep_running',
+  'adopt',
+  'discard',
+] as const
+export type InboxPatrolPolicyExperimentDecision =
+  (typeof INBOX_PATROL_EXPERIMENT_DECISIONS)[number]
+
+export interface InboxPatrolPolicyExperiment {
+  id: string
+  status: InboxPatrolPolicyExperimentStatus
+  startedAt: string
+  controlVersion: number
+  controlPolicy: InboxPatrolPolicy
+  candidatePolicy: InboxPatrolPolicy
+  candidateFingerprint: string
+  decidedAt?: string
+  decisionReasonCode?: string
+  decisionConfidence?: number
+  adoptedVersion?: number
+}
+
+export interface InboxPatrolPolicyExperimentRunInput
+  extends Omit<InboxPatrolPolicyVersionRunInput, 'policyVersion'> {
+  experiment?: {
+    id: string
+    arm: InboxPatrolPolicyExperimentArm
+  }
+}
+
+export interface InboxPatrolPolicyExperimentArmMetrics {
+  arm: InboxPatrolPolicyExperimentArm
+  runs: number
+  scanned: number
+  triaged: number
+  autoApplied: number
+  manualApplied: number
+  waiting: number
+  failed: number
+  adoptionRate: number
+}
+
+export interface InboxPatrolPolicyExperimentSignal {
+  experimentId: string
+  status: InboxPatrolPolicyVersionStatus
+  decision: InboxPatrolPolicyExperimentDecision
+  reasonCode: string
+  confidence: number
+  controlAdoptionRate: number
+  candidateAdoptionRate: number
+  controlQualityScore: number
+  candidateQualityScore: number
+  adoptionDelta: number
+  qualityDelta: number
+}
+
+export interface InboxPatrolPolicyExperimentEvaluation
+  extends InboxPatrolPolicyExperimentSignal {
+  controlMetrics: InboxPatrolPolicyExperimentArmMetrics
+  candidateMetrics: InboxPatrolPolicyExperimentArmMetrics
+}
+
+export interface InboxPatrolPolicyExperimentView {
+  experiment: InboxPatrolPolicyExperiment
+  evaluation: InboxPatrolPolicyExperimentEvaluation
 }
 
 function isInboxPatrolPriority(value: unknown): value is InboxPatrolPriority {
@@ -319,4 +402,114 @@ export function summarizeInboxPatrolPolicyVersions(
       }
     })
     .sort((left, right) => right.version - left.version)
+}
+
+export function buildInboxPatrolPolicyCandidate(
+  current: InboxPatrolPolicy,
+  patch: InboxPatrolPolicyPatch
+): InboxPatrolPolicy {
+  return normalizeInboxPatrolPolicy({
+    ...current,
+    ...patch,
+    version: current.version,
+  })
+}
+
+function experimentPolicySignature(policy: InboxPatrolPolicy): string {
+  return JSON.stringify({
+    minPriority: policy.minPriority,
+    autoArchive: policy.autoArchive,
+    autoTask: policy.autoTask,
+    archiveMinPriority: policy.archiveMinPriority,
+    taskMinPriority: policy.taskMinPriority,
+    sourceMinPriority: normalizeSourceMinPriority(policy.sourceMinPriority),
+  })
+}
+
+export function inboxPatrolExperimentCandidateFingerprint(
+  policy: InboxPatrolPolicy
+): string {
+  return experimentPolicySignature(policy)
+}
+
+export function inboxPatrolPoliciesDiffer(
+  left: InboxPatrolPolicy,
+  right: InboxPatrolPolicy
+): boolean {
+  return experimentPolicySignature(left) !== experimentPolicySignature(right)
+}
+
+export function assignInboxPatrolExperimentArm(
+  experimentId: string,
+  dateKey: string
+): InboxPatrolPolicyExperimentArm {
+  const seed = `${experimentId}:${dateKey}`
+  let hash = 0x811c9dc5
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return ((hash >>> 0) & 1) === 0 ? 'control' : 'candidate'
+}
+
+function emptyExperimentArmMetrics(
+  arm: InboxPatrolPolicyExperimentArm
+): InboxPatrolPolicyExperimentArmMetrics {
+  return {
+    arm,
+    runs: 0,
+    scanned: 0,
+    triaged: 0,
+    autoApplied: 0,
+    manualApplied: 0,
+    waiting: 0,
+    failed: 0,
+    adoptionRate: 0,
+  }
+}
+
+export function summarizeInboxPatrolPolicyExperiment(
+  experimentId: string,
+  runs: InboxPatrolPolicyExperimentRunInput[]
+): InboxPatrolPolicyExperimentArmMetrics[] {
+  const byArm = new Map<InboxPatrolPolicyExperimentArm, InboxPatrolPolicyExperimentArmMetrics>([
+    ['control', emptyExperimentArmMetrics('control')],
+    ['candidate', emptyExperimentArmMetrics('candidate')],
+  ])
+  for (const run of runs) {
+    if (!experimentId || run.experiment?.id !== experimentId) continue
+    const metrics = byArm.get(run.experiment.arm)
+    if (!metrics) continue
+    const manualKeys = new Set(
+      (run.appliedItems ?? [])
+        .filter((item) => item.mode === 'manual')
+        .map((item) => `${item.itemId}:${item.at}`)
+    )
+    const waitingIds = new Set<string>()
+    let anonymousWaiting = 0
+    for (const item of [...run.pendingConfirm, ...run.applyCandidates]) {
+      const itemId = item && typeof item === 'object' && 'itemId' in item
+        ? (item as { itemId?: unknown }).itemId
+        : null
+      if (typeof itemId === 'string' && itemId) waitingIds.add(itemId)
+      else anonymousWaiting += 1
+    }
+    metrics.runs += 1
+    metrics.scanned += Math.max(0, Math.round(Number(run.scanned) || 0))
+    metrics.triaged += Math.max(0, Math.round(Number(run.triaged) || 0))
+    metrics.autoApplied += Math.max(0, Math.round(Number(run.autoApplied?.processed) || 0))
+    metrics.failed += Math.max(0, Math.round(Number(run.autoApplied?.failed) || 0))
+    metrics.manualApplied += manualKeys.size
+    metrics.waiting += waitingIds.size + anonymousWaiting
+  }
+  return INBOX_PATROL_EXPERIMENT_ARMS.map((arm) => {
+    const metrics = byArm.get(arm) as InboxPatrolPolicyExperimentArmMetrics
+    const attempted = metrics.autoApplied + metrics.waiting
+    return {
+      ...metrics,
+      adoptionRate: attempted === 0
+        ? 0
+        : Math.round((metrics.autoApplied / attempted) * 100),
+    }
+  })
 }
