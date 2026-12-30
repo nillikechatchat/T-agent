@@ -18,6 +18,8 @@ pub fn evaluateHarnessTrajectoryJson(String, String, String, Double, Bool) -> St
 
 pub fn evaluateLoopProgressJson(String, Int32, Int32) -> String
 
+pub fn evaluatePersonalPatrolPolicyVersionsJson(String) -> String
+
 pub fn isLegalTransitionJson(String, String) -> Bool
 
 pub fn planEvolutionBudgetJson(Int32, Int32, Int32, Int32, Int32) -> String

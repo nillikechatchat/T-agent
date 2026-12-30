@@ -454,3 +454,73 @@ test "personal patrol policy recommends fine-grained action and source threshold
   assert_eq(result.sourceMinPriority[1].source, "calendar")
   assert_eq(result.sourceMinPriority[1].minPriority, "urgent")
 }
+
+///|
+test "personal patrol policy version evaluation detects adoption regression and rollback target" {
+  let regressed = @constraint.evaluatePersonalPatrolPolicyVersions({
+    currentVersion: 3,
+    stats: [
+      { version: 3, runs: 2, autoApplied: 2, waiting: 8, failed: 1 },
+      { version: 2, runs: 3, autoApplied: 7, waiting: 3, failed: 0 },
+      { version: 1, runs: 2, autoApplied: 2, waiting: 1, failed: 0 },
+    ],
+  })
+  assert_eq(regressed.status, "regressed")
+  assert_eq(regressed.reasonCode, "adoption_regression")
+  assert_eq(regressed.currentVersion, 3)
+  assert_eq(regressed.baselineVersion, 2)
+  assert_eq(regressed.currentAdoptionRate, 20)
+  assert_eq(regressed.baselineAdoptionRate, 70)
+  assert_eq(regressed.delta, -50)
+  assert_eq(regressed.rollbackVersion, 2)
+  assert_eq(regressed.confidence, 95)
+
+  let improving = @constraint.evaluatePersonalPatrolPolicyVersions({
+    currentVersion: 4,
+    stats: [
+      { version: 4, runs: 2, autoApplied: 8, waiting: 2, failed: 0 },
+      { version: 3, runs: 3, autoApplied: 6, waiting: 4, failed: 0 },
+    ],
+  })
+  assert_eq(improving.status, "improving")
+  assert_eq(improving.reasonCode, "adoption_gain")
+  assert_eq(improving.delta, 20)
+  assert_eq(improving.rollbackVersion, 0)
+  assert_eq(improving.baselineVersion, 3)
+}
+
+///|
+test "personal patrol policy version evaluation requires comparable samples" {
+  let thin = @constraint.evaluatePersonalPatrolPolicyVersions({
+    currentVersion: 2,
+    stats: [
+      { version: 2, runs: 1, autoApplied: 1, waiting: 1, failed: 0 },
+      { version: 1, runs: 3, autoApplied: 5, waiting: 1, failed: 0 },
+    ],
+  })
+  assert_eq(thin.status, "insufficient_data")
+  assert_eq(thin.reasonCode, "thin_current_samples")
+  assert_eq(thin.rollbackVersion, 0)
+  assert_eq(thin.confidence, 20)
+
+  let noBaseline = @constraint.evaluatePersonalPatrolPolicyVersions({
+    currentVersion: 3,
+    stats: [
+      { version: 3, runs: 2, autoApplied: 5, waiting: 1, failed: 0 },
+      { version: 2, runs: 1, autoApplied: 1, waiting: 1, failed: 0 },
+    ],
+  })
+  assert_eq(noBaseline.status, "insufficient_data")
+  assert_eq(noBaseline.reasonCode, "no_baseline_version")
+  assert_eq(noBaseline.currentAdoptionRate, 83)
+
+  let stable = @constraint.evaluatePersonalPatrolPolicyVersions({
+    currentVersion: 2,
+    stats: [
+      { version: 2, runs: 3, autoApplied: 6, waiting: 2, failed: 0 },
+      { version: 1, runs: 3, autoApplied: 5, waiting: 2, failed: 0 },
+    ],
+  })
+  assert_eq(stable.status, "stable")
+  assert_eq(stable.reasonCode, "performance_stable")
+}

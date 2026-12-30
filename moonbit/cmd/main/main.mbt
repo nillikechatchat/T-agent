@@ -818,6 +818,32 @@ fn parsePersonalPatrolSourceStats(
 }
 
 ///|
+fn parsePersonalPatrolPolicyVersionStats(
+  value : Json?,
+) -> Array[@constraint.PersonalPatrolPolicyVersionStat] {
+  let stats : Array[@constraint.PersonalPatrolPolicyVersionStat] = []
+  match value {
+    Some(Json::Array(items)) =>
+      for item in items {
+        if stats.length() < 64 {
+          let version = jsonInt(jsonField(item, "version"), 0)
+          if version > 0 {
+            stats.push({
+              version,
+              runs: jsonInt(jsonField(item, "runs"), 0),
+              autoApplied: jsonInt(jsonField(item, "autoApplied"), 0),
+              waiting: jsonInt(jsonField(item, "waiting"), 0),
+              failed: jsonInt(jsonField(item, "failed"), 0),
+            })
+          }
+        }
+      }
+    _ => ()
+  }
+  stats
+}
+
+///|
 pub fn selectPersonalPatrolAutoApplyJson(
   itemsJson : String,
   archiveMinPriority : String,
@@ -934,6 +960,35 @@ pub fn recommendPersonalPatrolPolicyJson(
 }
 
 ///|
+pub fn evaluatePersonalPatrolPolicyVersionsJson(
+  inputJson : String,
+) -> String {
+  let parsed = Some(@json.parse(inputJson)) catch { _ => None }
+  let input = parsed.unwrap_or(Json::null())
+  let result = @constraint.evaluatePersonalPatrolPolicyVersions({
+    currentVersion: jsonInt(jsonField(input, "currentVersion"), 1),
+    stats: parsePersonalPatrolPolicyVersionStats(jsonField(input, "stats")),
+  })
+  let fields : Map[String, Json] = Map([])
+  fields.set("status", Json::string(result.status))
+  fields.set("reasonCode", Json::string(result.reasonCode))
+  fields.set("confidence", Json::number(result.confidence.to_double()))
+  fields.set("currentVersion", Json::number(result.currentVersion.to_double()))
+  fields.set("baselineVersion", Json::number(result.baselineVersion.to_double()))
+  fields.set(
+    "currentAdoptionRate",
+    Json::number(result.currentAdoptionRate.to_double()),
+  )
+  fields.set(
+    "baselineAdoptionRate",
+    Json::number(result.baselineAdoptionRate.to_double()),
+  )
+  fields.set("delta", Json::number(result.delta.to_double()))
+  fields.set("rollbackVersion", Json::number(result.rollbackVersion.to_double()))
+  Json::object(fields).stringify()
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -957,8 +1012,9 @@ extern "js" fn publishBridge(
   selectPatrolPending : (String, Int32) -> String,
   selectPatrolAutoApply : (String, String, String, String, Bool, Bool, Int32) -> String,
   recommendPatrolPolicy : (String) -> String,
+  evaluatePatrolPolicyVersions : (String) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -982,6 +1038,7 @@ extern "js" fn publishBridge(
   #|     selectPatrolPending,
   #|     selectPatrolAutoApply,
   #|     recommendPatrolPolicy,
+  #|     evaluatePatrolPolicyVersions,
   #|   };
   #| }
 
@@ -1004,5 +1061,6 @@ fn main {
     selectPersonalPatrolPendingJson,
     selectPersonalPatrolAutoApplyJson,
     recommendPersonalPatrolPolicyJson,
+    evaluatePersonalPatrolPolicyVersionsJson,
   )
 }

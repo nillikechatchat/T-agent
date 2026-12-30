@@ -16,6 +16,7 @@ import {
 import { convertInboxItemToTask } from '@/lib/personal-inbox'
 import {
   getInboxPatrolPolicy,
+  rollbackInboxPatrolPolicy,
   runInboxPatrolForAgent,
   saveInboxPatrolPolicy,
 } from '@/lib/personal-inbox-patrol'
@@ -38,6 +39,7 @@ export type PersonalActionKind =
   | 'goal_confirm'
   | 'patrol_run'
   | 'patrol_policy'
+  | 'patrol_policy_rollback'
   | 'candidate_accept'
   | 'schedule_accept'
   | 'inbox_convert'
@@ -58,6 +60,7 @@ export interface PersonalNextAction {
     stepId?: string
     itemId?: string
     candidateId?: string
+    policyVersion?: number
   }
 }
 
@@ -226,7 +229,25 @@ export async function buildPersonalActions(
 
   const policyRecommendation = insights.patrol.recommendation
   const policyRecommendationConfidence = inboxPatrolRecommendationConfidence(policyRecommendation)
-  if (policyRecommendationConfidence >= 45) {
+  const policyEffect = insights.patrol.policyEffect
+  const rollbackVersion = policyEffect?.status === 'regressed'
+    ? policyEffect.rollbackVersion
+    : null
+  if (rollbackVersion !== null && rollbackVersion !== undefined) {
+    push({
+      id: `patrol:rollback-policy:v${policyEffect.currentVersion}-v${rollbackVersion}`,
+      key: `patrol_policy_rollback:${policyEffect.currentVersion}:${rollbackVersion}`,
+      kind: 'patrol_policy_rollback',
+      title: '回滚巡检自动应用策略',
+      detail: `策略 v${policyEffect.currentVersion} 自动覆盖率 ${policyEffect.currentAdoptionRate}%，较 v${policyEffect.baselineVersion} 的 ${policyEffect.baselineAdoptionRate ?? 0}% 下降 ${Math.abs(policyEffect.delta ?? 0)} 个百分点（置信度 ${policyEffect.confidence}%）。回滚后会生成新的策略版本。`,
+      priority: 'high',
+      method: 'PUT',
+      endpoint: `/api/agents/${agentId}/personal/inbox/patrol/policy`,
+      body: { rollbackFromVersion: rollbackVersion },
+      target: { policyVersion: rollbackVersion },
+    })
+  }
+  if (policyRecommendationConfidence >= 45 && rollbackVersion == null) {
     const policyPatch = buildInboxPatrolPolicyPatch(policyRecommendation)
     const changedSources = policyRecommendation.sources.filter(
       (source) => source.minPriority !== source.currentMinPriority
@@ -476,6 +497,26 @@ export async function executePersonalAction(
         triaged: digest.triaged,
         pendingConfirm: digest.pendingConfirm.length,
         pushed: digest.pushed,
+      },
+    }
+  }
+
+  if (action.kind === 'patrol_policy_rollback') {
+    const version = Number(action.target.policyVersion ?? action.body.rollbackFromVersion)
+    if (!Number.isFinite(version) || version < 1) {
+      return executionFailure('缺少可回滚的巡检策略版本')
+    }
+    const policy = await rollbackInboxPatrolPolicy(agentId, Math.floor(version))
+    if (!policy) return executionFailure('巡检策略版本不存在或已过期')
+    return {
+      ok: true,
+      actionId,
+      kind: action.kind,
+      result: {
+        policyVersion: policy.version,
+        rolledBackFromVersion: Math.floor(version),
+        enabled: policy.enabled,
+        minPriority: policy.minPriority,
       },
     }
   }

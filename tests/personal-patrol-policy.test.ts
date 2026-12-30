@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildInboxPatrolPolicyPatch,
   inboxPatrolRecommendationConfidence,
+  summarizeInboxPatrolPolicyVersions,
   type InboxPatrolPolicyRecommendation,
 } from '@/lib/personal-patrol-policy'
 
@@ -100,5 +101,77 @@ describe('personal patrol policy adoption', () => {
         matrix: 'high',
       },
     })
+  })
+
+  it('summarizes version-level adoption, manual corrections, and failures', () => {
+    const metrics = summarizeInboxPatrolPolicyVersions([
+      {
+        policyVersion: 3,
+        scanned: 8,
+        triaged: 4,
+        pendingConfirm: [
+          { itemId: 'pending-1' },
+          { itemId: 'pending-2' },
+          { itemId: 'apply-2' },
+        ],
+        applyCandidates: [{ itemId: 'apply-1' }, { itemId: 'apply-2' }],
+        autoApplied: { processed: 2, failed: 1 },
+        appliedItems: [
+          { itemId: 'manual-1', mode: 'manual', at: '2026-12-29T09:01:00.000Z' },
+          { itemId: 'manual-1', mode: 'manual', at: '2026-12-29T09:01:00.000Z' },
+        ],
+      },
+      {
+        policyVersion: 2,
+        scanned: 5,
+        triaged: 2,
+        pendingConfirm: [],
+        applyCandidates: [{ itemId: 'old-1' }],
+        autoApplied: { processed: 4, failed: 0 },
+      },
+      {
+        scanned: 3,
+        triaged: 1,
+        pendingConfirm: [],
+        applyCandidates: [],
+        autoApplied: { processed: 1, failed: 0 },
+      },
+    ], 3)
+
+    expect(metrics).toEqual([
+      {
+        version: 3,
+        runs: 1,
+        scanned: 8,
+        triaged: 4,
+        autoApplied: 2,
+        manualApplied: 1,
+        waiting: 4,
+        failed: 1,
+        adoptionRate: 33,
+      },
+      {
+        version: 2,
+        runs: 1,
+        scanned: 5,
+        triaged: 2,
+        autoApplied: 4,
+        manualApplied: 0,
+        waiting: 1,
+        failed: 0,
+        adoptionRate: 80,
+      },
+      {
+        version: 1,
+        runs: 1,
+        scanned: 3,
+        triaged: 1,
+        autoApplied: 1,
+        manualApplied: 0,
+        waiting: 0,
+        failed: 0,
+        adoptionRate: 100,
+      },
+    ])
   })
 })

@@ -38,6 +38,7 @@ import {
   type InboxPatrolPolicy,
   type InboxPatrolPolicyRecommendation,
   type InboxPatrolPolicyRevision,
+  type InboxPatrolPolicyVersionEvaluation,
 } from '@/lib/personal-patrol-policy'
 import { useAppStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
@@ -457,6 +458,9 @@ interface PersonalInsights {
       adoptionRate: number
     }>
     recommendation: InboxPatrolPolicyRecommendation
+    policyVersion: number
+    policyHistory: InboxPatrolPolicyRevision[]
+    policyEffect: InboxPatrolPolicyVersionEvaluation
   }
   flywheel: {
     pendingCandidates: number
@@ -2484,6 +2488,62 @@ export function PersonalView() {
                       >
                         清空来源门槛
                       </Button>
+                    </div>
+                  )}
+                  {insights && insights.patrol.policyEffect
+                    && insights.patrol.policyEffect.metrics.length > 0 && (
+                    <div className="space-y-1 rounded-md border border-sky-500/20 bg-sky-500/5 p-2">
+                      <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                        <span className="font-medium text-sky-700 dark:text-sky-400">
+                          策略版本效果
+                        </span>
+                        <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                          {insights.patrol.policyEffect.status === 'regressed'
+                            ? '出现回归'
+                            : insights.patrol.policyEffect.status === 'improving'
+                              ? '持续改善'
+                              : insights.patrol.policyEffect.status === 'stable'
+                                ? '表现稳定'
+                                : '样本不足'}
+                          {' '}· 置信度 {insights.patrol.policyEffect.confidence}%
+                        </Badge>
+                        {insights.patrol.policyEffect.status === 'regressed'
+                          && insights.patrol.policyEffect.rollbackVersion && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-6 text-[10px]"
+                              onClick={() => void rollbackPatrolPolicy(
+                                insights.patrol.policyEffect.rollbackVersion as number
+                              )}
+                              disabled={patrolPolicyBusy}
+                            >
+                              回滚到 v{insights.patrol.policyEffect.rollbackVersion}
+                            </Button>
+                          )}
+                      </div>
+                      {insights.patrol.policyEffect.status === 'regressed' && (
+                        <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                          v{insights.patrol.policyEffect.currentVersion} 自动覆盖率{' '}
+                          {insights.patrol.policyEffect.currentAdoptionRate}%，低于 v
+                          {insights.patrol.policyEffect.baselineVersion} 的{' '}
+                          {insights.patrol.policyEffect.baselineAdoptionRate ?? 0}%（
+                          {Math.abs(insights.patrol.policyEffect.delta ?? 0)} 个百分点）。
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                        {insights.patrol.policyEffect.metrics.slice(0, 4).map((entry) => (
+                          <span
+                            key={entry.version}
+                            className="rounded border border-border/70 px-1.5 py-0.5"
+                          >
+                            v{entry.version} · {entry.runs} 次 · 自动 {entry.autoApplied}
+                            {' '}/ 手动 {entry.manualApplied} / 待处理 {entry.waiting}
+                            {' '}· 覆盖率 {entry.adoptionRate}%
+                            {entry.failed > 0 ? ` · 失败 ${entry.failed}` : ''}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   )}
                   {insights && insights.patrol.runs > 0 && patrolRecommendation && patrolPolicyPatch && (

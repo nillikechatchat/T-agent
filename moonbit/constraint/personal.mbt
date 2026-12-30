@@ -818,3 +818,184 @@ pub fn recommendPersonalPatrolPolicy(
     sourceMinPriority,
   }
 }
+
+///|
+pub(all) struct PersonalPatrolPolicyVersionStat {
+  version : Int32
+  runs : Int32
+  autoApplied : Int32
+  waiting : Int32
+  failed : Int32
+}
+
+///|
+pub(all) struct PersonalPatrolPolicyVersionInput {
+  currentVersion : Int32
+  stats : Array[PersonalPatrolPolicyVersionStat]
+}
+
+///|
+pub(all) struct PersonalPatrolPolicyVersionEvaluation {
+  status : String
+  reasonCode : String
+  confidence : Int32
+  currentVersion : Int32
+  baselineVersion : Int32
+  currentAdoptionRate : Int32
+  baselineAdoptionRate : Int32
+  delta : Int32
+  rollbackVersion : Int32
+}
+
+///|
+fn patrolPolicyAdoptionRate(applied : Int32, waiting : Int32) -> Int32 {
+  let sample = applied + waiting
+  if sample <= 0 {
+    0
+  } else {
+    (applied * 100 + sample / 2) / sample
+  }
+}
+
+///|
+fn patrolPolicyVersionConfidence(
+  currentSample : Int32,
+  baselineSample : Int32,
+) -> Int32 {
+  let currentCapped = if currentSample > 10 { 10 } else { currentSample }
+  let baselineCapped = if baselineSample > 10 { 10 } else { baselineSample }
+  clampInt(45 + currentCapped * 3 + baselineCapped * 2, 45, 95)
+}
+
+///|
+pub fn evaluatePersonalPatrolPolicyVersions(
+  input : PersonalPatrolPolicyVersionInput,
+) -> PersonalPatrolPolicyVersionEvaluation {
+  let currentVersion = clampInt(input.currentVersion, 1, 1_000_000)
+  let mut currentStat : PersonalPatrolPolicyVersionStat? = None
+  let mut baselineStat : PersonalPatrolPolicyVersionStat? = None
+  for raw in input.stats {
+    let stat = {
+      version: clampInt(raw.version, 1, 1_000_000),
+      runs: clampInt(raw.runs, 0, 1_000_000),
+      autoApplied: clampInt(raw.autoApplied, 0, 1_000_000),
+      waiting: clampInt(raw.waiting, 0, 1_000_000),
+      failed: clampInt(raw.failed, 0, 1_000_000),
+    }
+    if stat.version == currentVersion {
+      currentStat = Some(stat)
+    } else if stat.version < currentVersion &&
+      stat.autoApplied + stat.waiting >= 3 {
+      let takeBaseline = match baselineStat {
+        Some(existing) => stat.version > existing.version
+        None => true
+      }
+      if takeBaseline {
+        baselineStat = Some(stat)
+      }
+    }
+  }
+  match currentStat {
+    None =>
+      {
+        status: "insufficient_data",
+        reasonCode: "no_current_samples",
+        confidence: 0,
+        currentVersion,
+        baselineVersion: 0,
+        currentAdoptionRate: 0,
+        baselineAdoptionRate: 0,
+        delta: 0,
+        rollbackVersion: 0,
+      }
+    Some(current) => {
+      let currentSample = current.autoApplied + current.waiting
+      let currentRate = patrolPolicyAdoptionRate(
+        current.autoApplied,
+        current.waiting,
+      )
+      if currentSample < 3 {
+        let confidence = if currentSample * 10 > 30 {
+          30
+        } else {
+          currentSample * 10
+        }
+        {
+          status: "insufficient_data",
+          reasonCode: "thin_current_samples",
+          confidence,
+          currentVersion,
+          baselineVersion: 0,
+          currentAdoptionRate: currentRate,
+          baselineAdoptionRate: 0,
+          delta: 0,
+          rollbackVersion: 0,
+        }
+      } else {
+        match baselineStat {
+          None =>
+            {
+              status: "insufficient_data",
+              reasonCode: "no_baseline_version",
+              confidence: 30,
+              currentVersion,
+              baselineVersion: 0,
+              currentAdoptionRate: currentRate,
+              baselineAdoptionRate: 0,
+              delta: 0,
+              rollbackVersion: 0,
+            }
+          Some(baseline) => {
+            let baselineSample = baseline.autoApplied + baseline.waiting
+            let baselineRate = patrolPolicyAdoptionRate(
+              baseline.autoApplied,
+              baseline.waiting,
+            )
+            let delta = currentRate - baselineRate
+            let confidence = patrolPolicyVersionConfidence(
+              currentSample,
+              baselineSample,
+            )
+            if delta <= -20 {
+              {
+                status: "regressed",
+                reasonCode: "adoption_regression",
+                confidence,
+                currentVersion,
+                baselineVersion: baseline.version,
+                currentAdoptionRate: currentRate,
+                baselineAdoptionRate: baselineRate,
+                delta,
+                rollbackVersion: baseline.version,
+              }
+            } else if delta >= 15 {
+              {
+                status: "improving",
+                reasonCode: "adoption_gain",
+                confidence,
+                currentVersion,
+                baselineVersion: baseline.version,
+                currentAdoptionRate: currentRate,
+                baselineAdoptionRate: baselineRate,
+                delta,
+                rollbackVersion: 0,
+              }
+            } else {
+              {
+                status: "stable",
+                reasonCode: "performance_stable",
+                confidence,
+                currentVersion,
+                baselineVersion: baseline.version,
+                currentAdoptionRate: currentRate,
+                baselineAdoptionRate: baselineRate,
+                delta,
+                rollbackVersion: 0,
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

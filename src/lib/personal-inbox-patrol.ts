@@ -921,12 +921,16 @@ export async function runInboxPatrolForAgent(
     pushed: false,
   }
 
-  if (ownerId && digest.applyCandidates.length > 0) {
+  if (ownerId) {
     const policy = await getInboxPatrolPolicy(agentId).catch(() => ({
       ...DEFAULT_INBOX_PATROL_POLICY,
     }))
     digest.policyVersion = policy.version
-    if (policy.enabled && (policy.autoArchive || policy.autoTask)) {
+    if (
+      digest.applyCandidates.length > 0
+      && policy.enabled
+      && (policy.autoArchive || policy.autoTask)
+    ) {
       try {
         const autoApplyIds = selectPatrolAutoApplyWithMoonBit(
           digest.applyCandidates.map((item) => ({

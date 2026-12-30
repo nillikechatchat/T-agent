@@ -1,6 +1,7 @@
 import '../../../moonbit/_build/js/release/build/cmd/main/main.js'
 import type {
   InboxPatrolPolicyRecommendation,
+  InboxPatrolPolicyVersionSignal,
   InboxPatrolPriority,
   InboxPatrolSourceRecommendation,
   InboxPatrolSourceThreshold,
@@ -248,6 +249,7 @@ type MoonBitConstraintBridge = {
     limit: number
   ) => string
   recommendPatrolPolicy: (inputJson: string) => string
+  evaluatePatrolPolicyVersions: (inputJson: string) => string
 }
 
 declare global {
@@ -708,6 +710,63 @@ export function recommendPatrolPolicyWithMoonBit(input: {
     ),
     sources: parsePatrolSourceRecommendations(record.sources),
     sourceMinPriority: parsePatrolSourceThresholds(record.sourceMinPriority),
+  }
+}
+
+const INBOX_PATROL_VERSION_STATUSES = [
+  'insufficient_data',
+  'stable',
+  'improving',
+  'regressed',
+] as const
+
+export function evaluatePatrolPolicyVersionsWithMoonBit(input: {
+  currentVersion: number
+  stats: Array<{
+    version: number
+    runs: number
+    autoApplied: number
+    waiting: number
+    failed: number
+  }>
+}): InboxPatrolPolicyVersionSignal {
+  const output = getMoonBitBridge().evaluatePatrolPolicyVersions(JSON.stringify(input))
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('MoonBit personal runtime returned invalid patrol policy evaluation')
+  }
+  const record = parsed as Record<string, unknown>
+  if (
+    typeof record.status !== 'string'
+    || !(INBOX_PATROL_VERSION_STATUSES as readonly string[]).includes(record.status)
+    || typeof record.reasonCode !== 'string'
+    || !Number.isFinite(Number(record.confidence))
+    || !Number.isFinite(Number(record.currentVersion))
+    || !Number.isFinite(Number(record.baselineVersion))
+    || !Number.isFinite(Number(record.currentAdoptionRate))
+    || !Number.isFinite(Number(record.baselineAdoptionRate))
+    || !Number.isFinite(Number(record.delta))
+    || !Number.isFinite(Number(record.rollbackVersion))
+  ) {
+    throw new Error('MoonBit personal runtime returned invalid patrol policy evaluation fields')
+  }
+  const baselineVersion = Math.floor(Number(record.baselineVersion))
+  const rollbackVersion = Math.floor(Number(record.rollbackVersion))
+  return {
+    status: record.status as InboxPatrolPolicyVersionSignal['status'],
+    reasonCode: record.reasonCode,
+    confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
+    currentVersion: Math.max(1, Math.floor(Number(record.currentVersion))),
+    baselineVersion: baselineVersion > 0 ? baselineVersion : null,
+    currentAdoptionRate: Math.min(100, Math.max(
+      0,
+      Math.round(Number(record.currentAdoptionRate))
+    )),
+    baselineAdoptionRate: baselineVersion > 0
+      ? Math.min(100, Math.max(0, Math.round(Number(record.baselineAdoptionRate))))
+      : null,
+    delta: baselineVersion > 0 ? Math.round(Number(record.delta)) : null,
+    rollbackVersion: rollbackVersion > 0 ? rollbackVersion : null,
   }
 }
 

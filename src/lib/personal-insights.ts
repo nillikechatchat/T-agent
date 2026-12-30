@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import {
   assessPersonalWeeklyRiskWithMoonBit,
+  evaluatePatrolPolicyVersionsWithMoonBit,
   recommendPatrolPolicyWithMoonBit,
 } from '@/lib/constraint/moonbit-runtime'
 import {
@@ -9,8 +10,10 @@ import {
 } from '@/lib/personal-inbox-patrol'
 import {
   inboxPatrolRecommendationConfidence,
+  summarizeInboxPatrolPolicyVersions,
   type InboxPatrolPolicyRecommendation,
   type InboxPatrolPolicyRevision,
+  type InboxPatrolPolicyVersionEvaluation,
 } from '@/lib/personal-patrol-policy'
 import { resolveActiveScheduleMutes } from '@/lib/personal-schedule-mutes'
 
@@ -92,6 +95,7 @@ export interface PersonalInsights {
     recommendation: InboxPatrolPolicyRecommendation
     policyVersion: number
     policyHistory: InboxPatrolPolicyRevision[]
+    policyEffect: InboxPatrolPolicyVersionEvaluation
   }
   flywheel: {
     pendingCandidates: number
@@ -180,6 +184,19 @@ export function derivePersonalInsights(input: {
       } else {
         lines.push(`巡检建议采用细粒度自动应用策略（置信度 ${recommendationConfidence}%）`)
       }
+    }
+    const effect = input.patrol.policyEffect
+    if (effect?.status === 'regressed') {
+      lines.push(
+        `策略 v${effect.currentVersion} 自动覆盖率 ${effect.currentAdoptionRate}%，`
+        + `较 v${effect.baselineVersion} 下降 ${Math.abs(effect.delta ?? 0)} 个百分点，`
+        + `${effect.rollbackVersion !== null ? '建议回滚' : '暂无可回滚快照'}（置信度 ${effect.confidence}%）`
+      )
+    } else if (effect?.status === 'improving' && effect.delta !== null) {
+      lines.push(
+        `策略 v${effect.currentVersion} 自动覆盖率 ${effect.currentAdoptionRate}%，`
+        + `较 v${effect.baselineVersion} 提升 ${effect.delta} 个百分点`
+      )
     }
   }
   if (input.flywheel.pendingCandidates > 0) {
@@ -364,6 +381,7 @@ export async function buildPersonalInsights(
   const weekly = compareWeeklyPlanProgress(comparisonDays)
   const patrolHistory = patrolOverview?.history ?? []
   const patrolPolicy = patrolOverview?.policy ?? { ...DEFAULT_INBOX_PATROL_POLICY }
+  const policyHistory = patrolOverview?.policyHistory ?? []
   const patrolRuns = patrolHistory.filter((entry) => {
     const ranAt = new Date(entry.ranAt).getTime()
     return Number.isFinite(ranAt) && ranAt >= windowStart.getTime()
@@ -463,6 +481,29 @@ export async function buildPersonalInsights(
       waiting: entry.waiting,
     })),
   })
+  const policyVersionMetrics = summarizeInboxPatrolPolicyVersions(
+    patrolHistory,
+    patrolPolicy.version
+  )
+  const policyVersionSignal = evaluatePatrolPolicyVersionsWithMoonBit({
+    currentVersion: patrolPolicy.version,
+    stats: policyVersionMetrics.map((metrics) => ({
+      version: metrics.version,
+      runs: metrics.runs,
+      autoApplied: metrics.autoApplied,
+      waiting: metrics.waiting,
+      failed: metrics.failed,
+    })),
+  })
+  const rollbackVersion = policyVersionSignal.rollbackVersion
+    && policyHistory.some((revision) => revision.version === policyVersionSignal.rollbackVersion)
+    ? policyVersionSignal.rollbackVersion
+    : null
+  const policyEffect: InboxPatrolPolicyVersionEvaluation = {
+    ...policyVersionSignal,
+    rollbackVersion,
+    metrics: policyVersionMetrics,
+  }
   const patrol = {
     runs: patrolRuns.length,
     scanned: patrolRuns.reduce((total, entry) => total + entry.scanned, 0),
@@ -491,7 +532,8 @@ export async function buildPersonalInsights(
     bySource,
     recommendation,
     policyVersion: patrolPolicy.version,
-    policyHistory: patrolOverview?.policyHistory ?? [],
+    policyHistory,
+    policyEffect,
   }
   const done = trend.filter((entry) => entry.outcome === 'done').length
   const skipped = trend.filter((entry) => entry.outcome === 'skip').length

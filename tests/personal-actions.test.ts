@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   runInboxPatrolForAgent: vi.fn(),
   getInboxPatrolPolicy: vi.fn(),
   saveInboxPatrolPolicy: vi.fn(),
+  rollbackInboxPatrolPolicy: vi.fn(),
   reviewPersonalCandidate: vi.fn(),
   candidateFindFirst: vi.fn(),
 }))
@@ -59,6 +60,7 @@ vi.mock('@/lib/personal-inbox-patrol', () => ({
   runInboxPatrolForAgent: mocks.runInboxPatrolForAgent,
   getInboxPatrolPolicy: mocks.getInboxPatrolPolicy,
   saveInboxPatrolPolicy: mocks.saveInboxPatrolPolicy,
+  rollbackInboxPatrolPolicy: mocks.rollbackInboxPatrolPolicy,
 }))
 vi.mock('@/lib/personal-candidate-review', () => ({
   reviewPersonalCandidate: mocks.reviewPersonalCandidate,
@@ -102,7 +104,7 @@ function mockInsights(options: {
   riskLevel?: 'none' | 'watch' | 'risk'
   message?: string
 } = {}) {
-  mocks.buildPersonalInsights.mockResolvedValue({
+  const insights = {
     dailyPlan: {
       trend: [{
         dateKey: TODAY,
@@ -138,8 +140,24 @@ function mockInsights(options: {
         autoArchive: false,
         autoTask: false,
       }),
+      policyVersion: 1,
+      policyHistory: [],
+      policyEffect: {
+        status: 'stable' as const,
+        reasonCode: 'insufficient_data',
+        confidence: 0,
+        currentVersion: 1,
+        baselineVersion: null,
+        currentAdoptionRate: 0,
+        baselineAdoptionRate: null,
+        delta: null,
+        rollbackVersion: null,
+        metrics: [],
+      },
     },
-  })
+  }
+  mocks.buildPersonalInsights.mockResolvedValue(insights)
+  return insights
 }
 
 function dailyConfig(overrides: Record<string, unknown> = {}) {
@@ -219,6 +237,17 @@ describe('personal next actions', () => {
       evaluationCaseId: 'case-1',
       datasetVersion: 2,
       advanced: true,
+    })
+    mocks.rollbackInboxPatrolPolicy.mockResolvedValue({
+      version: 4,
+      enabled: true,
+      minPriority: 'high',
+      autoArchive: true,
+      autoTask: true,
+      archiveMinPriority: 'high',
+      taskMinPriority: 'high',
+      sourceMinPriority: {},
+      maxPerRun: 5,
     })
     mockInsights()
   })
@@ -600,6 +629,72 @@ describe('personal next actions', () => {
       sourceMinPriority: { email: 'medium' },
       maxPerRun: 10,
     }), expect.objectContaining({ actor: 'personal_action' }))
+  })
+
+  it('suggests and executes a patrol policy rollback after adoption regression', async () => {
+    const base = mockInsights()
+    mocks.buildPersonalInsights.mockResolvedValue({
+      ...base,
+      patrol: {
+        ...base.patrol,
+        runs: 4,
+        policyVersion: 3,
+        policyHistory: [
+          {
+            version: 3,
+            capturedAt: '2026-12-29T08:00:00.000Z',
+            actor: 'personal_action',
+            previous: { version: 2 },
+            policy: { version: 3 },
+          },
+          {
+            version: 2,
+            capturedAt: '2026-12-28T08:00:00.000Z',
+            actor: 'manual',
+            previous: { version: 1 },
+            policy: { version: 2 },
+          },
+        ],
+        policyEffect: {
+          status: 'regressed',
+          reasonCode: 'adoption_regression',
+          confidence: 80,
+          currentVersion: 3,
+          baselineVersion: 2,
+          currentAdoptionRate: 20,
+          baselineAdoptionRate: 70,
+          delta: -50,
+          rollbackVersion: 2,
+          metrics: [],
+        },
+      },
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'patrol_policy_rollback')
+
+    expect(action).toEqual(expect.objectContaining({
+      priority: 'high',
+      method: 'PUT',
+      endpoint: '/api/agents/agent-1/personal/inbox/patrol/policy',
+      body: { rollbackFromVersion: 2 },
+      target: { policyVersion: 2 },
+    }))
+    expect(plan.actions.some((item) => item.kind === 'patrol_policy')).toBe(false)
+
+    const outcome = await executePersonalAction('agent-1', action!.id, { now })
+    expect(outcome).toEqual({
+      ok: true,
+      actionId: action!.id,
+      kind: 'patrol_policy_rollback',
+      result: {
+        policyVersion: 4,
+        rolledBackFromVersion: 2,
+        enabled: true,
+        minPriority: 'high',
+      },
+    })
+    expect(mocks.rollbackInboxPatrolPolicy).toHaveBeenCalledWith('agent-1', 2)
   })
 
   it('suggests and accepts a pending RSI evaluation candidate', async () => {

@@ -96,6 +96,58 @@ export interface InboxPatrolPolicyRevision {
   rollbackFromVersion?: number
 }
 
+export type InboxPatrolPolicyVersionStatus =
+  | 'insufficient_data'
+  | 'stable'
+  | 'improving'
+  | 'regressed'
+
+export interface InboxPatrolPolicyVersionMetrics {
+  version: number
+  runs: number
+  scanned: number
+  triaged: number
+  autoApplied: number
+  manualApplied: number
+  waiting: number
+  failed: number
+  adoptionRate: number
+}
+
+export interface InboxPatrolPolicyVersionSignal {
+  status: InboxPatrolPolicyVersionStatus
+  reasonCode: string
+  confidence: number
+  currentVersion: number
+  baselineVersion: number | null
+  currentAdoptionRate: number
+  baselineAdoptionRate: number | null
+  delta: number | null
+  rollbackVersion: number | null
+}
+
+export interface InboxPatrolPolicyVersionEvaluation
+  extends InboxPatrolPolicyVersionSignal {
+  metrics: InboxPatrolPolicyVersionMetrics[]
+}
+
+export interface InboxPatrolPolicyVersionRunInput {
+  policyVersion?: number
+  scanned: number
+  triaged: number
+  pendingConfirm: unknown[]
+  applyCandidates: unknown[]
+  autoApplied?: {
+    processed: number
+    failed: number
+  }
+  appliedItems?: Array<{
+    itemId: string
+    mode: 'automatic' | 'manual'
+    at: string
+  }>
+}
+
 function isInboxPatrolPriority(value: unknown): value is InboxPatrolPriority {
   return typeof value === 'string'
     && (INBOX_PATROL_PRIORITIES as readonly string[]).includes(value)
@@ -197,4 +249,74 @@ export function buildInboxPatrolPolicyPatch(
       )
     ),
   }
+}
+
+export function summarizeInboxPatrolPolicyVersions(
+  runs: InboxPatrolPolicyVersionRunInput[],
+  currentVersion: number
+): InboxPatrolPolicyVersionMetrics[] {
+  const current = Number.isFinite(currentVersion)
+    ? Math.max(1, Math.floor(currentVersion))
+    : 1
+  const byVersion = new Map<number, InboxPatrolPolicyVersionMetrics>()
+  byVersion.set(current, {
+    version: current,
+    runs: 0,
+    scanned: 0,
+    triaged: 0,
+    autoApplied: 0,
+    manualApplied: 0,
+    waiting: 0,
+    failed: 0,
+    adoptionRate: 0,
+  })
+  for (const run of runs) {
+    const version = Number.isFinite(Number(run.policyVersion)) && Number(run.policyVersion) >= 1
+      ? Math.floor(Number(run.policyVersion))
+      : 1
+    const metrics = byVersion.get(version) ?? {
+      version,
+      runs: 0,
+      scanned: 0,
+      triaged: 0,
+      autoApplied: 0,
+      manualApplied: 0,
+      waiting: 0,
+      failed: 0,
+      adoptionRate: 0,
+    }
+    const manualKeys = new Set(
+      (run.appliedItems ?? [])
+        .filter((item) => item.mode === 'manual')
+        .map((item) => `${item.itemId}:${item.at}`)
+    )
+    const waitingIds = new Set<string>()
+    let anonymousWaiting = 0
+    for (const item of [...run.pendingConfirm, ...run.applyCandidates]) {
+      const itemId = item && typeof item === 'object' && 'itemId' in item
+        ? (item as { itemId?: unknown }).itemId
+        : null
+      if (typeof itemId === 'string' && itemId) waitingIds.add(itemId)
+      else anonymousWaiting += 1
+    }
+    metrics.runs += 1
+    metrics.scanned += Math.max(0, Math.round(Number(run.scanned) || 0))
+    metrics.triaged += Math.max(0, Math.round(Number(run.triaged) || 0))
+    metrics.autoApplied += Math.max(0, Math.round(Number(run.autoApplied?.processed) || 0))
+    metrics.failed += Math.max(0, Math.round(Number(run.autoApplied?.failed) || 0))
+    metrics.manualApplied += manualKeys.size
+    metrics.waiting += waitingIds.size + anonymousWaiting
+    byVersion.set(version, metrics)
+  }
+  return Array.from(byVersion.values())
+    .map((metrics) => {
+      const attempted = metrics.autoApplied + metrics.waiting
+      return {
+        ...metrics,
+        adoptionRate: attempted === 0
+          ? 0
+          : Math.round((metrics.autoApplied / attempted) * 100),
+      }
+    })
+    .sort((left, right) => right.version - left.version)
 }

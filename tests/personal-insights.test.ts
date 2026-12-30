@@ -119,6 +119,7 @@ describe('personal insights', () => {
         agentId: 'agent-1',
         dateKey: '2026-12-29',
         ranAt: '2026-12-29T09:00:00.000Z',
+        policyVersion: 4,
         scanned: 5,
         triaged: 2,
         failed: 0,
@@ -159,6 +160,28 @@ describe('personal insights', () => {
         previous: { version: 3, enabled: true },
         policy: { version: 4, enabled: true },
       }],
+      policyEffect: {
+        status: 'insufficient_data',
+        reasonCode: 'no_baseline_version',
+        confidence: 30,
+        currentVersion: 4,
+        baselineVersion: null,
+        currentAdoptionRate: 50,
+        baselineAdoptionRate: null,
+        delta: null,
+        rollbackVersion: null,
+        metrics: [{
+          version: 4,
+          runs: 1,
+          scanned: 5,
+          triaged: 2,
+          autoApplied: 3,
+          manualApplied: 0,
+          waiting: 3,
+          failed: 0,
+          adoptionRate: 50,
+        }],
+      },
     })
   })
 
@@ -234,6 +257,28 @@ describe('personal insights', () => {
         previous: { version: 3, enabled: true },
         policy: { version: 4, enabled: true },
       }],
+      policyEffect: {
+        status: 'insufficient_data',
+        reasonCode: 'no_baseline_version',
+        confidence: 30,
+        currentVersion: 4,
+        baselineVersion: null,
+        currentAdoptionRate: 50,
+        baselineAdoptionRate: null,
+        delta: null,
+        rollbackVersion: null,
+        metrics: [{
+          version: 4,
+          runs: 1,
+          scanned: 5,
+          triaged: 2,
+          autoApplied: 3,
+          manualApplied: 0,
+          waiting: 3,
+          failed: 0,
+          adoptionRate: 50,
+        }],
+      },
       recommendation: {
         minPriority: 'high',
         reasonCode: 'balanced',
@@ -458,6 +503,133 @@ describe('personal insights', () => {
       reasonCode: 'coverage_gap',
       confidence: 30,
     }))
+  })
+
+  it('detects patrol policy adoption regression and exposes a rollback target', async () => {
+    const digest = (
+      version: number,
+      ranAt: string,
+      autoApplied: number,
+      waiting: number
+    ) => {
+      const items = Array.from({ length: waiting }, (_, index) => ({
+        itemId: `inbox-${version}-${index}`,
+        title: `待处理 ${index}`,
+        priority: 'high' as const,
+        actionType: 'archive' as const,
+        summary: '',
+        reason: 'archive',
+        source: 'email',
+        duplicateOf: '',
+        linkedGoalId: '',
+        hasReplyDraft: false,
+      }))
+      return {
+        agentId: 'agent-1',
+        dateKey: ranAt.slice(0, 10),
+        ranAt,
+        policyVersion: version,
+        scanned: autoApplied + waiting,
+        triaged: 0,
+        failed: 0,
+        remainingUntriaged: 0,
+        pendingConfirm: [],
+        applyCandidates: items,
+        counts: {},
+        pushed: false,
+        autoApplied: {
+          processed: autoApplied,
+          archived: autoApplied,
+          tasksCreated: 0,
+          skipped: 0,
+          failed: 0,
+          byAction: { archive: autoApplied, task: 0 },
+          bySource: { email: autoApplied },
+        },
+      }
+    }
+    mocks.getInboxPatrolOverview.mockResolvedValue({
+      policy: {
+        version: 3,
+        enabled: true,
+        minPriority: 'high',
+        autoArchive: true,
+        autoTask: true,
+        archiveMinPriority: 'high',
+        taskMinPriority: 'high',
+        sourceMinPriority: {},
+        maxPerRun: 5,
+      },
+      history: [
+        digest(3, '2026-12-29T09:00:00.000Z', 2, 8),
+        digest(2, '2026-12-28T09:00:00.000Z', 7, 3),
+      ],
+      policyHistory: [
+        {
+          version: 3,
+          capturedAt: '2026-12-28T12:00:00.000Z',
+          actor: 'personal_action',
+          previous: { version: 2 },
+          policy: { version: 3 },
+        },
+        {
+          version: 2,
+          capturedAt: '2026-12-27T12:00:00.000Z',
+          actor: 'manual',
+          previous: { version: 1 },
+          policy: { version: 2 },
+        },
+      ],
+    })
+
+    const insights = await buildPersonalInsights('agent-1', { now, windowDays: 14 })
+
+    expect(insights.patrol.policyEffect).toEqual({
+      status: 'regressed',
+      reasonCode: 'adoption_regression',
+      confidence: 95,
+      currentVersion: 3,
+      baselineVersion: 2,
+      currentAdoptionRate: 20,
+      baselineAdoptionRate: 70,
+      delta: -50,
+      rollbackVersion: 2,
+      metrics: [
+        {
+          version: 3,
+          runs: 1,
+          scanned: 10,
+          triaged: 0,
+          autoApplied: 2,
+          manualApplied: 0,
+          waiting: 8,
+          failed: 0,
+          adoptionRate: 20,
+        },
+        {
+          version: 2,
+          runs: 1,
+          scanned: 10,
+          triaged: 0,
+          autoApplied: 7,
+          manualApplied: 0,
+          waiting: 3,
+          failed: 0,
+          adoptionRate: 70,
+        },
+      ],
+    })
+    expect(insights.insights.join('\n')).toContain('建议回滚（置信度 95%）')
+
+    const overview = await mocks.getInboxPatrolOverview('agent-1', 10)
+    mocks.getInboxPatrolOverview.mockResolvedValue({
+      ...overview,
+      policyHistory: overview.policyHistory.slice(0, 1),
+    })
+    const withoutSnapshot = await buildPersonalInsights('agent-1', { now, windowDays: 14 })
+    expect(withoutSnapshot.patrol.policyEffect.status).toBe('regressed')
+    expect(withoutSnapshot.patrol.policyEffect.rollbackVersion).toBeNull()
+    expect(withoutSnapshot.insights.join('\n')).toContain('暂无可回滚快照')
   })
 
   it('compares weekly buckets with watch and low-rate rules', () => {

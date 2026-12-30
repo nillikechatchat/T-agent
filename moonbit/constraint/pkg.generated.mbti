@@ -41,6 +41,8 @@ pub fn evaluateHarnessTrajectory(String, String, Array[ToolExecutionSummary], Do
 
 pub fn evaluateLoopProgress(Array[LoopRoundSummary], Int32, Int32) -> String?
 
+pub fn evaluatePersonalPatrolPolicyVersions(PersonalPatrolPolicyVersionInput) -> PersonalPatrolPolicyVersionEvaluation
+
 pub fn isLegalTransition(AgentRunState, AgentRunState) -> Bool
 
 pub fn newStateMachine(initialState? : AgentRunState, maxTransitions? : Int32) -> StateMachine
@@ -258,6 +260,31 @@ pub(all) struct PersonalPatrolPolicyRecommendation {
   task : PersonalPatrolThresholdRecommendation
   sources : Array[PersonalPatrolSourceRecommendation]
   sourceMinPriority : Array[PersonalPatrolSourceThreshold]
+}
+
+pub(all) struct PersonalPatrolPolicyVersionEvaluation {
+  status : String
+  reasonCode : String
+  confidence : Int32
+  currentVersion : Int32
+  baselineVersion : Int32
+  currentAdoptionRate : Int32
+  baselineAdoptionRate : Int32
+  delta : Int32
+  rollbackVersion : Int32
+}
+
+pub(all) struct PersonalPatrolPolicyVersionInput {
+  currentVersion : Int32
+  stats : Array[PersonalPatrolPolicyVersionStat]
+}
+
+pub(all) struct PersonalPatrolPolicyVersionStat {
+  version : Int32
+  runs : Int32
+  autoApplied : Int32
+  waiting : Int32
+  failed : Int32
 }
 
 pub(all) struct PersonalPatrolSourceRecommendation {
