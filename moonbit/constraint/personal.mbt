@@ -1245,6 +1245,481 @@ pub fn evaluatePersonalPatrolExperiment(
 }
 
 ///|
+pub(all) struct PersonalPatrolCandidateStat {
+  candidateId : String
+  runs : Int32
+  autoApplied : Int32
+  manualApplied : Int32
+  waiting : Int32
+  failed : Int32
+}
+
+///|
+pub(all) struct PersonalPatrolExperimentSelectionInput {
+  experimentId : String
+  elapsedDays : Int32
+  maxDurationDays : Int32
+  minRunsPerCandidate : Int32
+  currentCandidateId : String
+  control : PersonalPatrolExperimentArmStat
+  candidates : Array[PersonalPatrolCandidateStat]
+}
+
+///|
+pub(all) struct PersonalPatrolCandidateEvaluation {
+  candidateId : String
+  runs : Int32
+  sample : Int32
+  adoptionRate : Int32
+  qualityScore : Int32
+  adoptionDelta : Int32
+  qualityDelta : Int32
+  banditScore : Int32
+}
+
+///|
+pub(all) struct PersonalPatrolExperimentSelection {
+  experimentId : String
+  action : String
+  status : String
+  reasonCode : String
+  confidence : Int32
+  elapsedDays : Int32
+  maxDurationDays : Int32
+  remainingDays : Int32
+  expired : Bool
+  earlyConverged : Bool
+  currentCandidateId : String
+  selectedCandidateId : String
+  recommendedCandidateId : String
+  controlAdoptionRate : Int32
+  controlQualityScore : Int32
+  selectedAdoptionRate : Int32
+  selectedQualityScore : Int32
+  selectedAdoptionDelta : Int32
+  selectedQualityDelta : Int32
+  recommendedAdoptionRate : Int32
+  recommendedQualityScore : Int32
+  recommendedAdoptionDelta : Int32
+  recommendedQualityDelta : Int32
+  exploredCandidates : Int32
+  totalCandidates : Int32
+  evaluations : Array[PersonalPatrolCandidateEvaluation]
+}
+
+///|
+fn patrolExperimentConfidence(
+  controlSample : Int32,
+  candidateSample : Int32,
+) -> Int32 {
+  let minSample = if controlSample < candidateSample {
+    controlSample
+  } else {
+    candidateSample
+  }
+  if minSample < 4 {
+    clampInt(minSample * 10, 0, 30)
+  } else {
+    clampInt(45 + minSample * 5, 45, 95)
+  }
+}
+
+///|
+fn findPatrolCandidateIndex(
+  evaluations : Array[PersonalPatrolCandidateEvaluation],
+  candidateId : String,
+) -> Int32 {
+  if candidateId.is_empty() {
+    -1
+  } else {
+    let mut found = -1
+    let mut index = 0
+    while index < evaluations.length() {
+      let evaluation = evaluations[index]
+      if found < 0 && evaluation.candidateId == candidateId {
+        found = index
+      }
+      index = index + 1
+    }
+    found
+  }
+}
+
+///|
+fn emptyPatrolCandidateEvaluation() -> PersonalPatrolCandidateEvaluation {
+  {
+    candidateId: "",
+    runs: 0,
+    sample: 0,
+    adoptionRate: 0,
+    qualityScore: 0,
+    adoptionDelta: 0,
+    qualityDelta: 0,
+    banditScore: 0,
+  }
+}
+
+///|
+fn patrolCandidateRegressed(
+  evaluation : PersonalPatrolCandidateEvaluation,
+) -> Bool {
+  evaluation.qualityDelta <= -10 || (evaluation.adoptionDelta <= -20 && evaluation.qualityDelta < 0)
+}
+
+///|
+fn patrolCandidateStrongEarly(
+  evaluation : PersonalPatrolCandidateEvaluation,
+) -> Bool {
+  evaluation.sample >= 4 && evaluation.runs >= 2 && ((evaluation.qualityDelta >= 18 && evaluation.adoptionDelta >= -5 && evaluation.qualityScore >= 60) || (evaluation.adoptionDelta >= 25 && evaluation.qualityDelta >= 0 && evaluation.adoptionRate >= 70))
+}
+
+///|
+fn patrolCandidateCurrentRegressed(
+  evaluation : PersonalPatrolCandidateEvaluation,
+) -> Bool {
+  evaluation.sample >= 4 && evaluation.runs >= 2 && (evaluation.qualityDelta <= -15 || (evaluation.adoptionDelta <= -25 && evaluation.qualityDelta < 0))
+}
+
+///|
+pub fn selectPersonalPatrolExperimentCandidate(
+  input : PersonalPatrolExperimentSelectionInput,
+) -> PersonalPatrolExperimentSelection {
+  let controlAuto = clampInt(input.control.autoApplied, 0, 1_000_000)
+  let controlManual = clampInt(input.control.manualApplied, 0, 1_000_000)
+  let controlWaiting = clampInt(input.control.waiting, 0, 1_000_000)
+  let controlFailed = clampInt(input.control.failed, 0, 1_000_000)
+  let controlSample = controlAuto + controlWaiting
+  let controlRate = patrolPolicyAdoptionRate(controlAuto, controlWaiting)
+  let controlQuality = patrolExperimentQualityScore(
+    controlAuto,
+    controlManual,
+    controlWaiting,
+    controlFailed,
+  )
+  let evaluations : Array[PersonalPatrolCandidateEvaluation] = []
+  for raw in input.candidates {
+    if evaluations.length() < 4 && !raw.candidateId.is_empty() && findPatrolCandidateIndex(evaluations, raw.candidateId) < 0 {
+      let runs = clampInt(raw.runs, 0, 1_000_000)
+      let autoApplied = clampInt(raw.autoApplied, 0, 1_000_000)
+      let manualApplied = clampInt(raw.manualApplied, 0, 1_000_000)
+      let waiting = clampInt(raw.waiting, 0, 1_000_000)
+      let failed = clampInt(raw.failed, 0, 1_000_000)
+      let sample = autoApplied + waiting
+      let adoptionRate = patrolPolicyAdoptionRate(autoApplied, waiting)
+      let qualityScore = patrolExperimentQualityScore(
+        autoApplied,
+        manualApplied,
+        waiting,
+        failed,
+      )
+      let adoptionDelta = adoptionRate - controlRate
+      let qualityDelta = qualityScore - controlQuality
+      let evidence = runs + sample
+      let explorationBonus = 4000 / (evidence + 2)
+      evaluations.push({
+        candidateId: raw.candidateId,
+        runs,
+        sample,
+        adoptionRate,
+        qualityScore,
+        adoptionDelta,
+        qualityDelta,
+        banditScore: qualityDelta * 100 + adoptionDelta * 25 + explorationBonus,
+      })
+    }
+  }
+  let maxDurationDays = if input.maxDurationDays <= 0 {
+    21
+  } else {
+    clampInt(input.maxDurationDays, 1, 60)
+  }
+  let elapsedDays = clampInt(input.elapsedDays, 0, 3650)
+  let expired = elapsedDays >= maxDurationDays
+  let remainingDays = if expired {
+    0
+  } else {
+    maxDurationDays - elapsedDays
+  }
+  let minRuns = clampInt(input.minRunsPerCandidate, 1, 12)
+  let mut explored = 0
+  let mut maxSample = 0
+  let mut allRegressed = evaluations.length() > 0
+  for evaluation in evaluations {
+    if evaluation.sample >= 4 && evaluation.runs >= minRuns {
+      explored += 1
+    }
+    if evaluation.sample > maxSample {
+      maxSample = evaluation.sample
+    }
+    if !patrolCandidateRegressed(evaluation) {
+      allRegressed = false
+    }
+  }
+  let currentIndex = findPatrolCandidateIndex(
+    evaluations,
+    input.currentCandidateId,
+  )
+  let mut action = "keep_running"
+  let mut status = "stable"
+  let mut reasonCode = "bandit_explore"
+  let mut earlyConverged = false
+  let mut selectedCandidateId = ""
+  let mut recommendedCandidateId = ""
+  if evaluations.length() == 0 {
+    action = "stop"
+    status = "insufficient_data"
+    reasonCode = "missing_candidates"
+  } else if controlSample < 4 {
+    if expired {
+      action = "stop"
+      status = "insufficient_data"
+      reasonCode = "max_duration_reached"
+    } else {
+      action = "continue"
+      status = "insufficient_data"
+      reasonCode = "thin_control_samples"
+      let mut selectedIndex = 0
+      let mut selectedRuns = 1_000_001
+      let mut selectedSample = 1_000_001
+      let mut index = 0
+      while index < evaluations.length() {
+        let evaluation = evaluations[index]
+        if evaluation.runs < selectedRuns || (evaluation.runs == selectedRuns && evaluation.sample < selectedSample) {
+          selectedIndex = index
+          selectedRuns = evaluation.runs
+          selectedSample = evaluation.sample
+        }
+        index = index + 1
+      }
+      selectedCandidateId = evaluations[selectedIndex].candidateId
+    }
+  } else if explored < evaluations.length() {
+    let mut strongEarlyIndex = -1
+    let mut strongEarlyQuality = -1_000_000
+    let mut strongEarlyAdoption = -1_000_000
+    let mut index = 0
+    while index < evaluations.length() {
+      let evaluation = evaluations[index]
+      if patrolCandidateStrongEarly(evaluation) && (evaluation.qualityDelta > strongEarlyQuality || (evaluation.qualityDelta == strongEarlyQuality && evaluation.adoptionDelta > strongEarlyAdoption)) {
+        strongEarlyIndex = index
+        strongEarlyQuality = evaluation.qualityDelta
+        strongEarlyAdoption = evaluation.adoptionDelta
+      }
+      index = index + 1
+    }
+    if strongEarlyIndex >= 0 {
+      let winner = evaluations[strongEarlyIndex]
+      action = "promote"
+      status = "improving"
+      reasonCode = "early_convergence"
+      earlyConverged = true
+      selectedCandidateId = winner.candidateId
+      recommendedCandidateId = winner.candidateId
+    } else if expired {
+      action = "stop"
+      reasonCode = "max_duration_reached"
+    } else {
+      let currentRegressed = if currentIndex >= 0 {
+        patrolCandidateCurrentRegressed(evaluations[currentIndex])
+      } else {
+        false
+      }
+      if currentRegressed {
+        let mut alternativeIndex = -1
+        let mut alternativeRuns = 1_000_001
+        let mut alternativeSample = 1_000_001
+        let mut index = 0
+        while index < evaluations.length() {
+          let evaluation = evaluations[index]
+          if index != currentIndex && (evaluation.runs < minRuns || evaluation.sample < 4) {
+            if evaluation.runs < alternativeRuns || (evaluation.runs == alternativeRuns && evaluation.sample < alternativeSample) {
+              alternativeIndex = index
+              alternativeRuns = evaluation.runs
+              alternativeSample = evaluation.sample
+            }
+          }
+          index = index + 1
+        }
+        if alternativeIndex < 0 {
+          let mut bestScore = -1_000_000_000
+          let mut candidateIndex = 0
+          while candidateIndex < evaluations.length() {
+            let evaluation = evaluations[candidateIndex]
+            if candidateIndex != currentIndex && evaluation.banditScore > bestScore {
+              alternativeIndex = candidateIndex
+              bestScore = evaluation.banditScore
+            }
+            candidateIndex = candidateIndex + 1
+          }
+        }
+        if alternativeIndex >= 0 {
+          action = "switch"
+          reasonCode = "current_candidate_regressed_switch"
+          selectedCandidateId = evaluations[alternativeIndex].candidateId
+        }
+      } else {
+        let mut selectedIndex = 0
+        let mut selectedRuns = 1_000_001
+        let mut selectedSample = 1_000_001
+        let mut index = 0
+        while index < evaluations.length() {
+          let evaluation = evaluations[index]
+          if evaluation.runs < minRuns || evaluation.sample < 4 {
+            if evaluation.runs < selectedRuns || (evaluation.runs == selectedRuns && evaluation.sample < selectedSample) {
+              selectedIndex = index
+              selectedRuns = evaluation.runs
+              selectedSample = evaluation.sample
+            }
+          }
+          index = index + 1
+        }
+        action = "continue"
+        status = "insufficient_data"
+        reasonCode = "candidate_exploration"
+        selectedCandidateId = evaluations[selectedIndex].candidateId
+      }
+    }
+  } else {
+    let mut adoptIndex = -1
+    let mut adoptQuality = -1_000_000
+    let mut adoptAdoption = -1_000_000
+    let mut index = 0
+    while index < evaluations.length() {
+      let evaluation = evaluations[index]
+      let qualifies = (evaluation.qualityDelta >= 8 && evaluation.adoptionDelta >= -5) || (evaluation.adoptionDelta >= 15 && evaluation.qualityDelta >= 0)
+      if qualifies && (evaluation.qualityDelta > adoptQuality || (evaluation.qualityDelta == adoptQuality && evaluation.adoptionDelta > adoptAdoption)) {
+        adoptIndex = index
+        adoptQuality = evaluation.qualityDelta
+        adoptAdoption = evaluation.adoptionDelta
+      }
+      index = index + 1
+    }
+    if adoptIndex >= 0 {
+      let winner = evaluations[adoptIndex]
+      action = "promote"
+      status = "improving"
+      reasonCode = if winner.qualityDelta >= 8 && winner.adoptionDelta >= -5 {
+        "quality_gain"
+      } else {
+        "adoption_gain"
+      }
+      selectedCandidateId = winner.candidateId
+      recommendedCandidateId = winner.candidateId
+    } else if allRegressed {
+      action = "stop"
+      status = "regressed"
+      reasonCode = "all_candidates_regressed"
+    } else if expired {
+      action = "stop"
+      reasonCode = "max_duration_reached"
+    } else {
+      let mut bestIndex = 0
+      let mut bestScore = evaluations[0].banditScore
+      let mut index = 0
+      while index < evaluations.length() {
+        let evaluation = evaluations[index]
+        if evaluation.banditScore > bestScore || (evaluation.banditScore == bestScore && evaluation.candidateId == input.currentCandidateId) {
+          bestIndex = index
+          bestScore = evaluation.banditScore
+        }
+        index = index + 1
+      }
+      let best = evaluations[bestIndex]
+      selectedCandidateId = best.candidateId
+      let currentRegressed = if currentIndex >= 0 {
+        patrolCandidateCurrentRegressed(evaluations[currentIndex])
+      } else {
+        false
+      }
+      if currentRegressed && currentIndex != bestIndex {
+        action = "switch"
+        reasonCode = "current_candidate_regressed_switch"
+      } else if !input.currentCandidateId.is_empty() && input.currentCandidateId != best.candidateId {
+        action = "switch"
+        reasonCode = "bandit_switch"
+      } else {
+        action = "continue"
+        reasonCode = "bandit_explore"
+      }
+    }
+  }
+  let selectedIndex = findPatrolCandidateIndex(evaluations, selectedCandidateId)
+  let recommendedIndex = findPatrolCandidateIndex(
+    evaluations,
+    recommendedCandidateId,
+  )
+  let mut focusIndex = selectedIndex
+  if recommendedIndex >= 0 {
+    focusIndex = recommendedIndex
+  }
+  if focusIndex < 0 && evaluations.length() > 0 {
+    focusIndex = 0
+    let mut focusScore = evaluations[0].banditScore
+    let mut focusSample = evaluations[0].sample
+    let mut index = 0
+    while index < evaluations.length() {
+      let evaluation = evaluations[index]
+      if evaluation.banditScore > focusScore || (evaluation.banditScore == focusScore && evaluation.sample > focusSample) {
+        focusIndex = index
+        focusScore = evaluation.banditScore
+        focusSample = evaluation.sample
+      }
+      index = index + 1
+    }
+  }
+  let focus = if focusIndex >= 0 {
+    evaluations[focusIndex]
+  } else {
+    emptyPatrolCandidateEvaluation()
+  }
+  let selected = if selectedIndex >= 0 {
+    evaluations[selectedIndex]
+  } else {
+    focus
+  }
+  let recommended = if recommendedIndex >= 0 {
+    evaluations[recommendedIndex]
+  } else {
+    emptyPatrolCandidateEvaluation()
+  }
+  let confidence = if evaluations.length() == 0 {
+    0
+  } else if action == "stop" {
+    patrolExperimentConfidence(controlSample, maxSample)
+  } else {
+    patrolExperimentConfidence(controlSample, focus.sample)
+  }
+  {
+    experimentId: input.experimentId,
+    action,
+    status,
+    reasonCode,
+    confidence,
+    elapsedDays,
+    maxDurationDays,
+    remainingDays,
+    expired,
+    earlyConverged,
+    currentCandidateId: input.currentCandidateId,
+    selectedCandidateId,
+    recommendedCandidateId,
+    controlAdoptionRate: controlRate,
+    controlQualityScore: controlQuality,
+    selectedAdoptionRate: selected.adoptionRate,
+    selectedQualityScore: selected.qualityScore,
+    selectedAdoptionDelta: selected.adoptionDelta,
+    selectedQualityDelta: selected.qualityDelta,
+    recommendedAdoptionRate: recommended.adoptionRate,
+    recommendedQualityScore: recommended.qualityScore,
+    recommendedAdoptionDelta: recommended.adoptionDelta,
+    recommendedQualityDelta: recommended.qualityDelta,
+    exploredCandidates: explored,
+    totalCandidates: evaluations.length(),
+    evaluations,
+  }
+}
+
+///|
 pub(all) struct PersonalPreferenceEvidenceItem {
   id : String
   supports : Int32

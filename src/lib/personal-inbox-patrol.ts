@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
+  selectPatrolPolicyExperimentCandidateWithMoonBit,
   selectPatrolAutoApplyWithMoonBit,
   selectPatrolPendingWithMoonBit,
   selectPatrolTriageIdsWithMoonBit,
@@ -9,15 +10,20 @@ import {
   DEFAULT_INBOX_PATROL_POLICY,
   INBOX_PATROL_EXPERIMENT_ARMS,
   INBOX_PATROL_EXPERIMENT_MAX_HISTORY,
+  INBOX_PATROL_EXPERIMENT_MAX_CANDIDATES,
+  INBOX_PATROL_EXPERIMENT_MIN_CANDIDATES,
   INBOX_PATROL_EXPERIMENT_STATUSES,
   INBOX_PATROL_POLICY_MAX_PER_RUN,
   INBOX_PATROL_POLICY_MAX_HISTORY,
   INBOX_PATROL_POLICY_ACTORS,
   assignInboxPatrolExperimentArm,
   inboxPatrolExperimentCandidateFingerprint,
+  inboxPatrolExperimentTimeState,
   inboxPatrolPoliciesDiffer,
   normalizeInboxPatrolPolicy,
   normalizeInboxPatrolExperimentMaxDurationDays,
+  summarizeInboxPatrolPolicyExperimentSeries,
+  type InboxPatrolPolicyExperimentCandidate,
   type InboxPatrolPolicyExperiment,
   type InboxPatrolPolicyExperimentArm,
   type InboxPatrolPolicyExperimentEvaluation,
@@ -106,6 +112,7 @@ export interface InboxPatrolDigest {
     id: string
     arm: InboxPatrolPolicyExperimentArm
     controlVersion: number
+    candidateId?: string
   }
   autoApplied?: InboxPatrolAutoApplySummary
   appliedItems?: Array<{
@@ -144,6 +151,19 @@ export type InboxPatrolExperimentStartResult =
         | 'experiment_already_running'
     }
 
+export type InboxPatrolExperimentSeriesStartResult =
+  | { ok: true; experiment: InboxPatrolPolicyExperiment }
+  | {
+      ok: false
+      reason:
+        | 'owner_unavailable'
+        | 'policy_disabled'
+        | 'candidate_unchanged'
+        | 'candidate_duplicate'
+        | 'candidate_count_invalid'
+        | 'experiment_already_running'
+    }
+
 export type InboxPatrolExperimentDecisionResult =
   | {
       ok: true
@@ -152,12 +172,17 @@ export type InboxPatrolExperimentDecisionResult =
     }
   | {
       ok: false
-      reason: 'owner_unavailable' | 'experiment_not_found' | 'experiment_not_running'
+      reason:
+        | 'owner_unavailable'
+        | 'experiment_not_found'
+        | 'experiment_not_running'
+        | 'candidate_not_found'
     }
 
 interface InboxPatrolExperimentDecisionContext {
   reasonCode?: string
   confidence?: number
+  candidateId?: string
   now?: Date
   evaluation?: InboxPatrolPolicyExperimentEvaluation
 }
@@ -319,6 +344,54 @@ function parseExperimentStatus(value: unknown): InboxPatrolPolicyExperimentStatu
     : null
 }
 
+function parseExperimentCandidates(
+  value: unknown,
+  canonicalPolicy: InboxPatrolPolicy
+): InboxPatrolPolicyExperimentCandidate[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const candidates: InboxPatrolPolicyExperimentCandidate[] = []
+  const seenIds = new Set<string>()
+  const seenFingerprints = new Set<string>()
+  for (const entry of value) {
+    if (candidates.length >= INBOX_PATROL_EXPERIMENT_MAX_CANDIDATES) break
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const record = entry as Record<string, unknown>
+    const id = typeof record.id === 'string' ? record.id.trim().slice(0, 40) : ''
+    if (
+      !id
+      || id === '__proto__'
+      || id === 'constructor'
+      || id === 'prototype'
+      || seenIds.has(id)
+    ) continue
+    const policy = normalizeInboxPatrolPolicy(record.policy)
+    const fingerprint = inboxPatrolExperimentCandidateFingerprint(policy)
+    if (seenFingerprints.has(fingerprint)) continue
+    seenIds.add(id)
+    seenFingerprints.add(fingerprint)
+    candidates.push({ id, policy, fingerprint })
+  }
+  if (candidates.length < INBOX_PATROL_EXPERIMENT_MIN_CANDIDATES) return undefined
+  const canonicalFingerprint = inboxPatrolExperimentCandidateFingerprint(canonicalPolicy)
+  const normalized: InboxPatrolPolicyExperimentCandidate[] = [{
+    id: candidates[0].id,
+    policy: canonicalPolicy,
+    fingerprint: canonicalFingerprint,
+  }]
+  const finalIds = new Set([candidates[0].id])
+  const finalFingerprints = new Set([canonicalFingerprint])
+  for (const candidate of candidates.slice(1)) {
+    if (finalIds.has(candidate.id) || finalFingerprints.has(candidate.fingerprint)) continue
+    finalIds.add(candidate.id)
+    finalFingerprints.add(candidate.fingerprint)
+    normalized.push(candidate)
+    if (normalized.length >= INBOX_PATROL_EXPERIMENT_MAX_CANDIDATES) break
+  }
+  return normalized.length >= INBOX_PATROL_EXPERIMENT_MIN_CANDIDATES
+    ? normalized
+    : undefined
+}
+
 function parsePolicyExperiment(value: unknown): InboxPatrolPolicyExperiment | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
@@ -336,6 +409,14 @@ function parsePolicyExperiment(value: unknown): InboxPatrolPolicyExperiment | nu
   ) return null
   const controlPolicy = normalizeInboxPatrolPolicy(record.controlPolicy)
   const candidatePolicy = normalizeInboxPatrolPolicy(record.candidatePolicy)
+  const candidates = parseExperimentCandidates(record.candidates, candidatePolicy)
+  const adoptedCandidateIdRaw = typeof record.adoptedCandidateId === 'string'
+    ? record.adoptedCandidateId.trim()
+    : ''
+  const adoptedCandidateId = adoptedCandidateIdRaw
+    && candidates?.some((candidate) => candidate.id === adoptedCandidateIdRaw)
+    ? adoptedCandidateIdRaw
+    : undefined
   return {
     id: record.id.slice(0, 80),
     status,
@@ -347,6 +428,7 @@ function parsePolicyExperiment(value: unknown): InboxPatrolPolicyExperiment | nu
     candidateFingerprint: typeof record.candidateFingerprint === 'string'
       ? record.candidateFingerprint.slice(0, 1000)
       : inboxPatrolExperimentCandidateFingerprint(candidatePolicy),
+    ...(candidates ? { candidates } : {}),
     ...(typeof record.decidedAt === 'string' ? { decidedAt: record.decidedAt } : {}),
     ...(typeof record.decisionReasonCode === 'string'
       ? { decisionReasonCode: record.decisionReasonCode.slice(0, 80) }
@@ -362,6 +444,7 @@ function parsePolicyExperiment(value: unknown): InboxPatrolPolicyExperiment | nu
     ...(Number.isFinite(Number(record.adoptedVersion)) && Number(record.adoptedVersion) >= 1
       ? { adoptedVersion: Math.floor(Number(record.adoptedVersion)) }
       : {}),
+    ...(adoptedCandidateId ? { adoptedCandidateId } : {}),
   }
 }
 
@@ -482,11 +565,15 @@ function parseDigest(agentId: string, value: unknown): InboxPatrolDigest | null 
             || !Number.isFinite(controlVersion)
             || controlVersion < 1
           ) return {}
+          const candidateId = typeof experiment.candidateId === 'string'
+            ? experiment.candidateId.trim().slice(0, 40)
+            : ''
           return {
             policyExperiment: {
               id: experiment.id.slice(0, 80),
               arm,
               controlVersion: Math.floor(controlVersion),
+              ...(candidateId ? { candidateId } : {}),
             },
           }
         })()
@@ -818,6 +905,73 @@ export async function startInboxPatrolExperiment(
   return { ok: true, experiment }
 }
 
+export async function startInboxPatrolExperimentSeries(
+  agentId: string,
+  candidateValues: unknown[],
+  options: { now?: Date; maxDurationDays?: number } = {}
+): Promise<InboxPatrolExperimentSeriesStartResult> {
+  if (!agentId) return { ok: false, reason: 'owner_unavailable' }
+  if (
+    !Array.isArray(candidateValues)
+    || candidateValues.length < INBOX_PATROL_EXPERIMENT_MIN_CANDIDATES
+    || candidateValues.length > INBOX_PATROL_EXPERIMENT_MAX_CANDIDATES
+  ) {
+    return { ok: false, reason: 'candidate_count_invalid' }
+  }
+  const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
+  if (!ownerId) return { ok: false, reason: 'owner_unavailable' }
+  const state = await loadInboxPatrolState(ownerId)
+  const current = policyFromState(state, agentId)
+  if (!current.enabled) return { ok: false, reason: 'policy_disabled' }
+  const existing = state.experiments[agentId] ?? []
+  if (existing.some((experiment) => experiment.status === 'running')) {
+    return { ok: false, reason: 'experiment_already_running' }
+  }
+  const candidates: InboxPatrolPolicyExperimentCandidate[] = []
+  const seenFingerprints = new Set<string>()
+  for (const value of candidateValues) {
+    const parsed = normalizeInboxPatrolPolicy(value)
+    const candidatePolicy = normalizeInboxPatrolPolicy({
+      ...parsed,
+      version: current.version,
+      enabled: true,
+      maxPerRun: current.maxPerRun,
+    })
+    if (!inboxPatrolPoliciesDiffer(current, candidatePolicy)) {
+      return { ok: false, reason: 'candidate_unchanged' }
+    }
+    const fingerprint = inboxPatrolExperimentCandidateFingerprint(candidatePolicy)
+    if (seenFingerprints.has(fingerprint)) {
+      return { ok: false, reason: 'candidate_duplicate' }
+    }
+    seenFingerprints.add(fingerprint)
+    candidates.push({
+      id: `candidate-${candidates.length + 1}`,
+      policy: candidatePolicy,
+      fingerprint,
+    })
+  }
+  const now = options.now ?? new Date()
+  const first = candidates[0]
+  const experiment: InboxPatrolPolicyExperiment = {
+    id: `patrol-exp-${randomUUID().slice(0, 8)}`,
+    status: 'running',
+    startedAt: now.toISOString(),
+    maxDurationDays: normalizeInboxPatrolExperimentMaxDurationDays(options.maxDurationDays),
+    controlVersion: current.version,
+    controlPolicy: normalizeInboxPatrolPolicy(current),
+    candidatePolicy: first.policy,
+    candidateFingerprint: first.fingerprint,
+    candidates,
+  }
+  state.experiments = {
+    ...state.experiments,
+    [agentId]: [experiment, ...existing].slice(0, INBOX_PATROL_EXPERIMENT_MAX_HISTORY),
+  }
+  await saveInboxPatrolStateRaw(ownerId, state)
+  return { ok: true, experiment }
+}
+
 export async function adoptInboxPatrolExperiment(
   agentId: string,
   experimentId: string,
@@ -831,11 +985,24 @@ export async function adoptInboxPatrolExperiment(
   const target = entries.find((experiment) => experiment.id === experimentId)
   if (!target) return { ok: false, reason: 'experiment_not_found' }
   if (target.status !== 'running') return { ok: false, reason: 'experiment_not_running' }
+  let selectedCandidate: InboxPatrolPolicyExperimentCandidate | undefined
+  if (target.candidates && target.candidates.length > 0) {
+    const requestedCandidateId = (
+      context.candidateId?.trim()
+      || context.evaluation?.series?.recommendedCandidateId?.trim()
+      || target.candidates[0].id
+    )
+    selectedCandidate = target.candidates.find(
+      (candidate) => candidate.id === requestedCandidateId
+    )
+    if (!selectedCandidate) return { ok: false, reason: 'candidate_not_found' }
+  }
   const now = context.now ?? new Date()
   const adoptedBeforeSave: InboxPatrolPolicyExperiment = {
     ...target,
     status: 'adopted',
     decidedAt: now.toISOString(),
+    ...(selectedCandidate ? { adoptedCandidateId: selectedCandidate.id } : {}),
     decisionReasonCode: context.reasonCode?.trim().slice(0, 80) || 'experiment_adopt',
     ...(Number.isFinite(Number(context.confidence))
       ? {
@@ -853,11 +1020,15 @@ export async function adoptInboxPatrolExperiment(
     )),
   }
   await saveInboxPatrolStateRaw(ownerId, state)
-  const policy = await saveInboxPatrolPolicy(agentId, target.candidatePolicy, {
+  const policy = await saveInboxPatrolPolicy(
+    agentId,
+    selectedCandidate?.policy ?? target.candidatePolicy,
+    {
     actor: 'experiment',
     recommendationReasonCode: adoptedBeforeSave.decisionReasonCode,
     recommendationConfidence: adoptedBeforeSave.decisionConfidence,
-  })
+    }
+  )
   const latestState = await loadInboxPatrolState(ownerId)
   const latestEntries = latestState.experiments[agentId] ?? []
   const adoptedExperiment: InboxPatrolPolicyExperiment = {
@@ -984,6 +1155,9 @@ async function recordPatrolApplyOutcome(input: {
               id: input.digest.policyExperiment.id,
               arm: input.digest.policyExperiment.arm,
               controlVersion: input.digest.policyExperiment.controlVersion,
+              ...(input.digest.policyExperiment.candidateId
+                ? { candidateId: input.digest.policyExperiment.candidateId }
+                : {}),
             },
           }
         : {}),
@@ -1013,8 +1187,8 @@ async function recordPatrolExperimentOutcome(input: {
     source: 'patrol_experiment_decided',
     sourceId: `${input.agentId}:${input.experiment.id}:${input.decision}`,
     inputSummary: input.decision === 'adopted'
-      ? `巡检策略 A/B 实验候选已采纳：v${input.experiment.controlVersion} → v${input.experiment.adoptedVersion ?? '?'}`
-      : `巡检策略 A/B 实验已停止：保留 v${input.experiment.controlVersion}`,
+      ? `巡检策略${input.experiment.candidates ? '多候选' : ' A/B '}实验候选已采纳：v${input.experiment.controlVersion} → v${input.experiment.adoptedVersion ?? '?'}`
+      : `巡检策略${input.experiment.candidates ? '多候选' : ' A/B '}实验已停止：保留 v${input.experiment.controlVersion}`,
     category: 'personal_patrol_experiment',
     outcome: {
       experimentId: input.experiment.id,
@@ -1023,6 +1197,17 @@ async function recordPatrolExperimentOutcome(input: {
       controlVersion: input.experiment.controlVersion,
       maxDurationDays: input.experiment.maxDurationDays,
       candidateFingerprint: input.experiment.candidateFingerprint,
+      ...(input.experiment.candidates
+        ? { candidateCount: input.experiment.candidates.length }
+        : {}),
+      ...(input.experiment.adoptedCandidateId
+        ? {
+            adoptedCandidateId: input.experiment.adoptedCandidateId,
+            adoptedCandidateFingerprint: input.experiment.candidates?.find(
+              (candidate) => candidate.id === input.experiment.adoptedCandidateId
+            )?.fingerprint,
+          }
+        : {}),
       ...(input.experiment.decidedAt ? { decidedAt: input.experiment.decidedAt } : {}),
       ...(input.experiment.decisionReasonCode
         ? { reasonCode: input.experiment.decisionReasonCode }
@@ -1041,6 +1226,34 @@ async function recordPatrolExperimentOutcome(input: {
             controlAdoptionRate: input.evaluation.controlAdoptionRate,
             candidateAdoptionRate: input.evaluation.candidateAdoptionRate,
             adoptionDelta: input.evaluation.adoptionDelta,
+          }
+        : {}),
+      ...(input.evaluation?.series
+        ? {
+            series: {
+              action: input.evaluation.series.action,
+              selectedCandidateId: input.evaluation.series.selectedCandidateId,
+              recommendedCandidateId: input.evaluation.series.recommendedCandidateId,
+              currentCandidateId: input.evaluation.series.currentCandidateId,
+              earlyConverged: input.evaluation.series.earlyConverged,
+              exploredCandidates: input.evaluation.series.exploredCandidates,
+              totalCandidates: input.evaluation.series.totalCandidates,
+              candidates: input.evaluation.series.candidates.map((candidate) => ({
+                candidateId: candidate.candidateId,
+                runs: candidate.runs,
+                autoApplied: candidate.autoApplied,
+                manualApplied: candidate.manualApplied,
+                waiting: candidate.waiting,
+                failed: candidate.failed,
+                adoptionRate: candidate.adoptionRate,
+                qualityScore: candidate.qualityScore,
+                adoptionDelta: candidate.adoptionDelta,
+                qualityDelta: candidate.qualityDelta,
+                banditScore: candidate.banditScore,
+                selected: candidate.selected,
+                recommended: candidate.recommended,
+              })),
+            },
           }
         : {}),
     },
@@ -1317,7 +1530,7 @@ export async function runInboxPatrolForAgent(
   }
 
   if (ownerId) {
-    const overview = await getInboxPatrolOverview(agentId, 1).catch(() => ({
+    const overview = await getInboxPatrolOverview(agentId).catch(() => ({
       history: [] as InboxPatrolDigest[],
       policy: { ...DEFAULT_INBOX_PATROL_POLICY },
       policyHistory: [] as InboxPatrolPolicyRevision[],
@@ -1327,15 +1540,65 @@ export async function runInboxPatrolForAgent(
     const activeExperiment = overview.experiments.find(
       (experiment) => experiment.status === 'running'
     )
-    const experimentArm = activeExperiment
+    let experimentConcluded = false
+    let selectedCandidate: InboxPatrolPolicyExperimentCandidate | undefined
+    if (
+      activeExperiment?.candidates
+      && activeExperiment.candidates.length >= INBOX_PATROL_EXPERIMENT_MIN_CANDIDATES
+    ) {
+      try {
+        const summary = summarizeInboxPatrolPolicyExperimentSeries(
+          activeExperiment,
+          overview.history.map((entry) => ({
+            ...entry,
+            ...(entry.policyExperiment
+              ? {
+                  experiment: {
+                    id: entry.policyExperiment.id,
+                    arm: entry.policyExperiment.arm,
+                    ...(entry.policyExperiment.candidateId
+                      ? { candidateId: entry.policyExperiment.candidateId }
+                      : {}),
+                  },
+                }
+              : {}),
+          }))
+        )
+        const selection = selectPatrolPolicyExperimentCandidateWithMoonBit({
+          experimentId: activeExperiment.id,
+          ...inboxPatrolExperimentTimeState(activeExperiment, now),
+          minRunsPerCandidate: 4,
+          currentCandidateId: summary.currentCandidateId,
+          control: summary.control,
+          candidates: summary.candidates.map((candidate) => ({
+            candidateId: candidate.candidateId,
+            runs: candidate.runs,
+            autoApplied: candidate.autoApplied,
+            manualApplied: candidate.manualApplied,
+            waiting: candidate.waiting,
+            failed: candidate.failed,
+          })),
+        })
+        if (selection.action === 'promote' || selection.action === 'stop') {
+          experimentConcluded = true
+        } else {
+          selectedCandidate = activeExperiment.candidates.find(
+            (candidate) => candidate.id === selection.selectedCandidateId
+          ) ?? activeExperiment.candidates[0]
+        }
+      } catch {
+        selectedCandidate = activeExperiment.candidates[0]
+      }
+    }
+    const experimentArm = activeExperiment && !experimentConcluded
       ? assignInboxPatrolExperimentArm(activeExperiment.id, dateKey)
       : null
     const effectivePolicy = activeExperiment && experimentArm
       ? experimentArm === 'candidate'
-        ? activeExperiment.candidatePolicy
+        ? selectedCandidate?.policy ?? activeExperiment.candidatePolicy
         : activeExperiment.controlPolicy
       : policy
-    digest.policyVersion = activeExperiment
+    digest.policyVersion = activeExperiment && !experimentConcluded
       ? activeExperiment.controlVersion
       : policy.version
     if (activeExperiment && experimentArm) {
@@ -1343,6 +1606,9 @@ export async function runInboxPatrolForAgent(
         id: activeExperiment.id,
         arm: experimentArm,
         controlVersion: activeExperiment.controlVersion,
+        ...(experimentArm === 'candidate' && selectedCandidate
+          ? { candidateId: selectedCandidate.id }
+          : {}),
       }
     }
     if (

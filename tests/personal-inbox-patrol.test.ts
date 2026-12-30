@@ -45,6 +45,7 @@ import {
   saveInboxPatrolPolicy,
   rollbackInboxPatrolPolicy,
   startInboxPatrolExperiment,
+  startInboxPatrolExperimentSeries,
   adoptInboxPatrolExperiment,
   discardInboxPatrolExperiment,
 } from '@/lib/personal-inbox-patrol'
@@ -1216,6 +1217,200 @@ describe('personal inbox patrol policy experiments', () => {
     expect(await getInboxPatrolPolicy('agent-1')).toEqual(expect.objectContaining({
       version: 2,
       minPriority: 'high',
+    }))
+  })
+
+  it('starts a validated multi-candidate series and adopts a recommended candidate', async () => {
+    const readStored = useMemoryPreference()
+    await saveInboxPatrolPolicy('agent-1', {
+      enabled: true,
+      minPriority: 'high',
+      autoArchive: true,
+      autoTask: true,
+      archiveMinPriority: 'high',
+      taskMinPriority: 'high',
+      sourceMinPriority: {},
+      maxPerRun: 5,
+    })
+    const current = await getInboxPatrolPolicy('agent-1')
+    const candidateOne = {
+      ...current,
+      minPriority: 'medium',
+      archiveMinPriority: 'medium',
+    }
+    const candidateTwo = {
+      ...current,
+      minPriority: 'low',
+      archiveMinPriority: 'low',
+    }
+
+    expect(await startInboxPatrolExperimentSeries('agent-1', [candidateOne], { now: NOW }))
+      .toEqual({ ok: false, reason: 'candidate_count_invalid' })
+    expect(await startInboxPatrolExperimentSeries(
+      'agent-1',
+      [current, candidateTwo],
+      { now: NOW }
+    )).toEqual({ ok: false, reason: 'candidate_unchanged' })
+    expect(await startInboxPatrolExperimentSeries(
+      'agent-1',
+      [candidateOne, candidateOne],
+      { now: NOW }
+    )).toEqual({ ok: false, reason: 'candidate_duplicate' })
+
+    const started = await startInboxPatrolExperimentSeries(
+      'agent-1',
+      [candidateOne, candidateTwo],
+      { now: NOW, maxDurationDays: 14 }
+    )
+    expect(started.ok).toBe(true)
+    if (!started.ok) throw new Error('series experiment did not start')
+    expect(started.experiment.maxDurationDays).toBe(14)
+    expect(started.experiment.candidates).toHaveLength(2)
+    expect(started.experiment.candidates?.map((candidate) => candidate.id))
+      .toEqual(['candidate-1', 'candidate-2'])
+    expect(started.experiment.candidatePolicy).toEqual(
+      started.experiment.candidates?.[0].policy
+    )
+    expect(started.experiment.candidateFingerprint).toBe(
+      started.experiment.candidates?.[0].fingerprint
+    )
+    expect(started.experiment.candidates?.[1].policy.minPriority).toBe('low')
+
+    const persisted = await getInboxPatrolExperiments('agent-1')
+    expect(persisted[0]?.candidates).toHaveLength(2)
+    expect(persisted[0]?.candidates?.[1].policy.maxPerRun).toBe(5)
+
+    const duplicateSeries = await startInboxPatrolExperimentSeries(
+      'agent-1',
+      [{ ...current, minPriority: 'urgent' }, candidateTwo],
+      { now: NOW }
+    )
+    expect(duplicateSeries).toEqual({ ok: false, reason: 'experiment_already_running' })
+
+    const adopted = await adoptInboxPatrolExperiment(
+      'agent-1',
+      started.experiment.id,
+      {
+        candidateId: 'candidate-2',
+        reasonCode: 'early_convergence',
+        confidence: 80,
+        now: NOW,
+      }
+    )
+    expect(adopted.ok).toBe(true)
+    if (!adopted.ok) throw new Error('series experiment was not adopted')
+    expect(adopted.policy).toEqual(expect.objectContaining({
+      version: 3,
+      minPriority: 'low',
+      archiveMinPriority: 'low',
+    }))
+    expect(adopted.experiment).toEqual(expect.objectContaining({
+      status: 'adopted',
+      adoptedCandidateId: 'candidate-2',
+      adoptedVersion: 3,
+    }))
+    expect(readStored()).toContain('"adoptedCandidateId":"candidate-2"')
+    expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'patrol_experiment_decided',
+      outcome: expect.objectContaining({
+        candidateCount: 2,
+        adoptedCandidateId: 'candidate-2',
+        adoptedCandidateFingerprint: started.experiment.candidates?.[1].fingerprint,
+      }),
+    }))
+  })
+
+  it('assigns a deterministic candidate and records candidate-level attribution during patrol', async () => {
+    useMemoryPreference()
+    await saveInboxPatrolPolicy('agent-1', {
+      enabled: true,
+      minPriority: 'high',
+      autoArchive: true,
+      autoTask: true,
+      archiveMinPriority: 'high',
+      taskMinPriority: 'high',
+      sourceMinPriority: {},
+      maxPerRun: 5,
+    })
+    const current = await getInboxPatrolPolicy('agent-1')
+    const started = await startInboxPatrolExperimentSeries(
+      'agent-1',
+      [
+        { ...current, minPriority: 'low', archiveMinPriority: 'low' },
+        { ...current, minPriority: 'urgent', archiveMinPriority: 'urgent' },
+      ],
+      { now: NOW }
+    )
+    if (!started.ok) throw new Error('series experiment did not start')
+    let candidateDay: Date | null = null
+    for (let offset = 0; offset < 90; offset += 1) {
+      const day = new Date(2026, 11, 30 + offset, 9, 0, 0)
+      const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+      if (assignInboxPatrolExperimentArm(started.experiment.id, key) === 'candidate') {
+        candidateDay = day
+        break
+      }
+    }
+    if (!candidateDay) throw new Error('no candidate day found')
+    mocks.inboxFindMany.mockResolvedValue([
+      inboxRow({
+        id: 'inbox-series-archive',
+        title: '多候选可归档邮件',
+        priority: 'high',
+        metadata: JSON.stringify({
+          triage: {
+            actionType: 'archive',
+            priority: 'medium',
+            summary: '低风险归档',
+            generatedAt: candidateDay.toISOString(),
+          },
+        }),
+        updatedAt: candidateDay,
+      }),
+    ])
+    mocks.applyInboxTriageBatch.mockResolvedValue({
+      processed: 1,
+      skipped: 0,
+      archived: 1,
+      snoozed: 0,
+      tasksCreated: 0,
+      errors: [],
+      actions: [{
+        itemId: 'inbox-series-archive',
+        title: '多候选可归档邮件',
+        source: 'email',
+        action: 'archived',
+        detail: '多候选阈值自动归档',
+      }],
+    })
+
+    const digest = await runInboxPatrolForAgent('agent-1', { now: candidateDay })
+
+    expect(digest.policyExperiment).toEqual({
+      id: started.experiment.id,
+      arm: 'candidate',
+      controlVersion: 2,
+      candidateId: 'candidate-1',
+    })
+    expect(digest.autoApplied).toEqual(expect.objectContaining({
+      processed: 1,
+      archived: 1,
+      policyVersion: 2,
+    }))
+    expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'inbox_patrol_applied',
+      outcome: expect.objectContaining({
+        policyExperiment: {
+          id: started.experiment.id,
+          arm: 'candidate',
+          controlVersion: 2,
+          candidateId: 'candidate-1',
+        },
+      }),
+    }))
+    const history = await getInboxPatrolHistory('agent-1')
+    expect(history[0]?.policyExperiment).toEqual(expect.objectContaining({
+      candidateId: 'candidate-1',
     }))
   })
 })

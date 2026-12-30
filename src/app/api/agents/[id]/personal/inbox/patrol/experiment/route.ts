@@ -5,8 +5,12 @@ import {
   discardInboxPatrolExperiment,
   getInboxPatrolPolicy,
   startInboxPatrolExperiment,
+  startInboxPatrolExperimentSeries,
 } from '@/lib/personal-inbox-patrol'
 import {
+  INBOX_PATROL_EXPERIMENT_MAX_CANDIDATES,
+  INBOX_PATROL_EXPERIMENT_MIN_CANDIDATES,
+  buildInboxPatrolExperimentCandidatePatches,
   buildInboxPatrolPolicyCandidate,
   buildInboxPatrolPolicyPatch,
   inboxPatrolRecommendationConfidence,
@@ -18,12 +22,19 @@ import { requireSession } from '@/lib/session-guard'
 export const dynamic = 'force-dynamic'
 
 const START_FAILURE_STATUS: Record<
-  'owner_unavailable' | 'policy_disabled' | 'candidate_unchanged' | 'experiment_already_running',
+  | 'owner_unavailable'
+  | 'policy_disabled'
+  | 'candidate_unchanged'
+  | 'candidate_duplicate'
+  | 'candidate_count_invalid'
+  | 'experiment_already_running',
   number
 > = {
   owner_unavailable: 503,
   policy_disabled: 409,
   candidate_unchanged: 409,
+  candidate_duplicate: 409,
+  candidate_count_invalid: 400,
   experiment_already_running: 409,
 }
 
@@ -94,14 +105,43 @@ export async function POST(
       }
       patch = buildInboxPatrolPolicyPatch(recommendation)
     }
-    const candidatePolicy = buildInboxPatrolPolicyCandidate(currentPolicy, patch)
     const maxDurationDays = body.maxDurationDays === undefined
       ? undefined
       : Number(body.maxDurationDays)
     if (maxDurationDays !== undefined && !Number.isFinite(maxDurationDays)) {
       return NextResponse.json({ error: '实验最长运行天数无效' }, { status: 400 })
     }
-    const started = await startInboxPatrolExperiment(id, candidatePolicy, { maxDurationDays })
+    let candidatePolicies: ReturnType<typeof buildInboxPatrolPolicyCandidate>[] | null = null
+    if (body.candidatePatches !== undefined) {
+      if (
+        !Array.isArray(body.candidatePatches)
+        || body.candidatePatches.length < INBOX_PATROL_EXPERIMENT_MIN_CANDIDATES
+        || body.candidatePatches.length > INBOX_PATROL_EXPERIMENT_MAX_CANDIDATES
+        || !body.candidatePatches.every(isPolicyPatch)
+      ) {
+        return NextResponse.json({ error: '多候选实验需要 2–4 个有效候选策略' }, { status: 400 })
+      }
+      candidatePolicies = body.candidatePatches.map((candidatePatch) => (
+        buildInboxPatrolPolicyCandidate(currentPolicy, candidatePatch)
+      ))
+    } else if (body.mode === 'series') {
+      const candidatePatches = buildInboxPatrolExperimentCandidatePatches(
+        currentPolicy,
+        patch
+      )
+      if (candidatePatches.length >= INBOX_PATROL_EXPERIMENT_MIN_CANDIDATES) {
+        candidatePolicies = candidatePatches.map((candidatePatch) => (
+          buildInboxPatrolPolicyCandidate(currentPolicy, candidatePatch)
+        ))
+      }
+    }
+    const started = candidatePolicies
+      ? await startInboxPatrolExperimentSeries(id, candidatePolicies, { maxDurationDays })
+      : await startInboxPatrolExperiment(
+          id,
+          buildInboxPatrolPolicyCandidate(currentPolicy, patch),
+          { maxDurationDays }
+        )
     if (!started.ok) {
       return NextResponse.json(
         { error: started.reason, code: started.reason },
@@ -124,9 +164,24 @@ export async function POST(
       if (active.evaluation.decision !== 'adopt') {
         return NextResponse.json({ error: 'A/B 实验尚未达到采纳条件' }, { status: 409 })
       }
+      const recommendedCandidateId = active.evaluation.series?.recommendedCandidateId ?? ''
+      const requestedCandidateId = typeof body.candidateId === 'string'
+        ? body.candidateId.trim()
+        : ''
+      if (
+        recommendedCandidateId
+        && requestedCandidateId
+        && requestedCandidateId !== recommendedCandidateId
+      ) {
+        return NextResponse.json(
+          { error: '只能采纳实验评估推荐的候选策略' },
+          { status: 409 }
+        )
+      }
       const adopted = await adoptInboxPatrolExperiment(id, experimentId, {
         reasonCode: active.evaluation.reasonCode,
         confidence: active.evaluation.confidence,
+        ...(recommendedCandidateId ? { candidateId: recommendedCandidateId } : {}),
         evaluation: active.evaluation,
       })
       if (!adopted.ok) {

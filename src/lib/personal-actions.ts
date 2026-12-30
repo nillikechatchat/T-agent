@@ -22,9 +22,11 @@ import {
   runInboxPatrolForAgent,
   saveInboxPatrolPolicy,
   startInboxPatrolExperiment,
+  startInboxPatrolExperimentSeries,
 } from '@/lib/personal-inbox-patrol'
 import {
   INBOX_PATROL_EXPERIMENT_DEFAULT_MAX_DURATION_DAYS,
+  buildInboxPatrolExperimentCandidatePatches,
   buildInboxPatrolPolicyCandidate,
   buildInboxPatrolPolicyPatch,
   inboxPatrolRecommendationConfidence,
@@ -243,18 +245,25 @@ export async function buildPersonalActions(
   const policyRecommendationConfidence = inboxPatrolRecommendationConfidence(policyRecommendation)
   const policyEffect = insights.patrol.policyEffect
   const activeExperiment = insights.patrol.experiment?.active ?? null
+  const recommendedCandidateId = activeExperiment?.evaluation.series?.recommendedCandidateId ?? ''
   if (activeExperiment?.evaluation.decision === 'adopt') {
     const evaluation = activeExperiment.evaluation
     push({
       id: `patrol:experiment-adopt:${activeExperiment.experiment.id}`,
       key: `patrol_experiment_adopt:${activeExperiment.experiment.id}`,
       kind: 'patrol_experiment_adopt',
-      title: '采纳巡检策略 A/B 实验候选',
-      detail: `候选组质量分 ${evaluation.candidateQualityScore}（自动覆盖率 ${evaluation.candidateAdoptionRate}%），控制组 ${evaluation.controlQualityScore}（${evaluation.controlAdoptionRate}%），质量分提升 ${evaluation.qualityDelta} 分（置信度 ${evaluation.confidence}%）。采纳后会生成新的策略版本。`,
+      title: activeExperiment.evaluation.series
+        ? '采纳巡检策略多候选实验推荐候选'
+        : '采纳巡检策略 A/B 实验候选',
+      detail: `候选${recommendedCandidateId ? ` ${recommendedCandidateId}` : '组'}质量分 ${evaluation.candidateQualityScore}（自动覆盖率 ${evaluation.candidateAdoptionRate}%），控制组 ${evaluation.controlQualityScore}（${evaluation.controlAdoptionRate}%），质量分提升 ${evaluation.qualityDelta} 分${activeExperiment.evaluation.series?.earlyConverged ? '，已提前收敛' : ''}（置信度 ${evaluation.confidence}%）。采纳后会生成新的策略版本。`,
       priority: 'high',
       method: 'POST',
       endpoint: `/api/agents/${agentId}/personal/inbox/patrol/experiment`,
-      body: { action: 'adopt', experimentId: activeExperiment.experiment.id },
+      body: {
+        action: 'adopt',
+        experimentId: activeExperiment.experiment.id,
+        ...(recommendedCandidateId ? { candidateId: recommendedCandidateId } : {}),
+      },
       target: { experimentId: activeExperiment.experiment.id },
     })
   } else if (activeExperiment?.evaluation.decision === 'discard') {
@@ -334,13 +343,14 @@ export async function buildPersonalActions(
           id: `patrol:start-experiment:${experimentSignature}`,
           key: `patrol_experiment_start:${experimentSignature}`,
           kind: 'patrol_experiment_start',
-          title: '启动巡检策略 A/B 实验',
-          detail: `控制组继续运行 v${policyEffect?.currentVersion ?? insights.patrol.policyVersion}，候选组采用完整推荐阈值；按实验 ID 与日期稳定哈希分流，两组各至少 4 条尝试样本后比较质量分与覆盖率，最长运行 ${INBOX_PATROL_EXPERIMENT_DEFAULT_MAX_DURATION_DAYS} 天（置信度 ${policyRecommendationConfidence}%）。`,
+          title: '启动巡检策略多候选实验',
+          detail: `控制组继续运行 v${policyEffect?.currentVersion ?? insights.patrol.policyVersion}，候选组从完整推荐、阈值优先与全局简化变体中自动去重生成 2–4 个候选；按实验 ID 与日期稳定分流，并用 MoonBit 上下文 bandit 序列化分配、在收益阈值满足时提前收敛，最长运行 ${INBOX_PATROL_EXPERIMENT_DEFAULT_MAX_DURATION_DAYS} 天（置信度 ${policyRecommendationConfidence}%）。`,
           priority: 'medium',
           method: 'POST',
           endpoint: `/api/agents/${agentId}/personal/inbox/patrol/experiment`,
           body: {
             action: 'start',
+            mode: 'series',
             policyPatch,
             reasonCode: policyRecommendation.reasonCode,
             confidence: policyRecommendationConfidence,
@@ -712,19 +722,33 @@ export async function executePersonalAction(
   if (action.kind === 'patrol_experiment_start') {
     const rawPatch = action.body.policyPatch
     if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) {
-      return executionFailure('缺少巡检策略 A/B 候选阈值')
+      return executionFailure('缺少巡检策略实验候选阈值')
     }
     const currentPolicy = await getInboxPatrolPolicy(agentId)
-    const candidatePolicy = buildInboxPatrolPolicyCandidate(
-      currentPolicy,
-      rawPatch as InboxPatrolPolicyPatch
-    )
-    const started = await startInboxPatrolExperiment(agentId, candidatePolicy, { now })
+    const patch = rawPatch as InboxPatrolPolicyPatch
+    const candidatePatches = action.body.mode === 'series'
+      ? buildInboxPatrolExperimentCandidatePatches(currentPolicy, patch)
+      : []
+    const started = candidatePatches.length >= 2
+      ? await startInboxPatrolExperimentSeries(
+          agentId,
+          candidatePatches.map((candidatePatch) => (
+            buildInboxPatrolPolicyCandidate(currentPolicy, candidatePatch)
+          )),
+          { now }
+        )
+      : await startInboxPatrolExperiment(
+          agentId,
+          buildInboxPatrolPolicyCandidate(currentPolicy, patch),
+          { now }
+        )
     if (!started.ok) {
       const messages: Record<typeof started.reason, string> = {
         owner_unavailable: '无法解析智能体所有者',
-        policy_disabled: '请先开启巡检自动应用策略再启动 A/B 实验',
+        policy_disabled: '请先开启巡检自动应用策略再启动实验',
         candidate_unchanged: '候选阈值与当前策略一致，无需实验',
+        candidate_duplicate: '候选策略存在重复，无法启动多候选实验',
+        candidate_count_invalid: '多候选实验需要 2–4 个不同候选',
         experiment_already_running: '当前已有运行中的巡检策略实验',
       }
       return executionFailure(messages[started.reason])
@@ -739,6 +763,9 @@ export async function executePersonalAction(
         controlVersion: started.experiment.controlVersion,
         maxDurationDays: started.experiment.maxDurationDays,
         candidatePolicy: started.experiment.candidatePolicy,
+        ...(started.experiment.candidates
+          ? { candidateCount: started.experiment.candidates.length }
+          : {}),
       },
     }
   }
@@ -752,11 +779,13 @@ export async function executePersonalAction(
       return executionFailure('巡检策略实验已结束或不存在')
     }
     if (active.evaluation.decision !== 'adopt') {
-      return executionFailure('A/B 实验尚未达到采纳条件')
+      return executionFailure('实验尚未达到采纳条件')
     }
+    const candidateId = active.evaluation.series?.recommendedCandidateId
     const adopted = await adoptInboxPatrolExperiment(agentId, experimentId, {
       reasonCode: active.evaluation.reasonCode,
       confidence: active.evaluation.confidence,
+      ...(candidateId ? { candidateId } : {}),
       now,
       evaluation: active.evaluation,
     })
@@ -771,6 +800,7 @@ export async function executePersonalAction(
         adoptedVersion: adopted.experiment.adoptedVersion ?? null,
         qualityDelta: active.evaluation.qualityDelta,
         adoptionDelta: active.evaluation.adoptionDelta,
+        ...(candidateId ? { candidateId } : {}),
       },
     }
   }

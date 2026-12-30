@@ -144,6 +144,7 @@ interface InboxPatrolDigest {
     id: string
     arm: 'control' | 'candidate'
     controlVersion: number
+    candidateId?: string
   }
   autoApplied?: {
     processed: number
@@ -1273,12 +1274,13 @@ export function PersonalView() {
         method: 'POST',
         body: JSON.stringify({
           action,
+          ...(action === 'start' ? { mode: 'series' } : {}),
           ...(experimentId ? { experimentId } : {}),
         }),
       })
       if (action === 'start') {
-        toast.success('巡检策略 A/B 实验已启动', {
-          description: '后续巡检会按实验 ID 与日期稳定分流到控制组或候选组。',
+        toast.success('巡检策略多候选实验已启动', {
+          description: '后续巡检会按实验 ID 与日期稳定分流，并用上下文 bandit 在候选间序列化探索。',
         })
       } else if (action === 'adopt') {
         toast.success('实验候选已采纳', { description: '候选阈值已生成新的巡检策略版本。' })
@@ -1289,7 +1291,7 @@ export function PersonalView() {
     } catch (error) {
       toast.error(
         action === 'start'
-          ? '启动巡检 A/B 实验失败'
+          ? '启动巡检多候选实验失败'
           : action === 'adopt'
             ? '采纳实验候选失败'
             : '停止巡检 A/B 实验失败',
@@ -2021,6 +2023,13 @@ export function PersonalView() {
     ? buildInboxPatrolPolicyPatch(patrolRecommendation)
     : null
   const activePatrolExperiment = insights?.patrol.experiment?.active ?? null
+  const activePatrolSeries = activePatrolExperiment?.evaluation.series ?? null
+  const activePatrolCandidateId = activePatrolSeries?.recommendedCandidateId
+    || activePatrolSeries?.selectedCandidateId
+    || ''
+  const activePatrolCandidatePolicy = activePatrolExperiment?.experiment.candidates
+    ?.find((candidate) => candidate.id === activePatrolCandidateId)?.policy
+    ?? activePatrolExperiment?.experiment.candidatePolicy
 
   return (
     <div className="space-y-6">
@@ -2770,10 +2779,12 @@ export function PersonalView() {
                     <div className="space-y-1.5 rounded-md border border-violet-500/25 bg-violet-500/5 p-2">
                       <div className="flex flex-wrap items-center gap-2 text-[10px]">
                         <span className="font-medium text-violet-700 dark:text-violet-400">
-                          巡检策略 A/B 实验
+                          {activePatrolSeries ? '巡检策略多候选实验' : '巡检策略 A/B 实验'}
                         </span>
                         <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
-                          {activePatrolExperiment.evaluation.reasonCode === 'max_duration_reached'
+                          {activePatrolSeries?.earlyConverged
+                            ? '提前收敛'
+                            : activePatrolExperiment.evaluation.reasonCode === 'max_duration_reached'
                             ? '实验到期'
                             : activePatrolExperiment.evaluation.decision === 'adopt'
                               ? '建议采纳'
@@ -2789,6 +2800,18 @@ export function PersonalView() {
                             ? ' · 已到期'
                             : ` · 剩余 ${activePatrolExperiment.evaluation.remainingDays} 天`}
                         </span>
+                        {activePatrolSeries && (
+                          <span className="text-muted-foreground">
+                            已探索 {activePatrolSeries.exploredCandidates}/
+                            {activePatrolSeries.totalCandidates} 个候选
+                            {activePatrolSeries.selectedCandidateId
+                              ? ` · ${activePatrolSeries.action === 'switch' ? '下一步切换' : '下一步'} ${activePatrolSeries.selectedCandidateId}`
+                              : ''}
+                            {activePatrolSeries.recommendedCandidateId
+                              ? ` · 推荐 ${activePatrolSeries.recommendedCandidateId}`
+                              : ''}
+                          </span>
+                        )}
                         <span className="text-muted-foreground">
                           控制 v{activePatrolExperiment.experiment.controlVersion}
                           {' '}→ 候选阈值 · 质量差{' '}
@@ -2849,7 +2872,10 @@ export function PersonalView() {
                           {' '}· 质量分 {activePatrolExperiment.evaluation.controlQualityScore}
                         </span>
                         <span className="rounded border border-border/70 px-1.5 py-0.5">
-                          候选组 {activePatrolExperiment.evaluation.candidateMetrics.runs} 次 ·
+                          {activePatrolSeries
+                            ? `候选 ${activePatrolExperiment.evaluation.candidateMetrics.candidateId || '-'}`
+                            : '候选组'}{' '}
+                          {activePatrolExperiment.evaluation.candidateMetrics.runs} 次 ·
                           自动 {activePatrolExperiment.evaluation.candidateMetrics.autoApplied}
                           {' '}/ 手动 {activePatrolExperiment.evaluation.candidateMetrics.manualApplied}
                           {' '}/ 待处理 {activePatrolExperiment.evaluation.candidateMetrics.waiting}
@@ -2866,28 +2892,61 @@ export function PersonalView() {
                         <span>候选阈值</span>
                         <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
                           全局 {PATROL_PRIORITY_LABEL[
-                            activePatrolExperiment.experiment.candidatePolicy.minPriority
+                            activePatrolCandidatePolicy?.minPriority
+                              ?? activePatrolExperiment.experiment.candidatePolicy.minPriority
                           ]}
                         </Badge>
                         <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
                           归档 {PATROL_PRIORITY_LABEL[
-                            activePatrolExperiment.experiment.candidatePolicy.archiveMinPriority
+                            activePatrolCandidatePolicy?.archiveMinPriority
+                              ?? activePatrolExperiment.experiment.candidatePolicy.archiveMinPriority
                           ]}
                         </Badge>
                         <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
                           转任务 {PATROL_PRIORITY_LABEL[
-                            activePatrolExperiment.experiment.candidatePolicy.taskMinPriority
+                            activePatrolCandidatePolicy?.taskMinPriority
+                              ?? activePatrolExperiment.experiment.candidatePolicy.taskMinPriority
                           ]}
                         </Badge>
                         {inboxPatrol?.policyExperiment?.id
                           === activePatrolExperiment.experiment.id && (
                           <span>
                             最近巡检分流：{inboxPatrol.policyExperiment.arm === 'candidate'
-                              ? '候选组'
+                              ? `候选组${inboxPatrol.policyExperiment.candidateId
+                                ? ` ${inboxPatrol.policyExperiment.candidateId}`
+                                : ''}`
                               : '控制组'}
                           </span>
                         )}
                       </div>
+                      {activePatrolSeries && (
+                        <div className="flex flex-wrap items-center gap-1 text-[9px] text-muted-foreground">
+                          {activePatrolSeries.candidates.map((candidate) => (
+                            <span
+                              key={candidate.candidateId}
+                              className={cn(
+                                'rounded border px-1.5 py-0.5',
+                                candidate.recommended
+                                  ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                  : candidate.selected
+                                    ? 'border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-400'
+                                    : 'border-border/70'
+                              )}
+                            >
+                              {candidate.candidateId} · {candidate.runs} 次 · 质量{' '}
+                              {candidate.qualityScore}（
+                              {candidate.qualityDelta >= 0 ? '+' : ''}
+                              {candidate.qualityDelta}）· 覆盖率{' '}
+                              {candidate.adoptionRate}% · bandit {candidate.banditScore}
+                              {candidate.recommended
+                                ? ' · 推荐'
+                                : candidate.selected
+                                  ? ' · 下一步'
+                                  : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                   {insights && insights.patrol.policyEffect
@@ -2979,7 +3038,7 @@ export function PersonalView() {
                             onClick={() => void managePatrolExperiment('start')}
                             disabled={patrolPolicyBusy}
                           >
-                            启动 A/B 实验
+                            启动多候选实验
                           </Button>
                         )}
                       </div>

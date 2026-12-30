@@ -9,6 +9,7 @@ const agentAccess = vi.hoisted(() => ({
 const patrolLib = vi.hoisted(() => ({
   getInboxPatrolPolicy: vi.fn(),
   startInboxPatrolExperiment: vi.fn(),
+  startInboxPatrolExperimentSeries: vi.fn(),
   adoptInboxPatrolExperiment: vi.fn(),
   discardInboxPatrolExperiment: vi.fn(),
 }))
@@ -117,6 +118,21 @@ describe('personal inbox patrol experiment route', () => {
         startedAt: '2026-12-30T09:00:00.000Z',
         controlVersion: 2,
         candidateFingerprint: 'fingerprint',
+      },
+    })
+    patrolLib.startInboxPatrolExperimentSeries.mockResolvedValue({
+      ok: true,
+      experiment: {
+        id: 'exp-series',
+        status: 'running',
+        startedAt: '2026-12-30T09:00:00.000Z',
+        controlVersion: 2,
+        candidateFingerprint: 'candidate-1',
+        candidatePolicy: { version: 2, enabled: true, minPriority: 'medium' },
+        candidates: [
+          { id: 'candidate-1', policy: { minPriority: 'medium' }, fingerprint: 'candidate-1' },
+          { id: 'candidate-2', policy: { minPriority: 'medium' }, fingerprint: 'candidate-2' },
+        ],
       },
     })
     patrolLib.adoptInboxPatrolExperiment.mockResolvedValue({
@@ -290,5 +306,118 @@ describe('personal inbox patrol experiment route', () => {
       }
     )
     expect(patrolLib.adoptInboxPatrolExperiment).not.toHaveBeenCalled()
+  })
+
+  it('starts a generated multi-candidate series and validates candidate adoption', async () => {
+    const response = await POST(
+      request('POST', { action: 'start', mode: 'series' }),
+      params()
+    )
+    expect(response.status).toBe(201)
+    expect(await response.json()).toEqual({
+      experiment: expect.objectContaining({
+        id: 'exp-series',
+        status: 'running',
+        candidates: expect.any(Array),
+      }),
+    })
+    expect(patrolLib.startInboxPatrolExperiment).not.toHaveBeenCalled()
+    expect(patrolLib.startInboxPatrolExperimentSeries).toHaveBeenCalledWith(
+      'agent-1',
+      [
+        expect.objectContaining({
+          minPriority: 'medium',
+          archiveMinPriority: 'medium',
+          taskMinPriority: 'high',
+          sourceMinPriority: {},
+        }),
+        expect.objectContaining({
+          minPriority: 'medium',
+          archiveMinPriority: 'medium',
+          taskMinPriority: 'medium',
+          sourceMinPriority: {},
+        }),
+      ],
+      { maxDurationDays: undefined }
+    )
+
+    const seriesActive = {
+      experiment: {
+        ...ACTIVE_EXPERIMENT.experiment,
+        candidates: [
+          { id: 'candidate-1', policy: { minPriority: 'medium' }, fingerprint: 'candidate-1' },
+          { id: 'candidate-2', policy: { minPriority: 'low' }, fingerprint: 'candidate-2' },
+        ],
+      },
+      evaluation: {
+        ...ACTIVE_EXPERIMENT.evaluation,
+        candidateMetrics: {
+          ...ACTIVE_EXPERIMENT.evaluation,
+          arm: 'candidate',
+          candidateId: 'candidate-2',
+          runs: 4,
+          scanned: 40,
+          triaged: 0,
+          autoApplied: 36,
+          manualApplied: 0,
+          waiting: 4,
+          failed: 0,
+          adoptionRate: 90,
+        },
+        series: {
+          action: 'promote',
+          selectedCandidateId: 'candidate-2',
+          recommendedCandidateId: 'candidate-2',
+          currentCandidateId: 'candidate-1',
+          earlyConverged: true,
+          exploredCandidates: 1,
+          totalCandidates: 2,
+          controlQualityScore: 50,
+          candidates: [],
+        },
+      },
+    }
+    insightsLib.buildPersonalInsights.mockResolvedValueOnce({
+      patrol: {
+        policyVersion: 2,
+        recommendation: RECOMMENDATION,
+        experiment: { active: seriesActive, history: [seriesActive] },
+      },
+    })
+    const blocked = await POST(
+      request('POST', {
+        action: 'adopt',
+        experimentId: 'exp-1',
+        candidateId: 'candidate-1',
+      }),
+      params()
+    )
+    expect(blocked.status).toBe(409)
+    expect(patrolLib.adoptInboxPatrolExperiment).not.toHaveBeenCalled()
+
+    insightsLib.buildPersonalInsights.mockResolvedValueOnce({
+      patrol: {
+        policyVersion: 2,
+        recommendation: RECOMMENDATION,
+        experiment: { active: seriesActive, history: [seriesActive] },
+      },
+    })
+    const adopted = await POST(
+      request('POST', {
+        action: 'adopt',
+        experimentId: 'exp-1',
+        candidateId: 'candidate-2',
+      }),
+      params()
+    )
+    expect(adopted.status).toBe(200)
+    expect(patrolLib.adoptInboxPatrolExperiment).toHaveBeenCalledWith(
+      'agent-1',
+      'exp-1',
+      expect.objectContaining({
+        candidateId: 'candidate-2',
+        reasonCode: 'quality_gain',
+      })
+    )
   })
 })

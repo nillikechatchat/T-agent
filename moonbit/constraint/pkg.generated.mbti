@@ -73,6 +73,8 @@ pub fn selectPersonalInboxPushAlerts(Array[PersonalInboxPushCandidate], Int32) -
 
 pub fn selectPersonalPatrolAutoApply(Array[PersonalPatrolPendingItem], String, String, Array[PersonalPatrolSourceThreshold], Bool, Bool, Int32) -> Array[String]
 
+pub fn selectPersonalPatrolExperimentCandidate(PersonalPatrolExperimentSelectionInput) -> PersonalPatrolExperimentSelection
+
 pub fn selectPersonalPatrolPending(Array[PersonalPatrolPendingItem], Int32) -> Array[PersonalTriagePushResult]
 
 pub fn selectPersonalPatrolTriageIds(Array[PersonalPatrolTriageCandidate], Int32) -> Array[String]
@@ -230,6 +232,26 @@ pub(all) struct PersonalInboxPushCandidate {
   duplicate : Bool
 }
 
+pub(all) struct PersonalPatrolCandidateEvaluation {
+  candidateId : String
+  runs : Int32
+  sample : Int32
+  adoptionRate : Int32
+  qualityScore : Int32
+  adoptionDelta : Int32
+  qualityDelta : Int32
+  banditScore : Int32
+}
+
+pub(all) struct PersonalPatrolCandidateStat {
+  candidateId : String
+  runs : Int32
+  autoApplied : Int32
+  manualApplied : Int32
+  waiting : Int32
+  failed : Int32
+}
+
 pub(all) struct PersonalPatrolExperimentArmStat {
   arm : String
   runs : Int32
@@ -262,6 +284,45 @@ pub(all) struct PersonalPatrolExperimentInput {
   elapsedDays : Int32
   maxDurationDays : Int32
   stats : Array[PersonalPatrolExperimentArmStat]
+}
+
+pub(all) struct PersonalPatrolExperimentSelection {
+  experimentId : String
+  action : String
+  status : String
+  reasonCode : String
+  confidence : Int32
+  elapsedDays : Int32
+  maxDurationDays : Int32
+  remainingDays : Int32
+  expired : Bool
+  earlyConverged : Bool
+  currentCandidateId : String
+  selectedCandidateId : String
+  recommendedCandidateId : String
+  controlAdoptionRate : Int32
+  controlQualityScore : Int32
+  selectedAdoptionRate : Int32
+  selectedQualityScore : Int32
+  selectedAdoptionDelta : Int32
+  selectedQualityDelta : Int32
+  recommendedAdoptionRate : Int32
+  recommendedQualityScore : Int32
+  recommendedAdoptionDelta : Int32
+  recommendedQualityDelta : Int32
+  exploredCandidates : Int32
+  totalCandidates : Int32
+  evaluations : Array[PersonalPatrolCandidateEvaluation]
+}
+
+pub(all) struct PersonalPatrolExperimentSelectionInput {
+  experimentId : String
+  elapsedDays : Int32
+  maxDurationDays : Int32
+  minRunsPerCandidate : Int32
+  currentCandidateId : String
+  control : PersonalPatrolExperimentArmStat
+  candidates : Array[PersonalPatrolCandidateStat]
 }
 
 pub(all) struct PersonalPatrolPendingItem {

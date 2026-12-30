@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   saveInboxPatrolPolicy: vi.fn(),
   rollbackInboxPatrolPolicy: vi.fn(),
   startInboxPatrolExperiment: vi.fn(),
+  startInboxPatrolExperimentSeries: vi.fn(),
   adoptInboxPatrolExperiment: vi.fn(),
   discardInboxPatrolExperiment: vi.fn(),
   reviewPersonalCandidate: vi.fn(),
@@ -66,6 +67,7 @@ vi.mock('@/lib/personal-inbox-patrol', () => ({
   saveInboxPatrolPolicy: mocks.saveInboxPatrolPolicy,
   rollbackInboxPatrolPolicy: mocks.rollbackInboxPatrolPolicy,
   startInboxPatrolExperiment: mocks.startInboxPatrolExperiment,
+  startInboxPatrolExperimentSeries: mocks.startInboxPatrolExperimentSeries,
   adoptInboxPatrolExperiment: mocks.adoptInboxPatrolExperiment,
   discardInboxPatrolExperiment: mocks.discardInboxPatrolExperiment,
 }))
@@ -831,22 +833,30 @@ describe('personal next actions', () => {
       maxPerRun: 5,
     }
     mocks.getInboxPatrolPolicy.mockResolvedValue(currentPolicy)
-    mocks.startInboxPatrolExperiment.mockImplementation(async (
+    mocks.startInboxPatrolExperimentSeries.mockImplementation(async (
       _agentId: string,
-      candidatePolicy: Record<string, unknown>
-    ) => ({
-      ok: true,
-      experiment: {
-        id: 'exp-1',
-        status: 'running',
-        startedAt: now.toISOString(),
-        maxDurationDays: 21,
-        controlVersion: 2,
-        controlPolicy: currentPolicy,
-        candidatePolicy,
-        candidateFingerprint: 'fingerprint',
-      },
-    }))
+      candidatePolicies: Array<Record<string, unknown>>
+    ) => {
+      const candidates = candidatePolicies.map((policy, index) => ({
+        id: `candidate-${index + 1}`,
+        policy,
+        fingerprint: `fingerprint-${index + 1}`,
+      }))
+      return {
+        ok: true,
+        experiment: {
+          id: 'exp-1',
+          status: 'running',
+          startedAt: now.toISOString(),
+          maxDurationDays: 21,
+          controlVersion: 2,
+          controlPolicy: currentPolicy,
+          candidatePolicy: candidates[0].policy,
+          candidateFingerprint: candidates[0].fingerprint,
+          candidates,
+        },
+      }
+    })
 
     const plan = await buildPersonalActions('agent-1', { now })
     const action = plan.actions.find((item) => item.kind === 'patrol_experiment_start')
@@ -859,6 +869,7 @@ describe('personal next actions', () => {
     }))
     expect(action?.body).toEqual(expect.objectContaining({
       action: 'start',
+      mode: 'series',
       reasonCode: 'coverage_gap',
       confidence: 75,
       policyPatch: expect.objectContaining({
@@ -878,20 +889,32 @@ describe('personal next actions', () => {
         status: 'running',
         controlVersion: 2,
         maxDurationDays: 21,
+        candidateCount: 2,
         candidatePolicy: expect.objectContaining({
           minPriority: 'medium',
           enabled: true,
           maxPerRun: 5,
+          sourceMinPriority: { email: 'medium' },
         }),
       },
     })
-    expect(mocks.startInboxPatrolExperiment).toHaveBeenCalledWith(
+    expect(mocks.startInboxPatrolExperiment).not.toHaveBeenCalled()
+    expect(mocks.startInboxPatrolExperimentSeries).toHaveBeenCalledWith(
       'agent-1',
-      expect.objectContaining({
-        minPriority: 'medium',
-        archiveMinPriority: 'medium',
-        sourceMinPriority: { email: 'medium' },
-      }),
+      [
+        expect.objectContaining({
+          minPriority: 'medium',
+          archiveMinPriority: 'medium',
+          taskMinPriority: 'high',
+          sourceMinPriority: { email: 'medium' },
+        }),
+        expect.objectContaining({
+          minPriority: 'medium',
+          archiveMinPriority: 'medium',
+          taskMinPriority: 'medium',
+          sourceMinPriority: {},
+        }),
+      ],
       { now }
     )
   })
@@ -998,6 +1021,93 @@ describe('personal next actions', () => {
         now,
         evaluation: active.evaluation,
       }
+    )
+  })
+
+  it('adopts the recommended candidate from a patrol series', async () => {
+    const base = mockInsights()
+    const active = {
+      experiment: {
+        id: 'exp-series-adopt',
+        status: 'running',
+        startedAt: '2026-12-20T09:00:00.000Z',
+        controlVersion: 2,
+        candidateFingerprint: 'candidate-1',
+        candidates: [
+          { id: 'candidate-1', policy: { minPriority: 'medium' }, fingerprint: 'candidate-1' },
+          { id: 'candidate-2', policy: { minPriority: 'low' }, fingerprint: 'candidate-2' },
+        ],
+      },
+      evaluation: {
+        experimentId: 'exp-series-adopt',
+        status: 'improving',
+        decision: 'adopt',
+        reasonCode: 'early_convergence',
+        confidence: 90,
+        controlAdoptionRate: 50,
+        candidateAdoptionRate: 90,
+        controlQualityScore: 50,
+        candidateQualityScore: 90,
+        adoptionDelta: 40,
+        qualityDelta: 40,
+        series: {
+          action: 'promote',
+          selectedCandidateId: 'candidate-2',
+          recommendedCandidateId: 'candidate-2',
+          currentCandidateId: 'candidate-1',
+          earlyConverged: true,
+          exploredCandidates: 1,
+          totalCandidates: 2,
+          controlQualityScore: 50,
+          candidates: [],
+        },
+      },
+    }
+    mocks.buildPersonalInsights.mockResolvedValue({
+      ...base,
+      patrol: {
+        ...base.patrol,
+        runs: 8,
+        policyVersion: 2,
+        experiment: { active, history: [active] },
+      },
+    })
+    mocks.adoptInboxPatrolExperiment.mockResolvedValue({
+      ok: true,
+      experiment: {
+        ...active.experiment,
+        status: 'adopted',
+        adoptedVersion: 3,
+        adoptedCandidateId: 'candidate-2',
+      },
+      policy: { version: 3, minPriority: 'low' },
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'patrol_experiment_adopt')
+    expect(action?.body).toEqual(expect.objectContaining({
+      action: 'adopt',
+      experimentId: 'exp-series-adopt',
+      candidateId: 'candidate-2',
+    }))
+
+    const outcome = await executePersonalAction('agent-1', action!.id, { now })
+    expect(outcome).toEqual(expect.objectContaining({
+      ok: true,
+      kind: 'patrol_experiment_adopt',
+      result: expect.objectContaining({
+        experimentId: 'exp-series-adopt',
+        adoptedVersion: 3,
+        candidateId: 'candidate-2',
+      }),
+    }))
+    expect(mocks.adoptInboxPatrolExperiment).toHaveBeenCalledWith(
+      'agent-1',
+      'exp-series-adopt',
+      expect.objectContaining({
+        candidateId: 'candidate-2',
+        reasonCode: 'early_convergence',
+      })
     )
   })
 

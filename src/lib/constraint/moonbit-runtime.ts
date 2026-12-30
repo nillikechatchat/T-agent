@@ -1,6 +1,7 @@
 import '../../../moonbit/_build/js/release/build/cmd/main/main.js'
 import type {
   InboxPatrolPolicyExperimentDecision,
+  InboxPatrolPolicyExperimentSelection,
   InboxPatrolPolicyExperimentSignal,
   InboxPatrolPolicyRecommendation,
   InboxPatrolPolicyVersionSignal,
@@ -309,6 +310,7 @@ type MoonBitConstraintBridge = {
   recommendPatrolPolicy: (inputJson: string) => string
   evaluatePatrolPolicyVersions: (inputJson: string) => string
   evaluatePatrolExperiment: (inputJson: string) => string
+  selectPatrolExperimentCandidate: (inputJson: string) => string
   scorePreferenceEvidence: (inputJson: string) => string
   evaluatePreferenceReplay: (inputJson: string) => string
 }
@@ -917,6 +919,173 @@ export function evaluatePatrolPolicyExperimentWithMoonBit(input: {
     )),
     adoptionDelta: Math.round(Number(record.adoptionDelta)),
     qualityDelta: Math.round(Number(record.qualityDelta)),
+  }
+}
+
+const INBOX_PATROL_EXPERIMENT_SERIES_ACTIONS = [
+  'continue',
+  'switch',
+  'promote',
+  'stop',
+] as const
+
+export type MoonBitPatrolExperimentCandidateInput = {
+  candidateId: string
+  runs: number
+  autoApplied: number
+  manualApplied: number
+  waiting: number
+  failed: number
+}
+
+export type MoonBitPatrolExperimentSelectionInput = {
+  experimentId: string
+  elapsedDays: number
+  maxDurationDays: number
+  minRunsPerCandidate?: number
+  currentCandidateId?: string
+  control: {
+    runs: number
+    autoApplied: number
+    manualApplied: number
+    waiting: number
+    failed: number
+  }
+  candidates: MoonBitPatrolExperimentCandidateInput[]
+}
+
+export function selectPatrolPolicyExperimentCandidateWithMoonBit(
+  input: MoonBitPatrolExperimentSelectionInput
+): InboxPatrolPolicyExperimentSelection {
+  const output = getMoonBitBridge().selectPatrolExperimentCandidate(
+    JSON.stringify({
+      ...input,
+      minRunsPerCandidate: input.minRunsPerCandidate ?? 4,
+      currentCandidateId: input.currentCandidateId ?? '',
+    })
+  )
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('MoonBit personal runtime returned invalid patrol experiment selection')
+  }
+  const record = parsed as Record<string, unknown>
+  const numericFields = [
+    'confidence',
+    'elapsedDays',
+    'maxDurationDays',
+    'remainingDays',
+    'controlAdoptionRate',
+    'controlQualityScore',
+    'selectedAdoptionRate',
+    'selectedQualityScore',
+    'selectedAdoptionDelta',
+    'selectedQualityDelta',
+    'recommendedAdoptionRate',
+    'recommendedQualityScore',
+    'recommendedAdoptionDelta',
+    'recommendedQualityDelta',
+    'exploredCandidates',
+    'totalCandidates',
+  ] as const
+  if (
+    typeof record.experimentId !== 'string'
+    || !(INBOX_PATROL_EXPERIMENT_SERIES_ACTIONS as readonly string[]).includes(
+      String(record.action)
+    )
+    || typeof record.status !== 'string'
+    || !(INBOX_PATROL_VERSION_STATUSES as readonly string[]).includes(record.status)
+    || typeof record.reasonCode !== 'string'
+    || typeof record.expired !== 'boolean'
+    || typeof record.earlyConverged !== 'boolean'
+    || typeof record.currentCandidateId !== 'string'
+    || typeof record.selectedCandidateId !== 'string'
+    || typeof record.recommendedCandidateId !== 'string'
+    || numericFields.some((field) => !Number.isFinite(Number(record[field])))
+    || !Array.isArray(record.evaluations)
+  ) {
+    throw new Error('MoonBit personal runtime returned invalid patrol experiment selection fields')
+  }
+  const evaluations = record.evaluations.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error('MoonBit personal runtime returned invalid patrol candidate evaluation')
+    }
+    const candidate = entry as Record<string, unknown>
+    const candidateFields = [
+      'runs',
+      'sample',
+      'adoptionRate',
+      'qualityScore',
+      'adoptionDelta',
+      'qualityDelta',
+      'banditScore',
+    ] as const
+    if (
+      typeof candidate.candidateId !== 'string'
+      || !candidate.candidateId
+      || candidateFields.some((field) => !Number.isFinite(Number(candidate[field])))
+    ) {
+      throw new Error('MoonBit personal runtime returned invalid patrol candidate evaluation fields')
+    }
+    return {
+      candidateId: candidate.candidateId,
+      runs: Math.max(0, Math.round(Number(candidate.runs))),
+      sample: Math.max(0, Math.round(Number(candidate.sample))),
+      adoptionRate: Math.min(100, Math.max(0, Math.round(Number(candidate.adoptionRate)))),
+      qualityScore: Math.min(100, Math.max(0, Math.round(Number(candidate.qualityScore)))),
+      adoptionDelta: Math.round(Number(candidate.adoptionDelta)),
+      qualityDelta: Math.round(Number(candidate.qualityDelta)),
+      banditScore: Math.round(Number(candidate.banditScore)),
+    }
+  })
+  const action = record.action as InboxPatrolPolicyExperimentSelection['action']
+  const decision: InboxPatrolPolicyExperimentDecision = action === 'promote'
+    ? 'adopt'
+    : action === 'stop'
+      ? 'discard'
+      : 'keep_running'
+  const recommendedCandidateId = record.recommendedCandidateId
+  const selectedCandidateId = record.selectedCandidateId
+  const focus = evaluations.find(
+    (entry) => entry.candidateId === recommendedCandidateId
+  ) ?? evaluations.find(
+    (entry) => entry.candidateId === selectedCandidateId
+  ) ?? [...evaluations].sort((left, right) => right.banditScore - left.banditScore)[0]
+  const clampPercent = (value: unknown) => Math.min(
+    100,
+    Math.max(0, Math.round(Number(value)))
+  )
+  return {
+    experimentId: record.experimentId,
+    status: record.status as InboxPatrolPolicyExperimentSignal['status'],
+    decision,
+    reasonCode: record.reasonCode,
+    confidence: clampPercent(record.confidence),
+    elapsedDays: Math.max(0, Math.round(Number(record.elapsedDays))),
+    maxDurationDays: Math.max(1, Math.round(Number(record.maxDurationDays))),
+    remainingDays: Math.max(0, Math.round(Number(record.remainingDays))),
+    expired: record.expired,
+    controlAdoptionRate: clampPercent(record.controlAdoptionRate),
+    candidateAdoptionRate: focus?.adoptionRate ?? clampPercent(record.selectedAdoptionRate),
+    controlQualityScore: clampPercent(record.controlQualityScore),
+    candidateQualityScore: focus?.qualityScore ?? clampPercent(record.selectedQualityScore),
+    adoptionDelta: focus?.adoptionDelta ?? Math.round(Number(record.selectedAdoptionDelta)),
+    qualityDelta: focus?.qualityDelta ?? Math.round(Number(record.selectedQualityDelta)),
+    action,
+    earlyConverged: record.earlyConverged,
+    currentCandidateId: record.currentCandidateId,
+    selectedCandidateId,
+    recommendedCandidateId,
+    selectedAdoptionRate: clampPercent(record.selectedAdoptionRate),
+    selectedQualityScore: clampPercent(record.selectedQualityScore),
+    selectedAdoptionDelta: Math.round(Number(record.selectedAdoptionDelta)),
+    selectedQualityDelta: Math.round(Number(record.selectedQualityDelta)),
+    recommendedAdoptionRate: clampPercent(record.recommendedAdoptionRate),
+    recommendedQualityScore: clampPercent(record.recommendedQualityScore),
+    recommendedAdoptionDelta: Math.round(Number(record.recommendedAdoptionDelta)),
+    recommendedQualityDelta: Math.round(Number(record.recommendedQualityDelta)),
+    exploredCandidates: Math.max(0, Math.round(Number(record.exploredCandidates))),
+    totalCandidates: Math.max(0, Math.round(Number(record.totalCandidates))),
+    evaluations,
   }
 }
 

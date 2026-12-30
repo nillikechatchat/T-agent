@@ -708,6 +708,397 @@ test "personal patrol experiment expires without a decision" {
 }
 
 ///|
+test "personal patrol selection converges early on a strong candidate" {
+  let result = @constraint.selectPersonalPatrolExperimentCandidate({
+    experimentId: "series-1",
+    elapsedDays: 2,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 5,
+      manualApplied: 0,
+      waiting: 5,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 2,
+        autoApplied: 9,
+        manualApplied: 0,
+        waiting: 1,
+        failed: 0,
+      },
+      {
+        candidateId: "candidate-2",
+        runs: 0,
+        autoApplied: 0,
+        manualApplied: 0,
+        waiting: 0,
+        failed: 0,
+      },
+    ],
+  })
+  assert_eq(result.action, "promote")
+  assert_eq(result.status, "improving")
+  assert_eq(result.reasonCode, "early_convergence")
+  assert_true(result.earlyConverged)
+  assert_eq(result.selectedCandidateId, "candidate-1")
+  assert_eq(result.recommendedCandidateId, "candidate-1")
+  assert_eq(result.exploredCandidates, 0)
+  assert_eq(result.totalCandidates, 2)
+  assert_eq(result.recommendedQualityDelta, 40)
+  assert_eq(result.recommendedAdoptionDelta, 40)
+  assert_eq(result.confidence, 95)
+}
+
+///|
+test "personal patrol selection rotates unexplored candidates before comparing" {
+  let result = @constraint.selectPersonalPatrolExperimentCandidate({
+    experimentId: "series-2",
+    elapsedDays: 3,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 6,
+      manualApplied: 0,
+      waiting: 4,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 2,
+        autoApplied: 6,
+        manualApplied: 0,
+        waiting: 4,
+        failed: 0,
+      },
+      {
+        candidateId: "candidate-2",
+        runs: 0,
+        autoApplied: 0,
+        manualApplied: 0,
+        waiting: 0,
+        failed: 0,
+      },
+    ],
+  })
+  assert_eq(result.action, "continue")
+  assert_eq(result.status, "insufficient_data")
+  assert_eq(result.reasonCode, "candidate_exploration")
+  assert_eq(result.selectedCandidateId, "candidate-2")
+  assert_eq(result.exploredCandidates, 0)
+  assert_false(result.earlyConverged)
+  assert_eq(result.confidence, 0)
+}
+
+///|
+test "personal patrol selection abandons a strongly regressed current candidate" {
+  let result = @constraint.selectPersonalPatrolExperimentCandidate({
+    experimentId: "series-3",
+    elapsedDays: 4,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "candidate-1",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 6,
+      manualApplied: 0,
+      waiting: 4,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 2,
+        autoApplied: 3,
+        manualApplied: 0,
+        waiting: 7,
+        failed: 0,
+      },
+      {
+        candidateId: "candidate-2",
+        runs: 1,
+        autoApplied: 6,
+        manualApplied: 0,
+        waiting: 4,
+        failed: 0,
+      },
+    ],
+  })
+  assert_eq(result.action, "switch")
+  assert_eq(result.reasonCode, "current_candidate_regressed_switch")
+  assert_eq(result.selectedCandidateId, "candidate-2")
+  assert_eq(result.status, "stable")
+  assert_eq(result.confidence, 95)
+}
+
+///|
+test "personal patrol selection promotes the best explored candidate" {
+  let result = @constraint.selectPersonalPatrolExperimentCandidate({
+    experimentId: "series-4",
+    elapsedDays: 8,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "candidate-1",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 6,
+      manualApplied: 0,
+      waiting: 4,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 4,
+        autoApplied: 7,
+        manualApplied: 0,
+        waiting: 3,
+        failed: 0,
+      },
+      {
+        candidateId: "candidate-2",
+        runs: 4,
+        autoApplied: 9,
+        manualApplied: 0,
+        waiting: 1,
+        failed: 0,
+      },
+    ],
+  })
+  assert_eq(result.action, "promote")
+  assert_eq(result.status, "improving")
+  assert_eq(result.reasonCode, "quality_gain")
+  assert_false(result.earlyConverged)
+  assert_eq(result.selectedCandidateId, "candidate-2")
+  assert_eq(result.recommendedCandidateId, "candidate-2")
+  assert_eq(result.exploredCandidates, 2)
+  assert_eq(result.recommendedQualityDelta, 30)
+}
+
+///|
+test "personal patrol selection uses contextual bandit after full exploration" {
+  let result = @constraint.selectPersonalPatrolExperimentCandidate({
+    experimentId: "series-5",
+    elapsedDays: 8,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "candidate-2",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 60,
+      manualApplied: 0,
+      waiting: 40,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 4,
+        autoApplied: 65,
+        manualApplied: 0,
+        waiting: 35,
+        failed: 0,
+      },
+      {
+        candidateId: "candidate-2",
+        runs: 8,
+        autoApplied: 64,
+        manualApplied: 0,
+        waiting: 36,
+        failed: 0,
+      },
+    ],
+  })
+  assert_eq(result.action, "switch")
+  assert_eq(result.status, "stable")
+  assert_eq(result.reasonCode, "bandit_switch")
+  assert_eq(result.selectedCandidateId, "candidate-1")
+  assert_eq(result.exploredCandidates, 2)
+  assert_eq(result.confidence, 95)
+}
+
+///|
+test "personal patrol selection stops when all explored candidates regress" {
+  let result = @constraint.selectPersonalPatrolExperimentCandidate({
+    experimentId: "series-6",
+    elapsedDays: 8,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "candidate-1",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 6,
+      manualApplied: 0,
+      waiting: 4,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 4,
+        autoApplied: 3,
+        manualApplied: 0,
+        waiting: 7,
+        failed: 0,
+      },
+      {
+        candidateId: "candidate-2",
+        runs: 4,
+        autoApplied: 2,
+        manualApplied: 0,
+        waiting: 8,
+        failed: 0,
+      },
+    ],
+  })
+  assert_eq(result.action, "stop")
+  assert_eq(result.status, "regressed")
+  assert_eq(result.reasonCode, "all_candidates_regressed")
+  assert_eq(result.selectedCandidateId, "")
+  assert_eq(result.recommendedCandidateId, "")
+  assert_eq(result.confidence, 95)
+}
+
+///|
+test "personal patrol selection handles thin control and expiry safely" {
+  let thin = @constraint.selectPersonalPatrolExperimentCandidate({
+    experimentId: "series-7",
+    elapsedDays: 1,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "",
+    control: {
+      arm: "control",
+      runs: 1,
+      autoApplied: 1,
+      manualApplied: 0,
+      waiting: 1,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 0,
+        autoApplied: 0,
+        manualApplied: 0,
+        waiting: 0,
+        failed: 0,
+      },
+    ],
+  })
+  assert_eq(thin.action, "continue")
+  assert_eq(thin.status, "insufficient_data")
+  assert_eq(thin.reasonCode, "thin_control_samples")
+  assert_eq(thin.selectedCandidateId, "candidate-1")
+  assert_eq(thin.confidence, 0)
+
+  let expired = @constraint.selectPersonalPatrolExperimentCandidate({
+    experimentId: "series-8",
+    elapsedDays: 21,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "candidate-1",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 6,
+      manualApplied: 0,
+      waiting: 4,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 4,
+        autoApplied: 6,
+        manualApplied: 0,
+        waiting: 4,
+        failed: 0,
+      },
+      {
+        candidateId: "candidate-2",
+        runs: 4,
+        autoApplied: 6,
+        manualApplied: 0,
+        waiting: 4,
+        failed: 0,
+      },
+    ],
+  })
+  assert_eq(expired.action, "stop")
+  assert_eq(expired.status, "stable")
+  assert_eq(expired.reasonCode, "max_duration_reached")
+  assert_true(expired.expired)
+
+  let strong = @constraint.selectPersonalPatrolExperimentCandidate({
+    experimentId: "series-9",
+    elapsedDays: 30,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "candidate-1",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 6,
+      manualApplied: 0,
+      waiting: 4,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 4,
+        autoApplied: 9,
+        manualApplied: 0,
+        waiting: 1,
+        failed: 0,
+      },
+    ],
+  })
+  assert_eq(strong.action, "promote")
+  assert_eq(strong.reasonCode, "quality_gain")
+  assert_true(strong.expired)
+}
+
+///|
+test "personal patrol selection reports missing candidates" {
+  let result = @constraint.selectPersonalPatrolExperimentCandidate({
+    experimentId: "series-empty",
+    elapsedDays: 0,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "",
+    control: {
+      arm: "control",
+      runs: 0,
+      autoApplied: 0,
+      manualApplied: 0,
+      waiting: 0,
+      failed: 0,
+    },
+    candidates: [],
+  })
+  assert_eq(result.action, "stop")
+  assert_eq(result.status, "insufficient_data")
+  assert_eq(result.reasonCode, "missing_candidates")
+  assert_eq(result.totalCandidates, 0)
+  assert_eq(result.confidence, 0)
+}
+
+///|
 test "personal preference evidence scores support, confidence, and clarification" {
   let scores = @constraint.scorePersonalPreferenceEvidence({
     items: [

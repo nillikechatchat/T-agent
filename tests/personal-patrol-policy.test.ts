@@ -2,18 +2,26 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_INBOX_PATROL_POLICY,
   assignInboxPatrolExperimentArm,
+  buildInboxPatrolExperimentCandidatePatches,
   buildInboxPatrolPolicyCandidate,
   buildInboxPatrolPolicyPatch,
+  inboxPatrolArmQualityScore,
+  inboxPatrolExperimentBanditScore,
   inboxPatrolExperimentTimeState,
   inboxPatrolRecommendationConfidence,
   inboxPatrolPoliciesDiffer,
   normalizeInboxPatrolExperimentMaxDurationDays,
   normalizeInboxPatrolPolicy,
   summarizeInboxPatrolPolicyExperiment,
+  summarizeInboxPatrolPolicyExperimentSeries,
   summarizeInboxPatrolPolicyVersions,
+  type InboxPatrolPolicyExperiment,
   type InboxPatrolPolicyRecommendation,
 } from '@/lib/personal-patrol-policy'
-import { evaluatePatrolPolicyExperimentWithMoonBit } from '@/lib/constraint/moonbit-runtime'
+import {
+  evaluatePatrolPolicyExperimentWithMoonBit,
+  selectPatrolPolicyExperimentCandidateWithMoonBit,
+} from '@/lib/constraint/moonbit-runtime'
 
 function recommendation(
   overrides: Partial<InboxPatrolPolicyRecommendation> = {}
@@ -413,5 +421,212 @@ describe('personal patrol policy experiments', () => {
       remainingDays: 20,
       expired: false,
     })
+  })
+
+  it('builds distinct full, threshold-first, and global experiment candidates', () => {
+    const current = normalizeInboxPatrolPolicy({
+      ...DEFAULT_INBOX_PATROL_POLICY,
+      version: 4,
+      enabled: true,
+      minPriority: 'high',
+      archiveMinPriority: 'high',
+      taskMinPriority: 'high',
+    })
+    const patches = buildInboxPatrolExperimentCandidatePatches(current, {
+      minPriority: 'medium',
+      autoArchive: true,
+      autoTask: false,
+      archiveMinPriority: 'medium',
+      taskMinPriority: 'high',
+      sourceMinPriority: { email: 'medium' },
+    })
+    expect(patches).toHaveLength(3)
+    const candidates = patches.map((patch) => (
+      buildInboxPatrolPolicyCandidate(current, patch)
+    ))
+    expect(candidates.map((candidate) => candidate.autoTask)).toEqual([false, true, false])
+    expect(candidates[0].sourceMinPriority).toEqual({ email: 'medium' })
+    expect(candidates[1].sourceMinPriority).toEqual({ email: 'medium' })
+    expect(candidates[2].sourceMinPriority).toEqual({})
+    expect(candidates[2].taskMinPriority).toBe('medium')
+    expect(buildInboxPatrolExperimentCandidatePatches(current, {
+      minPriority: current.minPriority,
+      autoArchive: current.autoArchive,
+      autoTask: current.autoTask,
+      archiveMinPriority: current.archiveMinPriority,
+      taskMinPriority: current.taskMinPriority,
+      sourceMinPriority: current.sourceMinPriority,
+    })).toEqual([])
+  })
+
+  it('summarizes multi-candidate series metrics with quality, uplift, and bandit scores', () => {
+    const current = normalizeInboxPatrolPolicy({
+      ...DEFAULT_INBOX_PATROL_POLICY,
+      version: 3,
+      enabled: true,
+      minPriority: 'high',
+    })
+    const experiment: InboxPatrolPolicyExperiment = {
+      id: 'series-1',
+      status: 'running',
+      startedAt: '2026-12-20T08:00:00.000Z',
+      maxDurationDays: 21,
+      controlVersion: 3,
+      controlPolicy: current,
+      candidatePolicy: { ...current, minPriority: 'medium' },
+      candidateFingerprint: 'candidate-1',
+      candidates: [
+        {
+          id: 'candidate-1',
+          policy: { ...current, minPriority: 'medium' },
+          fingerprint: 'candidate-1',
+        },
+        {
+          id: 'candidate-2',
+          policy: { ...current, minPriority: 'low' },
+          fingerprint: 'candidate-2',
+        },
+      ],
+    }
+    const summary = summarizeInboxPatrolPolicyExperimentSeries(experiment, [
+      {
+        experiment: { id: 'series-1', arm: 'candidate', candidateId: 'candidate-2' },
+        scanned: 10,
+        triaged: 0,
+        pendingConfirm: [],
+        applyCandidates: Array.from({ length: 6 }, (_, index) => ({ itemId: `c2-${index}` })),
+        autoApplied: { processed: 4, failed: 0 },
+      },
+      {
+        experiment: { id: 'series-1', arm: 'candidate', candidateId: 'candidate-1' },
+        scanned: 10,
+        triaged: 0,
+        pendingConfirm: [],
+        applyCandidates: [{ itemId: 'c1-wait' }],
+        autoApplied: { processed: 9, failed: 0 },
+      },
+      {
+        experiment: { id: 'series-1', arm: 'candidate' },
+        scanned: 20,
+        triaged: 0,
+        pendingConfirm: [],
+        applyCandidates: Array.from({ length: 6 }, (_, index) => ({ itemId: `fallback-${index}` })),
+        autoApplied: { processed: 4, failed: 0 },
+      },
+      {
+        experiment: { id: 'series-1', arm: 'control' },
+        scanned: 10,
+        triaged: 0,
+        pendingConfirm: [],
+        applyCandidates: Array.from({ length: 5 }, (_, index) => ({ itemId: `control-a-${index}` })),
+        autoApplied: { processed: 5, failed: 0 },
+      },
+      {
+        experiment: { id: 'series-1', arm: 'control' },
+        scanned: 10,
+        triaged: 0,
+        pendingConfirm: [],
+        applyCandidates: Array.from({ length: 5 }, (_, index) => ({ itemId: `control-b-${index}` })),
+        autoApplied: { processed: 5, failed: 0 },
+      },
+      {
+        experiment: { id: 'other', arm: 'control' },
+        scanned: 99,
+        triaged: 99,
+        pendingConfirm: [],
+        applyCandidates: [],
+        autoApplied: { processed: 99, failed: 0 },
+      },
+    ])
+
+    expect(summary.currentCandidateId).toBe('candidate-2')
+    expect(summary.control).toEqual(expect.objectContaining({
+      runs: 2,
+      autoApplied: 10,
+      waiting: 10,
+      adoptionRate: 50,
+    }))
+    expect(summary.controlQualityScore).toBe(50)
+    expect(inboxPatrolArmQualityScore(summary.control)).toBe(50)
+    expect(summary.candidates[0]).toEqual(expect.objectContaining({
+      candidateId: 'candidate-1',
+      runs: 2,
+      autoApplied: 13,
+      waiting: 7,
+      adoptionRate: 65,
+      qualityScore: 65,
+      adoptionDelta: 15,
+      qualityDelta: 15,
+    }))
+    expect(summary.candidates[0].banditScore).toBe(
+      inboxPatrolExperimentBanditScore(summary.candidates[0], summary.control)
+    )
+    expect(summary.candidates[1]).toEqual(expect.objectContaining({
+      candidateId: 'candidate-2',
+      runs: 1,
+      autoApplied: 4,
+      waiting: 6,
+      adoptionRate: 40,
+      qualityScore: 40,
+      adoptionDelta: -10,
+      qualityDelta: -10,
+    }))
+  })
+
+  it('selects early-converging candidates through the MoonBit bridge', () => {
+    const result = selectPatrolPolicyExperimentCandidateWithMoonBit({
+      experimentId: 'series-1',
+      elapsedDays: 2,
+      maxDurationDays: 21,
+      control: {
+        runs: 4,
+        autoApplied: 5,
+        manualApplied: 0,
+        waiting: 5,
+        failed: 0,
+      },
+      candidates: [
+        {
+          candidateId: 'candidate-1',
+          runs: 2,
+          autoApplied: 9,
+          manualApplied: 0,
+          waiting: 1,
+          failed: 0,
+        },
+        {
+          candidateId: 'candidate-2',
+          runs: 0,
+          autoApplied: 0,
+          manualApplied: 0,
+          waiting: 0,
+          failed: 0,
+        },
+      ],
+    })
+    expect(result).toEqual(expect.objectContaining({
+      experimentId: 'series-1',
+      action: 'promote',
+      decision: 'adopt',
+      status: 'improving',
+      reasonCode: 'early_convergence',
+      earlyConverged: true,
+      selectedCandidateId: 'candidate-1',
+      recommendedCandidateId: 'candidate-1',
+      controlAdoptionRate: 50,
+      candidateAdoptionRate: 90,
+      controlQualityScore: 50,
+      candidateQualityScore: 90,
+      qualityDelta: 40,
+      adoptionDelta: 40,
+      exploredCandidates: 0,
+      totalCandidates: 2,
+    }))
+    expect(result.evaluations).toHaveLength(2)
+    expect(result.evaluations[0]).toEqual(expect.objectContaining({
+      candidateId: 'candidate-1',
+      sample: 10,
+      qualityDelta: 40,
+    }))
   })
 })

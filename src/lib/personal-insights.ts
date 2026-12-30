@@ -4,6 +4,7 @@ import {
   evaluatePatrolPolicyExperimentWithMoonBit,
   evaluatePatrolPolicyVersionsWithMoonBit,
   recommendPatrolPolicyWithMoonBit,
+  selectPatrolPolicyExperimentCandidateWithMoonBit,
 } from '@/lib/constraint/moonbit-runtime'
 import {
   DEFAULT_INBOX_PATROL_POLICY,
@@ -13,8 +14,10 @@ import {
   inboxPatrolExperimentTimeState,
   inboxPatrolRecommendationConfidence,
   summarizeInboxPatrolPolicyExperiment,
+  summarizeInboxPatrolPolicyExperimentSeries,
   summarizeInboxPatrolPolicyVersions,
   type InboxPatrolPolicyExperimentEvaluation,
+  type InboxPatrolPolicyExperimentSeriesCandidate,
   type InboxPatrolPolicyExperimentView,
   type InboxPatrolPolicyRecommendation,
   type InboxPatrolPolicyRevision,
@@ -220,7 +223,35 @@ export function derivePersonalInsights(input: {
     const experiment = input.patrol.experiment?.active
     if (experiment) {
       const evaluation = experiment.evaluation
-      if (evaluation.reasonCode === 'max_duration_reached') {
+      const series = evaluation.series
+      if (series && evaluation.reasonCode === 'max_duration_reached') {
+        lines.push(
+          `巡检多候选实验已运行 ${evaluation.elapsedDays}/${evaluation.maxDurationDays} 天，`
+          + `已探索 ${series.exploredCandidates}/${series.totalCandidates} 个候选，`
+          + `达到最长运行期限，建议停止实验并保留控制策略（置信度 ${evaluation.confidence}%）`
+        )
+      } else if (series && evaluation.decision === 'adopt') {
+        const candidateId = series.recommendedCandidateId || evaluation.candidateMetrics.candidateId || '最佳候选'
+        lines.push(
+          `巡检多候选实验候选 ${candidateId} 质量分 ${evaluation.candidateQualityScore}，`
+          + `较控制组 ${evaluation.controlQualityScore} 提升 ${evaluation.qualityDelta} 分，`
+          + `${series.earlyConverged ? '已提前收敛，' : ''}建议采纳该候选（置信度 ${evaluation.confidence}%）`
+        )
+      } else if (series && evaluation.decision === 'discard') {
+        const candidateId = evaluation.candidateMetrics.candidateId || '最佳候选'
+        lines.push(
+          `巡检多候选实验全部候选出现回归，最佳候选 ${candidateId} 质量分 ${evaluation.candidateQualityScore}，`
+          + `较控制组 ${evaluation.controlQualityScore} 下降 ${Math.abs(evaluation.qualityDelta)} 分，`
+          + `建议停止实验（置信度 ${evaluation.confidence}%）`
+        )
+      } else if (series) {
+        lines.push(
+          `巡检多候选实验运行中（最长 ${evaluation.maxDurationDays} 天，剩余 ${evaluation.remainingDays} 天）：`
+          + `已探索 ${series.exploredCandidates}/${series.totalCandidates} 个候选，`
+          + `下一步${series.action === 'switch' ? '切换' : '继续'}候选 ${series.selectedCandidateId || '-'}`
+          + `（${evaluation.reasonCode}，置信度 ${evaluation.confidence}%）`
+        )
+      } else if (evaluation.reasonCode === 'max_duration_reached') {
         lines.push(
           `巡检 A/B 实验已运行 ${evaluation.elapsedDays}/${evaluation.maxDurationDays} 天，`
           + `达到最长运行期限，建议停止实验并保留控制策略（置信度 ${evaluation.confidence}%）`
@@ -567,6 +598,9 @@ export async function buildPersonalInsights(
           experiment: {
             id: entry.policyExperiment.id,
             arm: entry.policyExperiment.arm,
+            ...(entry.policyExperiment.candidateId
+              ? { candidateId: entry.policyExperiment.candidateId }
+              : {}),
           },
         }
       : {}),
@@ -574,6 +608,87 @@ export async function buildPersonalInsights(
   const experimentViews: InboxPatrolPolicyExperimentView[] = (
     patrolOverview?.experiments ?? []
   ).slice(0, 4).map((experiment) => {
+    if (
+      experiment.candidates
+      && experiment.candidates.length >= 2
+    ) {
+      const summary = summarizeInboxPatrolPolicyExperimentSeries(
+        experiment,
+        experimentRuns
+      )
+      const selection = selectPatrolPolicyExperimentCandidateWithMoonBit({
+        experimentId: experiment.id,
+        ...inboxPatrolExperimentTimeState(experiment, now),
+        minRunsPerCandidate: 4,
+        currentCandidateId: summary.currentCandidateId,
+        control: summary.control,
+        candidates: summary.candidates.map((candidate) => ({
+          candidateId: candidate.candidateId,
+          runs: candidate.runs,
+          autoApplied: candidate.autoApplied,
+          manualApplied: candidate.manualApplied,
+          waiting: candidate.waiting,
+          failed: candidate.failed,
+        })),
+      })
+      const candidates: InboxPatrolPolicyExperimentSeriesCandidate[] = summary.candidates.map(
+        (candidate) => ({
+          ...candidate,
+          selected: candidate.candidateId === selection.selectedCandidateId,
+          recommended: candidate.candidateId === selection.recommendedCandidateId,
+        })
+      )
+      const focus = candidates.find((candidate) => candidate.recommended)
+        ?? candidates.find((candidate) => candidate.selected)
+        ?? [...candidates].sort((left, right) => right.banditScore - left.banditScore)[0]
+      const candidateMetrics = focus ?? {
+        arm: 'candidate' as const,
+        candidateId: '',
+        runs: 0,
+        scanned: 0,
+        triaged: 0,
+        autoApplied: 0,
+        manualApplied: 0,
+        waiting: 0,
+        failed: 0,
+        adoptionRate: 0,
+        qualityScore: 0,
+        adoptionDelta: 0,
+        qualityDelta: 0,
+        banditScore: 0,
+      }
+      const evaluation: InboxPatrolPolicyExperimentEvaluation = {
+        experimentId: selection.experimentId,
+        status: selection.status,
+        decision: selection.decision,
+        reasonCode: selection.reasonCode,
+        confidence: selection.confidence,
+        elapsedDays: selection.elapsedDays,
+        maxDurationDays: selection.maxDurationDays,
+        remainingDays: selection.remainingDays,
+        expired: selection.expired,
+        controlAdoptionRate: selection.controlAdoptionRate,
+        candidateAdoptionRate: selection.candidateAdoptionRate,
+        controlQualityScore: selection.controlQualityScore,
+        candidateQualityScore: selection.candidateQualityScore,
+        adoptionDelta: selection.adoptionDelta,
+        qualityDelta: selection.qualityDelta,
+        controlMetrics: summary.control,
+        candidateMetrics,
+        series: {
+          action: selection.action,
+          selectedCandidateId: selection.selectedCandidateId,
+          recommendedCandidateId: selection.recommendedCandidateId,
+          currentCandidateId: selection.currentCandidateId,
+          earlyConverged: selection.earlyConverged,
+          exploredCandidates: selection.exploredCandidates,
+          totalCandidates: selection.totalCandidates,
+          controlQualityScore: summary.controlQualityScore,
+          candidates,
+        },
+      }
+      return { experiment, evaluation }
+    }
     const metrics = summarizeInboxPatrolPolicyExperiment(experiment.id, experimentRuns)
     const controlMetrics = metrics.find((entry) => entry.arm === 'control') ?? {
       arm: 'control' as const,
