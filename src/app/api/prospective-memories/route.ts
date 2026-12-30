@@ -6,7 +6,6 @@ import {
   registerIntention,
   cancelIntention,
   fireIntention,
-  findDueIntentions,
 } from '@/lib/prospective-memory'
 
 export const dynamic = 'force-dynamic'
@@ -87,6 +86,6 @@ export async function PATCH(req: NextRequest) {
     await cancelIntention(body.id)
     return NextResponse.json({ success: true })
   }
-  const result = await fireIntention(body.id)
+  const result = await fireIntention(body.id, { respectQuietHours: false })
   return NextResponse.json(result, { status: result.success ? 200 : 400 })
 }

@@ -9,6 +9,7 @@
 
 import { db } from '@/lib/db'
 import { createNamedLogger } from '@/lib/logger'
+import { isQuietHours, quietHoursResumeAt, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
 
 const logger = createNamedLogger('prospective-memory')
 
@@ -83,10 +84,37 @@ export async function matchContextIntentions(agentId: string, text: string, take
 }
 
 // 触发意图：标记状态并创建执行任务，交由现有 hermes 运行时执行
-export async function fireIntention(id: string): Promise<{ success: boolean; taskId?: string; error?: string }> {
+export async function fireIntention(
+  id: string,
+  options: { respectQuietHours?: boolean } = {}
+): Promise<{
+  success: boolean
+  taskId?: string
+  error?: string
+  deferred?: boolean
+  resumeAt?: string
+}> {
   const record = await db.prospectiveMemory.findUnique({ where: { id } })
   if (!record) return { success: false, error: '意图不存在' }
   if (record.status !== 'pending') return { success: false, error: `意图状态为 ${record.status}，不可触发` }
+  const quietHours = options.respectQuietHours !== false
+    ? await resolveAgentQuietHours(record.agentId).catch(() => null)
+    : null
+  if (quietHours && isQuietHours(new Date(), quietHours)) {
+    const resumeAt = quietHoursResumeAt(new Date(), quietHours)
+    if (record.triggerType === 'time') {
+      await db.prospectiveMemory.update({
+        where: { id },
+        data: { triggerAt: resumeAt },
+      })
+    }
+    return {
+      success: false,
+      deferred: true,
+      resumeAt: resumeAt.toISOString(),
+      error: `处于免打扰时段，已延后至 ${resumeAt.toISOString()}`,
+    }
+  }
   try {
     const task = await db.task.create({
       data: {
