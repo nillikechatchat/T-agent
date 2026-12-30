@@ -26,13 +26,16 @@ vi.mock('@/lib/personal-inbox', () => ({
   upsertInboxItem: mocks.upsertInboxItem,
 }))
 
-import { encryptApiKey } from '@/lib/crypto'
+import { decryptApiKey, encryptApiKey } from '@/lib/crypto'
 import {
   createPersonalConnector,
+  needsTokenRefresh,
   parseICalendar,
   parseEmailFeed,
+  refreshConnectorAccessToken,
   syncDuePersonalConnectors,
   syncPersonalConnector,
+  type ConnectorConfig,
 } from '@/lib/personal-connectors'
 
 const ICS = [
@@ -279,6 +282,122 @@ describe('personal connectors', () => {
     expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: 'error', lastError: '邮件源返回 503' }),
     }))
+    vi.unstubAllGlobals()
+  })
+
+  function oauthConfig(overrides: Partial<ConnectorConfig> = {}): ConnectorConfig {
+    return {
+      url: 'https://mail-gateway.example.com/messages',
+      token: 'old-token',
+      refreshToken: 'refresh-1',
+      tokenEndpoint: 'https://oauth.example.com/token',
+      clientId: 'client-id',
+      clientSecret: 'client-secret',
+      expiresAt: '2026-12-30T08:00:00.000Z',
+      ...overrides,
+    }
+  }
+
+  it('decides when an OAuth token needs refreshing', () => {
+    expect(needsTokenRefresh(oauthConfig(), NOW)).toBe(true)
+    expect(needsTokenRefresh(oauthConfig({ expiresAt: '2026-12-30T12:00:00.000Z' }), NOW)).toBe(false)
+    expect(needsTokenRefresh(oauthConfig({ expiresAt: '' }), NOW)).toBe(false)
+    expect(needsTokenRefresh(oauthConfig({ refreshToken: '' }), NOW)).toBe(false)
+    expect(needsTokenRefresh(oauthConfig({ tokenEndpoint: '' }), NOW)).toBe(false)
+  })
+
+  it('exchanges a refresh token and keeps rotated credentials', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({
+        access_token: 'new-token',
+        expires_in: 3600,
+        refresh_token: 'refresh-2',
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const next = await refreshConnectorAccessToken(oauthConfig(), NOW)
+
+    expect(next.token).toBe('new-token')
+    expect(next.refreshToken).toBe('refresh-2')
+    expect(next.expiresAt).toBe(new Date(NOW.getTime() + 3_600_000).toISOString())
+    expect(next.url).toBe(oauthConfig().url)
+    const [endpoint, init] = fetchMock.mock.calls[0]
+    expect(endpoint).toBe('https://oauth.example.com/token')
+    expect(init.method).toBe('POST')
+    expect(init.headers).toMatchObject({ 'content-type': 'application/x-www-form-urlencoded' })
+    const params = new URLSearchParams(init.body as string)
+    expect(params.get('grant_type')).toBe('refresh_token')
+    expect(params.get('refresh_token')).toBe('refresh-1')
+    expect(params.get('client_id')).toBe('client-id')
+    expect(params.get('client_secret')).toBe('client-secret')
+    vi.unstubAllGlobals()
+  })
+
+  it('fails refresh when the token endpoint rejects the request', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400 }))
+    await expect(refreshConnectorAccessToken(oauthConfig(), NOW)).rejects.toThrow('tokenEndpoint 返回 400')
+    vi.unstubAllGlobals()
+  })
+
+  it('refreshes an expiring email token before syncing and persists it', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'connector-email',
+      agentId: 'personal-1',
+      name: '工作邮箱',
+      type: 'email',
+      enabled: true,
+      configEnc: encryptApiKey(JSON.stringify(oauthConfig())),
+    })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () => JSON.stringify({ access_token: 'new-token', expires_in: 3600 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () => JSON.stringify({ messages: [] }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await syncPersonalConnector('connector-email', NOW)
+
+    expect(result.status).toBe('ok')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[0][0]).toBe('https://oauth.example.com/token')
+    expect(fetchMock.mock.calls[1][0]).toBe('https://mail-gateway.example.com/messages')
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      headers: expect.objectContaining({ authorization: 'Bearer new-token' }),
+    })
+    const persistedCall = mocks.update.mock.calls.find((call) => call[0].data?.configEnc)
+    expect(persistedCall).toBeDefined()
+    const persisted = JSON.parse(decryptApiKey(persistedCall![0].data.configEnc))
+    expect(persisted.token).toBe('new-token')
+    expect(persisted.refreshToken).toBe('refresh-1')
+    expect(persisted.expiresAt).toBe(new Date(NOW.getTime() + 3_600_000).toISOString())
+    vi.unstubAllGlobals()
+  })
+
+  it('records a refresh failure and keeps the existing config', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'connector-email',
+      agentId: 'personal-1',
+      name: '工作邮箱',
+      type: 'email',
+      enabled: true,
+      configEnc: encryptApiKey(JSON.stringify(oauthConfig())),
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401 }))
+
+    const result = await syncPersonalConnector('connector-email', NOW)
+
+    expect(result).toEqual(expect.objectContaining({ status: 'error' }))
+    expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'error', lastError: 'tokenEndpoint 返回 401' }),
+    }))
+    const persistedCall = mocks.update.mock.calls.find((call) => call[0].data?.configEnc)
+    expect(persistedCall).toBeUndefined()
     vi.unstubAllGlobals()
   })
 })

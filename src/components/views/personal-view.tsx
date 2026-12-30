@@ -170,6 +170,8 @@ interface PersonalConnector {
   status: 'idle' | 'syncing' | 'error'
   lastSyncAt: string | null
   lastError: string
+  authMode?: 'oauth_refresh' | 'static_token'
+  tokenExpiresAt?: string
 }
 
 interface WebhookSecret {
@@ -439,7 +441,16 @@ export function PersonalView() {
   const [webhookSecretCreated, setWebhookSecretCreated] = useState('')
   const [webhookBusy, setWebhookBusy] = useState('')
   const [showConnectorForm, setShowConnectorForm] = useState(false)
-  const [connectorForm, setConnectorForm] = useState({ name: '', url: '', type: 'ical', token: '' })
+  const [connectorForm, setConnectorForm] = useState({
+    name: '',
+    url: '',
+    type: 'ical',
+    token: '',
+    refreshToken: '',
+    tokenEndpoint: '',
+    clientId: '',
+    clientSecret: '',
+  })
   const [revisions, setRevisions] = useState<MemoryRevision[]>([])
   const [quietHours, setQuietHours] = useState<QuietHoursConfig>({
     enabled: false,
@@ -1143,13 +1154,25 @@ export function PersonalView() {
         method: 'POST',
         body: JSON.stringify(connectorForm),
       })
+      const oauthEnabled = Boolean(connectorForm.refreshToken.trim() && connectorForm.tokenEndpoint.trim())
       toast.success('连接器已添加', {
         description: connectorForm.type === 'email'
-          ? '邮件会在下一轮同步进入收件箱。'
+          ? oauthEnabled
+            ? '邮件会在下一轮同步进入收件箱，访问令牌将自动续期。'
+            : '邮件会在下一轮同步进入收件箱。'
           : '日历事件会在下一轮同步进入收件箱。',
       })
       setShowConnectorForm(false)
-      setConnectorForm({ name: '', url: '', type: 'ical', token: '' })
+      setConnectorForm({
+        name: '',
+        url: '',
+        type: 'ical',
+        token: '',
+        refreshToken: '',
+        tokenEndpoint: '',
+        clientId: '',
+        clientSecret: '',
+      })
       await loadData(agentId)
     } catch (error) {
       toast.error('添加连接器失败', { description: (error as Error).message })
@@ -2179,11 +2202,38 @@ export function PersonalView() {
                     onChange={(event) => setConnectorForm((form) => ({ ...form, url: event.target.value }))}
                   />
                   {connectorForm.type === 'email' && (
-                    <Input
-                      placeholder="邮件源访问令牌（可选，Bearer Token）"
-                      value={connectorForm.token}
-                      onChange={(event) => setConnectorForm((form) => ({ ...form, token: event.target.value }))}
-                    />
+                    <>
+                      <Input
+                        placeholder="邮件源访问令牌（可选，Bearer Token）"
+                        value={connectorForm.token}
+                        onChange={(event) => setConnectorForm((form) => ({ ...form, token: event.target.value }))}
+                      />
+                      <p className="text-[10px] text-muted-foreground">
+                        OAuth2 自动续期（可选）：填写 refresh_token 与 token endpoint，同步时自动刷新 access token。
+                      </p>
+                      <Input
+                        placeholder="refresh_token（可选）"
+                        value={connectorForm.refreshToken}
+                        onChange={(event) => setConnectorForm((form) => ({ ...form, refreshToken: event.target.value }))}
+                      />
+                      <Input
+                        placeholder="token endpoint，例如 https://oauth.example.com/token"
+                        value={connectorForm.tokenEndpoint}
+                        onChange={(event) => setConnectorForm((form) => ({ ...form, tokenEndpoint: event.target.value }))}
+                      />
+                      <div className="flex gap-2">
+                        <Input
+                          placeholder="client_id（可选）"
+                          value={connectorForm.clientId}
+                          onChange={(event) => setConnectorForm((form) => ({ ...form, clientId: event.target.value }))}
+                        />
+                        <Input
+                          placeholder="client_secret（可选）"
+                          value={connectorForm.clientSecret}
+                          onChange={(event) => setConnectorForm((form) => ({ ...form, clientSecret: event.target.value }))}
+                        />
+                      </div>
+                    </>
                   )}
                   <div className="flex justify-end gap-2">
                     <Button variant="ghost" size="sm" onClick={() => setShowConnectorForm(false)}>取消</Button>
@@ -2210,6 +2260,16 @@ export function PersonalView() {
                     >
                       {connector.status === 'error' ? '同步失败' : connector.status === 'syncing' ? '同步中' : '正常'}
                     </Badge>
+                    {connector.authMode === 'oauth_refresh' && (
+                      <Badge variant="outline" className="h-4 px-1.5 text-[9px] text-emerald-600 dark:text-emerald-400">
+                        OAuth 自动续期
+                      </Badge>
+                    )}
+                    {connector.tokenExpiresAt && (
+                      <span className="text-[10px] text-muted-foreground">
+                        token 到期 {formatTime(connector.tokenExpiresAt)}
+                      </span>
+                    )}
                     <span className="ml-auto text-[10px] text-muted-foreground">
                       上次同步 {formatTime(connector.lastSyncAt)}
                     </span>

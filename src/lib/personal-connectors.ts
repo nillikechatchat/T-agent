@@ -114,6 +114,11 @@ export async function createPersonalConnector(input: {
   url: string
   type?: ConnectorType
   token?: string
+  refreshToken?: string
+  tokenEndpoint?: string
+  clientId?: string
+  clientSecret?: string
+  accessTokenExpiresIn?: number
 }) {
   const type = input.type && CONNECTOR_TYPES.includes(input.type) ? input.type : 'ical'
   const name = input.name.trim().slice(0, 120)
@@ -121,6 +126,13 @@ export async function createPersonalConnector(input: {
   if (!isSSRFSafe(input.url.trim())) {
     throw new Error('URL 不合法或指向内网地址')
   }
+  const tokenEndpoint = typeof input.tokenEndpoint === 'string' ? input.tokenEndpoint.trim() : ''
+  if (tokenEndpoint && !isSSRFSafe(tokenEndpoint)) {
+    throw new Error('tokenEndpoint 不合法或指向内网地址')
+  }
+  const expiresIn = typeof input.accessTokenExpiresIn === 'number' && Number.isFinite(input.accessTokenExpiresIn)
+    ? Math.min(86_400 * 30, Math.max(60, Math.floor(input.accessTokenExpiresIn)))
+    : 0
   return db.personalConnector.create({
     data: {
       agentId: input.agentId,
@@ -129,6 +141,17 @@ export async function createPersonalConnector(input: {
       configEnc: encryptApiKey(JSON.stringify({
         url: input.url.trim(),
         token: typeof input.token === 'string' ? input.token.trim() : '',
+        ...(typeof input.refreshToken === 'string' && input.refreshToken.trim()
+          ? { refreshToken: input.refreshToken.trim() }
+          : {}),
+        ...(tokenEndpoint ? { tokenEndpoint } : {}),
+        ...(typeof input.clientId === 'string' && input.clientId.trim()
+          ? { clientId: input.clientId.trim() }
+          : {}),
+        ...(typeof input.clientSecret === 'string' && input.clientSecret.trim()
+          ? { clientSecret: input.clientSecret.trim() }
+          : {}),
+        ...(expiresIn > 0 ? { expiresAt: new Date(Date.now() + expiresIn * 1000).toISOString() } : {}),
       })),
     },
     select: { id: true, agentId: true, type: true, name: true, enabled: true, status: true, lastSyncAt: true, lastError: true },
@@ -136,10 +159,28 @@ export async function createPersonalConnector(input: {
 }
 
 export async function listPersonalConnectors(agentId: string) {
-  return db.personalConnector.findMany({
+  const connectors = await db.personalConnector.findMany({
     where: { agentId },
     orderBy: { createdAt: 'desc' },
-    select: { id: true, agentId: true, type: true, name: true, enabled: true, status: true, lastSyncAt: true, lastError: true },
+    select: {
+      id: true, agentId: true, type: true, name: true, enabled: true,
+      status: true, lastSyncAt: true, lastError: true, configEnc: true,
+    },
+  })
+  return connectors.map((connector) => {
+    const config = readConfig(connector.configEnc)
+    return {
+      id: connector.id,
+      agentId: connector.agentId,
+      type: connector.type,
+      name: connector.name,
+      enabled: connector.enabled,
+      status: connector.status,
+      lastSyncAt: connector.lastSyncAt,
+      lastError: connector.lastError,
+      authMode: config.refreshToken && config.tokenEndpoint ? 'oauth_refresh' as const : 'static_token' as const,
+      tokenExpiresAt: config.expiresAt || '',
+    }
   })
 }
 
@@ -167,15 +208,99 @@ export async function deletePersonalConnector(agentId: string, connectorId: stri
   return true
 }
 
-function readConfig(configEnc: string): { url: string; token: string } {
+export interface ConnectorConfig {
+  url: string
+  token: string
+  refreshToken: string
+  tokenEndpoint: string
+  clientId: string
+  clientSecret: string
+  expiresAt: string
+}
+
+function readConfig(configEnc: string): ConnectorConfig {
   try {
-    const parsed = JSON.parse(decryptApiKey(configEnc)) as { url?: unknown; token?: unknown }
+    const parsed = JSON.parse(decryptApiKey(configEnc)) as Record<string, unknown>
     return {
       url: typeof parsed.url === 'string' ? parsed.url : '',
       token: typeof parsed.token === 'string' ? parsed.token : '',
+      refreshToken: typeof parsed.refreshToken === 'string' ? parsed.refreshToken : '',
+      tokenEndpoint: typeof parsed.tokenEndpoint === 'string' ? parsed.tokenEndpoint : '',
+      clientId: typeof parsed.clientId === 'string' ? parsed.clientId : '',
+      clientSecret: typeof parsed.clientSecret === 'string' ? parsed.clientSecret : '',
+      expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : '',
     }
   } catch {
-    return { url: '', token: '' }
+    return {
+      url: '', token: '', refreshToken: '', tokenEndpoint: '',
+      clientId: '', clientSecret: '', expiresAt: '',
+    }
+  }
+}
+
+export function needsTokenRefresh(config: ConnectorConfig, now = new Date()): boolean {
+  if (!config.refreshToken || !config.tokenEndpoint) return false
+  if (!config.expiresAt) return false
+  const expiresAt = new Date(config.expiresAt).getTime()
+  if (!Number.isFinite(expiresAt)) return false
+  return now.getTime() >= expiresAt - 120_000
+}
+
+/**
+ * 用 refresh_token 换取新的 access token，返回更新后的配置。
+ * 只更新 token/expiresAt（以及提供时更新的 refreshToken），其余配置保持不变。
+ */
+export async function refreshConnectorAccessToken(
+  config: ConnectorConfig,
+  now = new Date()
+): Promise<ConnectorConfig> {
+  if (!config.refreshToken || !config.tokenEndpoint) {
+    throw new Error('连接器未配置 refresh_token 或 tokenEndpoint')
+  }
+  if (!isSSRFSafe(config.tokenEndpoint)) {
+    throw new Error('tokenEndpoint 指向内网地址')
+  }
+  const body = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: config.refreshToken,
+    ...(config.clientId ? { client_id: config.clientId } : {}),
+    ...(config.clientSecret ? { client_secret: config.clientSecret } : {}),
+  })
+  const response = await fetch(config.tokenEndpoint, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      accept: 'application/json',
+    },
+    body: body.toString(),
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!response.ok) {
+    throw new Error(`tokenEndpoint 返回 ${response.status}`)
+  }
+  const text = await response.text()
+  if (text.length > 200_000) throw new Error('token 响应过大')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error('tokenEndpoint 返回的不是合法 JSON')
+  }
+  const record = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {}
+  const accessToken = typeof record.access_token === 'string' ? record.access_token.trim() : ''
+  if (!accessToken) throw new Error('tokenEndpoint 未返回 access_token')
+  const expiresIn = typeof record.expires_in === 'number' && Number.isFinite(record.expires_in)
+    ? Math.min(86_400 * 30, Math.max(60, Math.floor(record.expires_in)))
+    : 3600
+  const nextRefreshToken = typeof record.refresh_token === 'string' && record.refresh_token.trim()
+    ? record.refresh_token.trim()
+    : config.refreshToken
+  return {
+    ...config,
+    token: accessToken,
+    refreshToken: nextRefreshToken,
+    expiresAt: new Date(now.getTime() + expiresIn * 1000).toISOString(),
   }
 }
 
@@ -279,7 +404,8 @@ export async function syncPersonalConnector(connectorId: string, now = new Date(
   if (connector.type !== 'ical' && connector.type !== 'email') {
     return { status: 'unsupported' as const, imported: 0 }
   }
-  const { url, token } = readConfig(connector.configEnc)
+  let config = readConfig(connector.configEnc)
+  const { url } = config
   if (!url || !isSSRFSafe(url)) {
     await db.personalConnector.update({
       where: { id: connector.id },
@@ -289,8 +415,15 @@ export async function syncPersonalConnector(connectorId: string, now = new Date(
   }
   await db.personalConnector.update({ where: { id: connector.id }, data: { status: 'syncing', lastError: '' } }).catch(() => {})
   try {
+    if (needsTokenRefresh(config, now)) {
+      config = await refreshConnectorAccessToken(config, now)
+      await db.personalConnector.update({
+        where: { id: connector.id },
+        data: { configEnc: encryptApiKey(JSON.stringify(config)) },
+      })
+    }
     if (connector.type === 'email') {
-      const imported = await syncEmailConnector(connector, url, token, now)
+      const imported = await syncEmailConnector(connector, config.url, config.token, now)
       await db.personalConnector.update({
         where: { id: connector.id },
         data: { status: 'idle', lastSyncAt: now, lastError: '' },

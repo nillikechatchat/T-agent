@@ -34,6 +34,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       url: body.url,
       type: body.type === 'email' ? 'email' : 'ical',
       token: typeof body.token === 'string' ? body.token : '',
+      refreshToken: typeof body.refreshToken === 'string' ? body.refreshToken : '',
+      tokenEndpoint: typeof body.tokenEndpoint === 'string' ? body.tokenEndpoint : '',
+      clientId: typeof body.clientId === 'string' ? body.clientId : '',
+      clientSecret: typeof body.clientSecret === 'string' ? body.clientSecret : '',
+      accessTokenExpiresIn: typeof body.accessTokenExpiresIn === 'number' ? body.accessTokenExpiresIn : 0,
     })
     return NextResponse.json({ connector }, { status: 201 })
   } catch (error) {

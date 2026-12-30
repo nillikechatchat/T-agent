@@ -115,6 +115,9 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 新增 `PersonalConnector`，目前支持 iCal 订阅地址；URL 经过 SSRF 校验并用现有 AES-GCM 工具加密存储。
 - 连接器类型支持 `ical` 与 `email`；`email` 通过 HTTPS JSON 邮件源拉取，可选 Bearer Token 与地址一起加密保存。
 - 邮件源支持数组或 `{ messages: [...] }`，缺少 `id` 的邮件会被丢弃；事件以 `email` 来源和 `connectorId:messageId` 外部 ID 幂等进入收件箱。
+- Email 连接器支持 OAuth2 自动续期：创建时可额外填写 `refreshToken`、`tokenEndpoint`、`clientId`、`clientSecret`；创建路由会校验 token endpoint 的 SSRF 安全性并加密整份配置。
+- 同步前如 `expiresAt` 剩余不足 2 分钟，会用 `grant_type=refresh_token` 换取新 access token，轮换后的 `refresh_token` 与 `expires_at` 一并加密回写；刷新失败会把连接器标记为 `error`，保留原配置等待下次重试。
+- 连接器列表现返回 `authMode`（`oauth_refresh` / `static_token`）与 token 到期时间，工作台显示“OAuth 自动续期”徽标。
 - 调度器每 15 分钟同步一次到期连接器，解析 `VEVENT` 中的 UID、标题、描述、地点、开始/结束时间。
 - 事件以 `calendar` 来源幂等写入统一收件箱，`externalId = connectorId:eventUID`，重复同步不会产生重复待办。
 - 同步使用 15 秒超时、禁止重定向、2MB 内容上限和未来 60 天窗口；单条坏事件不会中断整个同步。
@@ -248,6 +251,6 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 
 ## 下一阶段
 
-1. 增加 Email MCP 常驻同步适配器与 OAuth 续期，把邮箱变更自动送入统一收件箱。
+1. 增加 Email MCP 常驻同步适配器，把 MCP 工具产出的邮箱变更自动送入统一收件箱。
 2. 增加静音规则与投递偏好的批量导入导出，支持跨设备同步。
 3. 增加按周对比的飞轮趋势预测，提前提示完成率下降风险。
