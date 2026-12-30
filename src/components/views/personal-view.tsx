@@ -24,6 +24,7 @@ import {
   Save,
   Sparkles,
   Target,
+  TrendingUp,
   Trash2,
   UserRound,
   X,
@@ -275,6 +276,31 @@ interface ScheduleRulesConfig {
   snoozeHours: number
 }
 
+interface PersonalInsights {
+  generatedAt: string
+  windowDays: number
+  dailyPlan: {
+    delivered: number
+    done: number
+    skipped: number
+    completionRate: number
+    trend: Array<{
+      dateKey: string
+      delivered: boolean
+      outcome: 'done' | 'skip' | 'pending'
+      density: string
+      focusMinutes: number | null
+      adaptationReason: string
+    }>
+    adaptations: Array<{ dateKey: string; reason: string; density: string }>
+  }
+  inbox: { pending: number; done: number; archived: number; convertedToTasks: number }
+  goals: { active: number; stepsCompleted: number }
+  schedule: { acceptedBlocks: number; activeMutes: number }
+  flywheel: { pendingCandidates: number; byCategory: Array<{ category: string; count: number }> }
+  insights: string[]
+}
+
 interface GoalStep {
   id: string
   position: number
@@ -428,6 +454,7 @@ export function PersonalView() {
     snoozeHours: 24,
   })
   const [scheduleRulesBusy, setScheduleRulesBusy] = useState(false)
+  const [insights, setInsights] = useState<PersonalInsights | null>(null)
   const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
@@ -475,7 +502,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult, scheduleRulesResult, insightsResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -489,6 +516,7 @@ export function PersonalView() {
         api<{ config: DailyPlanConfig }>(`/api/agents/${targetAgentId}/personal/daily-plan/prefs`),
         api<{ dateKey: string; plan: TodayPlanStatus | null }>(`/api/agents/${targetAgentId}/personal/daily-plan`),
         api<{ config: ScheduleRulesConfig }>(`/api/agents/${targetAgentId}/personal/schedule/rules`),
+        api<PersonalInsights>(`/api/agents/${targetAgentId}/personal/insights?days=14`),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -504,6 +532,7 @@ export function PersonalView() {
       setDailyPlanConfig(dailyPlanResult.config)
       setTodayPlan(todayPlanResult)
       setScheduleRules(scheduleRulesResult.config)
+      setInsights(insightsResult)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -1245,6 +1274,73 @@ export function PersonalView() {
           </Card>
         ))}
       </section>
+
+      {insights && (
+        <section>
+          <Card>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <TrendingUp className="h-4 w-4 text-emerald-500" />
+                  个人数据飞轮
+                </CardTitle>
+                <CardDescription>
+                  最近 {insights.windowDays} 天 · {new Date(insights.generatedAt).toLocaleString('zh-CN')}，完成与跳过反馈会自动回流下一轮评估
+                </CardDescription>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {insights.dailyPlan.trend.map((day) => (
+                  <div key={day.dateKey} className="flex flex-col items-center gap-1" title={`${day.dateKey} · ${day.outcome === 'done' ? '完成' : day.outcome === 'skip' ? '跳过' : day.delivered ? '待反馈' : '未投递'}`}>
+                    <div
+                      className={cn(
+                        'h-8 w-5 rounded-sm',
+                        day.outcome === 'done' && 'bg-emerald-500/70',
+                        day.outcome === 'skip' && 'bg-orange-400/60',
+                        day.outcome === 'pending' && day.delivered && 'bg-muted-foreground/30',
+                        !day.delivered && 'border border-dashed border-border'
+                      )}
+                    />
+                    <span className="text-[8px] text-muted-foreground">{day.dateKey.slice(8)}</span>
+                  </div>
+                ))}
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+                {[
+                  { label: '计划完成率', value: `${insights.dailyPlan.completionRate}%` },
+                  { label: '完成 / 跳过', value: `${insights.dailyPlan.done} / ${insights.dailyPlan.skipped}` },
+                  { label: '已转任务', value: insights.inbox.convertedToTasks },
+                  { label: '静音步骤', value: insights.schedule.activeMutes },
+                  { label: '待进化候选', value: insights.flywheel.pendingCandidates },
+                ].map((metric) => (
+                  <div key={metric.label} className="rounded-md border border-border/60 px-3 py-2">
+                    <div className="text-[10px] text-muted-foreground">{metric.label}</div>
+                    <div className="mt-0.5 text-lg font-semibold">{metric.value}</div>
+                  </div>
+                ))}
+              </div>
+              <ul className="space-y-1">
+                {insights.insights.map((line) => (
+                  <li key={line} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                    <Sparkles className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500" />
+                    {line}
+                  </li>
+                ))}
+              </ul>
+              {insights.flywheel.byCategory.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {insights.flywheel.byCategory.map((row) => (
+                    <Badge key={row.category} variant="outline" className="h-4 px-1.5 text-[9px]">
+                      {row.category} · {row.count}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </section>
+      )}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <div className="space-y-5">

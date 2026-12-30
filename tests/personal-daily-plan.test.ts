@@ -126,6 +126,7 @@ describe('personal daily plan delivery', () => {
       windowStart: '07:30',
       windowEnd: '11:00',
       density: 'standard',
+      focusMinutes: 50,
       adaptation: {
         applied: false,
         reason: 'balanced',

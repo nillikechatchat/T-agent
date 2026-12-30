@@ -1,0 +1,157 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({
+  inboxFindMany: vi.fn(),
+  inboxCount: vi.fn(),
+  goalCount: vi.fn(),
+  stepCount: vi.fn(),
+  taskCount: vi.fn(),
+  candidateCount: vi.fn(),
+  candidateGroupBy: vi.fn(),
+  resolveActiveScheduleMutes: vi.fn(),
+}))
+
+vi.mock('@/lib/db', () => ({
+  db: {
+    personalInboxItem: { findMany: mocks.inboxFindMany, count: mocks.inboxCount },
+    personalGoal: { count: mocks.goalCount },
+    personalGoalStep: { count: mocks.stepCount },
+    task: { count: mocks.taskCount },
+    evaluationCandidate: { count: mocks.candidateCount, groupBy: mocks.candidateGroupBy },
+  },
+}))
+vi.mock('@/lib/personal-schedule-mutes', () => ({
+  resolveActiveScheduleMutes: mocks.resolveActiveScheduleMutes,
+}))
+
+import { buildPersonalInsights, derivePersonalInsights } from '@/lib/personal-insights'
+
+const now = new Date(2026, 11, 30, 9, 0, 0)
+
+function planItem(dateKey: string, outcome: 'done' | 'skip' | null, extra: Record<string, unknown> = {}) {
+  return {
+    externalId: `daily-plan:${dateKey}`,
+    status: outcome === 'done' ? 'done' : outcome === 'skip' ? 'archived' : 'unread',
+    metadata: JSON.stringify({
+      type: 'daily_plan',
+      dateKey,
+      density: 'standard',
+      focusMinutes: 50,
+      ...(outcome ? { dailyPlanFeedback: { action: outcome, note: '' } } : {}),
+      ...extra,
+    }),
+  }
+}
+
+describe('personal insights', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.inboxFindMany.mockResolvedValue([
+      planItem('2026-12-29', 'done'),
+      planItem('2026-12-28', 'skip'),
+      planItem('2026-12-27', null, {
+        adaptation: { applied: true, reason: 'skip_streak', doneCount: 1, skipCount: 2 },
+      }),
+      planItem('2026-12-26', 'done'),
+    ])
+    mocks.inboxCount
+      .mockResolvedValueOnce(3)
+      .mockResolvedValueOnce(10)
+      .mockResolvedValueOnce(2)
+    mocks.goalCount.mockResolvedValue(2)
+    mocks.stepCount.mockResolvedValue(7)
+    mocks.taskCount.mockResolvedValue(4)
+    mocks.candidateCount.mockResolvedValue(9)
+    mocks.candidateGroupBy.mockResolvedValue([
+      { category: 'personal_inbox_email', _count: { _all: 5 } },
+      { category: 'personal_daily_plan', _count: { _all: 3 } },
+      { category: 'general', _count: { _all: 1 } },
+    ])
+    mocks.resolveActiveScheduleMutes.mockResolvedValue([
+      { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T00:00:00.000Z' },
+    ])
+  })
+
+  it('aggregates daily plan trend, rates, and flywheel counters', async () => {
+    const insights = await buildPersonalInsights('agent-1', { now, windowDays: 14 })
+
+    expect(insights.agentId).toBe('agent-1')
+    expect(insights.windowDays).toBe(14)
+    expect(insights.dailyPlan.trend).toHaveLength(7)
+    expect(insights.dailyPlan.trend.map((entry) => entry.dateKey)).toEqual([
+      '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30',
+    ])
+    expect(insights.dailyPlan.trend.find((entry) => entry.dateKey === '2026-12-29')?.outcome).toBe('done')
+    expect(insights.dailyPlan.trend.find((entry) => entry.dateKey === '2026-12-28')?.outcome).toBe('skip')
+    expect(insights.dailyPlan.trend.find((entry) => entry.dateKey === '2026-12-30')?.delivered).toBe(false)
+    expect(insights.dailyPlan.done).toBe(2)
+    expect(insights.dailyPlan.skipped).toBe(1)
+    expect(insights.dailyPlan.completionRate).toBe(67)
+    expect(insights.dailyPlan.adaptations).toEqual([
+      { dateKey: '2026-12-27', reason: 'skip_streak', density: 'standard' },
+    ])
+    expect(insights.inbox).toEqual({
+      total: 15,
+      pending: 3,
+      done: 10,
+      archived: 2,
+      convertedToTasks: 5,
+    })
+    expect(insights.goals).toEqual({ active: 2, stepsCompleted: 7 })
+    expect(insights.schedule).toEqual({ acceptedBlocks: 4, activeMutes: 1 })
+    expect(insights.flywheel.pendingCandidates).toBe(9)
+    expect(insights.flywheel.byCategory).toEqual([
+      { category: 'personal_inbox_email', count: 5 },
+      { category: 'personal_daily_plan', count: 3 },
+      { category: 'general', count: 1 },
+    ])
+    expect(mocks.inboxFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        agentId: 'agent-1',
+        externalId: { startsWith: 'daily-plan:' },
+      }),
+    }))
+    expect(mocks.stepCount).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ goal: { agentId: 'agent-1' }, status: 'completed' }),
+    }))
+    expect(insights.insights[0]).toContain('67%')
+    expect(insights.insights.join('\n')).toContain('自适应调整：降低密度并缩短专注')
+    expect(insights.insights.join('\n')).toContain('1 个目标步骤处于静音')
+    expect(insights.insights.join('\n')).toContain('9 条评估候选')
+  })
+
+  it('falls back gracefully when auxiliary queries fail', async () => {
+    mocks.stepCount.mockRejectedValue(new Error('no relation'))
+    mocks.candidateGroupBy.mockRejectedValue(new Error('db down'))
+    mocks.resolveActiveScheduleMutes.mockRejectedValue(new Error('down'))
+
+    const insights = await buildPersonalInsights('agent-1', { now, windowDays: 14 })
+
+    expect(insights.goals.stepsCompleted).toBe(0)
+    expect(insights.flywheel.byCategory).toEqual([])
+    expect(insights.schedule.activeMutes).toBe(0)
+  })
+
+  it('explains when there is not enough feedback yet', () => {
+    const lines = derivePersonalInsights({
+      dailyPlan: [{
+        dateKey: '2026-12-30', delivered: true, outcome: 'pending',
+        density: 'standard', focusMinutes: 50, adaptationReason: '',
+      }],
+      inbox: { total: 0, pending: 0, done: 0, archived: 0, convertedToTasks: 0 },
+      goals: { active: 0, stepsCompleted: 0 },
+      schedule: { acceptedBlocks: 0, activeMutes: 0 },
+      flywheel: { pendingCandidates: 0, byCategory: [] },
+    })
+    expect(lines).toEqual(['每日计划已投递但还没有反馈，完成或跳过会回流到数据飞轮'])
+
+    const empty = derivePersonalInsights({
+      dailyPlan: [],
+      inbox: { total: 0, pending: 0, done: 0, archived: 0, convertedToTasks: 0 },
+      goals: { active: 0, stepsCompleted: 0 },
+      schedule: { acceptedBlocks: 0, activeMutes: 0 },
+      flywheel: { pendingCandidates: 0, byCategory: [] },
+    })
+    expect(empty[0]).toContain('数据飞轮还在收集样本')
+  })
+})

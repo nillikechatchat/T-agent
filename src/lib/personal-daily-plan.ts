@@ -155,6 +155,7 @@ export async function pushDailyPlanForAgent(
     windowStart: config.start,
     windowEnd: config.end,
     density: effectiveDensity,
+    focusMinutes: effectiveFocusMinutes,
     adaptation: {
       applied: adaptation.applied,
       reason: adaptation.reason,
