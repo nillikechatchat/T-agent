@@ -225,14 +225,17 @@ interface PushChannel {
   lastDeliveryAt: string
   lastError: string
   pendingCount?: number
-  deliveries?: Array<{
-    id: string
-    event: string
-    status: 'delivered' | 'failed'
-    attempts: number
-    error: string
-    at: string
-  }>
+  deliveries?: PushDeliveryItem[]
+}
+
+interface PushDeliveryItem {
+  id: string
+  event: string
+  status: 'delivered' | 'failed'
+  attempts: number
+  error: string
+  at: string
+  retryable?: boolean
 }
 
 const PUSH_EVENT_LABELS: Array<{ key: string; label: string }> = [
@@ -519,6 +522,10 @@ export function PersonalView() {
   const [pushEvents, setPushEvents] = useState<string[]>(PUSH_EVENT_LABELS.map((item) => item.key))
   const [pushSecretCreated, setPushSecretCreated] = useState('')
   const [pushBusy, setPushBusy] = useState('')
+  const [pushHistoryChannelId, setPushHistoryChannelId] = useState('')
+  const [pushHistoryItems, setPushHistoryItems] = useState<PushDeliveryItem[]>([])
+  const [pushHistoryEvent, setPushHistoryEvent] = useState('')
+  const [pushHistoryBusy, setPushHistoryBusy] = useState('')
   const [showConnectorForm, setShowConnectorForm] = useState(false)
   const [connectorForm, setConnectorForm] = useState({
     name: '',
@@ -1468,6 +1475,56 @@ export function PersonalView() {
       })
     } finally {
       setPushBusy('')
+    }
+  }
+
+  const loadPushHistory = async (channelId: string, eventFilter = pushHistoryEvent) => {
+    if (!agentId) return
+    setPushHistoryBusy(channelId)
+    try {
+      const suffix = eventFilter ? `&event=${encodeURIComponent(eventFilter)}` : ''
+      const result = await api<{ deliveries: PushDeliveryItem[] }>(
+        `/api/agents/${agentId}/personal/push-channels/${channelId}/deliveries?limit=20${suffix}`
+      )
+      setPushHistoryItems(result.deliveries)
+      setPushHistoryChannelId(channelId)
+    } catch (error) {
+      toast.error('加载投递历史失败', { description: (error as Error).message })
+    } finally {
+      setPushHistoryBusy('')
+    }
+  }
+
+  const togglePushHistory = (channelId: string) => {
+    if (pushHistoryChannelId === channelId) {
+      setPushHistoryChannelId('')
+      setPushHistoryItems([])
+      return
+    }
+    void loadPushHistory(channelId)
+  }
+
+  const selectPushHistoryEvent = (event: string) => {
+    setPushHistoryEvent(event)
+    if (pushHistoryChannelId) void loadPushHistory(pushHistoryChannelId, event)
+  }
+
+  const retryPushDelivery = async (channelId: string, deliveryId: string) => {
+    if (!agentId) return
+    setPushHistoryBusy(deliveryId)
+    try {
+      const result = await api<{ delivered: boolean; error?: string }>(
+        `/api/agents/${agentId}/personal/push-channels/${channelId}/deliveries`,
+        { method: 'POST', body: JSON.stringify({ deliveryId }) }
+      )
+      if (result.delivered) toast.success('已重新投递成功')
+      else toast.error('重发未成功', { description: result.error || '稍后会自动重试' })
+      await loadPushHistory(channelId)
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('重发失败', { description: (error as Error).message })
+    } finally {
+      setPushHistoryBusy('')
     }
   }
 
@@ -2935,6 +2992,14 @@ export function PersonalView() {
                       size="sm"
                       variant="ghost"
                       className="h-6 text-[10px]"
+                      onClick={() => togglePushHistory(channel.id)}
+                    >
+                      {pushHistoryChannelId === channel.id ? '收起历史' : '投递历史'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 text-[10px]"
                       onClick={() => pushChannelAction(channel, 'toggle')}
                       disabled={pushBusy === `toggle-${channel.id}`}
                     >
@@ -2950,6 +3015,59 @@ export function PersonalView() {
                       删除
                     </Button>
                   </div>
+                  {pushHistoryChannelId === channel.id && (
+                    <div className="mt-2 space-y-1 rounded-md border border-border/60 bg-muted/20 p-2">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {[{ key: '', label: '全部' }, ...PUSH_EVENT_LABELS].map((option) => (
+                          <Button
+                            key={option.key}
+                            type="button"
+                            size="sm"
+                            variant={pushHistoryEvent === option.key ? 'secondary' : 'ghost'}
+                            className="h-5 px-1.5 text-[10px]"
+                            onClick={() => selectPushHistoryEvent(option.key)}
+                          >
+                            {option.label}
+                          </Button>
+                        ))}
+                      </div>
+                      {pushHistoryItems.length === 0 && (
+                        <p className="text-[10px] text-muted-foreground">暂无该类型的投递记录。</p>
+                      )}
+                      {pushHistoryItems.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground"
+                        >
+                          <Badge
+                            variant={entry.status === 'delivered' ? 'secondary' : 'outline'}
+                            className="h-4 px-1.5 text-[9px]"
+                          >
+                            {entry.status === 'delivered' ? `成功·第${entry.attempts}次` : '失败'}
+                          </Badge>
+                          <span>
+                            {PUSH_EVENT_LABELS.find((item) => item.key === entry.event)?.label
+                              || (entry.event === 'test' ? '测试推送' : entry.event)}
+                          </span>
+                          {entry.error && <span className="truncate text-red-500">{entry.error}</span>}
+                          <span className="ml-auto flex items-center gap-1">
+                            {formatTime(entry.at)}
+                            {entry.retryable && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-5 px-1.5 text-[10px]"
+                                onClick={() => retryPushDelivery(channel.id, entry.id)}
+                                disabled={pushHistoryBusy === entry.id}
+                              >
+                                重发
+                              </Button>
+                            )}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
               {pushChannels.length === 0 && !showPushForm && (

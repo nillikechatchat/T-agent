@@ -29,12 +29,14 @@ import {
   createPersonalPushChannel,
   deletePersonalPushChannel,
   dispatchPersonalPush,
+  listChannelPushDeliveries,
   listPersonalPushChannels,
   parsePushChannels,
   PERSONAL_PUSH_EVENTS,
   PERSONAL_PUSH_PREF_KEY,
   personalPushRetryDelayMs,
   retryPersonalPushes,
+  retryPersonalPushDelivery,
   sendPersonalPushTest,
   signPersonalPushPayload,
   updatePersonalPushChannel,
@@ -344,5 +346,120 @@ describe('personal push channels', () => {
     const afterHistory = after.history as Array<Record<string, unknown>>
     expect(afterHistory).toHaveLength(1)
     expect(afterHistory[0]).toEqual(expect.objectContaining({ status: 'failed', attempts: 5 }))
+  })
+
+  it('keeps payload snapshots for retries without leaking them in views and filters history', async () => {
+    await createPersonalPushChannel('user-1', { url: 'https://hooks.example.com/a' })
+    const [base] = savedChannels()
+    const entry = (id: string, event: string, status: 'delivered' | 'failed', withPayload = true) => ({
+      id,
+      event,
+      dedupeKey: id,
+      status,
+      attempts: 1,
+      error: status === 'failed' ? 'boom' : '',
+      at: NOW.toISOString(),
+      ...(withPayload ? { payload: { summary: id } } : {}),
+    })
+    mockStored([{
+      ...base,
+      pending: [],
+      history: [
+        entry('d-ok', 'daily_plan', 'delivered'),
+        entry('d-expired', 'daily_plan', 'failed', false),
+        entry('d-failed', 'weekly_review', 'failed'),
+      ],
+    }])
+
+    const views = await listPersonalPushChannels('user-1')
+    expect(views[0].deliveries.map((item) => item.id)).toEqual(['d-failed', 'd-expired', 'd-ok'])
+    for (const item of views[0].deliveries) {
+      expect(item).not.toHaveProperty('payload')
+    }
+
+    const all = await listChannelPushDeliveries('user-1', String(base.id), { limit: 10 })
+    expect(all.map((item) => item.id)).toEqual(['d-failed', 'd-expired', 'd-ok'])
+    expect(all.map((item) => item.retryable)).toEqual([true, false, false])
+    for (const item of all) {
+      expect(item).not.toHaveProperty('payload')
+    }
+    const filtered = await listChannelPushDeliveries('user-1', String(base.id), {
+      event: 'weekly_review',
+    })
+    expect(filtered.map((item) => item.id)).toEqual(['d-failed'])
+    const limited = await listChannelPushDeliveries('user-1', String(base.id), { limit: 1 })
+    expect(limited.map((item) => item.id)).toEqual(['d-failed'])
+    expect(await listChannelPushDeliveries('user-1', 'missing')).toEqual([])
+  })
+
+  it('manually retries a failed delivery and clears matching pending entries', async () => {
+    await createPersonalPushChannel('user-1', { url: 'https://hooks.example.com/a' })
+    const [base] = savedChannels()
+    const pendingItem = {
+      id: 'd-failed',
+      event: 'daily_plan',
+      dedupeKey: '2026-12-30',
+      payload: { agentId: 'agent-1', summary: '计划' },
+      attempts: 1,
+      nextAttemptAt: '2026-12-30T09:05:00.000Z',
+      createdAt: NOW.toISOString(),
+      lastError: '接收端返回 500',
+    }
+    mockStored([{
+      ...base,
+      pending: [pendingItem],
+      history: [
+        {
+          id: 'd-ok', event: 'daily_plan', dedupeKey: '2026-12-29', status: 'delivered',
+          attempts: 1, error: '', at: NOW.toISOString(), payload: { agentId: 'agent-1' },
+        },
+        {
+          id: 'd-failed', event: 'daily_plan', dedupeKey: '2026-12-30', status: 'failed',
+          attempts: 1, error: '接收端返回 500', at: NOW.toISOString(), payload: pendingItem.payload,
+        },
+      ],
+    }])
+
+    mocks.isQuietHours.mockReturnValue(true)
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, status: 200 })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await retryPersonalPushDelivery('user-1', String(base.id), 'd-failed', NOW)
+
+    expect(result).toEqual({ ok: true, delivered: true })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [after] = savedChannels()
+    expect(after.pending).toEqual([])
+    expect(after.sentKeys).toEqual(['daily_plan:2026-12-30'])
+
+    mockStored([after])
+    expect(await retryPersonalPushDelivery('user-1', String(base.id), 'missing', NOW)).toEqual({
+      ok: false,
+      reason: 'not_found',
+    })
+    expect(await retryPersonalPushDelivery('user-1', String(base.id), 'd-ok', NOW)).toEqual({
+      ok: false,
+      reason: 'already_delivered',
+    })
+  })
+
+  it('refuses manual retry when the channel is disabled or payload is missing', async () => {
+    await createPersonalPushChannel('user-1', { url: 'https://hooks.example.com/a' })
+    const [base] = savedChannels()
+    const historyEntry = {
+      id: 'd-failed', event: 'daily_plan', dedupeKey: '2026-12-30', status: 'failed',
+      attempts: 5, error: '接收端返回 500', at: NOW.toISOString(),
+    }
+    mockStored([{ ...base, enabled: false, pending: [], history: [historyEntry] }])
+    expect(await retryPersonalPushDelivery('user-1', String(base.id), 'd-failed', NOW)).toEqual({
+      ok: false,
+      reason: 'disabled',
+    })
+
+    mockStored([{ ...base, enabled: true, pending: [], history: [historyEntry] }])
+    expect(await retryPersonalPushDelivery('user-1', String(base.id), 'd-failed', NOW)).toEqual({
+      ok: false,
+      reason: 'expired',
+    })
   })
 })

@@ -302,8 +302,11 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
   - `GET/POST /api/agents/[id]/personal/push-channels`（创建时一次性返回 `secret`）
   - `PATCH/DELETE /api/agents/[id]/personal/push-channels/[channelId]`
   - `POST /api/agents/[id]/personal/push-channels/[channelId]/test`（发送签名测试推送）
-- 工作台新增“主动推送”卡片：添加通道、选择订阅事件、暂停/启用、删除与测试推送，展示上次推送时间、最近错误、待重试数量与最近 3 条投递记录。
+  - `GET /api/agents/[id]/personal/push-channels/[channelId]/deliveries?event=...&limit=20`（按事件过滤，最多 50 条，返回 `retryable` 标记）
+  - `POST /api/agents/[id]/personal/push-channels/[channelId]/deliveries`（`{ deliveryId }` 手动重发；已成功、已暂停或内容过期返回 409，不存在返回 404）
+- 历史记录保存载荷快照，手动重发优先使用 `pending` 快照，否则使用历史快照；成功后会清理同一 `event:dedupeKey` 的待重试项并补入 `sentKeys`。
+- 工作台新增“主动推送”卡片：添加通道、选择订阅事件、暂停/启用、删除与测试推送，展示上次推送时间、最近错误、待重试数量与最近 3 条投递记录；“投递历史”可展开并按事件类型过滤，失败项支持一键“重发”。
 
 ## 下一阶段
 
-1. 为主动推送通道增加手动重发某条失败投递与投递历史按事件过滤。
+1. 为 Personal 主动推送接入收件箱高优先级事件与分诊结果通知。
