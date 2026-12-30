@@ -246,6 +246,7 @@ export async function buildPersonalActions(
   const policyEffect = insights.patrol.policyEffect
   const activeExperiment = insights.patrol.experiment?.active ?? null
   const recommendedCandidateId = activeExperiment?.evaluation.series?.recommendedCandidateId ?? ''
+  const patrolCalibration = activeExperiment?.evaluation.series?.calibration
   if (activeExperiment?.evaluation.decision === 'adopt') {
     const evaluation = activeExperiment.evaluation
     push({
@@ -255,7 +256,7 @@ export async function buildPersonalActions(
       title: activeExperiment.evaluation.series
         ? '采纳巡检策略多候选实验推荐候选'
         : '采纳巡检策略 A/B 实验候选',
-      detail: `候选${recommendedCandidateId ? ` ${recommendedCandidateId}` : '组'}质量分 ${evaluation.candidateQualityScore}（自动覆盖率 ${evaluation.candidateAdoptionRate}%），控制组 ${evaluation.controlQualityScore}（${evaluation.controlAdoptionRate}%），质量分提升 ${evaluation.qualityDelta} 分${activeExperiment.evaluation.series?.earlyConverged ? '，已提前收敛' : ''}（置信度 ${evaluation.confidence}%）。采纳后会生成新的策略版本。`,
+        detail: `候选${recommendedCandidateId ? ` ${recommendedCandidateId}` : '组'}质量分 ${evaluation.candidateQualityScore}（自动覆盖率 ${evaluation.candidateAdoptionRate}%），控制组 ${evaluation.controlQualityScore}（${evaluation.controlAdoptionRate}%），质量分提升 ${evaluation.qualityDelta} 分${activeExperiment.evaluation.series?.earlyConverged ? '，已提前收敛' : ''}${patrolCalibration ? `，已校准 ${patrolCalibration.knownFingerprints} 个历史指纹` : ''}（置信度 ${evaluation.confidence}%）。采纳后会生成新的策略版本。`,
       priority: 'high',
       method: 'POST',
       endpoint: `/api/agents/${agentId}/personal/inbox/patrol/experiment`,

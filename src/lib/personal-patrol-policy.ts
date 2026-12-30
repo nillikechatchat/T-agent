@@ -286,6 +286,7 @@ export interface InboxPatrolPolicyExperimentSelection
   recommendedQualityDelta: number
   exploredCandidates: number
   totalCandidates: number
+  calibration: InboxPatrolPolicyBanditCalibration
   evaluations: InboxPatrolPolicyExperimentCandidateEvaluation[]
 }
 
@@ -305,6 +306,7 @@ export interface InboxPatrolPolicyExperimentSeriesDetail {
   totalCandidates: number
   controlQualityScore: number
   candidates: InboxPatrolPolicyExperimentSeriesCandidate[]
+  calibration?: InboxPatrolPolicyBanditCalibration
 }
 
 export interface InboxPatrolPolicyExperimentEvaluation
@@ -312,6 +314,18 @@ export interface InboxPatrolPolicyExperimentEvaluation
   controlMetrics: InboxPatrolPolicyExperimentArmMetrics
   candidateMetrics: InboxPatrolPolicyExperimentArmMetrics
   series?: InboxPatrolPolicyExperimentSeriesDetail
+}
+
+export interface InboxPatrolPolicyBanditCalibration {
+  fingerprints: number
+  knownFingerprints: number
+  adopted: number
+  rejected: number
+  evidence: number
+  priorQuality: number
+  priorWeight: number
+  status: string
+  reasonCode: string
 }
 
 export interface InboxPatrolPolicyExperimentView {
@@ -514,6 +528,17 @@ function experimentPolicySignature(policy: InboxPatrolPolicy): string {
   })
 }
 
+function readJsonObject(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {}
+  } catch {
+    return {}
+  }
+}
+
 export function inboxPatrolExperimentCandidateFingerprint(
   policy: InboxPatrolPolicy
 ): string {
@@ -525,6 +550,77 @@ export function inboxPatrolPoliciesDiffer(
   right: InboxPatrolPolicy
 ): boolean {
   return experimentPolicySignature(left) !== experimentPolicySignature(right)
+}
+
+export interface InboxPatrolBanditHistoryEntry {
+  candidateId: string
+  fingerprint: string
+  status: 'adopted' | 'discarded'
+  adoptedVersion: number
+  rejected: boolean
+  sample: number
+  qualityScore: number
+}
+
+export function buildInboxPatrolBanditHistory(
+  experiments: Array<{
+    status: string
+    candidates?: Array<{ id: string; fingerprint: string }>
+    adoptedCandidateId?: string
+    adoptedVersion?: number
+  }>,
+  outcomes: Array<{ outcome: string }>
+): InboxPatrolBanditHistoryEntry[] {
+  const concluded = experiments.filter(
+    (experiment) => experiment.status === 'adopted' || experiment.status === 'discarded'
+  ).slice(0, 10)
+  const outcomeByVersion = new Map<number, { processed: number; failed: number; waiting: number }>()
+  for (const candidate of outcomes) {
+    const parsed = readJsonObject(candidate.outcome)
+    const adoptedVersion = Number(parsed.adoptedVersion)
+    if (!Number.isFinite(adoptedVersion) || adoptedVersion < 1) continue
+    const current = outcomeByVersion.get(adoptedVersion) ?? {
+      processed: 0,
+      failed: 0,
+      waiting: 0,
+    }
+    current.processed += Math.max(0, Math.round(Number(parsed.processed) || 0))
+    current.failed += Math.max(0, Math.round(Number(parsed.failed) || 0))
+    current.waiting += Math.max(0, Math.round(Number(parsed.waiting) || 0))
+    outcomeByVersion.set(adoptedVersion, current)
+  }
+  const history: InboxPatrolBanditHistoryEntry[] = []
+  for (const experiment of concluded) {
+    const status = experiment.status === 'adopted'
+      ? 'adopted' as const
+      : 'discarded' as const
+    const adoptedVersion = Math.max(0, Math.floor(Number(experiment.adoptedVersion) || 0))
+    const longTerm = outcomeByVersion.get(adoptedVersion)
+    const attempted = longTerm
+      ? longTerm.processed + longTerm.waiting
+      : 0
+    const qualityScore = attempted > 0 && longTerm
+      ? Math.min(100, Math.max(0, Math.round(
+          (longTerm.processed / attempted) * 100
+          - Math.ceil((longTerm.failed * 100) / attempted) * 2
+        )))
+      : 0
+    for (const candidate of experiment.candidates ?? []) {
+      const isAdopted = status === 'adopted' && candidate.id === experiment.adoptedCandidateId
+      if (status === 'discarded' || isAdopted) {
+        history.push({
+          candidateId: candidate.id,
+          fingerprint: candidate.fingerprint,
+          status,
+          adoptedVersion,
+          rejected: status === 'discarded',
+          sample: attempted,
+          qualityScore,
+        })
+      }
+    }
+  }
+  return history
 }
 
 export function assignInboxPatrolExperimentArm(

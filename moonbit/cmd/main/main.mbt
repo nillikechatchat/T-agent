@@ -899,6 +899,31 @@ fn parsePersonalPatrolCandidateStats(
 }
 
 ///|
+fn parsePersonalPatrolCandidateHistory(
+  value : Json?,
+) -> Array[@constraint.PersonalPatrolCandidateHistory] {
+  let rows : Array[@constraint.PersonalPatrolCandidateHistory] = []
+  match value {
+    Some(Json::Array(items)) =>
+      for item in items {
+        if rows.length() < 64 {
+          rows.push({
+            candidateId: jsonString(jsonField(item, "candidateId")).unwrap_or(""),
+            fingerprint: jsonString(jsonField(item, "fingerprint")).unwrap_or(""),
+            status: jsonString(jsonField(item, "status")).unwrap_or(""),
+            adoptedVersion: jsonInt(jsonField(item, "adoptedVersion"), 0),
+            rejected: jsonBool(jsonField(item, "rejected")).unwrap_or(false),
+            sample: jsonInt(jsonField(item, "sample"), 0),
+            qualityScore: jsonInt(jsonField(item, "qualityScore"), 0),
+          })
+        }
+      }
+    _ => ()
+  }
+  rows
+}
+
+///|
 pub fn selectPersonalPatrolAutoApplyJson(
   itemsJson : String,
   archiveMinPriority : String,
@@ -1105,7 +1130,7 @@ pub fn selectPersonalPatrolExperimentCandidateJson(
   let parsed = Some(@json.parse(inputJson)) catch { _ => None }
   let input = parsed.unwrap_or(Json::null())
   let control = jsonField(input, "control").unwrap_or(Json::null())
-  let result = @constraint.selectPersonalPatrolExperimentCandidate({
+  let result = @constraint.selectPersonalPatrolExperimentCandidateWithHistory({
     experimentId: jsonString(jsonField(input, "experimentId")).unwrap_or(""),
     elapsedDays: jsonInt(jsonField(input, "elapsedDays"), 0),
     maxDurationDays: jsonInt(jsonField(input, "maxDurationDays"), 21),
@@ -1124,7 +1149,7 @@ pub fn selectPersonalPatrolExperimentCandidateJson(
     candidates: parsePersonalPatrolCandidateStats(
       jsonField(input, "candidates"),
     ),
-  })
+  }, parsePersonalPatrolCandidateHistory(jsonField(input, "history")))
   let fields : Map[String, Json] = Map([])
   fields.set("experimentId", Json::string(result.experimentId))
   fields.set("action", Json::string(result.action))
@@ -1192,6 +1217,39 @@ pub fn selectPersonalPatrolExperimentCandidateJson(
   fields.set(
     "totalCandidates",
     Json::number(result.totalCandidates.to_double()),
+  )
+  fields.set(
+    "calibrationFingerprints",
+    Json::number(result.calibrationFingerprints.to_double()),
+  )
+  fields.set(
+    "calibrationKnownFingerprints",
+    Json::number(result.calibrationKnownFingerprints.to_double()),
+  )
+  fields.set(
+    "calibrationAdopted",
+    Json::number(result.calibrationAdopted.to_double()),
+  )
+  fields.set(
+    "calibrationRejected",
+    Json::number(result.calibrationRejected.to_double()),
+  )
+  fields.set(
+    "calibrationEvidence",
+    Json::number(result.calibrationEvidence.to_double()),
+  )
+  fields.set(
+    "calibrationPriorQuality",
+    Json::number(result.calibrationPriorQuality.to_double()),
+  )
+  fields.set(
+    "calibrationPriorWeight",
+    Json::number(result.calibrationPriorWeight.to_double()),
+  )
+  fields.set("calibrationStatus", Json::string(result.calibrationStatus))
+  fields.set(
+    "calibrationReasonCode",
+    Json::string(result.calibrationReasonCode),
   )
   let evaluationRows : Array[Json] = []
   for evaluation in result.evaluations {

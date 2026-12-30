@@ -2812,6 +2812,13 @@ export function PersonalView() {
                               : ''}
                           </span>
                         )}
+                        {activePatrolSeries?.calibration && (
+                          <span className="text-muted-foreground">
+                            历史校准 {activePatrolSeries.calibration.knownFingerprints} 指纹 ·{' '}
+                            {activePatrolSeries.calibration.status} · 先验权重{' '}
+                            {activePatrolSeries.calibration.priorWeight}%
+                          </span>
+                        )}
                         <span className="text-muted-foreground">
                           控制 v{activePatrolExperiment.experiment.controlVersion}
                           {' '}→ 候选阈值 · 质量差{' '}

@@ -952,6 +952,17 @@ export type MoonBitPatrolExperimentSelectionInput = {
     failed: number
   }
   candidates: MoonBitPatrolExperimentCandidateInput[]
+  history?: MoonBitPatrolCandidateHistoryInput[]
+}
+
+export type MoonBitPatrolCandidateHistoryInput = {
+  candidateId: string
+  fingerprint: string
+  status: 'adopted' | 'discarded'
+  adoptedVersion: number
+  rejected: boolean
+  sample: number
+  qualityScore: number
 }
 
 export function selectPatrolPolicyExperimentCandidateWithMoonBit(
@@ -962,6 +973,7 @@ export function selectPatrolPolicyExperimentCandidateWithMoonBit(
       ...input,
       minRunsPerCandidate: input.minRunsPerCandidate ?? 4,
       currentCandidateId: input.currentCandidateId ?? '',
+      history: input.history ?? [],
     })
   )
   const parsed: unknown = JSON.parse(output)
@@ -986,6 +998,13 @@ export function selectPatrolPolicyExperimentCandidateWithMoonBit(
     'recommendedQualityDelta',
     'exploredCandidates',
     'totalCandidates',
+    'calibrationFingerprints',
+    'calibrationKnownFingerprints',
+    'calibrationAdopted',
+    'calibrationRejected',
+    'calibrationEvidence',
+    'calibrationPriorQuality',
+    'calibrationPriorWeight',
   ] as const
   if (
     typeof record.experimentId !== 'string'
@@ -1000,6 +1019,8 @@ export function selectPatrolPolicyExperimentCandidateWithMoonBit(
     || typeof record.currentCandidateId !== 'string'
     || typeof record.selectedCandidateId !== 'string'
     || typeof record.recommendedCandidateId !== 'string'
+    || typeof record.calibrationStatus !== 'string'
+    || typeof record.calibrationReasonCode !== 'string'
     || numericFields.some((field) => !Number.isFinite(Number(record[field])))
     || !Array.isArray(record.evaluations)
   ) {
@@ -1085,6 +1106,17 @@ export function selectPatrolPolicyExperimentCandidateWithMoonBit(
     recommendedQualityDelta: Math.round(Number(record.recommendedQualityDelta)),
     exploredCandidates: Math.max(0, Math.round(Number(record.exploredCandidates))),
     totalCandidates: Math.max(0, Math.round(Number(record.totalCandidates))),
+    calibration: {
+      fingerprints: Math.max(0, Math.round(Number(record.calibrationFingerprints))),
+      knownFingerprints: Math.max(0, Math.round(Number(record.calibrationKnownFingerprints))),
+      adopted: Math.max(0, Math.round(Number(record.calibrationAdopted))),
+      rejected: Math.max(0, Math.round(Number(record.calibrationRejected))),
+      evidence: Math.max(0, Math.round(Number(record.calibrationEvidence))),
+      priorQuality: clampPercent(record.calibrationPriorQuality),
+      priorWeight: clampPercent(record.calibrationPriorWeight),
+      status: record.calibrationStatus,
+      reasonCode: record.calibrationReasonCode,
+    },
     evaluations,
   }
 }

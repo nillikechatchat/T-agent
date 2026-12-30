@@ -1304,7 +1304,40 @@ pub(all) struct PersonalPatrolExperimentSelection {
   recommendedQualityDelta : Int32
   exploredCandidates : Int32
   totalCandidates : Int32
+  calibrationFingerprints : Int32
+  calibrationKnownFingerprints : Int32
+  calibrationAdopted : Int32
+  calibrationRejected : Int32
+  calibrationEvidence : Int32
+  calibrationPriorQuality : Int32
+  calibrationPriorWeight : Int32
+  calibrationStatus : String
+  calibrationReasonCode : String
   evaluations : Array[PersonalPatrolCandidateEvaluation]
+}
+
+///|
+pub(all) struct PersonalPatrolCandidateHistory {
+  candidateId : String
+  fingerprint : String
+  status : String
+  adoptedVersion : Int32
+  rejected : Bool
+  sample : Int32
+  qualityScore : Int32
+}
+
+///|
+pub(all) struct PersonalPatrolBanditCalibration {
+  fingerprints : Int32
+  knownFingerprints : Int32
+  adopted : Int32
+  rejected : Int32
+  evidence : Int32
+  priorQuality : Int32
+  priorWeight : Int32
+  status : String
+  reasonCode : String
 }
 
 ///|
@@ -1321,6 +1354,93 @@ fn patrolExperimentConfidence(
     clampInt(minSample * 10, 0, 30)
   } else {
     clampInt(45 + minSample * 5, 45, 95)
+  }
+}
+
+///|
+pub fn calibratePersonalPatrolBanditHistory(
+  input : Array[PersonalPatrolCandidateHistory],
+) -> PersonalPatrolBanditCalibration {
+  let fingerprints : Map[String, Bool] = Map([])
+  let mut knownFingerprints = 0
+  let mut adopted = 0
+  let mut rejected = 0
+  let mut evidence = 0
+  let mut qualityEvidence = 0
+  let mut sampleEvidence = 0
+  for raw in input {
+    if fingerprints.length() >= 64 {
+      break
+    }
+    if raw.fingerprint.is_empty() {
+      continue
+    }
+    let isNew = match fingerprints.get(raw.fingerprint) {
+      Some(_) => false
+      None => {
+        fingerprints[raw.fingerprint] = true
+        true
+      }
+    }
+    if isNew {
+      knownFingerprints += 1
+    }
+    if raw.status == "adopted" {
+      adopted += 1
+      if raw.sample > 0 && raw.qualityScore >= 60 {
+        evidence += 1
+      }
+    } else if raw.status == "discarded" {
+      rejected += 1
+    }
+    if raw.sample > 0 {
+      qualityEvidence += clampInt(raw.qualityScore, 0, 100) * raw.sample
+      sampleEvidence += raw.sample
+    }
+  }
+  let sample = clampInt(sampleEvidence, 0, 1_000_000)
+  let priorQuality = if sample <= 0 {
+    0
+  } else {
+    clampInt(
+      (qualityEvidence + sample / 2) / sample,
+      0,
+      100,
+    )
+  }
+  let priorWeight = clampInt(adopted * 25 + evidence * 20 - rejected * 10, 0, 100)
+  let status = if knownFingerprints == 0 {
+    "unknown"
+  } else if evidence <= 0 {
+    "insufficient"
+  } else if adopted > rejected {
+    "positive"
+  } else if adopted < rejected {
+    "negative"
+  } else {
+    "neutral"
+  }
+  let reasonCode = if knownFingerprints == 0 {
+    "missing_history"
+  } else if evidence <= 0 {
+    "insufficient_positive_history"
+  } else if adopted > rejected {
+    "positive_adopted_history"
+  } else if adopted < rejected {
+    "negative_rejected_history"
+  } else {
+    "balanced_history"
+  }
+  {
+    fingerprints: fingerprints.length(),
+    knownFingerprints,
+    adopted,
+    rejected,
+    evidence,
+    priorQuality,
+    priorWeight,
+    status,
+    reasonCode,
   }
 }
 
@@ -1381,9 +1501,40 @@ fn patrolCandidateCurrentRegressed(
 }
 
 ///|
+fn patrolCandidateHistoryFor(
+  history : Array[PersonalPatrolCandidateHistory],
+  candidateId : String,
+) -> PersonalPatrolCandidateHistory {
+  let mut selected : PersonalPatrolCandidateHistory = {
+    candidateId: "",
+    fingerprint: "",
+    status: "",
+    adoptedVersion: 0,
+    rejected: false,
+    sample: 0,
+    qualityScore: 0,
+  }
+  for raw in history {
+    if raw.candidateId == candidateId && selected.candidateId.is_empty() {
+      selected = raw
+    }
+  }
+  selected
+}
+
+///|
 pub fn selectPersonalPatrolExperimentCandidate(
   input : PersonalPatrolExperimentSelectionInput,
 ) -> PersonalPatrolExperimentSelection {
+  selectPersonalPatrolExperimentCandidateWithHistory(input, [])
+}
+
+///|
+pub fn selectPersonalPatrolExperimentCandidateWithHistory(
+  input : PersonalPatrolExperimentSelectionInput,
+  history : Array[PersonalPatrolCandidateHistory],
+) -> PersonalPatrolExperimentSelection {
+  let calibration = calibratePersonalPatrolBanditHistory(history)
   let controlAuto = clampInt(input.control.autoApplied, 0, 1_000_000)
   let controlManual = clampInt(input.control.manualApplied, 0, 1_000_000)
   let controlWaiting = clampInt(input.control.waiting, 0, 1_000_000)
@@ -1399,6 +1550,7 @@ pub fn selectPersonalPatrolExperimentCandidate(
   let evaluations : Array[PersonalPatrolCandidateEvaluation] = []
   for raw in input.candidates {
     if evaluations.length() < 4 && !raw.candidateId.is_empty() && findPatrolCandidateIndex(evaluations, raw.candidateId) < 0 {
+      let candidateHistory = patrolCandidateHistoryFor(history, raw.candidateId)
       let runs = clampInt(raw.runs, 0, 1_000_000)
       let autoApplied = clampInt(raw.autoApplied, 0, 1_000_000)
       let manualApplied = clampInt(raw.manualApplied, 0, 1_000_000)
@@ -1413,9 +1565,30 @@ pub fn selectPersonalPatrolExperimentCandidate(
         failed,
       )
       let adoptionDelta = adoptionRate - controlRate
-      let qualityDelta = qualityScore - controlQuality
       let evidence = runs + sample
-      let explorationBonus = 4000 / (evidence + 2)
+      let historySample = clampInt(candidateHistory.sample, 0, 1_000_000)
+      let historyWeight = clampInt(
+        historySample * calibration.priorWeight / 100,
+        0,
+        1_000_000,
+      )
+      let blendedQuality = if historyWeight > 0 {
+        clampInt(
+          (qualityScore * sample + candidateHistory.qualityScore * historyWeight) / (sample + historyWeight),
+          0,
+          100,
+        )
+      } else {
+        qualityScore
+      }
+      let historyAdjustedDelta = blendedQuality - controlQuality
+      let explorationBonus = if candidateHistory.status == "adopted" && candidateHistory.sample >= 4 && candidateHistory.qualityScore >= 60 {
+        800 / (evidence + 2)
+      } else if candidateHistory.rejected {
+        1200 / (evidence + 2)
+      } else {
+        4000 / (evidence + 2)
+      }
       evaluations.push({
         candidateId: raw.candidateId,
         runs,
@@ -1423,8 +1596,8 @@ pub fn selectPersonalPatrolExperimentCandidate(
         adoptionRate,
         qualityScore,
         adoptionDelta,
-        qualityDelta,
-        banditScore: qualityDelta * 100 + adoptionDelta * 25 + explorationBonus,
+        qualityDelta: historyAdjustedDelta,
+        banditScore: historyAdjustedDelta * 100 + adoptionDelta * 25 + explorationBonus,
       })
     }
   }
@@ -1689,12 +1862,17 @@ pub fn selectPersonalPatrolExperimentCandidate(
   } else {
     patrolExperimentConfidence(controlSample, focus.sample)
   }
+  let calibratedConfidence = clampInt(
+    confidence + calibration.priorWeight / 4,
+    0,
+    95,
+  )
   {
     experimentId: input.experimentId,
     action,
     status,
     reasonCode,
-    confidence,
+    confidence: calibratedConfidence,
     elapsedDays,
     maxDurationDays,
     remainingDays,
@@ -1715,6 +1893,15 @@ pub fn selectPersonalPatrolExperimentCandidate(
     recommendedQualityDelta: recommended.qualityDelta,
     exploredCandidates: explored,
     totalCandidates: evaluations.length(),
+    calibrationFingerprints: calibration.fingerprints,
+    calibrationKnownFingerprints: calibration.knownFingerprints,
+    calibrationAdopted: calibration.adopted,
+    calibrationRejected: calibration.rejected,
+    calibrationEvidence: calibration.evidence,
+    calibrationPriorQuality: calibration.priorQuality,
+    calibrationPriorWeight: calibration.priorWeight,
+    calibrationStatus: calibration.status,
+    calibrationReasonCode: calibration.reasonCode,
     evaluations,
   }
 }

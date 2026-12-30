@@ -17,6 +17,7 @@ import {
   INBOX_PATROL_POLICY_MAX_HISTORY,
   INBOX_PATROL_POLICY_ACTORS,
   assignInboxPatrolExperimentArm,
+  buildInboxPatrolBanditHistory,
   inboxPatrolExperimentCandidateFingerprint,
   inboxPatrolExperimentTimeState,
   inboxPatrolPoliciesDiffer,
@@ -1578,6 +1579,19 @@ export async function runInboxPatrolForAgent(
             waiting: candidate.waiting,
             failed: candidate.failed,
           })),
+        history: buildInboxPatrolBanditHistory(
+          overview.experiments,
+          await db.evaluationCandidate.findMany({
+            where: {
+              agentId,
+              category: 'personal_patrol_experiment',
+              outcome: { contains: '"sourceId":"' },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 20,
+            select: { outcome: true },
+          }).catch(() => [])
+        ),
         })
         if (selection.action === 'promote' || selection.action === 'stop') {
           experimentConcluded = true

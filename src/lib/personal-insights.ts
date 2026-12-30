@@ -16,6 +16,7 @@ import {
   summarizeInboxPatrolPolicyExperiment,
   summarizeInboxPatrolPolicyExperimentSeries,
   summarizeInboxPatrolPolicyVersions,
+  buildInboxPatrolBanditHistory,
   type InboxPatrolPolicyExperimentEvaluation,
   type InboxPatrolPolicyExperimentSeriesCandidate,
   type InboxPatrolPolicyExperimentView,
@@ -352,7 +353,7 @@ export async function buildPersonalInsights(
     todayKeys.push(localDateKey(day))
   }
 
-  const [planItems, pendingInbox, doneInbox, archivedInbox, activeGoals, completedSteps, acceptedBlocks, mutes, pendingCandidates, groupedCandidates, pendingList, patrolOverview] = await Promise.all([
+  const [planItems, pendingInbox, doneInbox, archivedInbox, activeGoals, completedSteps, acceptedBlocks, mutes, pendingCandidates, groupedCandidates, pendingList, patrolExperimentOutcomes, patrolOverview] = await Promise.all([
     db.personalInboxItem.findMany({
       where: {
         agentId,
@@ -395,6 +396,16 @@ export async function buildPersonalInsights(
       inputSummary: string
       createdAt: Date
     }>),
+    db.evaluationCandidate.findMany({
+      where: {
+        agentId,
+        category: 'personal_patrol_experiment',
+        outcome: { contains: '"sourceId":"' },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+      select: { outcome: true },
+    }).catch(() => [] as Array<{ outcome: string }>),
     getInboxPatrolOverview(agentId, 10).catch(() => null),
   ])
 
@@ -605,6 +616,10 @@ export async function buildPersonalInsights(
         }
       : {}),
   }))
+  const patrolBanditHistory = buildInboxPatrolBanditHistory(
+    patrolOverview?.experiments ?? [],
+    patrolExperimentOutcomes
+  )
   const experimentViews: InboxPatrolPolicyExperimentView[] = (
     patrolOverview?.experiments ?? []
   ).slice(0, 4).map((experiment) => {
@@ -630,6 +645,7 @@ export async function buildPersonalInsights(
           waiting: candidate.waiting,
           failed: candidate.failed,
         })),
+        history: patrolBanditHistory,
       })
       const candidates: InboxPatrolPolicyExperimentSeriesCandidate[] = summary.candidates.map(
         (candidate) => ({
@@ -685,6 +701,7 @@ export async function buildPersonalInsights(
           totalCandidates: selection.totalCandidates,
           controlQualityScore: summary.controlQualityScore,
           candidates,
+          calibration: selection.calibration,
         },
       }
       return { experiment, evaluation }

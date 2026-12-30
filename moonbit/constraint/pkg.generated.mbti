@@ -13,6 +13,8 @@ pub fn analyzeToolCall(String, @json.Json?) -> ToolCallRisk
 
 pub fn assessPersonalWeeklyRisk(PersonalWeeklyRiskInput) -> PersonalWeeklyRiskDecision
 
+pub fn calibratePersonalPatrolBanditHistory(Array[PersonalPatrolCandidateHistory]) -> PersonalPatrolBanditCalibration
+
 pub fn classifyTrajectoryCategory(String, String, Array[String]) -> String
 
 pub fn detectBruteForce(Array[RunHistoryEntry]) -> DetectionResult
@@ -74,6 +76,8 @@ pub fn selectPersonalInboxPushAlerts(Array[PersonalInboxPushCandidate], Int32) -
 pub fn selectPersonalPatrolAutoApply(Array[PersonalPatrolPendingItem], String, String, Array[PersonalPatrolSourceThreshold], Bool, Bool, Int32) -> Array[String]
 
 pub fn selectPersonalPatrolExperimentCandidate(PersonalPatrolExperimentSelectionInput) -> PersonalPatrolExperimentSelection
+
+pub fn selectPersonalPatrolExperimentCandidateWithHistory(PersonalPatrolExperimentSelectionInput, Array[PersonalPatrolCandidateHistory]) -> PersonalPatrolExperimentSelection
 
 pub fn selectPersonalPatrolPending(Array[PersonalPatrolPendingItem], Int32) -> Array[PersonalTriagePushResult]
 
@@ -232,6 +236,18 @@ pub(all) struct PersonalInboxPushCandidate {
   duplicate : Bool
 }
 
+pub(all) struct PersonalPatrolBanditCalibration {
+  fingerprints : Int32
+  knownFingerprints : Int32
+  adopted : Int32
+  rejected : Int32
+  evidence : Int32
+  priorQuality : Int32
+  priorWeight : Int32
+  status : String
+  reasonCode : String
+}
+
 pub(all) struct PersonalPatrolCandidateEvaluation {
   candidateId : String
   runs : Int32
@@ -241,6 +257,16 @@ pub(all) struct PersonalPatrolCandidateEvaluation {
   adoptionDelta : Int32
   qualityDelta : Int32
   banditScore : Int32
+}
+
+pub(all) struct PersonalPatrolCandidateHistory {
+  candidateId : String
+  fingerprint : String
+  status : String
+  adoptedVersion : Int32
+  rejected : Bool
+  sample : Int32
+  qualityScore : Int32
 }
 
 pub(all) struct PersonalPatrolCandidateStat {
@@ -312,6 +338,15 @@ pub(all) struct PersonalPatrolExperimentSelection {
   recommendedQualityDelta : Int32
   exploredCandidates : Int32
   totalCandidates : Int32
+  calibrationFingerprints : Int32
+  calibrationKnownFingerprints : Int32
+  calibrationAdopted : Int32
+  calibrationRejected : Int32
+  calibrationEvidence : Int32
+  calibrationPriorQuality : Int32
+  calibrationPriorWeight : Int32
+  calibrationStatus : String
+  calibrationReasonCode : String
   evaluations : Array[PersonalPatrolCandidateEvaluation]
 }
 

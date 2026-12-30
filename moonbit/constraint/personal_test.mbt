@@ -1186,6 +1186,98 @@ test "personal preference replay asks for clarification when interval straddles 
 }
 
 ///|
+test "personal patrol bandit history calibrates confidence and exploration" {
+  let calibration = @constraint.calibratePersonalPatrolBanditHistory([
+    {
+      candidateId: "candidate-1",
+      fingerprint: "fp-1",
+      status: "adopted",
+      adoptedVersion: 5,
+      rejected: false,
+      sample: 8,
+      qualityScore: 90,
+    },
+    {
+      candidateId: "candidate-2",
+      fingerprint: "fp-2",
+      status: "discarded",
+      adoptedVersion: 0,
+      rejected: true,
+      sample: 0,
+      qualityScore: 0,
+    },
+  ])
+  assert_eq(calibration.knownFingerprints, 2)
+  assert_eq(calibration.adopted, 1)
+  assert_eq(calibration.rejected, 1)
+  assert_eq(calibration.evidence, 1)
+  assert_eq(calibration.priorQuality, 90)
+  assert_eq(calibration.status, "neutral")
+  assert_eq(calibration.reasonCode, "balanced_history")
+
+  let selection = @constraint.selectPersonalPatrolExperimentCandidateWithHistory(
+    {
+      experimentId: "series-history",
+      elapsedDays: 2,
+      maxDurationDays: 21,
+      minRunsPerCandidate: 4,
+      currentCandidateId: "candidate-1",
+      control: {
+        arm: "control",
+        runs: 4,
+        autoApplied: 5,
+        manualApplied: 0,
+        waiting: 5,
+        failed: 0,
+      },
+      candidates: [
+        {
+          candidateId: "candidate-1",
+          runs: 2,
+          autoApplied: 7,
+          manualApplied: 0,
+          waiting: 3,
+          failed: 0,
+        },
+        {
+          candidateId: "candidate-2",
+          runs: 0,
+          autoApplied: 0,
+          manualApplied: 0,
+          waiting: 0,
+          failed: 0,
+        },
+      ],
+    },
+    [
+      {
+        candidateId: "candidate-1",
+        fingerprint: "fp-1",
+        status: "adopted",
+        adoptedVersion: 5,
+        rejected: false,
+        sample: 8,
+        qualityScore: 90,
+      },
+      {
+        candidateId: "candidate-2",
+        fingerprint: "fp-2",
+        status: "discarded",
+        adoptedVersion: 0,
+        rejected: true,
+        sample: 0,
+        qualityScore: 0,
+      },
+    ],
+  )
+  assert_eq(selection.calibrationKnownFingerprints, 2)
+  assert_eq(selection.calibrationPriorQuality, 90)
+  assert_eq(selection.calibrationReasonCode, "balanced_history")
+  assert_eq(selection.evaluations[0].qualityDelta, 23)
+  assert_eq(selection.evaluations[0].banditScore, 2857)
+}
+
+///|
 test "personal preference replay requires enough samples and contrast days" {
   let sparse = @constraint.evaluatePersonalPreferenceReplay({
     policyKind: "density",
