@@ -138,6 +138,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - `GET /api/agents/[id]/personal/memory/curation` 基于当前常驻记忆块生成整理建议：合并内容重叠的块（`merge`）、压缩超长块（`trim`）、删除空白或过时块（`delete`）。
 - 模型输出经过 label 白名单与长度过滤，最多 8 条；模型不可用时回退到规则型建议（超 1200 字压缩、空白块删除）。
 - 建议只作为候选返回，不自动写入；`POST /api/agents/[id]/personal/memory/curation` 应用时合并会写入首个 label 并删除其余块，全部通过现有记忆块版本与 `MemoryBlockRevision` 审计记录完成，可在隐私审计中回滚。
+- `POST /api/agents/[id]/personal/privacy/restore` 可把某个记忆块恢复到指定变更记录之前的内容：重新写入旧内容并追加新的审计记录，不删除历史；恢复“新增”记录会删除对应记忆块。
 - 工作台用户画像卡片新增“整理”按钮与整理建议卡片。
 
 ### 14. Personal 结果回流 RSI 数据飞轮

@@ -463,6 +463,23 @@ export function PersonalView() {
     }
   }
 
+  const restoreMemoryRevision = async (revision: MemoryRevision) => {
+    if (!agentId) return
+    setBusy(`restore-${revision.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/privacy/restore`, {
+        method: 'POST',
+        body: JSON.stringify({ revisionId: revision.id }),
+      })
+      toast.success('已恢复到该版本之前的记忆')
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('恢复记忆失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
   const discoverProfileSuggestions = async () => {
     if (!agentId) return
     setProfileBusy(true)
@@ -1475,6 +1492,17 @@ export function PersonalView() {
                     </p>
                     <p className="mt-0.5 text-[10px] text-muted-foreground">{formatTime(revision.createdAt)}</p>
                   </div>
+                  {revision.action !== 'create' && revision.contentBefore && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 shrink-0 text-[10px]"
+                      onClick={() => restoreMemoryRevision(revision)}
+                      disabled={busy === `restore-${revision.id}`}
+                    >
+                      恢复到此版本前
+                    </Button>
+                  )}
                 </div>
               ))}
               {revisions.length === 0 && (

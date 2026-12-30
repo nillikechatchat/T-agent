@@ -105,6 +105,32 @@ export async function listMemoryBlockRevisions(agentId: string, limit = 100) {
   })
 }
 
+/**
+ * 将某个记忆块恢复到指定版本之前的内容。
+ * 通过重新写入旧内容并追加一条新的审计记录完成，不删除历史，便于再次回滚。
+ */
+export async function restoreMemoryBlockRevision(
+  agentId: string,
+  revisionId: string,
+  updatedBy = ''
+): Promise<MemoryBlockRecord | null> {
+  const revision = await db.memoryBlockRevision.findFirst({
+    where: { id: revisionId, agentId },
+  })
+  if (!revision) return null
+  const targetContent = revision.contentBefore
+  if (revision.action === 'create' && !revision.contentBefore) {
+    await deleteMemoryBlock(agentId, revision.label)
+    return null
+  }
+  return upsertMemoryBlock({
+    agentId,
+    label: revision.label,
+    content: targetContent,
+    updatedBy,
+  })
+}
+
 /** 将常驻记忆块渲染为稳定前缀片段，供 Context Compiler 注入 */
 export async function buildMemoryBlockContext(agentId: string): Promise<string> {
   const blocks = await getMemoryBlocks(agentId, true)
