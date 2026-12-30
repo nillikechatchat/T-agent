@@ -149,6 +149,35 @@ export type MoonBitPersonalDailyPlanAdaptation = {
   reason: 'skip_streak' | 'done_streak' | 'balanced'
 }
 
+export type MoonBitInboxPushCandidate = {
+  id: string
+  priority: string
+  source?: string
+  action?: string
+  dueWithinHour?: boolean
+  escalated?: boolean
+  duplicate?: boolean
+}
+
+export type MoonBitInboxPushAlert = {
+  id: string
+  score: number
+  reason: string
+}
+
+export type MoonBitTriagePushItem = {
+  id: string
+  priority: string
+  action: string
+  duplicate?: boolean
+}
+
+export type MoonBitTriagePushResult = {
+  id: string
+  score: number
+  reason: string
+}
+
 type MoonBitConstraintBridge = {
   transition: (from: string, to: string) => boolean
   detectors: (historyJson: string) => string
@@ -182,6 +211,8 @@ type MoonBitConstraintBridge = {
   assessPersonalWeeklyRisk: (inputJson: string) => string
   rankPersonalActions: (candidatesJson: string) => string
   adaptPersonalDailyPlan: (inputJson: string) => string
+  selectInboxPushAlerts: (candidatesJson: string, limit: number) => string
+  selectTriagePushResults: (itemsJson: string, limit: number) => string
 }
 
 declare global {
@@ -525,6 +556,47 @@ export function adaptPersonalDailyPlanWithMoonBit(
     applied: adaptation.applied,
     reason: adaptation.reason as MoonBitPersonalDailyPlanAdaptation['reason'],
   }
+}
+
+export function selectInboxPushAlertsWithMoonBit(
+  candidates: MoonBitInboxPushCandidate[],
+  limit: number
+): MoonBitInboxPushAlert[] {
+  const output = getMoonBitBridge().selectInboxPushAlerts(JSON.stringify(candidates), limit)
+  const parsed: unknown = JSON.parse(output)
+  return parseMoonBitPushSelection<MoonBitInboxPushAlert>(parsed, 'inbox push alert')
+}
+
+export function selectTriagePushResultsWithMoonBit(
+  items: MoonBitTriagePushItem[],
+  limit: number
+): MoonBitTriagePushResult[] {
+  const output = getMoonBitBridge().selectTriagePushResults(JSON.stringify(items), limit)
+  const parsed: unknown = JSON.parse(output)
+  return parseMoonBitPushSelection<MoonBitTriagePushResult>(parsed, 'triage push result')
+}
+
+function parseMoonBitPushSelection<T extends { id: string; score: number; reason: string }>(
+  parsed: unknown,
+  label: string
+): T[] {
+  if (!Array.isArray(parsed)) {
+    throw new Error(`MoonBit personal runtime returned invalid ${label} list`)
+  }
+  return parsed.map((entry) => {
+    if (!entry || typeof entry !== 'object') {
+      throw new Error(`MoonBit personal runtime returned invalid ${label} entry`)
+    }
+    const record = entry as Partial<T>
+    if (
+      typeof record.id !== 'string'
+      || typeof record.reason !== 'string'
+      || !Number.isFinite(Number(record.score))
+    ) {
+      throw new Error(`MoonBit personal runtime returned invalid ${label} fields`)
+    }
+    return { ...record, id: record.id, reason: record.reason, score: Number(record.score) } as T
+  })
 }
 
 function serializeToolArguments(args: unknown): string {

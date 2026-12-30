@@ -59,6 +59,10 @@ pub fn scoreRouteCandidate(RouteCandidateMetrics, String, String, Int32) -> Rout
 
 pub fn selectOptimalRoute(Array[RouteCandidateMetrics], String, String) -> RouteSelectionResult
 
+pub fn selectPersonalInboxPushAlerts(Array[PersonalInboxPushCandidate], Int32) -> Array[PersonalInboxPushAlert]
+
+pub fn selectPersonalTriagePushResults(Array[PersonalTriagePushItem], Int32) -> Array[PersonalTriagePushResult]
+
 pub fn verifyReply(String, String, Array[ToolExecutionSummary]) -> ReplyVerificationResult
 
 // Errors
@@ -192,6 +196,35 @@ pub(all) struct PersonalDailyPlanInput {
   focusMinutes : Int32
   doneCount : Int32
   skipCount : Int32
+}
+
+pub(all) struct PersonalInboxPushAlert {
+  id : String
+  score : Int32
+  reason : String
+}
+
+pub(all) struct PersonalInboxPushCandidate {
+  id : String
+  priority : String
+  source : String
+  action : String
+  dueWithinHour : Bool
+  escalated : Bool
+  duplicate : Bool
+}
+
+pub(all) struct PersonalTriagePushItem {
+  id : String
+  priority : String
+  action : String
+  duplicate : Bool
+}
+
+pub(all) struct PersonalTriagePushResult {
+  id : String
+  score : Int32
+  reason : String
 }
 
 pub(all) struct PersonalWeeklyRiskDecision {

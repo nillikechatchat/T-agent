@@ -32,6 +32,10 @@ pub fn runDetectorsJson(String) -> String
 
 pub fn selectOptimalRouteJson(String, String, String) -> String
 
+pub fn selectPersonalInboxPushAlertsJson(String, Int32) -> String
+
+pub fn selectPersonalTriagePushResultsJson(String, Int32) -> String
+
 pub fn verifyReplyJson(String, String, String) -> String
 
 // Errors

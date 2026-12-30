@@ -133,3 +133,112 @@ test "personal daily plan adaptation clamps density and focus floors and ceiling
   assert_eq(atCeiling.focusMinutes, 90)
   assert_true(atCeiling.applied)
 }
+
+///|
+test "personal inbox push alerts rank urgent items and skip duplicates or archive actions" {
+  let alerts = @constraint.selectPersonalInboxPushAlerts([
+    {
+      id: "a",
+      priority: "high",
+      source: "email",
+      action: "",
+      dueWithinHour: false,
+      escalated: false,
+      duplicate: false,
+    },
+    {
+      id: "b",
+      priority: "urgent",
+      source: "webhook",
+      action: "",
+      dueWithinHour: false,
+      escalated: false,
+      duplicate: false,
+    },
+    {
+      id: "c",
+      priority: "medium",
+      source: "email",
+      action: "",
+      dueWithinHour: true,
+      escalated: true,
+      duplicate: false,
+    },
+    {
+      id: "d",
+      priority: "high",
+      source: "email",
+      action: "archive",
+      dueWithinHour: false,
+      escalated: false,
+      duplicate: false,
+    },
+    {
+      id: "e",
+      priority: "high",
+      source: "email",
+      action: "",
+      dueWithinHour: false,
+      escalated: false,
+      duplicate: true,
+    },
+  ], 5)
+  assert_eq(alerts.length(), 2)
+  assert_eq(alerts[0].id, "b")
+  assert_eq(alerts[0].reason, "urgent")
+  assert_eq(alerts[1].id, "a")
+  assert_eq(alerts[1].reason, "high_priority")
+}
+
+///|
+test "personal inbox push alerts respect the limit and prioritize escalated due items" {
+  let alerts = @constraint.selectPersonalInboxPushAlerts([
+    {
+      id: "a",
+      priority: "high",
+      source: "email",
+      action: "",
+      dueWithinHour: false,
+      escalated: false,
+      duplicate: false,
+    },
+    {
+      id: "b",
+      priority: "high",
+      source: "email",
+      action: "",
+      dueWithinHour: true,
+      escalated: true,
+      duplicate: false,
+    },
+    {
+      id: "c",
+      priority: "urgent",
+      source: "email",
+      action: "",
+      dueWithinHour: false,
+      escalated: false,
+      duplicate: false,
+    },
+  ], 2)
+  assert_eq(alerts.length(), 2)
+  assert_eq(alerts[0].id, "c")
+  assert_eq(alerts[1].id, "b")
+  assert_eq(alerts[1].reason, "escalated")
+}
+
+///|
+test "personal triage push selects actionable high priority suggestions only" {
+  let results = @constraint.selectPersonalTriagePushResults([
+    { id: "a", priority: "medium", action: "reply", duplicate: false },
+    { id: "b", priority: "high", action: "archive", duplicate: false },
+    { id: "c", priority: "high", action: "reply", duplicate: false },
+    { id: "d", priority: "urgent", action: "task", duplicate: false },
+    { id: "e", priority: "urgent", action: "task", duplicate: true },
+  ], 3)
+  assert_eq(results.length(), 2)
+  assert_eq(results[0].id, "d")
+  assert_eq(results[0].reason, "task_suggested")
+  assert_eq(results[1].id, "c")
+  assert_eq(results[1].reason, "reply_suggested")
+}

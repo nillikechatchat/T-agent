@@ -4,6 +4,7 @@ import {
   applyInboxTriageBatch,
   triageInboxBatch,
 } from '@/lib/personal-inbox'
+import { notifyTriageResultsForAgent } from '@/lib/personal-inbox-push'
 import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
@@ -36,5 +37,14 @@ export async function POST(
   }
   const limit = typeof body.limit === 'number' ? body.limit : 20
   const suggestions = await triageInboxBatch(id, { limit })
+  if (suggestions.length > 0) {
+    void notifyTriageResultsForAgent(id, suggestions.map((suggestion) => ({
+      itemId: suggestion.itemId,
+      title: suggestion.title,
+      priority: suggestion.priority,
+      actionType: suggestion.actionType,
+      duplicateOf: suggestion.duplicateOf,
+    })), new Date()).catch(() => {})
+  }
   return NextResponse.json({ suggestions })
 }

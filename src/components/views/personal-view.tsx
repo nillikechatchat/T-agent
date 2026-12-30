@@ -243,6 +243,8 @@ const PUSH_EVENT_LABELS: Array<{ key: string; label: string }> = [
   { key: 'briefing', label: '今日简报' },
   { key: 'weekly_review', label: '周复盘' },
   { key: 'reminder', label: '提醒唤醒' },
+  { key: 'inbox_priority', label: '高优收件' },
+  { key: 'triage_result', label: '分诊结果' },
 ]
 
 interface MemoryRevision {
@@ -1421,6 +1423,30 @@ export function PersonalView() {
     setPushEvents((events) => (
       events.includes(key) ? events.filter((item) => item !== key) : [...events, key]
     ))
+  }
+
+  const toggleChannelEvent = async (channel: PushChannel, key: string) => {
+    if (!agentId) return
+    const current = Array.isArray(channel.events) ? channel.events : []
+    const next = current.includes(key)
+      ? current.filter((item) => item !== key)
+      : [...current, key]
+    if (next.length === 0) {
+      toast.error('至少保留一个订阅事件')
+      return
+    }
+    setPushBusy(`events-${channel.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/push-channels/${channel.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ events: next }),
+      })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('更新订阅事件失败', { description: (error as Error).message })
+    } finally {
+      setPushBusy('')
+    }
   }
 
   const createPushChannel = async () => {
@@ -2884,7 +2910,7 @@ export function PersonalView() {
                   <Send className="h-4 w-4 text-violet-500" />
                   主动推送
                 </CardTitle>
-                <CardDescription>把每日计划、简报、周复盘与提醒推送到你的外部服务</CardDescription>
+                <CardDescription>把每日计划、简报、周复盘、提醒、高优收件与分诊结果推送到你的外部服务</CardDescription>
               </div>
               <Button size="sm" variant="outline" onClick={() => setShowPushForm((value) => !value)}>
                 <Plus className="mr-1 h-3 w-3" />添加通道
@@ -2948,11 +2974,25 @@ export function PersonalView() {
                         待重试 {channel.pendingCount}
                       </Badge>
                     )}
-                    {channel.events.map((event) => (
-                      <Badge key={event} variant="outline" className="h-4 px-1.5 text-[9px]">
-                        {PUSH_EVENT_LABELS.find((item) => item.key === event)?.label || event}
-                      </Badge>
-                    ))}
+                    {PUSH_EVENT_LABELS.map((option) => {
+                      const active = channel.events.includes(option.key)
+                      return (
+                        <button
+                          key={option.key}
+                          type="button"
+                          disabled={pushBusy === `events-${channel.id}`}
+                          onClick={() => void toggleChannelEvent(channel, option.key)}
+                          title={active ? '点击取消订阅' : '点击订阅'}
+                          className={`h-4 rounded px-1.5 text-[9px] transition-colors ${
+                            active
+                              ? 'bg-secondary text-secondary-foreground'
+                              : 'border border-dashed border-border text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      )
+                    })}
                     <span className="ml-auto text-[10px] text-muted-foreground">
                       {channel.lastDeliveryAt ? `上次推送 ${formatTime(channel.lastDeliveryAt)}` : '尚未推送'}
                     </span>
@@ -3072,7 +3112,7 @@ export function PersonalView() {
               ))}
               {pushChannels.length === 0 && !showPushForm && (
                 <p className="text-sm text-muted-foreground">
-                  还没有推送通道。添加后每日计划、简报、周复盘与提醒会主动推送到你的服务。
+                  还没有推送通道。添加后每日计划、简报、周复盘、提醒、高优收件与分诊结果会主动推送到你的服务。
                 </p>
               )}
             </CardContent>

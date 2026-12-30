@@ -4,7 +4,14 @@ import { db } from '@/lib/db'
 import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
 
 export const PERSONAL_PUSH_PREF_KEY = 'personal.pushChannels'
-export const PERSONAL_PUSH_EVENTS = ['briefing', 'daily_plan', 'weekly_review', 'reminder'] as const
+export const PERSONAL_PUSH_EVENTS = [
+  'briefing',
+  'daily_plan',
+  'weekly_review',
+  'reminder',
+  'inbox_priority',
+  'triage_result',
+] as const
 export type PersonalPushEvent = (typeof PERSONAL_PUSH_EVENTS)[number]
 export const PERSONAL_PUSH_MAX_CHANNELS = 10
 export const PERSONAL_PUSH_TIMEOUT_MS = 10_000
@@ -274,6 +281,15 @@ async function savePushChannels(userId: string, channels: StoredPushChannel[]): 
 export async function listPersonalPushChannels(userId: string): Promise<PersonalPushChannelView[]> {
   if (!userId) return []
   return (await loadPushChannels(userId)).map(toView)
+}
+
+export async function hasSubscribedPushChannel(
+  userId: string,
+  event: PersonalPushEvent
+): Promise<boolean> {
+  if (!userId) return false
+  const channels = await loadPushChannels(userId)
+  return channels.some((channel) => channel.enabled && channel.events.includes(event))
 }
 
 export async function createPersonalPushChannel(

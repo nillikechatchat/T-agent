@@ -648,6 +648,71 @@ pub fn adaptPersonalDailyPlanJson(inputJson : String) -> String {
 }
 
 ///|
+pub fn selectPersonalInboxPushAlertsJson(
+  candidatesJson : String,
+  limit : Int32,
+) -> String {
+  let parsed = Some(@json.parse(candidatesJson)) catch { _ => None }
+  let candidates : Array[@constraint.PersonalInboxPushCandidate] = []
+  match parsed {
+    Some(Json::Array(items)) =>
+      for item in items {
+        candidates.push({
+          id: jsonString(jsonField(item, "id")).unwrap_or(""),
+          priority: jsonString(jsonField(item, "priority")).unwrap_or("medium"),
+          source: jsonString(jsonField(item, "source")).unwrap_or(""),
+          action: jsonString(jsonField(item, "action")).unwrap_or(""),
+          dueWithinHour: jsonBool(jsonField(item, "dueWithinHour")).unwrap_or(false),
+          escalated: jsonBool(jsonField(item, "escalated")).unwrap_or(false),
+          duplicate: jsonBool(jsonField(item, "duplicate")).unwrap_or(false),
+        })
+      }
+    _ => ()
+  }
+  let alerts = @constraint.selectPersonalInboxPushAlerts(candidates, limit)
+  let rows : Array[Json] = []
+  for alert in alerts {
+    let fields : Map[String, Json] = Map([])
+    fields.set("id", Json::string(alert.id))
+    fields.set("score", Json::number(alert.score.to_double()))
+    fields.set("reason", Json::string(alert.reason))
+    rows.push(Json::object(fields))
+  }
+  Json::array(rows).stringify()
+}
+
+///|
+pub fn selectPersonalTriagePushResultsJson(
+  itemsJson : String,
+  limit : Int32,
+) -> String {
+  let parsed = Some(@json.parse(itemsJson)) catch { _ => None }
+  let items : Array[@constraint.PersonalTriagePushItem] = []
+  match parsed {
+    Some(Json::Array(rows)) =>
+      for item in rows {
+        items.push({
+          id: jsonString(jsonField(item, "id")).unwrap_or(""),
+          priority: jsonString(jsonField(item, "priority")).unwrap_or("medium"),
+          action: jsonString(jsonField(item, "action")).unwrap_or(""),
+          duplicate: jsonBool(jsonField(item, "duplicate")).unwrap_or(false),
+        })
+      }
+    _ => ()
+  }
+  let results = @constraint.selectPersonalTriagePushResults(items, limit)
+  let rows : Array[Json] = []
+  for result in results {
+    let fields : Map[String, Json] = Map([])
+    fields.set("id", Json::string(result.id))
+    fields.set("score", Json::number(result.score.to_double()))
+    fields.set("reason", Json::string(result.reason))
+    rows.push(Json::object(fields))
+  }
+  Json::array(rows).stringify()
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -665,8 +730,10 @@ extern "js" fn publishBridge(
   assessPersonalWeeklyRisk : (String) -> String,
   rankPersonalActions : (String) -> String,
   adaptPersonalDailyPlan : (String) -> String,
+  selectInboxPushAlerts : (String, Int32) -> String,
+  selectTriagePushResults : (String, Int32) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -684,6 +751,8 @@ extern "js" fn publishBridge(
   #|     assessPersonalWeeklyRisk,
   #|     rankPersonalActions,
   #|     adaptPersonalDailyPlan,
+  #|     selectInboxPushAlerts,
+  #|     selectTriagePushResults,
   #|   };
   #| }
 
@@ -700,5 +769,7 @@ fn main {
     assessPersonalWeeklyRiskJson,
     rankPersonalActionsJson,
     adaptPersonalDailyPlanJson,
+    selectPersonalInboxPushAlertsJson,
+    selectPersonalTriagePushResultsJson,
   )
 }

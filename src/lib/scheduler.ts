@@ -306,6 +306,7 @@ let lastSloEvaluationAt = 0
 let lastFlywheelEvaluationAt = 0
 let lastGoalReviewAt = 0
 let lastInboxRulesAt = 0
+let lastInboxPushAt = 0
 let lastScheduleRulesAt = 0
 let lastWeeklyReviewPushKey = ''
 let lastDailyPlanAttemptAt = 0
@@ -457,6 +458,15 @@ async function tick() {
         await applyTriageRulesForAgents(now)
       } catch (error) {
         logger.warn('Personal Agent 分诊规则执行失败', { error: (error as Error).message })
+      }
+    }
+    if (now.getTime() - lastInboxPushAt >= 5 * 60_000) {
+      lastInboxPushAt = now.getTime()
+      try {
+        const { notifyInboxPriorityPushes } = await import('@/lib/personal-inbox-push')
+        await notifyInboxPriorityPushes(now)
+      } catch (error) {
+        logger.warn('Personal Agent 高优收件推送失败', { error: (error as Error).message })
       }
     }
     if (now.getTime() - lastScheduleRulesAt >= 5 * 60_000) {

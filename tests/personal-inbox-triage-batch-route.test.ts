@@ -7,10 +7,12 @@ const personalInbox = vi.hoisted(() => ({
   triageInboxBatch: vi.fn(),
   applyInboxTriageBatch: vi.fn(),
 }))
+const inboxPush = vi.hoisted(() => ({ notifyTriageResultsForAgent: vi.fn() }))
 
 vi.mock('@/lib/session-guard', () => sessionGuard)
 vi.mock('@/lib/agent-access', () => agentAccess)
 vi.mock('@/lib/personal-inbox', () => personalInbox)
+vi.mock('@/lib/personal-inbox-push', () => inboxPush)
 
 import { POST as triageBatch } from '@/app/api/agents/[id]/personal/inbox/triage-batch/route'
 
@@ -31,6 +33,7 @@ describe('personal inbox batch triage route', () => {
     personalInbox.applyInboxTriageBatch.mockResolvedValue({
       processed: 1, skipped: 0, archived: 1, snoozed: 0, tasksCreated: 0, errors: [], actions: [],
     })
+    inboxPush.notifyTriageResultsForAgent.mockResolvedValue({ selected: 0, attempted: 0 })
   })
 
   it('rejects anonymous requests', async () => {
@@ -63,6 +66,11 @@ describe('personal inbox batch triage route', () => {
     expect(personalInbox.applyInboxTriageBatch).not.toHaveBeenCalled()
     const body = await response.json() as { suggestions: Array<{ itemId: string }> }
     expect(body.suggestions[0].itemId).toBe('inbox-1')
+    expect(inboxPush.notifyTriageResultsForAgent).toHaveBeenCalledWith(
+      'agent-1',
+      [expect.objectContaining({ itemId: 'inbox-1' })],
+      expect.any(Date)
+    )
   })
 
   it('applies confirmed actions only for the requested agent', async () => {
@@ -85,5 +93,6 @@ describe('personal inbox batch triage route', () => {
       snoozeHours: 12,
     })
     expect(personalInbox.triageInboxBatch).not.toHaveBeenCalled()
+    expect(inboxPush.notifyTriageResultsForAgent).not.toHaveBeenCalled()
   })
 })

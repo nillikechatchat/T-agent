@@ -228,3 +228,193 @@ pub fn adaptPersonalDailyPlan(
     }
   }
 }
+
+///|
+pub(all) struct PersonalInboxPushCandidate {
+  id : String
+  priority : String
+  source : String
+  action : String
+  dueWithinHour : Bool
+  escalated : Bool
+  duplicate : Bool
+}
+
+///|
+pub(all) struct PersonalInboxPushAlert {
+  id : String
+  score : Int32
+  reason : String
+}
+
+///|
+pub(all) struct PersonalTriagePushItem {
+  id : String
+  priority : String
+  action : String
+  duplicate : Bool
+}
+
+///|
+pub(all) struct PersonalTriagePushResult {
+  id : String
+  score : Int32
+  reason : String
+}
+
+///|
+priv struct RankedPushItem {
+  score : Int32
+  index : Int32
+  id : String
+  reason : String
+}
+
+///|
+fn inboxPushSourceBoost(source : String) -> Int32 {
+  match source {
+    "email" => 80
+    "calendar" => 70
+    "matrix" => 60
+    "webhook" => 50
+    "document" => 30
+    _ => 20
+  }
+}
+
+///|
+fn inboxPushEligible(candidate : PersonalInboxPushCandidate) -> Bool {
+  if candidate.duplicate {
+    false
+  } else if candidate.action == "archive" || candidate.action == "merge" {
+    false
+  } else {
+    priorityBase(candidate.priority) >= 700
+  }
+}
+
+///|
+fn inboxPushScore(candidate : PersonalInboxPushCandidate) -> Int32 {
+  let mut boost = 0
+  if candidate.escalated {
+    boost += 160
+  }
+  if candidate.dueWithinHour {
+    boost += 140
+  }
+  boost += inboxPushSourceBoost(candidate.source)
+  let cappedBoost = if boost > 250 { 250 } else { boost }
+  priorityBase(candidate.priority) + cappedBoost
+}
+
+///|
+fn inboxPushReason(candidate : PersonalInboxPushCandidate) -> String {
+  if candidate.priority == "urgent" {
+    "urgent"
+  } else if candidate.escalated {
+    "escalated"
+  } else if candidate.dueWithinHour {
+    "due_soon"
+  } else {
+    "high_priority"
+  }
+}
+
+///|
+fn triagePushActionBoost(action : String) -> Int32 {
+  match action {
+    "reply" => 120
+    "task" => 90
+    "schedule" => 70
+    _ => 0
+  }
+}
+
+///|
+fn triagePushReason(action : String) -> String {
+  match action {
+    "reply" => "reply_suggested"
+    "task" => "task_suggested"
+    "schedule" => "schedule_suggested"
+    _ => ""
+  }
+}
+
+///|
+fn insertRankedPush(
+  list : Array[RankedPushItem],
+  item : RankedPushItem,
+) -> Array[RankedPushItem] {
+  let result : Array[RankedPushItem] = []
+  let mut inserted = false
+  for existing in list {
+    if !inserted &&
+      (item.score > existing.score ||
+        (item.score == existing.score && item.index < existing.index)) {
+      result.push(item)
+      inserted = true
+    }
+    result.push(existing)
+  }
+  if !inserted {
+    result.push(item)
+  }
+  result
+}
+
+///|
+pub fn selectPersonalInboxPushAlerts(
+  candidates : Array[PersonalInboxPushCandidate],
+  limit : Int32,
+) -> Array[PersonalInboxPushAlert] {
+  let maxItems = clampInt(limit, 1, 20)
+  let mut sorted : Array[RankedPushItem] = []
+  let mut index = 0
+  for candidate in candidates {
+    if inboxPushEligible(candidate) {
+      sorted = insertRankedPush(sorted, {
+        score: inboxPushScore(candidate),
+        index,
+        id: candidate.id,
+        reason: inboxPushReason(candidate),
+      })
+    }
+    index += 1
+  }
+  let alerts : Array[PersonalInboxPushAlert] = []
+  for entry in sorted {
+    if alerts.length() < maxItems {
+      alerts.push({ id: entry.id, score: entry.score, reason: entry.reason })
+    }
+  }
+  alerts
+}
+
+///|
+pub fn selectPersonalTriagePushResults(
+  items : Array[PersonalTriagePushItem],
+  limit : Int32,
+) -> Array[PersonalTriagePushResult] {
+  let maxItems = clampInt(limit, 1, 10)
+  let mut sorted : Array[RankedPushItem] = []
+  let mut index = 0
+  for item in items {
+    let boost = triagePushActionBoost(item.action)
+    if !item.duplicate && boost > 0 && priorityBase(item.priority) >= 700 {
+      sorted = insertRankedPush(sorted, {
+        score: priorityBase(item.priority) + boost,
+        index,
+        id: item.id,
+        reason: triagePushReason(item.action),
+      })
+    }
+    index += 1
+  }
+  let results : Array[PersonalTriagePushResult] = []
+  for entry in sorted {
+    if results.length() < maxItems {
+      results.push({ id: entry.id, score: entry.score, reason: entry.reason })
+    }
+  }
+  results
+}
