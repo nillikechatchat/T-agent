@@ -1,5 +1,12 @@
+import { promises as fs } from 'fs'
+import os from 'os'
+import path from 'path'
 import { describe, expect, it } from 'vitest'
-import { evaluateUpdatePreflight } from '@/lib/updater'
+import {
+  evaluateUpdatePreflight,
+  probeStagedReleaseHealth,
+  verifyStagedReleaseBoot,
+} from '@/lib/updater'
 
 const cleanUpdate = {
   branch: 'main',
@@ -78,5 +85,121 @@ describe('online update preflight', () => {
       behindCount: 2,
       schemaChanged: true,
     }).code).toBe('diverged_history')
+  })
+})
+
+describe('staged release health probe', () => {
+  it('retries until the staged build answers 2xx', async () => {
+    const statuses = [503, 500, 200]
+    let call = 0
+    const fetchImpl = (async () => {
+      const status = statuses[call] ?? 503
+      call += 1
+      return new Response('{}', { status })
+    }) as unknown as typeof fetch
+
+    const result = await probeStagedReleaseHealth({
+      url: 'http://127.0.0.1:1/api/health',
+      attempts: 5,
+      intervalMs: 0,
+      requestTimeoutMs: 50,
+      fetchImpl,
+      sleepImpl: async () => {},
+    })
+
+    expect(result).toEqual({
+      ok: true,
+      reasonCode: 'healthy',
+      attempts: 3,
+      status: 200,
+    })
+    expect(call).toBe(3)
+  })
+
+  it('reports the last unhealthy status when the build never becomes healthy', async () => {
+    const fetchImpl = (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch
+
+    const result = await probeStagedReleaseHealth({
+      url: 'http://127.0.0.1:1/api/health',
+      attempts: 3,
+      intervalMs: 0,
+      requestTimeoutMs: 50,
+      fetchImpl,
+      sleepImpl: async () => {},
+    })
+
+    expect(result.ok).toBe(false)
+    expect(result.reasonCode).toBe('unhealthy_status')
+    expect(result.status).toBe(503)
+    expect(result.attempts).toBe(3)
+    expect(result.error).toContain('HTTP 503')
+  })
+
+  it('reports connection failures instead of hanging', async () => {
+    const fetchImpl = (async () => {
+      throw new Error('connect ECONNREFUSED 127.0.0.1:21000')
+    }) as unknown as typeof fetch
+
+    const result = await probeStagedReleaseHealth({
+      url: 'http://127.0.0.1:1/api/health',
+      attempts: 2,
+      intervalMs: 0,
+      requestTimeoutMs: 50,
+      fetchImpl,
+      sleepImpl: async () => {},
+    })
+
+    expect(result.ok).toBe(false)
+    expect(result.reasonCode).toBe('request_failed')
+    expect(result.attempts).toBe(2)
+    expect(result.error).toContain('ECONNREFUSED')
+  })
+
+  it('accepts any 2xx response as a live staged build', async () => {
+    const fetchImpl = (async () => new Response(null, { status: 204 })) as unknown as typeof fetch
+
+    const result = await probeStagedReleaseHealth({
+      url: 'http://127.0.0.1:1/api/health',
+      attempts: 2,
+      intervalMs: 0,
+      requestTimeoutMs: 50,
+      fetchImpl,
+      sleepImpl: async () => {},
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.status).toBe(204)
+    expect(result.attempts).toBe(1)
+  })
+})
+
+describe('staged release boot verification', () => {
+  it('reports a missing standalone server instead of claiming success', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tagent-update-'))
+    try {
+      const result = await verifyStagedReleaseBoot(dir)
+      expect(result.ok).toBe(false)
+      expect(result.reasonCode).toBe('missing_standalone_server')
+      expect(result.detail).toContain('standalone server missing')
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('can be skipped explicitly for constrained environments', async () => {
+    const previous = process.env.TAGENT_UPDATE_HEALTHCHECK
+    process.env.TAGENT_UPDATE_HEALTHCHECK = '0'
+    try {
+      const result = await verifyStagedReleaseBoot(process.cwd())
+      expect(result).toEqual({
+        ok: true,
+        reasonCode: 'disabled_by_env',
+        attempts: 0,
+        detail: 'disabled_by_env',
+      })
+    } finally {
+      if (previous === undefined) delete process.env.TAGENT_UPDATE_HEALTHCHECK
+      else process.env.TAGENT_UPDATE_HEALTHCHECK = previous
+    }
   })
 })

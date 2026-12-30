@@ -371,6 +371,176 @@ export interface UpdateProgress {
   error?: string
 }
 
+export interface StagedReleaseHealthInput {
+  url: string
+  attempts: number
+  intervalMs: number
+  requestTimeoutMs: number
+  fetchImpl?: typeof fetch
+  sleepImpl?: (ms: number) => Promise<void>
+}
+
+export interface StagedReleaseHealthResult {
+  ok: boolean
+  reasonCode: 'healthy' | 'unhealthy_status' | 'request_failed' | 'timeout'
+  attempts: number
+  status?: number
+  error?: string
+}
+
+const STAGED_RELEASE_HEALTH_ATTEMPTS = 24
+const STAGED_RELEASE_HEALTH_INTERVAL_MS = 750
+const STAGED_RELEASE_HEALTH_REQUEST_TIMEOUT_MS = 4_000
+
+/**
+ * 反复探测暂存构建的健康端点，直到返回 2xx 或耗尽尝试次数。
+ * 探测只验证“新构建能否启动并响应路由”，失败时调用方应回滚构建。
+ */
+export async function probeStagedReleaseHealth(
+  input: StagedReleaseHealthInput
+): Promise<StagedReleaseHealthResult> {
+  const fetchImpl = input.fetchImpl ?? fetch
+  const sleepImpl = input.sleepImpl ?? ((ms: number) => new Promise<void>((resolve) => {
+    setTimeout(resolve, ms)
+  }))
+  const attempts = Math.max(1, Math.floor(input.attempts))
+  let lastStatus: number | undefined
+  let lastError = ''
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), Math.max(1, input.requestTimeoutMs))
+    try {
+      const response = await fetchImpl(input.url, {
+        signal: controller.signal,
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      })
+      lastStatus = response.status
+      if (response.ok) {
+        return { ok: true, reasonCode: 'healthy', attempts: attempt, status: response.status }
+      }
+    } catch (error) {
+      lastError = (error as Error).message || 'request failed'
+    } finally {
+      clearTimeout(timer)
+    }
+    if (attempt < attempts) await sleepImpl(Math.max(0, input.intervalMs))
+  }
+  if (lastStatus !== undefined) {
+    return {
+      ok: false,
+      reasonCode: 'unhealthy_status',
+      attempts,
+      status: lastStatus,
+      error: `health endpoint returned HTTP ${lastStatus}`,
+    }
+  }
+  return {
+    ok: false,
+    reasonCode: lastError ? 'request_failed' : 'timeout',
+    attempts,
+    error: lastError || 'health probe timed out',
+  }
+}
+
+export interface StagedReleaseBootResult extends Omit<StagedReleaseHealthResult, 'reasonCode'> {
+  reasonCode:
+    | StagedReleaseHealthResult['reasonCode']
+    | 'missing_standalone_server'
+    | 'disabled_by_env'
+  detail: string
+}
+
+async function stopStagedServer(pid: number | undefined): Promise<void> {
+  if (!pid) return
+  await new Promise<void>((resolve) => {
+    const kill = process.platform === 'win32'
+      ? spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' })
+      : spawn('kill', ['-TERM', String(pid)], { stdio: 'ignore' })
+    const timer = setTimeout(resolve, 5_000)
+    kill.on('close', () => { clearTimeout(timer); resolve() })
+    kill.on('error', () => { clearTimeout(timer); resolve() })
+  })
+}
+
+/**
+ * 在独立端口启动 `.next/standalone/server.js`，探测健康端点后关闭进程。
+ * 用于在宣称“升级暂存成功、等待重启”之前验证新构建真的可以运行。
+ */
+export async function verifyStagedReleaseBoot(root: string): Promise<StagedReleaseBootResult> {
+  if (process.env.TAGENT_UPDATE_HEALTHCHECK === '0') {
+    return {
+      ok: true,
+      reasonCode: 'disabled_by_env',
+      attempts: 0,
+      detail: 'disabled_by_env',
+    }
+  }
+  const serverPath = path.join(root, '.next', 'standalone', 'server.js')
+  try {
+    await fs.access(serverPath)
+  } catch {
+    return {
+      ok: false,
+      reasonCode: 'missing_standalone_server',
+      attempts: 0,
+      detail: `standalone server missing: ${serverPath}`,
+    }
+  }
+  const port = 20_000 + Math.floor(Math.random() * 20_000)
+  let output = ''
+  let child: ReturnType<typeof spawn> | null = null
+  try {
+    child = spawn(process.execPath, [serverPath], {
+      cwd: root,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        PORT: String(port),
+        HOSTNAME: '127.0.0.1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const collect = (chunk: Buffer) => {
+      output = `${output}${chunk.toString()}`.slice(-4_000)
+    }
+    child.stdout?.on('data', collect)
+    child.stderr?.on('data', collect)
+    const probe = await probeStagedReleaseHealth({
+      url: `http://127.0.0.1:${port}/api/health/boot`,
+      attempts: STAGED_RELEASE_HEALTH_ATTEMPTS,
+      intervalMs: STAGED_RELEASE_HEALTH_INTERVAL_MS,
+      requestTimeoutMs: STAGED_RELEASE_HEALTH_REQUEST_TIMEOUT_MS,
+    })
+    const healthProbe = probe.ok
+      ? await probeStagedReleaseHealth({
+          url: `http://127.0.0.1:${port}/api/health`,
+          attempts: 1,
+          intervalMs: 0,
+          requestTimeoutMs: STAGED_RELEASE_HEALTH_REQUEST_TIMEOUT_MS,
+        }).catch(() => null)
+      : null
+    const healthNote = healthProbe
+      ? (healthProbe.ok
+          ? `dependency health HTTP ${healthProbe.status ?? '-'}`
+          : `dependency health ${healthProbe.reasonCode}${healthProbe.status ? ` HTTP ${healthProbe.status}` : ''}`)
+      : ''
+    const detail = probe.ok
+      ? `staged build responded on port ${port} after ${probe.attempts} probe(s)${healthNote ? `; ${healthNote}` : ''}`
+      : `${probe.error || 'health probe failed'}${output ? ` | server output: ${output.slice(-1_000)}` : ''}`
+    return { ...probe, detail }
+  } catch (error) {
+    return {
+      ok: false,
+      reasonCode: 'request_failed',
+      attempts: 0,
+      detail: `无法启动暂存构建：${(error as Error).message}`,
+    }
+  } finally {
+    await stopStagedServer(child?.pid)
+  }
+}
+
 export type UpdatePreflightCode =
   | 'allowed'
   | 'up_to_date'
@@ -573,11 +743,24 @@ export async function performUpdate(
     const copyResult = await execCommand('node', ['-e', copyScript], { timeout: 30_000 })
     if (copyResult.code !== 0) throw new Error(`复制 standalone 产物失败：${copyResult.stderr.slice(0, 500)}`)
 
+    emit({ step: 'restart', message: '正在校验暂存构建可启动…', progress: 94 })
+    const boot = await verifyStagedReleaseBoot(root)
+    if (!boot.ok) {
+      throw new Error(`暂存构建启动校验失败（${boot.reasonCode}）：${boot.detail}`)
+    }
+    emit({
+      step: 'restart',
+      message: boot.reasonCode === 'disabled_by_env'
+        ? '已跳过暂存构建启动校验（TAGENT_UPDATE_HEALTHCHECK=0）'
+        : `暂存构建启动校验通过（HTTP ${boot.status ?? '-'}，探测 ${boot.attempts} 次）`,
+      progress: 97,
+    })
+
     const newCommit = (await execGit(['rev-parse', '--short', 'HEAD'])).stdout.trim()
     const newVersion = await readWorkspaceVersion(root)
     committed = true
     if (buildBackup) await fs.rm(buildBackup, { recursive: true, force: true }).catch(() => {})
-    emit({ step: 'done', message: `新版本 ${newVersion}（commit ${newCommit}）已完成构建并暂存。请重启服务以切换到新版本。`, progress: 100 })
+    emit({ step: 'done', message: `新版本 ${newVersion}（commit ${newCommit}）已完成构建并通过启动校验。请重启服务以切换到新版本。`, progress: 100 })
     return { success: true, newCommit, newVersion }
   } catch (e) {
     const err = `更新异常：${(e as Error).message}`
