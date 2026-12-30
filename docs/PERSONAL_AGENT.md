@@ -153,6 +153,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
   - 长期目标全部完成（`goal_completed`）与步骤执行失败（`goal_failed`）。
   - 收件箱事件转为任务（`inbox_converted`，`category=personal_inbox_<source>`）。
   - 周复盘标记“不太有用”（`review_negative`，`category=personal_review`）。
+  - 每日计划完成或跳过（`daily_plan_feedback`，`category=personal_daily_plan`）。
 - 以 `outcome.sourceId` 幂等去重：已有 pending 候选时复用，不重复创建；候选内容经现有 `redactEvolutionText` 脱敏后才落库。
 - 回流失败不影响主流程，所有调用点都做了容错。
 
@@ -217,10 +218,12 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - `GET/PUT /api/agents/[id]/personal/daily-plan/prefs` 读取与更新投递偏好；写入需要智能体写权限，工作台“每日计划投递”卡片可调整开关、时间窗口、专注时长与内容密度。
 - 自动投递遵守免打扰时段；窗口外或已关闭时不投递，免打扰结束后调度器会在窗口内重新评估。
 - `POST /api/agents/[id]/personal/daily-plan` 需要智能体写权限，供工作台“投递到收件箱”按钮手动补发；手动投递会显式绕过时间窗口与免打扰。
+- `GET /api/agents/[id]/personal/daily-plan` 返回当天计划事件的状态与反馈；`POST /api/agents/[id]/personal/daily-plan/feedback` 接收 `{ dateKey, action: "done" | "skip", note? }`，把事件标记为完成/归档、写入 `metadata.dailyPlanFeedback`，并回流一条 `daily_plan_feedback` 评估候选。
+- 在统一收件箱中把每日计划事件标记为完成或归档同样会触发上述回流；同一事件同一动作重复触发不会重复记录候选。工作台“今日简报”顶部展示当天计划状态，并提供“完成计划/跳过”快捷反馈。
 - 单个智能体投递失败不会阻断同批其他智能体；投递结果只记录聚合投递数，不改变事件已有的人工处理状态。
 
 ## 下一阶段
 
 1. 增加 Email MCP 常驻同步适配器与 OAuth 续期，把邮箱变更自动送入统一收件箱。
 2. 增加用户可控的批量接受/静音规则，让多个低优先级建议块按偏好自动应用。
-3. 增加每日计划的一键完成/跳过反馈，回写 RSI 数据飞轮。
+3. 利用每日计划反馈自动调整后续密度与专注时长偏好。

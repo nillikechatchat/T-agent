@@ -2,14 +2,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 
 const sessionGuard = vi.hoisted(() => ({ requireSession: vi.fn() }))
-const agentAccess = vi.hoisted(() => ({ requireAgentWriteAccess: vi.fn() }))
+const agentAccess = vi.hoisted(() => ({
+  requireAgentAccess: vi.fn(),
+  requireAgentWriteAccess: vi.fn(),
+}))
 const dailyPlan = vi.hoisted(() => ({ pushDailyPlanForAgent: vi.fn() }))
+const inboxDb = vi.hoisted(() => ({ findUnique: vi.fn() }))
 
 vi.mock('@/lib/session-guard', () => sessionGuard)
 vi.mock('@/lib/agent-access', () => agentAccess)
 vi.mock('@/lib/personal-daily-plan', () => dailyPlan)
+vi.mock('@/lib/db', () => ({
+  db: { personalInboxItem: { findUnique: inboxDb.findUnique } },
+}))
 
-import { POST as deliverDailyPlan } from '@/app/api/agents/[id]/personal/daily-plan/route'
+import {
+  GET as getTodayPlan,
+  POST as deliverDailyPlan,
+} from '@/app/api/agents/[id]/personal/daily-plan/route'
 
 function request(path: string, init?: ConstructorParameters<typeof NextRequest>[1]) {
   return new NextRequest(`http://localhost${path}`, init)
@@ -23,8 +33,10 @@ describe('personal daily plan route', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sessionGuard.requireSession.mockResolvedValue({ ok: true, userId: 'user-1' })
+    agentAccess.requireAgentAccess.mockResolvedValue(true)
     agentAccess.requireAgentWriteAccess.mockResolvedValue(true)
     dailyPlan.pushDailyPlanForAgent.mockResolvedValue({ delivered: true, itemId: 'item-1' })
+    inboxDb.findUnique.mockResolvedValue(null)
   })
 
   it('rejects anonymous requests', async () => {
@@ -73,5 +85,56 @@ describe('personal daily plan route', () => {
       params()
     )
     expect(response.status).toBe(200)
+  })
+
+  it('GET requires read access and returns null when no plan exists today', async () => {
+    agentAccess.requireAgentAccess.mockResolvedValue(false)
+    const denied = await getTodayPlan(
+      request('/api/agents/agent-1/personal/daily-plan'),
+      params()
+    )
+    expect(denied.status).toBe(404)
+
+    agentAccess.requireAgentAccess.mockResolvedValue(true)
+    const response = await getTodayPlan(
+      request('/api/agents/agent-1/personal/daily-plan'),
+      params()
+    )
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.plan).toBeNull()
+    expect(body.dateKey).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(inboxDb.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        agentId_source_externalId: expect.objectContaining({
+          agentId: 'agent-1',
+          source: 'manual',
+        }),
+      },
+    }))
+  })
+
+  it('GET returns today plan status and feedback', async () => {
+    inboxDb.findUnique.mockResolvedValue({
+      id: 'item-1',
+      status: 'done',
+      priority: 'high',
+      metadata: JSON.stringify({
+        type: 'daily_plan',
+        dateKey: '2026-12-30',
+        dailyPlanFeedback: { action: 'done', note: '很好' },
+      }),
+    })
+    const response = await getTodayPlan(
+      request('/api/agents/agent-1/personal/daily-plan'),
+      params()
+    )
+    const body = await response.json()
+    expect(body.plan).toEqual({
+      id: 'item-1',
+      status: 'done',
+      priority: 'high',
+      feedback: { action: 'done', note: '很好' },
+    })
   })
 })

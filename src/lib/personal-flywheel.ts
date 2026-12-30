@@ -6,6 +6,7 @@ export type PersonalOutcomeSource =
   | 'goal_failed'
   | 'inbox_converted'
   | 'review_negative'
+  | 'daily_plan_feedback'
 
 export interface PersonalOutcomeInput {
   agentId: string

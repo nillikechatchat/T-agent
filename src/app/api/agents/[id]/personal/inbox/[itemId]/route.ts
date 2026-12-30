@@ -7,6 +7,7 @@ import {
   type InboxPriority,
   type InboxStatus,
 } from '@/lib/personal-inbox'
+import { recordDailyPlanFeedbackFromStatus } from '@/lib/personal-daily-plan-feedback'
 import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
@@ -37,5 +38,12 @@ export async function PATCH(
     snoozeHours: typeof body.snoozeHours === 'number' ? body.snoozeHours : undefined,
   })
   if (!item) return NextResponse.json({ error: '事件不存在' }, { status: 404 })
+  if (status) {
+    await recordDailyPlanFeedbackFromStatus(
+      id,
+      { id: item.id, metadata: item.metadata, priority: item.priority },
+      status
+    ).catch(() => {})
+  }
   return NextResponse.json({ item })
 }

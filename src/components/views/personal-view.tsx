@@ -259,6 +259,13 @@ interface DailyPlanConfig {
   density: 'concise' | 'standard' | 'detailed'
 }
 
+interface TodayPlanStatus {
+  id: string
+  status: string
+  priority: string
+  feedback: { action: string; note: string } | null
+}
+
 interface GoalStep {
   id: string
   position: number
@@ -402,6 +409,7 @@ export function PersonalView() {
     density: 'standard',
   })
   const [dailyPlanConfigBusy, setDailyPlanConfigBusy] = useState(false)
+  const [todayPlan, setTodayPlan] = useState<{ dateKey: string; plan: TodayPlanStatus | null } | null>(null)
   const [inboxFilter, setInboxFilter] = useState<'pending' | 'done' | 'archived'>('pending')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
@@ -449,7 +457,7 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, scheduleResult, inboxResult, triageRulesResult, privacyResult, connectorsResult, webhooksResult, quietHoursResult, dailyPlanResult, todayPlanResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
@@ -461,6 +469,7 @@ export function PersonalView() {
         api<{ secrets: WebhookSecret[]; batches: WebhookBatch[] }>(`/api/agents/${targetAgentId}/personal/webhooks`),
         api<{ quietHours: QuietHoursConfig }>(`/api/agents/${targetAgentId}/personal/quiet-hours`),
         api<{ config: DailyPlanConfig }>(`/api/agents/${targetAgentId}/personal/daily-plan/prefs`),
+        api<{ dateKey: string; plan: TodayPlanStatus | null }>(`/api/agents/${targetAgentId}/personal/daily-plan`),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -474,6 +483,7 @@ export function PersonalView() {
       setWebhookBatches(webhooksResult.batches)
       setQuietHours(quietHoursResult.quietHours)
       setDailyPlanConfig(dailyPlanResult.config)
+      setTodayPlan(todayPlanResult)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -868,6 +878,25 @@ export function PersonalView() {
     }
   }
 
+  const submitDailyPlanFeedback = async (action: 'done' | 'skip') => {
+    if (!agentId || !todayPlan?.plan) return
+    setBusy(`daily-plan-${action}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/daily-plan/feedback`, {
+        method: 'POST',
+        body: JSON.stringify({ dateKey: todayPlan.dateKey, action }),
+      })
+      toast.success(action === 'done' ? '已记录完成反馈' : '已跳过今日计划', {
+        description: '反馈会回流到个人数据飞轮，用于优化后续计划。',
+      })
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('提交每日计划反馈失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
   const addTriageRule = async () => {
     if (!triageRuleForm.source && !triageRuleForm.priority) {
       toast.error('至少选择来源或优先级之一')
@@ -1184,6 +1213,40 @@ export function PersonalView() {
               </Button>
             </CardHeader>
             <CardContent className="space-y-4">
+              {todayPlan && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 p-3 text-xs">
+                  <span className="text-muted-foreground">
+                    {!todayPlan.plan
+                      ? '今日计划尚未投递，可按投递设置自动送达或手动补发。'
+                      : todayPlan.plan.feedback?.action === 'done'
+                        ? '今日计划已完成，反馈已回流数据飞轮。'
+                        : todayPlan.plan.feedback?.action === 'skip'
+                          ? '今日计划已跳过，反馈已回流数据飞轮。'
+                          : '今日计划已投递到收件箱，完成后记得反馈。'}
+                  </span>
+                  {todayPlan.plan && !todayPlan.plan.feedback && (
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        className="h-7 text-[11px]"
+                        onClick={() => void submitDailyPlanFeedback('done')}
+                        disabled={busy === 'daily-plan-done'}
+                      >
+                        <CheckCircle2 className="mr-1 h-3 w-3" />完成计划
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-[11px]"
+                        onClick={() => void submitDailyPlanFeedback('skip')}
+                        disabled={busy === 'daily-plan-skip'}
+                      >
+                        跳过
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
               {brief?.nextActions.map((action) => (
                 <div key={action} className="flex items-start gap-2 rounded-lg border border-blue-500/15 bg-blue-500/5 p-3 text-sm">
                   <Target className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
