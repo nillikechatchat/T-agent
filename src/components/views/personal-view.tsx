@@ -101,6 +101,23 @@ interface PersonalConnector {
   lastError: string
 }
 
+interface WebhookSecret {
+  id: string
+  label: string
+  prefix: string
+  createdAt: string
+  lastUsedAt: string | null
+}
+
+interface WebhookBatch {
+  id: string
+  externalId: string
+  secretId: string
+  imported: number
+  skipped: number
+  receivedAt: string
+}
+
 interface MemoryRevision {
   id: string
   label: string
@@ -214,6 +231,12 @@ export function PersonalView() {
   const [goals, setGoals] = useState<PersonalGoal[]>([])
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([])
   const [connectors, setConnectors] = useState<PersonalConnector[]>([])
+  const [webhookSecrets, setWebhookSecrets] = useState<WebhookSecret[]>([])
+  const [webhookBatches, setWebhookBatches] = useState<WebhookBatch[]>([])
+  const [showWebhookForm, setShowWebhookForm] = useState(false)
+  const [webhookLabel, setWebhookLabel] = useState('')
+  const [webhookSecretCreated, setWebhookSecretCreated] = useState('')
+  const [webhookBusy, setWebhookBusy] = useState('')
   const [showConnectorForm, setShowConnectorForm] = useState(false)
   const [connectorForm, setConnectorForm] = useState({ name: '', url: '' })
   const [revisions, setRevisions] = useState<MemoryRevision[]>([])
@@ -261,13 +284,14 @@ export function PersonalView() {
   const loadData = useCallback(async (targetAgentId: string) => {
     if (!targetAgentId) return
     try {
-      const [briefResult, goalsResult, reviewResult, inboxResult, privacyResult, connectorsResult] = await Promise.all([
+      const [briefResult, goalsResult, reviewResult, inboxResult, privacyResult, connectorsResult, webhooksResult] = await Promise.all([
         api<PersonalBrief>(`/api/agents/${targetAgentId}/personal/brief?windowHours=24`),
         api<{ goals: PersonalGoal[] }>(`/api/agents/${targetAgentId}/personal/goals?includeCompleted=false`),
         api<PersonalReview>(`/api/agents/${targetAgentId}/personal/review?days=7`),
         api<{ items: InboxItem[] }>(`/api/agents/${targetAgentId}/personal/inbox`),
         api<{ revisions: MemoryRevision[] }>(`/api/agents/${targetAgentId}/personal/privacy?limit=50`),
         api<{ connectors: PersonalConnector[] }>(`/api/agents/${targetAgentId}/personal/connectors`),
+        api<{ secrets: WebhookSecret[]; batches: WebhookBatch[] }>(`/api/agents/${targetAgentId}/personal/webhooks`),
       ])
       setBrief(briefResult)
       setGoals(goalsResult.goals)
@@ -275,6 +299,8 @@ export function PersonalView() {
       setInboxItems(inboxResult.items)
       setRevisions(privacyResult.revisions)
       setConnectors(connectorsResult.connectors)
+      setWebhookSecrets(webhooksResult.secrets)
+      setWebhookBatches(webhooksResult.batches)
     } catch (error) {
       toast.error('加载 Personal 工作台失败', { description: (error as Error).message })
     } finally {
@@ -522,6 +548,41 @@ export function PersonalView() {
       toast.error('连接器操作失败', { description: (error as Error).message })
     } finally {
       setBusy('')
+    }
+  }
+
+  const createWebhook = async () => {
+    if (!agentId) return
+    setWebhookBusy('create')
+    try {
+      const result = await api<{ secret: WebhookSecret & { secret: string; masked: string } }>(
+        `/api/agents/${agentId}/personal/webhooks`,
+        { method: 'POST', body: JSON.stringify({ label: webhookLabel }) }
+      )
+      setWebhookSecretCreated(result.secret.secret)
+      setWebhookLabel('')
+      setShowWebhookForm(false)
+      await loadData(agentId)
+      toast.success('Webhook 密钥已创建', { description: '密钥只显示一次，请立即保存。' })
+    } catch (error) {
+      toast.error('创建 Webhook 密钥失败', { description: (error as Error).message })
+    } finally {
+      setWebhookBusy('')
+    }
+  }
+
+  const revokeWebhook = async (secretId: string) => {
+    if (!agentId) return
+    setWebhookBusy(secretId)
+    try {
+      await api(`/api/agents/${agentId}/personal/webhooks/${secretId}`, { method: 'DELETE' })
+      setWebhookSecretCreated('')
+      await loadData(agentId)
+      toast.success('Webhook 密钥已撤销')
+    } catch (error) {
+      toast.error('撤销 Webhook 密钥失败', { description: (error as Error).message })
+    } finally {
+      setWebhookBusy('')
     }
   }
 
@@ -891,6 +952,87 @@ export function PersonalView() {
               ))}
               {connectors.length === 0 && !showConnectorForm && (
                 <p className="text-sm text-muted-foreground">还没有连接器。添加 iCal 地址后可自动同步日历。</p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Cable className="h-4 w-4 text-amber-500" />
+                  Webhook 收件
+                </CardTitle>
+                <CardDescription>外部系统签名推送，事件自动进入统一收件箱</CardDescription>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setShowWebhookForm((value) => !value)}>
+                <Plus className="mr-1 h-3 w-3" />新建密钥
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {showWebhookForm && (
+                <div className="space-y-2 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3">
+                  <Input
+                    placeholder="密钥备注，例如 邮件网关"
+                    value={webhookLabel}
+                    onChange={(event) => setWebhookLabel(event.target.value)}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => setShowWebhookForm(false)}>取消</Button>
+                    <Button size="sm" onClick={createWebhook} disabled={webhookBusy === 'create'}>
+                      <Plus className="mr-1 h-3 w-3" />生成密钥
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {webhookSecretCreated && (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
+                  <div className="text-xs font-medium">请立即保存该密钥（只显示一次）</div>
+                  <code className="mt-1 block break-all rounded bg-background/60 p-2 text-[10px]">
+                    {webhookSecretCreated}
+                  </code>
+                  <div className="mt-1 text-[10px] text-muted-foreground">
+                    接收地址：POST {typeof window !== 'undefined' ? window.location.origin : ''}/api/agents/{agentId}/personal/webhooks/receive
+                  </div>
+                </div>
+              )}
+              {webhookSecrets.map((secret) => (
+                <div key={secret.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 p-3">
+                  <span className="text-sm font-medium">{secret.label}</span>
+                  <code className="text-[10px] text-muted-foreground">{secret.prefix}…</code>
+                  <span className="ml-auto text-[10px] text-muted-foreground">
+                    {secret.lastUsedAt ? `上次使用 ${formatTime(secret.lastUsedAt)}` : '尚未使用'}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 text-[10px] text-red-500"
+                    onClick={() => revokeWebhook(secret.id)}
+                    disabled={webhookBusy === secret.id}
+                  >
+                    撤销
+                  </Button>
+                </div>
+              ))}
+              {webhookSecrets.length === 0 && !showWebhookForm && (
+                <p className="text-sm text-muted-foreground">还没有 Webhook 密钥。创建后外部系统即可签名推送事件。</p>
+              )}
+              {webhookBatches.length > 0 && (
+                <div className="pt-1">
+                  <div className="mb-1 text-xs font-medium">最近批次</div>
+                  <div className="space-y-1">
+                    {webhookBatches.slice(0, 5).map((batch) => (
+                      <div key={batch.id} className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                        <span className="font-mono">{batch.externalId}</span>
+                        <Badge variant="secondary" className="h-4 px-1.5 text-[9px]">导入 {batch.imported}</Badge>
+                        {batch.skipped > 0 && (
+                          <Badge variant="outline" className="h-4 px-1.5 text-[9px]">跳过 {batch.skipped}</Badge>
+                        )}
+                        <span className="ml-auto">{formatTime(batch.receivedAt)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
             </CardContent>
           </Card>

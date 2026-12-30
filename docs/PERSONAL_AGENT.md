@@ -123,6 +123,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
   - `GET/POST /api/agents/[id]/personal/webhooks`
   - `DELETE /api/agents/[id]/personal/webhooks/[secretId]`
   - `POST /api/agents/[id]/personal/webhooks/receive`
+- 工作台提供密钥新建、一次性明文展示、撤销、最近批次统计与接收地址展示。
 
 ## 下一阶段
 
