@@ -136,6 +136,17 @@ interface PersonalSchedule {
   notes: string[]
 }
 
+interface InboxBatchSuggestion {
+  itemId: string
+  title: string
+  source: InboxItem['source']
+  actionType: InboxTriaged['actionType']
+  priority: InboxTriaged['priority']
+  linkedGoalId: string
+  duplicateOf: string
+  reasons: string[]
+}
+
 interface PersonalConnector {
   id: string
   type: string
@@ -334,6 +345,8 @@ export function PersonalView() {
   const [goals, setGoals] = useState<PersonalGoal[]>([])
   const [schedule, setSchedule] = useState<PersonalSchedule | null>(null)
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([])
+  const [batchSuggestions, setBatchSuggestions] = useState<InboxBatchSuggestion[]>([])
+  const [batchBusy, setBatchBusy] = useState(false)
   const [connectors, setConnectors] = useState<PersonalConnector[]>([])
   const [webhookSecrets, setWebhookSecrets] = useState<WebhookSecret[]>([])
   const [webhookBatches, setWebhookBatches] = useState<WebhookBatch[]>([])
@@ -729,6 +742,53 @@ export function PersonalView() {
     }
   }
 
+  const runInboxBatchTriage = async () => {
+    if (!agentId) return
+    setBatchBusy(true)
+    try {
+      const result = await api<{ suggestions: InboxBatchSuggestion[] }>(
+        `/api/agents/${agentId}/personal/inbox/triage-batch`,
+        { method: 'POST', body: JSON.stringify({ limit: 20 }) }
+      )
+      setBatchSuggestions(result.suggestions)
+      toast.success('批量建议已生成', { description: '请确认后再应用归档、静音或转任务。' })
+    } catch (error) {
+      toast.error('批量分诊失败', { description: (error as Error).message })
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
+  const applyInboxBatchTriage = async () => {
+    if (!agentId) return
+    setBatchBusy(true)
+    try {
+      const result = await api<{ processed: number; archived: number; snoozed: number; tasksCreated: number; errors: unknown[] }>(
+        `/api/agents/${agentId}/personal/inbox/triage-batch`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            mode: 'apply',
+            itemIds: batchSuggestions.map((suggestion) => suggestion.itemId),
+            applyArchive: true,
+            applySnooze: true,
+            applyTask: true,
+            snoozeHours: 24,
+          }),
+        }
+      )
+      toast.success('批量处理完成', {
+        description: `处理 ${result.processed} 项 · 归档 ${result.archived} · 静音 ${result.snoozed} · 转任务 ${result.tasksCreated}`,
+      })
+      setBatchSuggestions([])
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('批量应用失败', { description: (error as Error).message })
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
   const mergeInboxItem = async (item: InboxItem, target: InboxItem) => {
     if (!agentId) return
     setBusy(`merge-${item.id}`)
@@ -1004,6 +1064,45 @@ export function PersonalView() {
               <CardDescription>邮件、IM、日历、文档和人工事件汇入同一处待处理队列</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
+              <div className="space-y-2 rounded-lg border border-violet-500/20 bg-violet-500/5 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium">批量分诊</p>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={runInboxBatchTriage} disabled={batchBusy}>
+                      <Sparkles className="mr-1 h-3 w-3" />生成建议
+                    </Button>
+                    <Button size="sm" onClick={applyInboxBatchTriage} disabled={batchBusy || batchSuggestions.length === 0}>
+                      <CheckCircle2 className="mr-1 h-3 w-3" />确认应用
+                    </Button>
+                  </div>
+                </div>
+                {batchSuggestions.length > 0 && (
+                  <div className="space-y-1.5">
+                    {batchSuggestions.map((suggestion) => (
+                      <div key={suggestion.itemId} className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <Badge variant="secondary" className="h-4 px-1.5 text-[9px]">
+                          {INBOX_TRIAGE_ACTION_LABEL[suggestion.actionType]}
+                        </Badge>
+                        <span>{suggestion.title}</span>
+                        <span className="text-muted-foreground">
+                          {INBOX_SOURCE_LABEL[suggestion.source]} · {PRIORITY_LABEL[suggestion.priority]}
+                        </span>
+                        {suggestion.reasons.length > 0 && (
+                          <span className="truncate text-muted-foreground">· {suggestion.reasons.join('；')}</span>
+                        )}
+                      </div>
+                    ))}
+                    <p className="text-[10px] text-muted-foreground">
+                      将应用归档、静音 24 小时和转任务；回复草稿与疑似重复不会自动处理。
+                    </p>
+                  </div>
+                )}
+                {batchSuggestions.length === 0 && (
+                  <p className="text-[11px] text-muted-foreground">
+                    生成建议后可先确认，再批量应用低风险动作。
+                  </p>
+                )}
+              </div>
               <div className="flex gap-1">
                 {[
                   { key: 'pending' as const, label: '待处理' },

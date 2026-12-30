@@ -1,0 +1,40 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { requireAgentWriteAccess } from '@/lib/agent-access'
+import {
+  applyInboxTriageBatch,
+  triageInboxBatch,
+} from '@/lib/personal-inbox'
+import { requireSession } from '@/lib/session-guard'
+
+export const dynamic = 'force-dynamic'
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  const { id } = await params
+  if (!await requireAgentWriteAccess(id, session)) {
+    return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
+  }
+  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const itemIds = Array.isArray(body.itemIds)
+    ? body.itemIds
+        .map((value) => typeof value === 'string' ? value.trim() : '')
+        .filter(Boolean)
+    : []
+  if (body.mode === 'apply') {
+    const result = await applyInboxTriageBatch(id, {
+      itemIds,
+      applyArchive: body.applyArchive === true,
+      applySnooze: body.applySnooze === true,
+      applyTask: body.applyTask === true,
+      snoozeHours: typeof body.snoozeHours === 'number' ? body.snoozeHours : undefined,
+    })
+    return NextResponse.json(result)
+  }
+  const limit = typeof body.limit === 'number' ? body.limit : 20
+  const suggestions = await triageInboxBatch(id, { limit })
+  return NextResponse.json({ suggestions })
+}

@@ -63,7 +63,9 @@ import {
   listInboxItems,
   updateInboxItem,
   upsertInboxItem,
+  applyInboxTriageBatch,
   mergeInboxItems,
+  triageInboxBatch,
   triageInboxItem,
   wakeSnoozedInboxItems,
 } from '@/lib/personal-inbox'
@@ -453,5 +455,123 @@ describe('personal inbox', () => {
     const closed = await mergeInboxItems('personal-1', 'inbox-2', 'inbox-1')
     expect(closed).toEqual({ ok: false, reason: 'target_closed' })
     expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('builds batch triage suggestions without writing or executing them', async () => {
+    mocks.findMany.mockResolvedValue([
+      {
+        id: 'inbox-a',
+        source: 'email',
+        kind: 'message',
+        title: '项目更新',
+        summary: '',
+        content: '',
+        sender: 'a@example.com',
+        priority: 'medium',
+        dueAt: null,
+        metadata: '{}',
+      },
+      {
+        id: 'inbox-b',
+        source: 'document',
+        kind: 'document',
+        title: '会议纪要',
+        summary: '',
+        content: '',
+        sender: '',
+        priority: 'low',
+        dueAt: null,
+        metadata: '{}',
+      },
+    ])
+    mocks.goalFindMany.mockResolvedValue([
+      { id: 'goal-1', title: '项目更新', progress: 20 },
+    ])
+    mocks.chatCompletion.mockResolvedValue({
+      content: JSON.stringify({
+        actionType: 'archive',
+        priority: 'low',
+        linkedGoalId: 'goal-1',
+        reasons: ['低风险通知'],
+      }),
+    })
+
+    const suggestions = await triageInboxBatch('personal-1', { limit: 10 })
+
+    expect(suggestions).toHaveLength(2)
+    expect(suggestions[0]).toEqual(expect.objectContaining({
+      itemId: 'inbox-a',
+      actionType: 'archive',
+      priority: 'low',
+      linkedGoalId: 'goal-1',
+    }))
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.taskCreate).not.toHaveBeenCalled()
+  })
+
+  it('applies only confirmed low-risk batch actions and counts skips', async () => {
+    const archiveItem = {
+      id: 'inbox-archive',
+      agentId: 'personal-1',
+      source: 'manual',
+      title: '低风险通知',
+      summary: '',
+      content: '',
+      priority: 'low',
+      status: 'unread',
+      metadata: JSON.stringify({ triage: { actionType: 'archive' } }),
+    }
+    const taskItem = {
+      ...archiveItem,
+      id: 'inbox-task',
+      title: '需要处理的事项',
+      source: 'email',
+      metadata: JSON.stringify({ triage: { actionType: 'task' } }),
+    }
+    const replyItem = {
+      ...archiveItem,
+      id: 'inbox-reply',
+      title: '需要回复的邮件',
+      source: 'email',
+      metadata: JSON.stringify({ triage: { actionType: 'reply' } }),
+    }
+    const closedItem = {
+      ...archiveItem,
+      id: 'inbox-closed',
+      status: 'done',
+    }
+    mocks.findMany.mockResolvedValue([archiveItem, taskItem, replyItem, closedItem])
+    mocks.findFirst.mockResolvedValue(taskItem)
+
+    const result = await applyInboxTriageBatch('personal-1', {
+      itemIds: ['inbox-archive', 'inbox-task', 'inbox-reply', 'inbox-closed', 'missing'],
+      applyArchive: true,
+      applySnooze: true,
+      applyTask: true,
+      snoozeHours: 12,
+    })
+
+    expect(result.processed).toBe(3)
+    expect(result.skipped).toBe(2)
+    expect(result.archived).toBe(1)
+    expect(result.snoozed).toBe(1)
+    expect(result.tasksCreated).toBe(1)
+    expect(result.errors).toEqual([])
+    expect(mocks.taskCreate).toHaveBeenCalledOnce()
+    expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'inbox-archive' },
+      data: { status: 'archived', snoozedUntil: null },
+    }))
+    const snoozeCall = mocks.update.mock.calls.find((call: unknown[]) => (
+      (call[0] as { where?: { id?: string } }).where?.id === 'inbox-reply'
+    ))
+    expect(snoozeCall).toBeDefined()
+    if (snoozeCall) {
+      expect((snoozeCall[0] as { data: { status: string } }).data.status).toBe('snoozed')
+    }
+    expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'inbox_converted',
+      sourceId: 'inbox-task',
+    }))
   })
 })

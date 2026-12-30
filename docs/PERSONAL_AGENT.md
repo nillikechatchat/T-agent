@@ -188,8 +188,17 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 接受后的任务带上 `[schedule-block:<goalId>:<stepId>:<startAt>]` 标记，保留长期目标、成功标准、步骤说明和 HITL 提示；涉及发送、购买、删除或权限变更时仍先请求用户确认。
 - `GET /api/agents/[id]/personal/schedule/ical` 可把建议专注块导出为 `text/calendar`，不包含已有忙碌事件；工作台提供“导出 .ics”按钮。
 
+### 18. 收件箱批量分诊与应用
+
+- `POST /api/agents/[id]/personal/inbox/triage-batch` 默认模式为最近待处理事件生成批量建议（每批最多 30 条），只返回建议列表，不写回 `metadata`，也不执行动作。
+- 批量建议包含动作、优先级、关联目标与疑似重复，模型输出同样经过白名单、目标归属与不可信输入校验。
+- 请求 `{ mode: "apply", itemIds, applyArchive, applySnooze, applyTask, snoozeHours }` 时，只对当前智能体且仍处于 `unread` 或 `reading` 的事件应用用户确认的动作。
+- `archive` 建议在 `applyArchive=true` 时归档；`task` 建议在 `applyTask=true` 时复用现有转换逻辑转为任务并回流 RSI；其他非归档/非转任务建议在 `applySnooze=true` 时静音（默认 24 小时）。
+- 回复草稿与疑似重复不会自动处理；重复事件仍需逐条确认目标后调用归并接口；接口返回处理数、跳过数、归档/静音/转任务数量与逐条错误。
+- 工作台收件箱新增“批量分诊”卡片：先生成建议，再由用户点击“确认应用”批量应用低风险动作。
+
 ## 下一阶段
 
 1. 增加 Email MCP 常驻同步适配器与 OAuth 续期，把邮箱变更自动送入统一收件箱。
-2. 增加收件箱批量分诊与用户可控的自动归档/静音规则。
+2. 增加用户可控的分诊规则偏好，例如按来源始终静音或低优先级自动归档。
 3. 增加用户可控的批量接受/静音规则，让多个低优先级建议块按偏好自动应用。
