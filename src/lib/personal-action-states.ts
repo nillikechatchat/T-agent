@@ -12,6 +12,23 @@ export interface PersonalActionState {
   updatedAt: string
 }
 
+function parseActionStateRecord(item: unknown): PersonalActionState | null {
+  if (!item || typeof item !== 'object') return null
+  const record = item as Record<string, unknown>
+  const agentId = typeof record.agentId === 'string' ? record.agentId : ''
+  const key = typeof record.key === 'string' ? record.key : ''
+  const snoozedUntil = typeof record.snoozedUntil === 'string'
+    && Number.isFinite(new Date(record.snoozedUntil).getTime())
+    ? record.snoozedUntil
+    : ''
+  const updatedAt = typeof record.updatedAt === 'string'
+    && Number.isFinite(new Date(record.updatedAt).getTime())
+    ? record.updatedAt
+    : ''
+  if (!agentId || !key || !snoozedUntil) return null
+  return { agentId, key, snoozedUntil, updatedAt }
+}
+
 export function parseActionStates(raw: string | null | undefined): PersonalActionState[] {
   if (!raw) return []
   try {
@@ -19,25 +36,29 @@ export function parseActionStates(raw: string | null | undefined): PersonalActio
     if (!Array.isArray(parsed)) return []
     const states: PersonalActionState[] = []
     for (const item of parsed.slice(-ACTION_STATES_LIMIT)) {
-      if (!item || typeof item !== 'object') continue
-      const record = item as Record<string, unknown>
-      const agentId = typeof record.agentId === 'string' ? record.agentId : ''
-      const key = typeof record.key === 'string' ? record.key : ''
-      const snoozedUntil = typeof record.snoozedUntil === 'string'
-        && Number.isFinite(new Date(record.snoozedUntil).getTime())
-        ? record.snoozedUntil
-        : ''
-      const updatedAt = typeof record.updatedAt === 'string'
-        && Number.isFinite(new Date(record.updatedAt).getTime())
-        ? record.updatedAt
-        : ''
-      if (!agentId || !key || !snoozedUntil) continue
-      states.push({ agentId, key, snoozedUntil, updatedAt })
+      const state = parseActionStateRecord(item)
+      if (state) states.push(state)
     }
     return states
   } catch {
     return []
   }
+}
+
+/**
+ * 归一化导入的延后状态：过滤坏条目、过期条目与重复键，最多保留最近 200 条。
+ */
+export function normalizeActionStatesPayload(
+  value: unknown,
+  now = new Date()
+): PersonalActionState[] {
+  if (!Array.isArray(value)) return []
+  const states: PersonalActionState[] = []
+  for (const item of value) {
+    const state = parseActionStateRecord(item)
+    if (state) states.push(state)
+  }
+  return pruneStates(states, now)
 }
 
 function pruneStates(states: PersonalActionState[], now: Date): PersonalActionState[] {

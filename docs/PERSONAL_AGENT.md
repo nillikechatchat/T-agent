@@ -88,7 +88,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 
 - 常驻记忆块每次新增、纠正、忘记都会写入 `MemoryBlockRevision`，记录变更前后内容、版本、操作者和时间。
 - `GET /api/agents/[id]/personal/privacy` 返回最近的记忆变更时间线，工作台展示新增/纠正/忘记记录。
-- `GET /api/agents/[id]/personal/export` 导出用户可读的 JSON 快照，包括画像、记忆、目标、收件箱、任务、提醒和最近对话。
+- `GET /api/agents/[id]/personal/export` 导出用户可读的 JSON 快照，包括画像、记忆、目标、收件箱、任务、提醒、最近对话与该智能体的下一步行动延后状态（`actionStates`）。
 - 导出不包含模型密钥、会话令牌、待审批工具快照或内部执行轨迹；每次导出会写入 `personal.data.export` 审计日志。
 
 ### 9. 周复盘主动投递
@@ -255,10 +255,11 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 
 ### 23. 偏好导入导出
 
-- `GET /api/personal/preferences` 导出当前用户全部个人偏好：`quietHours`、`triageRules`、`dailyPlan`、`scheduleRules`、`scheduleMutes`，带 `version` 与 `exportedAt`，不包含令牌、密钥或收件箱内容。
+- `GET /api/personal/preferences` 导出当前用户全部个人偏好：`quietHours`、`triageRules`、`dailyPlan`、`scheduleRules`、`scheduleMutes`、`actionStates`，带 `version` 与 `exportedAt`，不包含令牌、密钥或收件箱内容。
 - `PUT /api/personal/preferences` 同时接受导出文件结构（含 `preferences` 字段）或裸偏好对象；未知字段忽略，各字段经过与运行时一致的归一化，坏值回退安全默认。
-- 导入按字段覆盖写入 `UserPreference`，未提供的键保持不变；只有显式提供空 `scheduleMutes` 才会清空静音。
+- 导入按字段覆盖写入 `UserPreference`，未提供的键保持不变；只有显式提供空 `scheduleMutes` / `actionStates` 才会清空对应状态。
 - 静音导入会校验智能体属于当前用户，并过滤已过期条目；被跳过的无权智能体数量通过 `skipped` 返回。
+- 下一步行动延后状态导入沿用同样的所有权校验与过期过滤，并按 `agentId + key` 去重；导出的 `actionStates` 已剔除过期项。
 - 工作台“偏好同步”卡片提供导出 JSON 下载与文件导入，导入成功后自动刷新工作台。
 
 ### 24. 下一步行动中心
@@ -270,6 +271,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 目标步骤正在运行时不会重复建议推进；`suggest` 自主级别不会自动推进，只在 `waiting_user` 时建议用户确认；周风险调整会合并现有偏好后整体写回，不会重置时间窗口。
 - 建议按 `urgent → high → medium → low` 排序，排序决策由 MoonBit 组件 `moonbit/constraint/personal.mbt` 的 `rankPersonalActions()` 统一执行；最多返回 6 条；排期查询失败时降级跳过时间块建议，不影响其他行动。
 - 用户偏好键 `personal.actionStates` 保存延后状态（最多 200 条，自动清理过期项）；`POST /api/agents/[id]/personal/actions/snooze` 接收 `{ key, hours? }`，默认 24 小时、限制在 1–168 小时，延后期间建议被过滤并返回 `snoozed` 计数。
+- 延后状态已纳入个人偏好导入导出与按智能体的隐私导出；隐私导出只包含当前智能体的未过期记录，且不会暴露内部创建人标识。
 - `POST /api/agents/[id]/personal/actions/execute` 接收 `{ actionId }`，由服务端重新推导并校验建议仍可执行，再分发到对应领域函数；成功写入 `personal.action.execute` 审计日志，已失效或延后的建议返回 409，执行失败返回 422。
 - 工作台在飞轮面板下方展示“下一步行动”卡片，点击“执行”走统一执行接口并刷新全部数据；点击“延后”隐藏 24 小时，卡片标题旁显示已延后数量。
 
@@ -285,4 +287,3 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 
 1. 增加 Email MCP 常驻同步适配器，把 MCP 工具产出的邮箱变更自动送入统一收件箱。
 2. 增加连接器同步历史的保留与清理策略，支持按连接器归档旧批次。
-3. 让下一步行动支持按类型静音，并把延后状态纳入偏好导入导出与隐私导出。

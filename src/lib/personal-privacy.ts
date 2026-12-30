@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { listActiveActionStates, type PersonalActionState } from '@/lib/personal-action-states'
 
 export interface PersonalDataExport {
   schemaVersion: 1
@@ -32,6 +33,7 @@ export interface PersonalDataExport {
   tasks: unknown[]
   reminders: unknown[]
   conversations: unknown[]
+  actionStates: PersonalActionState[]
   counts: Record<string, number>
 }
 
@@ -40,10 +42,10 @@ export interface PersonalDataExport {
  * 不导出模型密钥、会话令牌、工具审批快照或内部执行轨迹。
  */
 export async function exportPersonalData(agentId: string, requestedBy: string): Promise<PersonalDataExport> {
-  const [agent, profile, history, memories, goals, inbox, tasks, reminders, conversations] = await Promise.all([
+  const [agentRecord, profile, history, memories, goals, inbox, tasks, reminders, conversations] = await Promise.all([
     db.agent.findUnique({
       where: { id: agentId },
-      select: { id: true, name: true, type: true, description: true },
+      select: { id: true, name: true, type: true, description: true, createdBy: true },
     }),
     db.memoryBlock.findMany({
       where: { agentId },
@@ -121,7 +123,16 @@ export async function exportPersonalData(agentId: string, requestedBy: string): 
       },
     }),
   ])
-  if (!agent) throw new Error('智能体不存在')
+  if (!agentRecord) throw new Error('智能体不存在')
+  const actionStates = agentRecord.createdBy
+    ? await listActiveActionStates(agentRecord.createdBy, agentId).catch(() => [])
+    : []
+  const agent = {
+    id: agentRecord.id,
+    name: agentRecord.name,
+    type: agentRecord.type,
+    description: agentRecord.description,
+  }
 
   await db.auditLog.create({
     data: {
@@ -139,6 +150,7 @@ export async function exportPersonalData(agentId: string, requestedBy: string): 
           tasks: tasks.length,
           reminders: reminders.length,
           conversations: conversations.length,
+          actionStates: actionStates.length,
         },
       }),
     },
@@ -156,6 +168,7 @@ export async function exportPersonalData(agentId: string, requestedBy: string): 
     tasks,
     reminders,
     conversations,
+    actionStates,
     counts: {
       profile: profile.length,
       memoryBlockHistory: history.length,
@@ -165,6 +178,7 @@ export async function exportPersonalData(agentId: string, requestedBy: string): 
       tasks: tasks.length,
       reminders: reminders.length,
       conversations: conversations.length,
+      actionStates: actionStates.length,
     },
   }
 }

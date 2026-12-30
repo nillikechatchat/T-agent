@@ -47,7 +47,12 @@ describe('personal preferences sync', () => {
         { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T00:00:00.000Z' },
         { agentId: 'agent-1' },
       ],
-    })
+      actionStates: [
+        { agentId: 'agent-1', key: 'daily_plan:2026-12-30', snoozedUntil: '2026-12-31T00:00:00.000Z', updatedAt: '2026-12-30T09:00:00.000Z' },
+        { agentId: 'agent-1', key: 'expired', snoozedUntil: '2026-12-29T00:00:00.000Z', updatedAt: '2026-12-29T09:00:00.000Z' },
+        { agentId: 'agent-1' },
+      ],
+    }, NOW)
     expect(payload?.quietHours).toEqual({ enabled: true, start: '23:00', end: '07:00', timezone: '' })
     expect(payload?.triageRules?.rules).toHaveLength(1)
     expect(payload?.triageRules?.rules[0].snoozeHours).toBe(720)
@@ -58,12 +63,27 @@ describe('personal preferences sync', () => {
     expect(payload?.scheduleMutes).toEqual([
       { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T00:00:00.000Z' },
     ])
+    expect(payload?.actionStates).toEqual([
+      {
+        agentId: 'agent-1',
+        key: 'daily_plan:2026-12-30',
+        snoozedUntil: '2026-12-31T00:00:00.000Z',
+        updatedAt: '2026-12-30T09:00:00.000Z',
+      },
+    ])
   })
 
   it('exports stored preferences with defaults for missing keys', async () => {
     mocks.prefFindMany.mockResolvedValue([
       { key: 'personal.quietHours', value: JSON.stringify({ enabled: true, start: '22:30', end: '06:30' }) },
       { key: 'personal.dailyPlan', value: JSON.stringify({ density: 'concise', focusMinutes: 30 }) },
+      {
+        key: 'personal.actionStates',
+        value: JSON.stringify([
+          { agentId: 'agent-1', key: 'active', snoozedUntil: '2026-12-31T00:00:00.000Z', updatedAt: '2026-12-30T09:00:00.000Z' },
+          { agentId: 'agent-1', key: 'expired', snoozedUntil: '2026-12-29T00:00:00.000Z', updatedAt: '2026-12-29T09:00:00.000Z' },
+        ]),
+      },
     ])
 
     const exported = await exportPersonalPreferences('user-1', NOW)
@@ -82,6 +102,9 @@ describe('personal preferences sync', () => {
     expect(exported.preferences.triageRules).toEqual({ enabled: false, rules: [] })
     expect(exported.preferences.scheduleRules).toEqual(expect.objectContaining({ enabled: false }))
     expect(exported.preferences.scheduleMutes).toEqual([])
+    expect(exported.preferences.actionStates).toEqual([
+      { agentId: 'agent-1', key: 'active', snoozedUntil: '2026-12-31T00:00:00.000Z', updatedAt: '2026-12-30T09:00:00.000Z' },
+    ])
   })
 
   it('exports empty preferences without a user id', async () => {
@@ -132,5 +155,31 @@ describe('personal preferences sync', () => {
     expect(result.imported).toEqual(['personal.scheduleMutes'])
     expect(JSON.parse(mocks.prefUpsert.mock.calls[0][0].create.value)).toEqual([])
     expect(mocks.agentFindMany).not.toHaveBeenCalled()
+  })
+
+  it('imports action snoozes only for owned agents and drops expired states', async () => {
+    mocks.agentFindMany.mockResolvedValue([{ id: 'agent-1' }])
+    const result = await importPersonalPreferences('user-1', {
+      actionStates: [
+        { agentId: 'agent-1', key: 'goal_confirm:g1', snoozedUntil: '2026-12-31T00:00:00.000Z', updatedAt: '2026-12-30T09:00:00.000Z' },
+        { agentId: 'agent-1', key: 'expired', snoozedUntil: '2026-12-29T00:00:00.000Z', updatedAt: '2026-12-29T09:00:00.000Z' },
+        { agentId: 'agent-2', key: 'foreign', snoozedUntil: '2026-12-31T00:00:00.000Z', updatedAt: '2026-12-30T09:00:00.000Z' },
+        { agentId: 'agent-2', key: 'foreign-2', snoozedUntil: '2026-12-31T00:00:00.000Z', updatedAt: '2026-12-30T09:00:00.000Z' },
+      ],
+    }, NOW)
+
+    expect(result.imported).toEqual(['personal.actionStates'])
+    expect(result.skipped).toEqual(['agent-2'])
+    const write = mocks.prefUpsert.mock.calls[0][0]
+    expect(write.where.userId_key.key).toBe('personal.actionStates')
+    expect(JSON.parse(write.create.value)).toEqual([
+      { agentId: 'agent-1', key: 'goal_confirm:g1', snoozedUntil: '2026-12-31T00:00:00.000Z', updatedAt: '2026-12-30T09:00:00.000Z' },
+    ])
+
+    mocks.prefUpsert.mockClear()
+    const cleared = await importPersonalPreferences('user-1', { actionStates: [] }, NOW)
+    expect(cleared.imported).toEqual(['personal.actionStates'])
+    expect(JSON.parse(mocks.prefUpsert.mock.calls[0][0].create.value)).toEqual([])
+    expect(mocks.agentFindMany).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,5 +1,11 @@
 import { db } from '@/lib/db'
 import {
+  ACTION_STATES_PREF_KEY,
+  normalizeActionStatesPayload,
+  parseActionStates,
+  type PersonalActionState,
+} from '@/lib/personal-action-states'
+import {
   normalizeDailyPlanConfig,
   parseDailyPlanConfig,
   DAILY_PLAN_PREF_KEY,
@@ -21,6 +27,7 @@ export const PERSONAL_PREFERENCE_KEYS = [
   DAILY_PLAN_PREF_KEY,
   SCHEDULE_RULES_PREF_KEY,
   SCHEDULE_MUTES_PREF_KEY,
+  ACTION_STATES_PREF_KEY,
 ] as const
 
 export type PersonalPreferenceKey = (typeof PERSONAL_PREFERENCE_KEYS)[number]
@@ -34,6 +41,7 @@ export interface PersonalPreferencesExport {
     dailyPlan: ReturnType<typeof normalizeDailyPlanConfig>
     scheduleRules: ReturnType<typeof normalizeScheduleRules>
     scheduleMutes: Array<{ agentId: string; goalId: string; stepId: string; until: string }>
+    actionStates: PersonalActionState[]
   }
 }
 
@@ -43,6 +51,7 @@ export interface NormalizedPreferencesPayload {
   dailyPlan?: ReturnType<typeof normalizeDailyPlanConfig>
   scheduleRules?: ReturnType<typeof normalizeScheduleRules>
   scheduleMutes?: ScheduleMute[]
+  actionStates?: PersonalActionState[]
 }
 
 /**
@@ -50,7 +59,10 @@ export interface NormalizedPreferencesPayload {
  * 每个字段都经过与运行时一致的归一化，坏值回退为安全默认而不是报错。
  * 返回 null 表示载荷根本不是对象。
  */
-export function normalizePersonalPreferencesPayload(value: unknown): NormalizedPreferencesPayload | null {
+export function normalizePersonalPreferencesPayload(
+  value: unknown,
+  now = new Date()
+): NormalizedPreferencesPayload | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
   const result: NormalizedPreferencesPayload = {}
@@ -60,6 +72,9 @@ export function normalizePersonalPreferencesPayload(value: unknown): NormalizedP
   if ('scheduleRules' in record) result.scheduleRules = normalizeScheduleRules(record.scheduleRules)
   if ('scheduleMutes' in record) {
     result.scheduleMutes = parseScheduleMutes(JSON.stringify(record.scheduleMutes))
+  }
+  if ('actionStates' in record) {
+    result.actionStates = normalizeActionStatesPayload(record.actionStates, now)
   }
   return result
 }
@@ -84,6 +99,10 @@ export async function exportPersonalPreferences(userId: string, now = new Date()
       dailyPlan: parseDailyPlanConfig(readStoredValue(rows, DAILY_PLAN_PREF_KEY)),
       scheduleRules: parseScheduleRules(readStoredValue(rows, SCHEDULE_RULES_PREF_KEY)),
       scheduleMutes: parseScheduleMutes(readStoredValue(rows, SCHEDULE_MUTES_PREF_KEY)),
+      actionStates: normalizeActionStatesPayload(
+        parseActionStates(readStoredValue(rows, ACTION_STATES_PREF_KEY)),
+        now
+      ),
     },
   }
 }
@@ -142,5 +161,20 @@ export async function importPersonalPreferences(
       await write(SCHEDULE_MUTES_PREF_KEY, active)
     }
   }
-  return { imported, skipped }
+  if (payload.actionStates) {
+    const candidates = payload.actionStates
+    if (candidates.length === 0) {
+      await write(ACTION_STATES_PREF_KEY, [])
+    } else {
+      const ownedAgents = await db.agent.findMany({
+        where: { id: { in: Array.from(new Set(candidates.map((state) => state.agentId))) }, createdBy: userId },
+        select: { id: true },
+      }).catch(() => [] as Array<{ id: string }>)
+      const ownedIds = new Set(ownedAgents.map((agent) => agent.id))
+      const accepted = candidates.filter((state) => ownedIds.has(state.agentId))
+      skipped.push(...candidates.filter((state) => !ownedIds.has(state.agentId)).map((state) => state.agentId))
+      await write(ACTION_STATES_PREF_KEY, normalizeActionStatesPayload(accepted, now))
+    }
+  }
+  return { imported, skipped: Array.from(new Set(skipped)) }
 }

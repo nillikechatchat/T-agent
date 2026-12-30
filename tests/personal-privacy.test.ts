@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   taskFindMany: vi.fn(),
   reminderFindMany: vi.fn(),
   conversationFindMany: vi.fn(),
+  prefFindUnique: vi.fn(),
   auditCreate: vi.fn(),
 }))
 
@@ -24,6 +25,7 @@ vi.mock('@/lib/db', () => ({
     task: { findMany: mocks.taskFindMany },
     prospectiveMemory: { findMany: mocks.reminderFindMany },
     conversation: { findMany: mocks.conversationFindMany },
+    userPreference: { findUnique: mocks.prefFindUnique },
     auditLog: { create: mocks.auditCreate },
   },
 }))
@@ -38,6 +40,7 @@ describe('personal data export', () => {
       name: 'Nova',
       type: 'personal',
       description: '长期助理',
+      createdBy: 'user-1',
     })
     mocks.blockFindMany.mockResolvedValue([
       { label: 'user_prefs', content: '偏好简洁回复', version: 2, updatedAt: new Date() },
@@ -68,6 +71,22 @@ describe('personal data export', () => {
     mocks.taskFindMany.mockResolvedValue([])
     mocks.reminderFindMany.mockResolvedValue([])
     mocks.conversationFindMany.mockResolvedValue([])
+    mocks.prefFindUnique.mockResolvedValue({
+      value: JSON.stringify([
+        {
+          agentId: 'personal-1',
+          key: 'daily_plan:2026-12-30',
+          snoozedUntil: new Date(Date.now() + 3_600_000).toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          agentId: 'other-agent',
+          key: 'foreign',
+          snoozedUntil: new Date(Date.now() + 3_600_000).toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ]),
+    })
     mocks.auditCreate.mockResolvedValue({ id: 'audit-1' })
   })
 
@@ -90,7 +109,12 @@ describe('personal data export', () => {
       tasks: 0,
       reminders: 0,
       conversations: 0,
+      actionStates: 1,
     })
+    expect(data.actionStates).toEqual([
+      expect.objectContaining({ agentId: 'personal-1', key: 'daily_plan:2026-12-30' }),
+    ])
+    expect(data.agent).not.toHaveProperty('createdBy')
     expect(mocks.auditCreate).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         agentId: 'personal-1',

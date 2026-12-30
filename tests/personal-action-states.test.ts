@@ -18,6 +18,7 @@ import {
   ACTION_STATES_PREF_KEY,
   clearPersonalActionSnooze,
   listActiveActionStates,
+  normalizeActionStatesPayload,
   parseActionStates,
   snoozePersonalAction,
 } from '@/lib/personal-action-states'
@@ -51,6 +52,18 @@ describe('personal action states', () => {
       state({ key: 'bad-date', snoozedUntil: 'later' }),
       null,
     ]))).toEqual([state()])
+  })
+
+  it('normalizes imported states by dropping expired and duplicate entries', () => {
+    expect(normalizeActionStatesPayload('not-array', now)).toEqual([])
+    expect(normalizeActionStatesPayload([
+      state({ key: 'expired', snoozedUntil: '2026-12-30T08:00:00.000Z' }),
+      state({ key: 'active', snoozedUntil: '2026-12-30T10:00:00.000Z' }),
+      state({ key: 'active', snoozedUntil: '2026-12-30T15:00:00.000Z' }),
+      null,
+    ], now)).toEqual([
+      state({ key: 'active', snoozedUntil: '2026-12-30T15:00:00.000Z' }),
+    ])
   })
 
   it('lists only active states for the requested agent', async () => {
