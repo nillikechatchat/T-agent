@@ -735,3 +735,87 @@ test "personal preference evidence scores support, confidence, and clarification
   assert_eq(scores[3].confidence, 37)
   assert_false(scores[3].needsClarification)
 }
+
+///|
+test "personal preference replay marks positive paired uplift as promising" {
+  let result = @constraint.evaluatePersonalPreferenceReplay({
+    policyKind: "density",
+    policyScores: [100, 0, 100, 0, 100, 0, 100, 100, 0, 100],
+    baselineScores: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    matchedDays: 6,
+    mismatchDays: 4,
+  })
+  assert_eq(result.policyKind, "density")
+  assert_eq(result.judgedDays, 10)
+  assert_eq(result.policyEstimatedRate, 60)
+  assert_eq(result.baselineActualRate, 0)
+  assert_eq(result.uplift, 60)
+  assert_eq(result.lowerBound, 28)
+  assert_eq(result.upperBound, 92)
+  assert_eq(result.verdict, "promising")
+  assert_eq(result.reasonCode, "positive_uplift")
+  assert_eq(result.recommendation, "suggest")
+  assert_eq(result.confidence, 85)
+}
+
+///|
+test "personal preference replay holds when paired uplift is clearly negative" {
+  let result = @constraint.evaluatePersonalPreferenceReplay({
+    policyKind: "focus",
+    policyScores: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    baselineScores: [100, 100, 100, 100, 100, 100, 0, 0, 0, 0],
+    matchedDays: 4,
+    mismatchDays: 6,
+  })
+  assert_eq(result.uplift, -60)
+  assert_eq(result.lowerBound, -92)
+  assert_eq(result.upperBound, -28)
+  assert_eq(result.verdict, "not_beneficial")
+  assert_eq(result.reasonCode, "negative_uplift")
+  assert_eq(result.recommendation, "hold")
+  assert_eq(result.confidence, 85)
+}
+
+///|
+test "personal preference replay asks for clarification when interval straddles zero" {
+  let result = @constraint.evaluatePersonalPreferenceReplay({
+    policyKind: "density",
+    policyScores: [100, 100, 100, 0, 0, 0, 0, 0, 0, 0],
+    baselineScores: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    matchedDays: 5,
+    mismatchDays: 5,
+  })
+  assert_eq(result.uplift, 30)
+  assert_eq(result.lowerBound, 0)
+  assert_eq(result.upperBound, 60)
+  assert_eq(result.verdict, "inconclusive")
+  assert_eq(result.reasonCode, "uncertain_uplift")
+  assert_eq(result.recommendation, "clarify")
+  assert_eq(result.confidence, 60)
+}
+
+///|
+test "personal preference replay requires enough samples and contrast days" {
+  let sparse = @constraint.evaluatePersonalPreferenceReplay({
+    policyKind: "density",
+    policyScores: [100, 100, 0, 0, 100],
+    baselineScores: [0, 0, 0, 0, 0],
+    matchedDays: 3,
+    mismatchDays: 2,
+  })
+  assert_eq(sparse.judgedDays, 5)
+  assert_eq(sparse.verdict, "insufficient")
+  assert_eq(sparse.reasonCode, "insufficient_samples")
+  assert_eq(sparse.recommendation, "suggest")
+
+  let noContrast = @constraint.evaluatePersonalPreferenceReplay({
+    policyKind: "density",
+    policyScores: [100, 0, 100, 100, 0, 100, 100, 100, 0, 100],
+    baselineScores: [100, 0, 100, 100, 0, 100, 100, 100, 0, 100],
+    matchedDays: 10,
+    mismatchDays: 0,
+  })
+  assert_eq(noContrast.verdict, "insufficient")
+  assert_eq(noContrast.reasonCode, "insufficient_contrast")
+  assert_eq(noContrast.recommendation, "suggest")
+}

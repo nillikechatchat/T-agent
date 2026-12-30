@@ -524,6 +524,40 @@ interface PersonalInsights {
       confidence: number
     }>
   }
+  preferenceReplay?: {
+    generatedAt: string
+    windowDays: number
+    totalJudgedDays: number
+    summary: string
+    shadow: {
+      runs: number
+      judged: number
+      agreement: number
+      diverged: number
+      agreementRate: number
+    }
+    replays: Array<{
+      kind: 'density' | 'focus'
+      label: string
+      candidate: string
+      candidateLabel: string
+      totalJudgedDays: number
+      coverage: number
+      judgedDays: number
+      matchedDays: number
+      mismatchDays: number
+      policyEstimatedRate: number
+      baselineActualRate: number
+      uplift: number
+      lowerBound: number
+      upperBound: number
+      verdict: 'promising' | 'not_beneficial' | 'inconclusive' | 'insufficient'
+      reasonCode: string
+      recommendation: 'suggest' | 'clarify' | 'hold'
+      confidence: number
+      statement: string
+    }>
+  }
   insights: string[]
 }
 
@@ -596,6 +630,12 @@ const PREFERENCE_STATUS_LABEL: Record<string, string> = {
   negative: '倾向反对',
   mixed: '证据混合',
   insufficient: '样本不足',
+}
+const REPLAY_VERDICT_LABEL: Record<string, string> = {
+  promising: '回放显示收益',
+  not_beneficial: '回放未显示收益',
+  inconclusive: '回放尚不确定',
+  insufficient: '回放样本不足',
 }
 const AUTONOMY_LABEL = { suggest: '只建议', confirm: '确认后推进', autonomous: '后台自主推进' }
 const INBOX_TRIAGE_ACTION_LABEL: Record<InboxTriaged['actionType'], string> = {
@@ -2182,8 +2222,7 @@ export function PersonalView() {
         </section>
       )}
 
-      {insights?.preferenceMemory
-        && (insights.preferenceMemory.signals.length > 0 || insights.preferenceMemory.clarifications.length > 0) && (
+      {(insights?.preferenceMemory || insights?.preferenceReplay) && (
         <section>
           <Card>
             <CardHeader>
@@ -2192,50 +2231,90 @@ export function PersonalView() {
                 偏好因果记忆
               </CardTitle>
               <CardDescription>
-                最近 {insights.preferenceMemory.windowDays} 天 · 由每日计划反馈、周复盘、巡检与明确纠正推导，不修改用户明文设定
+                最近 {insights.preferenceMemory?.windowDays ?? insights.preferenceReplay?.windowDays ?? 30} 天 · 由每日计划反馈、周复盘、巡检与明确纠正推导，不修改用户明文设定
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
-              <p className="text-xs text-muted-foreground">{insights.preferenceMemory.summary}</p>
-              {insights.preferenceMemory.signals.slice(0, 5).map((signal) => (
-                <div key={signal.id} className="rounded-md border border-border/60 px-3 py-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline" className="h-4 px-1.5 text-[9px]">{signal.label}</Badge>
-                    <Badge
-                      variant={signal.status === 'negative' ? 'destructive' : 'outline'}
-                      className={cn(
-                        'h-4 px-1.5 text-[9px]',
-                        signal.status === 'positive' && 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400',
-                        signal.status === 'mixed' && 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+              {insights.preferenceMemory && (
+                <>
+                  <p className="text-xs text-muted-foreground">{insights.preferenceMemory.summary}</p>
+                  {insights.preferenceMemory.signals.slice(0, 5).map((signal) => (
+                    <div key={signal.id} className="rounded-md border border-border/60 px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline" className="h-4 px-1.5 text-[9px]">{signal.label}</Badge>
+                        <Badge
+                          variant={signal.status === 'negative' ? 'destructive' : 'outline'}
+                          className={cn(
+                            'h-4 px-1.5 text-[9px]',
+                            signal.status === 'positive' && 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400',
+                            signal.status === 'mixed' && 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                          )}
+                        >
+                          {PREFERENCE_STATUS_LABEL[signal.status] || signal.status} · {signal.confidence}%
+                        </Badge>
+                        <span className="text-[10px] text-muted-foreground">
+                          样本 {signal.sampleSize} · 支持率 {signal.supportRate}%
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs">{signal.statement}</p>
+                      {signal.evidence.length > 0 && (
+                        <div className="mt-1 space-y-0.5">
+                          {signal.evidence.slice(0, 3).map((evidence, index) => (
+                            <p key={`${signal.id}-evidence-${index}`} className="text-[10px] text-muted-foreground">
+                              · {evidence.summary}
+                            </p>
+                          ))}
+                        </div>
                       )}
-                    >
-                      {PREFERENCE_STATUS_LABEL[signal.status] || signal.status} · {signal.confidence}%
-                    </Badge>
-                    <span className="text-[10px] text-muted-foreground">
-                      样本 {signal.sampleSize} · 支持率 {signal.supportRate}%
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs">{signal.statement}</p>
-                  {signal.evidence.length > 0 && (
-                    <div className="mt-1 space-y-0.5">
-                      {signal.evidence.slice(0, 3).map((evidence, index) => (
-                        <p key={`${signal.id}-evidence-${index}`} className="text-[10px] text-muted-foreground">
-                          · {evidence.summary}
-                        </p>
+                    </div>
+                  ))}
+                  {insights.preferenceMemory.clarifications.length > 0 && (
+                    <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2">
+                      <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">待主动澄清</p>
+                      {insights.preferenceMemory.clarifications.map((clarification) => (
+                        <div key={clarification.id} className="mt-1 text-[11px]">
+                          <p>{clarification.question}</p>
+                          <p className="text-[10px] text-muted-foreground">{clarification.reason}</p>
+                        </div>
                       ))}
                     </div>
                   )}
-                </div>
-              ))}
-              {insights.preferenceMemory.clarifications.length > 0 && (
-                <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2">
-                  <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">待主动澄清</p>
-                  {insights.preferenceMemory.clarifications.map((clarification) => (
-                    <div key={clarification.id} className="mt-1 text-[11px]">
-                      <p>{clarification.question}</p>
-                      <p className="text-[10px] text-muted-foreground">{clarification.reason}</p>
-                    </div>
-                  ))}
+                </>
+              )}
+              {insights.preferenceReplay && (
+                <div className="rounded-md border border-border/60 bg-muted/20 px-3 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-medium">离线回放与影子执行</p>
+                    <span className="text-[10px] text-muted-foreground">
+                      影子执行 {insights.preferenceReplay.shadow.runs} 次 · 一致率 {insights.preferenceReplay.shadow.agreementRate}%
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[10px] text-muted-foreground">
+                    {insights.preferenceReplay.summary}
+                  </p>
+                  <div className="mt-1.5 space-y-1.5">
+                    {insights.preferenceReplay.replays.map((replay) => (
+                      <div key={replay.kind} className="text-[11px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="outline" className="h-4 px-1.5 text-[9px]">{replay.label}</Badge>
+                          <Badge
+                            variant={replay.verdict === 'not_beneficial' ? 'destructive' : 'outline'}
+                            className={cn(
+                              'h-4 px-1.5 text-[9px]',
+                              replay.verdict === 'promising' && 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400',
+                              replay.verdict === 'inconclusive' && 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                            )}
+                          >
+                            {REPLAY_VERDICT_LABEL[replay.verdict] || replay.verdict} · {replay.confidence}%
+                          </Badge>
+                          <span className="text-[10px] text-muted-foreground">
+                            回放 {replay.judgedDays}/{replay.totalJudgedDays} 天（一致 {replay.matchedDays} / 不一致 {replay.mismatchDays}）
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-muted-foreground">{replay.statement}</p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </CardContent>

@@ -140,6 +140,28 @@ export async function pushDailyPlanForAgent(
     .filter((entry) => planSignalIds.has(entry.signalId))
     .slice(0, 2)
   const clarification = clarifications[0] ?? null
+  const shadowDensitySignal = (preferenceMemory?.signals ?? []).find((signal) => (
+    signal.kind === 'plan_density'
+    && signal.status === 'positive'
+    && Boolean(signal.suggestion?.density)
+  ))
+  const shadowFocusSignal = (preferenceMemory?.signals ?? []).find((signal) => (
+    signal.kind === 'plan_focus'
+    && signal.status === 'positive'
+    && typeof signal.suggestion?.focusMinutes === 'number'
+  ))
+  const shadowDensity = shadowDensitySignal?.suggestion?.density ?? null
+  const shadowFocusMinutes = shadowFocusSignal?.suggestion?.focusMinutes ?? null
+  const preferenceShadow = shadowDensity !== null || shadowFocusMinutes !== null
+    ? {
+        policyDensity: shadowDensity,
+        policyFocusMinutes: shadowFocusMinutes,
+        diverged: (shadowDensity !== null && shadowDensity !== effectiveDensity)
+          || (shadowFocusMinutes !== null && shadowFocusMinutes !== effectiveFocusMinutes),
+        signalIds: [shadowDensitySignal?.id, shadowFocusSignal?.id]
+          .filter((id): id is string => Boolean(id)),
+      }
+    : null
   const focusBlocks = schedule.blocks.filter((block) => block.kind === 'focus')
   const urgentSignals = brief.counts.pendingApprovals
     + brief.counts.overdueTasks
@@ -199,6 +221,7 @@ export async function pushDailyPlanForAgent(
     planConfidence,
     preferenceSignals,
     clarification,
+    preferenceShadow,
     focusBlockCount: focusBlocks.length,
     briefAttentionCount: brief.attention.length,
   })

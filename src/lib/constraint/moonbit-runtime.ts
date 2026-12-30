@@ -183,6 +183,38 @@ export type MoonBitPreferenceEvidenceScore = {
   needsClarification: boolean
 }
 
+export type MoonBitPreferenceReplayVerdict =
+  | 'promising'
+  | 'not_beneficial'
+  | 'inconclusive'
+  | 'insufficient'
+
+export type MoonBitPreferenceReplayRecommendation = 'suggest' | 'clarify' | 'hold'
+
+export type MoonBitPreferenceReplayInput = {
+  policyKind: string
+  policyScores: number[]
+  baselineScores: number[]
+  matchedDays: number
+  mismatchDays: number
+}
+
+export type MoonBitPreferenceReplayEvaluation = {
+  policyKind: string
+  judgedDays: number
+  matchedDays: number
+  mismatchDays: number
+  policyEstimatedRate: number
+  baselineActualRate: number
+  uplift: number
+  lowerBound: number
+  upperBound: number
+  verdict: MoonBitPreferenceReplayVerdict
+  reasonCode: string
+  recommendation: MoonBitPreferenceReplayRecommendation
+  confidence: number
+}
+
 export type MoonBitInboxPushCandidate = {
   id: string
   priority: string
@@ -278,6 +310,7 @@ type MoonBitConstraintBridge = {
   evaluatePatrolPolicyVersions: (inputJson: string) => string
   evaluatePatrolExperiment: (inputJson: string) => string
   scorePreferenceEvidence: (inputJson: string) => string
+  evaluatePreferenceReplay: (inputJson: string) => string
 }
 
 declare global {
@@ -928,6 +961,68 @@ export function scorePersonalPreferenceEvidenceWithMoonBit(
       needsClarification: record.needsClarification,
     }
   })
+}
+
+const PREFERENCE_REPLAY_VERDICTS: readonly MoonBitPreferenceReplayVerdict[] = [
+  'promising',
+  'not_beneficial',
+  'inconclusive',
+  'insufficient',
+]
+
+const PREFERENCE_REPLAY_RECOMMENDATIONS: readonly MoonBitPreferenceReplayRecommendation[] = [
+  'suggest',
+  'clarify',
+  'hold',
+]
+
+export function evaluatePersonalPreferenceReplayWithMoonBit(
+  input: MoonBitPreferenceReplayInput
+): MoonBitPreferenceReplayEvaluation {
+  const output = getMoonBitBridge().evaluatePreferenceReplay(JSON.stringify(input))
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('MoonBit personal runtime returned invalid preference replay evaluation')
+  }
+  const record = parsed as Record<string, unknown>
+  const numericFields = [
+    'judgedDays',
+    'matchedDays',
+    'mismatchDays',
+    'policyEstimatedRate',
+    'baselineActualRate',
+    'uplift',
+    'lowerBound',
+    'upperBound',
+    'confidence',
+  ] as const
+  if (
+    typeof record.policyKind !== 'string'
+    || typeof record.reasonCode !== 'string'
+    || !(PREFERENCE_REPLAY_VERDICTS as readonly string[]).includes(String(record.verdict))
+    || !(PREFERENCE_REPLAY_RECOMMENDATIONS as readonly string[]).includes(
+      String(record.recommendation)
+    )
+    || numericFields.some((field) => !Number.isFinite(Number(record[field])))
+  ) {
+    throw new Error('MoonBit personal runtime returned invalid preference replay fields')
+  }
+  const clampPercent = (value: number) => Math.min(100, Math.max(0, Math.round(value)))
+  return {
+    policyKind: record.policyKind,
+    judgedDays: Math.max(0, Math.round(Number(record.judgedDays))),
+    matchedDays: Math.max(0, Math.round(Number(record.matchedDays))),
+    mismatchDays: Math.max(0, Math.round(Number(record.mismatchDays))),
+    policyEstimatedRate: clampPercent(Number(record.policyEstimatedRate)),
+    baselineActualRate: clampPercent(Number(record.baselineActualRate)),
+    uplift: Math.round(Number(record.uplift)),
+    lowerBound: Math.round(Number(record.lowerBound)),
+    upperBound: Math.round(Number(record.upperBound)),
+    verdict: record.verdict as MoonBitPreferenceReplayVerdict,
+    reasonCode: record.reasonCode,
+    recommendation: record.recommendation as MoonBitPreferenceReplayRecommendation,
+    confidence: clampPercent(Number(record.confidence)),
+  }
 }
 
 const INBOX_PATROL_PRIORITY_VALUES: readonly InboxPatrolPriority[] = [

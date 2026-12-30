@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   personalGoalFindMany: vi.fn(),
   personalInboxFindMany: vi.fn(),
   buildPersonalPreferenceMemory: vi.fn(),
+  buildPersonalPreferenceReplay: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -24,6 +25,9 @@ vi.mock('@/lib/db', () => ({
 }))
 vi.mock('@/lib/personal-preference-memory', () => ({
   buildPersonalPreferenceMemory: mocks.buildPersonalPreferenceMemory,
+}))
+vi.mock('@/lib/personal-preference-replay', () => ({
+  buildPersonalPreferenceReplay: mocks.buildPersonalPreferenceReplay,
 }))
 
 import { buildPersonalBrief, buildPersonalContext } from '@/lib/personal-agent'
@@ -131,6 +135,34 @@ describe('personal agent brief', () => {
         confidence: 69,
       }],
     })
+    mocks.buildPersonalPreferenceReplay.mockResolvedValue({
+      generatedAt: now.toISOString(),
+      windowDays: 30,
+      totalJudgedDays: 11,
+      summary: '离线回放覆盖 1 个偏好维度：0 项显示正向收益，1 项未显示收益；影子执行 2 次，一致率 50%',
+      shadow: { runs: 2, judged: 2, agreement: 1, diverged: 1, agreementRate: 50 },
+      replays: [{
+        kind: 'density',
+        label: '计划密度',
+        candidate: 'detailed',
+        candidateLabel: '详细',
+        totalJudgedDays: 11,
+        coverage: 100,
+        judgedDays: 11,
+        matchedDays: 3,
+        mismatchDays: 8,
+        policyEstimatedRate: 53,
+        baselineActualRate: 82,
+        uplift: -29,
+        lowerBound: -40,
+        upperBound: -18,
+        verdict: 'not_beneficial',
+        reasonCode: 'negative_uplift',
+        recommendation: 'hold',
+        confidence: 87,
+        statement: '离线回放 11 个判定日（覆盖 100%）：按「详细」估计完成率 53%，实际 82%，变化 -29 个百分点（95% 区间 -40..-18），未显示收益，暂不建议自动调整',
+      }],
+    })
   })
 
   it('builds a prioritized personal brief from isolated agent data', async () => {
@@ -182,6 +214,9 @@ describe('personal agent brief', () => {
     expect(context).toContain('[plan_density/positive/置信度 69%/样本 4]')
     expect(context).toContain('待澄清（与当前请求相关时先问用户确认）')
     expect(context).toContain('是否希望把「标准」设为默认密度？')
+    expect(context).toContain('偏好回放门控（离线回放与影子执行的自主度约束）')
+    expect(context).toContain('[density/not_beneficial/hold]')
+    expect(context).toContain('影子执行 2 次，与已投递配置一致率 50%')
     expect(context).toContain('必须先请求用户确认')
   })
 })

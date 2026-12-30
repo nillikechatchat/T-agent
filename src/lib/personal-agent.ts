@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { buildPersonalPreferenceMemory } from '@/lib/personal-preference-memory'
+import { buildPersonalPreferenceReplay } from '@/lib/personal-preference-replay'
 
 export interface PersonalBriefItem {
   id: string
@@ -242,6 +243,11 @@ export async function buildPersonalContext(
     }),
     buildPersonalPreferenceMemory(agentId, { now, windowDays: 30 }).catch(() => null),
   ])
+  const preferenceReplay = await buildPersonalPreferenceReplay(agentId, {
+    now,
+    windowDays: 30,
+    memory: preferenceMemory,
+  }).catch(() => null)
 
   const lines: string[] = ['## Personal Agent 当前状态（实时，按需使用，不要逐条复述）']
   lines.push(`### 今日简报（窗口 ${brief.windowHours} 小时）`)
@@ -278,6 +284,20 @@ export async function buildPersonalContext(
       lines.push('### 待澄清（与当前请求相关时先问用户确认）')
       for (const clarification of preferenceMemory.clarifications.slice(0, 2)) {
         lines.push(`- ${clarification.question}（${clarification.reason}）`)
+      }
+    }
+  }
+  if (preferenceReplay && preferenceReplay.replays.length > 0) {
+    const hints = preferenceReplay.replays.filter(
+      (entry) => entry.verdict !== 'insufficient' && entry.recommendation !== 'suggest'
+    )
+    if (hints.length > 0) {
+      lines.push('### 偏好回放门控（离线回放与影子执行的自主度约束）')
+      for (const entry of hints.slice(0, 2)) {
+        lines.push(`- [${entry.kind}/${entry.verdict}/${entry.recommendation}] ${entry.statement}`)
+      }
+      if (preferenceReplay.shadow.runs > 0) {
+        lines.push(`- 影子执行 ${preferenceReplay.shadow.runs} 次，与已投递配置一致率 ${preferenceReplay.shadow.agreementRate}%`)
       }
     }
   }

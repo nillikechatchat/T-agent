@@ -114,6 +114,7 @@ function mockInsights(options: {
   riskLevel?: 'none' | 'watch' | 'risk'
   message?: string
   preferenceMemory?: unknown
+  preferenceReplay?: unknown
 } = {}) {
   const insights = {
     dailyPlan: {
@@ -167,6 +168,7 @@ function mockInsights(options: {
       },
     },
     ...(options.preferenceMemory ? { preferenceMemory: options.preferenceMemory } : {}),
+    ...(options.preferenceReplay ? { preferenceReplay: options.preferenceReplay } : {}),
   }
   mocks.buildPersonalInsights.mockResolvedValue(insights)
   return insights
@@ -233,6 +235,38 @@ function preferenceMemory(signals: Array<Record<string, unknown>>) {
       ...signal,
     })),
     clarifications: [],
+  }
+}
+
+function replayReport(kind: 'density' | 'focus', overrides: Record<string, unknown> = {}) {
+  return {
+    generatedAt: now.toISOString(),
+    windowDays: 30,
+    totalJudgedDays: 12,
+    summary: '离线回放覆盖 1 个偏好维度：1 项显示正向收益，0 项未显示收益',
+    shadow: { runs: 3, judged: 3, agreement: 2, diverged: 1, agreementRate: 67 },
+    replays: [{
+      kind,
+      label: kind === 'density' ? '计划密度' : '专注时长',
+      candidate: 'concise',
+      candidateLabel: '精简',
+      totalJudgedDays: 12,
+      coverage: 83,
+      judgedDays: 10,
+      matchedDays: 2,
+      mismatchDays: 8,
+      policyEstimatedRate: 80,
+      baselineActualRate: 60,
+      uplift: 20,
+      lowerBound: 6,
+      upperBound: 34,
+      verdict: 'promising',
+      reasonCode: 'positive_uplift',
+      recommendation: 'suggest',
+      confidence: 82,
+      statement: '离线回放 10 个判定日（覆盖 83%）：按「精简」估计完成率 80%，实际 60%，提升 +20 个百分点（95% 区间 +6..+34），建议继续推荐',
+      ...overrides,
+    }],
   }
 }
 
@@ -347,6 +381,7 @@ describe('personal next actions', () => {
       preferenceMemory: preferenceMemory([
         { id: 'density:concise', suggestion: { density: 'concise' } },
       ]),
+      preferenceReplay: replayReport('density'),
     })
 
     const plan = await buildPersonalActions('agent-1', { now })
@@ -360,13 +395,46 @@ describe('personal next actions', () => {
       endpoint: '/api/agents/agent-1/personal/daily-plan/prefs',
     }))
     expect(action?.detail).toContain('最近「精简」计划完成率 100%')
+    expect(action?.detail).toContain('离线回放：离线回放 10 个判定日')
     expect(action?.body).toEqual({
       ...dailyConfig(),
       density: 'concise',
       focusMinutes: 50,
       preferenceSignalIds: ['density:concise'],
       planConfidence: 69,
+      replay: [expect.objectContaining({
+        kind: 'density',
+        verdict: 'promising',
+        recommendation: 'suggest',
+        uplift: 20,
+        lowerBound: 6,
+        upperBound: 34,
+        judgedDays: 10,
+        confidence: 82,
+      })],
     })
+  })
+
+  it('suppresses preference adjustments when offline replay recommends holding', async () => {
+    mockInsights({
+      preferenceMemory: preferenceMemory([
+        { id: 'density:concise', suggestion: { density: 'concise' } },
+      ]),
+      preferenceReplay: replayReport('density', {
+        verdict: 'not_beneficial',
+        reasonCode: 'negative_uplift',
+        recommendation: 'hold',
+        uplift: -29,
+        lowerBound: -40,
+        upperBound: -18,
+        confidence: 87,
+        statement: '离线回放 10 个判定日：按「精简」估计完成率 53%，实际 82%，未显示收益，暂不建议自动调整',
+      }),
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+
+    expect(plan.actions.some((action) => action.kind === 'daily_plan_preference')).toBe(false)
   })
 
   it('ignores low-confidence or non-positive preference signals', async () => {
@@ -1309,6 +1377,7 @@ describe('personal next actions', () => {
       preferenceMemory: preferenceMemory([
         { id: 'density:concise', suggestion: { density: 'concise' } },
       ]),
+      preferenceReplay: replayReport('density'),
     })
 
     const outcome = await executePersonalAction(
@@ -1338,6 +1407,13 @@ describe('personal next actions', () => {
         to: { density: 'concise', focusMinutes: 50 },
         signalIds: ['density:concise'],
         planConfidence: 69,
+        replay: [expect.objectContaining({
+          kind: 'density',
+          verdict: 'promising',
+          recommendation: 'suggest',
+          uplift: 20,
+          lowerBound: 6,
+        })],
       }),
     }))
   })

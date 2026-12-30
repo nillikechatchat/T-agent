@@ -25,6 +25,10 @@ import {
   buildPersonalPreferenceMemory,
   type PersonalPreferenceMemory,
 } from '@/lib/personal-preference-memory'
+import {
+  buildPersonalPreferenceReplay,
+  type PreferenceReplayReport,
+} from '@/lib/personal-preference-replay'
 
 export interface DailyPlanTrendEntry {
   dateKey: string
@@ -122,6 +126,7 @@ export interface PersonalInsights {
     }>
   }
   preferenceMemory?: PersonalPreferenceMemory
+  preferenceReplay?: PreferenceReplayReport
   insights: string[]
 }
 
@@ -425,6 +430,11 @@ export async function buildPersonalInsights(
     windowDays: Math.max(windowDays, 30),
     patrolHistory,
   }).catch(() => null)
+  const preferenceReplay = await buildPersonalPreferenceReplay(agentId, {
+    now,
+    windowDays: Math.max(windowDays, 30),
+    memory: preferenceMemory,
+  }).catch(() => null)
   const patrolPolicy = patrolOverview?.policy ?? { ...DEFAULT_INBOX_PATROL_POLICY }
   const policyHistory = patrolOverview?.policyHistory ?? []
   const patrolRuns = patrolHistory.filter((entry) => {
@@ -697,6 +707,7 @@ export async function buildPersonalInsights(
     patrol,
     flywheel,
     ...(preferenceMemory ? { preferenceMemory } : {}),
+    ...(preferenceReplay ? { preferenceReplay } : {}),
     insights: derivePersonalInsights({
       dailyPlan: trend,
       inbox,

@@ -226,6 +226,12 @@ describe('personal daily plan delivery', () => {
         reason: '最近「标准」计划完成率 75%（3/4）（置信度 69%）',
         confidence: 69,
       },
+      preferenceShadow: {
+        policyDensity: 'standard',
+        policyFocusMinutes: 50,
+        diverged: false,
+        signalIds: ['density:standard', 'focus:50'],
+      },
       focusBlockCount: 1,
       briefAttentionCount: 2,
     })

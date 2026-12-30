@@ -373,6 +373,12 @@ describe('personal insights', () => {
       signal.kind === 'plan_density' && signal.status === 'mixed'
     ))).toBe(true)
     expect(insights.preferenceMemory?.clarifications.length).toBeGreaterThan(0)
+    expect(insights.preferenceReplay).toBeDefined()
+    expect(insights.preferenceReplay?.replays).toHaveLength(2)
+    expect(insights.preferenceReplay?.replays.every((entry) => (
+      entry.verdict === 'insufficient'
+    ))).toBe(true)
+    expect(insights.preferenceReplay?.shadow.runs).toBe(0)
     expect(mocks.candidateFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { agentId: 'agent-1', status: 'pending' },
       take: 5,

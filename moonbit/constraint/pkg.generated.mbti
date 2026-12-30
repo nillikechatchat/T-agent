@@ -45,6 +45,8 @@ pub fn evaluatePersonalPatrolExperiment(PersonalPatrolExperimentInput) -> Person
 
 pub fn evaluatePersonalPatrolPolicyVersions(PersonalPatrolPolicyVersionInput) -> PersonalPatrolPolicyVersionEvaluation
 
+pub fn evaluatePersonalPreferenceReplay(PersonalPreferenceReplayInput) -> PersonalPreferenceReplayEvaluation
+
 pub fn isLegalTransition(AgentRunState, AgentRunState) -> Bool
 
 pub fn newStateMachine(initialState? : AgentRunState, maxTransitions? : Int32) -> StateMachine
@@ -385,6 +387,30 @@ pub(all) struct PersonalPreferenceEvidenceScore {
   confidence : Int32
   status : String
   needsClarification : Bool
+}
+
+pub(all) struct PersonalPreferenceReplayEvaluation {
+  policyKind : String
+  judgedDays : Int32
+  matchedDays : Int32
+  mismatchDays : Int32
+  policyEstimatedRate : Int32
+  baselineActualRate : Int32
+  uplift : Int32
+  lowerBound : Int32
+  upperBound : Int32
+  verdict : String
+  reasonCode : String
+  recommendation : String
+  confidence : Int32
+}
+
+pub(all) struct PersonalPreferenceReplayInput {
+  policyKind : String
+  policyScores : Array[Int32]
+  baselineScores : Array[Int32]
+  matchedDays : Int32
+  mismatchDays : Int32
 }
 
 pub(all) struct PersonalTriagePushItem {

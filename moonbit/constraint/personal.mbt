@@ -1343,3 +1343,168 @@ pub fn scorePersonalPreferenceEvidence(
   }
   scores
 }
+
+///|
+pub(all) struct PersonalPreferenceReplayInput {
+  policyKind : String
+  policyScores : Array[Int32]
+  baselineScores : Array[Int32]
+  matchedDays : Int32
+  mismatchDays : Int32
+}
+
+///|
+pub(all) struct PersonalPreferenceReplayEvaluation {
+  policyKind : String
+  judgedDays : Int32
+  matchedDays : Int32
+  mismatchDays : Int32
+  policyEstimatedRate : Int32
+  baselineActualRate : Int32
+  uplift : Int32
+  lowerBound : Int32
+  upperBound : Int32
+  verdict : String
+  reasonCode : String
+  recommendation : String
+  confidence : Int32
+}
+
+///|
+fn sqrtDouble(value : Double) -> Double {
+  if value <= 0.0 {
+    return 0.0
+  }
+  let mut guess = if value >= 1.0 {
+    value
+  } else {
+    1.0
+  }
+  for _ in 0..<24 {
+    guess = (guess + value / guess) / 2.0
+  }
+  guess
+}
+
+///|
+fn roundDoubleToInt(value : Double) -> Int32 {
+  if value >= 0.0 {
+    (value + 0.5).to_int()
+  } else {
+    -((-value + 0.5).to_int())
+  }
+}
+
+///|
+fn divRound(numerator : Int32, denominator : Int32) -> Int32 {
+  if denominator <= 0 {
+    0
+  } else if numerator >= 0 {
+    (numerator + denominator / 2) / denominator
+  } else {
+    -((-numerator + denominator / 2) / denominator)
+  }
+}
+
+///|
+pub fn evaluatePersonalPreferenceReplay(
+  input : PersonalPreferenceReplayInput,
+) -> PersonalPreferenceReplayEvaluation {
+  let rawLength = if input.policyScores.length() < input.baselineScores.length() {
+    input.policyScores.length()
+  } else {
+    input.baselineScores.length()
+  }
+  let judgedDays = if rawLength > 120 {
+    120
+  } else {
+    rawLength
+  }
+  let matchedDays = clampInt(input.matchedDays, 0, judgedDays)
+  let mismatchDays = clampInt(input.mismatchDays, 0, judgedDays)
+  let mut sumPolicy = 0
+  let mut sumBaseline = 0
+  let mut sumDiff = 0
+  let mut sumDiffSq = 0.0
+  for index in 0..<judgedDays {
+    let policy = clampInt(input.policyScores[index], 0, 100)
+    let baseline = clampInt(input.baselineScores[index], 0, 100)
+    let diff = policy - baseline
+    sumPolicy += policy
+    sumBaseline += baseline
+    sumDiff += diff
+    sumDiffSq += diff.to_double() * diff.to_double()
+  }
+  let policyEstimatedRate = divRound(sumPolicy, judgedDays)
+  let baselineActualRate = divRound(sumBaseline, judgedDays)
+  let uplift = divRound(sumDiff, judgedDays)
+  let meanDiff = if judgedDays == 0 {
+    0.0
+  } else {
+    sumDiff.to_double() / judgedDays.to_double()
+  }
+  let variance = if judgedDays > 1 {
+    let centered = sumDiffSq - judgedDays.to_double() * meanDiff * meanDiff
+    if centered < 0.0 {
+      0.0
+    } else {
+      centered / (judgedDays - 1).to_double()
+    }
+  } else {
+    0.0
+  }
+  let standardError = sqrtDouble(variance / judgedDays.to_double())
+  let margin = roundDoubleToInt(1.96 * standardError)
+  let lowerBound = uplift - margin
+  let upperBound = uplift + margin
+  let mut verdict = "insufficient"
+  let mut reasonCode = "insufficient_samples"
+  let mut recommendation = "suggest"
+  let mut confidence = clampInt(30 + judgedDays * 3, 30, 50)
+  if judgedDays >= 8 {
+    if matchedDays < 2 || mismatchDays < 2 {
+      reasonCode = "insufficient_contrast"
+    } else {
+      let sampleConfidence = clampInt(50 + judgedDays * 2, 50, 75)
+      if lowerBound >= 3 {
+        verdict = "promising"
+        reasonCode = "positive_uplift"
+        recommendation = "suggest"
+        confidence = clampInt(
+          sampleConfidence + clampInt(lowerBound, 0, 15),
+          55,
+          92,
+        )
+      } else if upperBound <= -3 {
+        verdict = "not_beneficial"
+        reasonCode = "negative_uplift"
+        recommendation = "hold"
+        confidence = clampInt(
+          sampleConfidence + clampInt(-upperBound, 0, 15),
+          55,
+          90,
+        )
+      } else {
+        verdict = "inconclusive"
+        reasonCode = "uncertain_uplift"
+        recommendation = "clarify"
+        confidence = clampInt(sampleConfidence - 10, 40, 60)
+      }
+    }
+  }
+  {
+    policyKind: input.policyKind,
+    judgedDays,
+    matchedDays,
+    mismatchDays,
+    policyEstimatedRate,
+    baselineActualRate,
+    uplift,
+    lowerBound,
+    upperBound,
+    verdict,
+    reasonCode,
+    recommendation,
+    confidence,
+  }
+}

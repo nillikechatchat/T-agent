@@ -386,23 +386,37 @@ export async function buildPersonalActions(
 
   if (dailyConfig) {
     const hasDensityAction = actions.some((action) => action.kind === 'daily_plan_density')
+    const densityReplay = insights.preferenceReplay?.replays.find(
+      (entry) => entry.kind === 'density'
+    ) ?? null
+    const focusReplay = insights.preferenceReplay?.replays.find(
+      (entry) => entry.kind === 'focus'
+    ) ?? null
     const preferenceSignals = (insights.preferenceMemory?.signals ?? []).filter((signal) => (
       (signal.kind === 'plan_density' || signal.kind === 'plan_focus')
       && signal.status === 'positive'
       && signal.confidence >= 60
     ))
-    const densitySignal = hasDensityAction
+    const densitySignal = hasDensityAction || densityReplay?.recommendation === 'hold'
       ? undefined
       : preferenceSignals.find((signal) => (
           signal.suggestion?.density && signal.suggestion.density !== dailyConfig.density
         ))
-    const focusSignal = preferenceSignals.find((signal) => (
-      typeof signal.suggestion?.focusMinutes === 'number'
-      && signal.suggestion.focusMinutes !== dailyConfig.focusMinutes
-    ))
+    const focusSignal = focusReplay?.recommendation === 'hold'
+      ? undefined
+      : preferenceSignals.find((signal) => (
+          typeof signal.suggestion?.focusMinutes === 'number'
+          && signal.suggestion.focusMinutes !== dailyConfig.focusMinutes
+        ))
     if (densitySignal || focusSignal) {
       const usedSignals = [densitySignal, focusSignal]
         .filter((signal): signal is NonNullable<typeof signal> => Boolean(signal))
+      const replayEntries = [densitySignal ? densityReplay : null, focusSignal ? focusReplay : null]
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      const replayNote = replayEntries
+        .filter((entry) => entry.verdict !== 'insufficient')
+        .map((entry) => `离线回放：${entry.statement}。`)
+        .join('')
       const nextDensity = densitySignal?.suggestion?.density ?? dailyConfig.density
       const nextFocusMinutes = focusSignal?.suggestion?.focusMinutes ?? dailyConfig.focusMinutes
       const minConfidence = Math.min(...usedSignals.map((signal) => signal.confidence))
@@ -414,7 +428,7 @@ export async function buildPersonalActions(
         key: `daily_plan_preference:${nextDensity}:${nextFocusMinutes}`,
         kind: 'daily_plan_preference',
         title: '按偏好证据调整每日计划',
-        detail: `依据 ${usedSignals.length} 条偏好信号（最低置信度 ${minConfidence}%）：${usedSignals.map((signal) => signal.statement).join('；')}。调整：${changes.join('，')}。`,
+        detail: `依据 ${usedSignals.length} 条偏好信号（最低置信度 ${minConfidence}%）：${usedSignals.map((signal) => signal.statement).join('；')}。${replayNote}调整：${changes.join('，')}。`,
         priority: 'medium',
         method: 'PUT',
         endpoint: `/api/agents/${agentId}/personal/daily-plan/prefs`,
@@ -424,6 +438,16 @@ export async function buildPersonalActions(
           focusMinutes: nextFocusMinutes,
           preferenceSignalIds: usedSignals.map((signal) => signal.id),
           planConfidence: minConfidence,
+          replay: replayEntries.map((entry) => ({
+            kind: entry.kind,
+            verdict: entry.verdict,
+            recommendation: entry.recommendation,
+            uplift: entry.uplift,
+            lowerBound: entry.lowerBound,
+            upperBound: entry.upperBound,
+            judgedDays: entry.judgedDays,
+            confidence: entry.confidence,
+          })),
         },
         target: {},
       })
@@ -857,6 +881,7 @@ export async function executePersonalAction(
         to: { density: saved.density, focusMinutes: saved.focusMinutes },
         signalIds,
         planConfidence,
+        replay: Array.isArray(action.body.replay) ? action.body.replay : [],
       },
     }).catch(() => {})
     return { ok: true, actionId, kind: action.kind, result: { config: saved } }
