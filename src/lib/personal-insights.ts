@@ -10,6 +10,23 @@ export interface DailyPlanTrendEntry {
   adaptationReason: string
 }
 
+export interface WeeklyPlanBucket {
+  startDate: string
+  endDate: string
+  delivered: number
+  done: number
+  skipped: number
+  completionRate: number
+}
+
+export interface WeeklyPlanComparison {
+  current: WeeklyPlanBucket
+  previous: WeeklyPlanBucket
+  completionRateDelta: number
+  riskLevel: 'none' | 'watch' | 'risk'
+  message: string
+}
+
 export interface PersonalInsights {
   agentId: string
   generatedAt: string
@@ -22,6 +39,7 @@ export interface PersonalInsights {
     trend: DailyPlanTrendEntry[]
     adaptations: Array<{ dateKey: string; reason: string; density: string }>
   }
+  weekly: WeeklyPlanComparison
   inbox: {
     total: number
     pending: number
@@ -77,8 +95,10 @@ export function derivePersonalInsights(input: {
   goals: PersonalInsights['goals']
   schedule: PersonalInsights['schedule']
   flywheel: PersonalInsights['flywheel']
+  weeklyMessage?: string
 }): string[] {
   const lines: string[] = []
+  if (input.weeklyMessage) lines.push(input.weeklyMessage)
   const judged = input.dailyPlan.filter((entry) => entry.outcome !== 'pending').length
   if (judged > 0) {
     const done = input.dailyPlan.filter((entry) => entry.outcome === 'done').length
@@ -106,6 +126,55 @@ export function derivePersonalInsights(input: {
   return lines.slice(0, 6)
 }
 
+function summarizeWeek(days: DailyPlanTrendEntry[]): WeeklyPlanBucket {
+  const delivered = days.filter((day) => day.delivered).length
+  const done = days.filter((day) => day.outcome === 'done').length
+  const skipped = days.filter((day) => day.outcome === 'skip').length
+  const judged = done + skipped
+  return {
+    startDate: days[0]?.dateKey ?? '',
+    endDate: days[days.length - 1]?.dateKey ?? '',
+    delivered,
+    done,
+    skipped,
+    completionRate: judged === 0 ? 0 : Math.round((done / judged) * 100),
+  }
+}
+
+/**
+ * 对比最近 7 天与之前 7 天的每日计划完成率：
+ * 样本充足时，较上周下降 >= 20 个百分点判为 risk，小幅下降判为 watch；
+ * 本周完成率低于 50% 且至少有 3 次判定也会标记 risk。
+ */
+export function compareWeeklyPlanProgress(days: DailyPlanTrendEntry[]): WeeklyPlanComparison {
+  const ordered = [...days].sort((left, right) => left.dateKey.localeCompare(right.dateKey)).slice(-14)
+  const currentDays = ordered.slice(-7)
+  const previousDays = ordered.slice(0, Math.max(0, ordered.length - 7))
+  const current = summarizeWeek(currentDays)
+  const previous = summarizeWeek(previousDays)
+  const currentJudged = current.done + current.skipped
+  const previousJudged = previous.done + previous.skipped
+  const completionRateDelta = currentJudged > 0 && previousJudged > 0
+    ? current.completionRate - previous.completionRate
+    : 0
+  let riskLevel: WeeklyPlanComparison['riskLevel'] = 'none'
+  let message = ''
+  if (currentJudged >= 2 && previousJudged >= 2) {
+    if (completionRateDelta <= -20) {
+      riskLevel = 'risk'
+      message = `本周每日计划完成率 ${current.completionRate}%，较上周下降 ${Math.abs(completionRateDelta)} 个百分点，建议降低密度或缩短专注时长`
+    } else if (completionRateDelta < 0) {
+      riskLevel = 'watch'
+      message = `本周每日计划完成率 ${current.completionRate}%，较上周下降 ${Math.abs(completionRateDelta)} 个百分点，继续观察`
+    }
+  }
+  if (riskLevel !== 'risk' && currentJudged >= 3 && current.completionRate < 50) {
+    riskLevel = 'risk'
+    message = `本周每日计划完成率仅 ${current.completionRate}%，低于 50%，建议降低密度或缩短专注时长`
+  }
+  return { current, previous, completionRateDelta, riskLevel, message }
+}
+
 function readJsonObject(raw: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(raw)
@@ -122,6 +191,7 @@ export async function buildPersonalInsights(
   const now = options.now ?? new Date()
   const windowDays = Math.min(90, Math.max(1, Math.floor(options.windowDays ?? 14)))
   const windowStart = new Date(now.getTime() - windowDays * 86_400_000)
+  const planLookbackStart = new Date(now.getTime() - Math.max(windowDays, 14) * 86_400_000)
   const trendDays = Math.min(windowDays, 7)
   const todayKeys: string[] = []
   for (let offset = trendDays - 1; offset >= 0; offset -= 1) {
@@ -135,7 +205,7 @@ export async function buildPersonalInsights(
         agentId,
         source: 'manual',
         externalId: { startsWith: 'daily-plan:' },
-        createdAt: { gte: windowStart },
+        createdAt: { gte: planLookbackStart },
       },
       orderBy: { createdAt: 'desc' },
       take: 120,
@@ -217,6 +287,20 @@ export async function buildPersonalInsights(
     focusMinutes: null,
     adaptationReason: '',
   })
+  const comparisonDays: DailyPlanTrendEntry[] = []
+  for (let offset = 13; offset >= 0; offset -= 1) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset)
+    const dateKey = localDateKey(day)
+    comparisonDays.push(planByDate.get(dateKey) ?? {
+      dateKey,
+      delivered: false,
+      outcome: 'pending',
+      density: '',
+      focusMinutes: null,
+      adaptationReason: '',
+    })
+  }
+  const weekly = compareWeeklyPlanProgress(comparisonDays)
   const done = trend.filter((entry) => entry.outcome === 'done').length
   const skipped = trend.filter((entry) => entry.outcome === 'skip').length
   const judged = done + skipped
@@ -259,6 +343,7 @@ export async function buildPersonalInsights(
       trend,
       adaptations: adaptations.slice(0, 7),
     },
+    weekly,
     inbox,
     goals,
     schedule,
@@ -269,6 +354,7 @@ export async function buildPersonalInsights(
       goals,
       schedule,
       flywheel,
+      weeklyMessage: weekly.riskLevel === 'none' ? undefined : weekly.message,
     }),
   }
 }

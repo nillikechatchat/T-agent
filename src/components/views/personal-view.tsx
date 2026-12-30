@@ -289,6 +289,27 @@ interface ScheduleMuteEntry {
 interface PersonalInsights {
   generatedAt: string
   windowDays: number
+  weekly: {
+    current: {
+      startDate: string
+      endDate: string
+      delivered: number
+      done: number
+      skipped: number
+      completionRate: number
+    }
+    previous: {
+      startDate: string
+      endDate: string
+      delivered: number
+      done: number
+      skipped: number
+      completionRate: number
+    }
+    completionRateDelta: number
+    riskLevel: 'none' | 'watch' | 'risk'
+    message: string
+  }
   dailyPlan: {
     delivered: number
     done: number
@@ -1458,6 +1479,31 @@ export function PersonalView() {
                   </div>
                 ))}
               </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <Badge
+                  variant={insights.weekly.riskLevel === 'risk' ? 'destructive' : 'outline'}
+                  className={cn(
+                    'h-4 px-1.5 text-[9px]',
+                    insights.weekly.riskLevel === 'watch' && 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+                  )}
+                >
+                  {insights.weekly.riskLevel === 'risk'
+                    ? '完成率风险'
+                    : insights.weekly.riskLevel === 'watch'
+                      ? '需要关注'
+                      : '走势平稳'}
+                </Badge>
+                <span className="text-muted-foreground">
+                  本周完成率 {insights.weekly.current.completionRate}%（完成 {insights.weekly.current.done} / 跳过 {insights.weekly.current.skipped}）
+                  · 上周 {insights.weekly.previous.completionRate}%
+                  {insights.weekly.current.done + insights.weekly.current.skipped > 0
+                    && insights.weekly.previous.done + insights.weekly.previous.skipped > 0
+                    && ` · 变化 ${insights.weekly.completionRateDelta > 0 ? '+' : ''}${insights.weekly.completionRateDelta} 个百分点`}
+                </span>
+              </div>
+              {insights.weekly.message && (
+                <p className="text-[11px] text-amber-600 dark:text-amber-400">{insights.weekly.message}</p>
+              )}
               <ul className="space-y-1">
                 {insights.insights.map((line) => (
                   <li key={line} className="flex items-start gap-1.5 text-xs text-muted-foreground">

@@ -29,7 +29,11 @@ vi.mock('@/lib/personal-schedule-mutes', () => ({
   resolveActiveScheduleMutes: mocks.resolveActiveScheduleMutes,
 }))
 
-import { buildPersonalInsights, derivePersonalInsights } from '@/lib/personal-insights'
+import {
+  buildPersonalInsights,
+  compareWeeklyPlanProgress,
+  derivePersonalInsights,
+} from '@/lib/personal-insights'
 
 const now = new Date(2026, 11, 30, 9, 0, 0)
 
@@ -111,6 +115,24 @@ describe('personal insights', () => {
     expect(insights.dailyPlan.adaptations).toEqual([
       { dateKey: '2026-12-27', reason: 'skip_streak', density: 'standard' },
     ])
+    expect(insights.weekly.current).toEqual({
+      startDate: '2026-12-24',
+      endDate: '2026-12-30',
+      delivered: 4,
+      done: 2,
+      skipped: 1,
+      completionRate: 67,
+    })
+    expect(insights.weekly.previous).toEqual({
+      startDate: '2026-12-17',
+      endDate: '2026-12-23',
+      delivered: 0,
+      done: 0,
+      skipped: 0,
+      completionRate: 0,
+    })
+    expect(insights.weekly.riskLevel).toBe('none')
+    expect(insights.weekly.completionRateDelta).toBe(0)
     expect(insights.inbox).toEqual({
       total: 15,
       pending: 3,
@@ -196,5 +218,70 @@ describe('personal insights', () => {
       flywheel: { pendingCandidates: 0, byCategory: [], recent: [] },
     })
     expect(empty[0]).toContain('数据飞轮还在收集样本')
+  })
+
+  it('flags a weekly completion-rate drop and surfaces the warning first', async () => {
+    mocks.inboxFindMany.mockResolvedValue([
+      planItem('2026-12-28', 'skip'),
+      planItem('2026-12-27', 'skip'),
+      planItem('2026-12-26', 'skip'),
+      planItem('2026-12-20', 'done'),
+      planItem('2026-12-19', 'done'),
+      planItem('2026-12-18', 'done'),
+    ])
+
+    const insights = await buildPersonalInsights('agent-1', { now, windowDays: 14 })
+
+    expect(insights.weekly.current.completionRate).toBe(0)
+    expect(insights.weekly.previous.completionRate).toBe(100)
+    expect(insights.weekly.completionRateDelta).toBe(-100)
+    expect(insights.weekly.riskLevel).toBe('risk')
+    expect(insights.weekly.message).toContain('较上周下降 100 个百分点')
+    expect(insights.insights[0]).toBe(insights.weekly.message)
+  })
+
+  it('compares weekly buckets with watch and low-rate rules', () => {
+    const day = (dateKey: string, outcome: 'done' | 'skip' | 'pending'): {
+      dateKey: string
+      delivered: boolean
+      outcome: 'done' | 'skip' | 'pending'
+      density: string
+      focusMinutes: number | null
+      adaptationReason: string
+    } => ({
+      dateKey,
+      delivered: outcome !== 'pending',
+      outcome,
+      density: 'standard',
+      focusMinutes: 50,
+      adaptationReason: '',
+    })
+
+    const previousWeek = ['17', '18', '19', '20', '21', '22', '23'].map((d) => day(`2026-12-${d}`, 'done'))
+    const currentWeek = ['24', '25', '26', '27', '28', '29'].map((d) => day(`2026-12-${d}`, 'done'))
+      .concat([day('2026-12-30', 'skip')])
+
+    const watch = compareWeeklyPlanProgress([...previousWeek, ...currentWeek])
+    expect(watch.previous.completionRate).toBe(100)
+    expect(watch.current.completionRate).toBe(86)
+    expect(watch.completionRateDelta).toBe(-14)
+    expect(watch.riskLevel).toBe('watch')
+
+    const riskWeek = ['24', '25', '26', '27', '28'].map((d) => day(`2026-12-${d}`, 'done'))
+      .concat([day('2026-12-29', 'skip'), day('2026-12-30', 'skip')])
+    const risk = compareWeeklyPlanProgress([...previousWeek, ...riskWeek])
+    expect(risk.current.completionRate).toBe(71)
+    expect(risk.completionRateDelta).toBe(-29)
+    expect(risk.riskLevel).toBe('risk')
+
+    const lowRate = compareWeeklyPlanProgress([
+      day('2026-12-25', 'done'), day('2026-12-26', 'skip'), day('2026-12-27', 'skip'),
+    ])
+    expect(lowRate.riskLevel).toBe('risk')
+    expect(lowRate.message).toContain('低于 50%')
+
+    const sparse = compareWeeklyPlanProgress([day('2026-12-30', 'skip')])
+    expect(sparse.riskLevel).toBe('none')
+    expect(sparse.message).toBe('')
   })
 })
