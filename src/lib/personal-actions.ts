@@ -221,6 +221,8 @@ export async function buildPersonalActions(
       endpoint: `/api/agents/${agentId}/personal/inbox/patrol/policy`,
       body: {
         minPriority: policyRecommendation.minPriority,
+        autoArchive: policyRecommendation.autoArchive,
+        autoTask: policyRecommendation.autoTask,
       },
       target: {},
     })
@@ -432,13 +434,21 @@ export async function executePersonalAction(
 
   if (action.kind === 'patrol_policy') {
     const recommendedPriority = action.body.minPriority
-    if (typeof recommendedPriority !== 'string') {
+    const recommendedArchive = action.body.autoArchive
+    const recommendedTask = action.body.autoTask
+    if (
+      typeof recommendedPriority !== 'string'
+      || typeof recommendedArchive !== 'boolean'
+      || typeof recommendedTask !== 'boolean'
+    ) {
       return executionFailure('缺少巡检策略阈值')
     }
     const currentPolicy = await getInboxPatrolPolicy(agentId)
     const savedPolicy = await saveInboxPatrolPolicy(agentId, {
       ...currentPolicy,
       minPriority: recommendedPriority,
+      autoArchive: recommendedArchive,
+      autoTask: recommendedTask,
     })
     return {
       ok: true,
@@ -447,6 +457,8 @@ export async function executePersonalAction(
       result: {
         enabled: savedPolicy.enabled,
         minPriority: savedPolicy.minPriority,
+        autoArchive: savedPolicy.autoArchive,
+        autoTask: savedPolicy.autoTask,
       },
     }
   }

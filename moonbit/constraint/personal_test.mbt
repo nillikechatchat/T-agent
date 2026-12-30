@@ -324,6 +324,8 @@ test "personal patrol policy recommendation lowers threshold only with a clear c
   })
   assert_eq(insufficient.minPriority, "high")
   assert_eq(insufficient.reasonCode, "insufficient_data")
+  assert_eq(insufficient.autoArchive, true)
+  assert_eq(insufficient.autoTask, true)
 
   let gap = @constraint.recommendPersonalPatrolPolicy({
     autoEnabled: true,
@@ -336,6 +338,8 @@ test "personal patrol policy recommendation lowers threshold only with a clear c
   assert_eq(gap.minPriority, "medium")
   assert_eq(gap.reasonCode, "coverage_gap")
   assert_eq(gap.confidence, 35)
+  assert_eq(gap.autoArchive, true)
+  assert_eq(gap.autoTask, true)
 
   let balanced = @constraint.recommendPersonalPatrolPolicy({
     autoEnabled: true,
@@ -347,6 +351,8 @@ test "personal patrol policy recommendation lowers threshold only with a clear c
   })
   assert_eq(balanced.minPriority, "high")
   assert_eq(balanced.reasonCode, "balanced")
+  assert_eq(balanced.autoArchive, true)
+  assert_eq(balanced.autoTask, true)
 
   let disabled = @constraint.recommendPersonalPatrolPolicy({
     autoEnabled: false,
@@ -358,4 +364,6 @@ test "personal patrol policy recommendation lowers threshold only with a clear c
   })
   assert_eq(disabled.minPriority, "medium")
   assert_eq(disabled.reasonCode, "policy_disabled")
+  assert_eq(disabled.autoArchive, false)
+  assert_eq(disabled.autoTask, false)
 }

@@ -84,6 +84,8 @@ export interface PersonalInsights {
       reasonCode: string
       confidence: number
       currentMinPriority: 'urgent' | 'high' | 'medium' | 'low'
+      autoArchive: boolean
+      autoTask: boolean
     }
   }
   flywheel: {
@@ -469,6 +471,8 @@ export async function buildPersonalInsights(
       reasonCode: recommendation.reasonCode,
       confidence: recommendation.confidence,
       currentMinPriority: patrolPolicy.minPriority,
+      autoArchive: recommendation.autoArchive,
+      autoTask: recommendation.autoTask,
     },
   }
   const done = trend.filter((entry) => entry.outcome === 'done').length

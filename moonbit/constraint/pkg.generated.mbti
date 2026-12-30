@@ -242,6 +242,8 @@ pub(all) struct PersonalPatrolPolicyRecommendation {
   minPriority : String
   reasonCode : String
   confidence : Int32
+  autoArchive : Bool
+  autoTask : Bool
 }
 
 pub(all) struct PersonalPatrolTriageCandidate {

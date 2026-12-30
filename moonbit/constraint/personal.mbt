@@ -586,6 +586,8 @@ pub(all) struct PersonalPatrolPolicyRecommendation {
   minPriority : String
   reasonCode : String
   confidence : Int32
+  autoArchive : Bool
+  autoTask : Bool
 }
 
 ///|
@@ -610,12 +612,16 @@ pub fn recommendPersonalPatrolPolicy(
       minPriority: input.currentMinPriority,
       reasonCode: "policy_disabled",
       confidence: 0,
+      autoArchive: false,
+      autoTask: false,
     }
   } else if sample < 3 {
     {
       minPriority: input.currentMinPriority,
       reasonCode: "insufficient_data",
       confidence: sample * 15,
+      autoArchive: true,
+      autoTask: true,
     }
   } else if waiting >= 3 && (applied == 0 || waiting >= applied * 2) {
     let confidence = if waiting * 5 > 90 {
@@ -627,12 +633,16 @@ pub fn recommendPersonalPatrolPolicy(
       minPriority: lowerPriority(input.currentMinPriority),
       reasonCode: "coverage_gap",
       confidence,
+      autoArchive: true,
+      autoTask: true,
     }
   } else {
     {
       minPriority: input.currentMinPriority,
       reasonCode: "balanced",
       confidence: if sample * 10 > 85 { 85 } else { sample * 10 },
+      autoArchive: true,
+      autoTask: true,
     }
   }
 }

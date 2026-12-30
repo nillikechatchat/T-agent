@@ -828,6 +828,8 @@ pub fn recommendPersonalPatrolPolicyJson(
   fields.set("minPriority", Json::string(result.minPriority))
   fields.set("reasonCode", Json::string(result.reasonCode))
   fields.set("confidence", Json::number(result.confidence.to_double()))
+  fields.set("autoArchive", Json::boolean(result.autoArchive))
+  fields.set("autoTask", Json::boolean(result.autoTask))
   Json::object(fields).stringify()
 }
 

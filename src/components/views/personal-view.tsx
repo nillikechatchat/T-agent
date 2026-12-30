@@ -457,6 +457,8 @@ interface PersonalInsights {
       reasonCode: string
       confidence: number
       currentMinPriority: 'urgent' | 'high' | 'medium' | 'low'
+      autoArchive: boolean
+      autoTask: boolean
     }
   }
   flywheel: {
@@ -2402,7 +2404,9 @@ export function PersonalView() {
                             || insights.patrol.recommendation.reasonCode}
                           {' '}（置信度 {insights.patrol.recommendation.confidence}%）
                         </span>
-                        {insights.patrol.recommendation.minPriority !== patrolPolicy.minPriority
+                        {(insights.patrol.recommendation.minPriority !== patrolPolicy.minPriority
+                          || insights.patrol.recommendation.autoArchive !== patrolPolicy.autoArchive
+                          || insights.patrol.recommendation.autoTask !== patrolPolicy.autoTask)
                           && insights.patrol.recommendation.confidence >= 45 && (
                             <Button
                               size="sm"
@@ -2411,6 +2415,8 @@ export function PersonalView() {
                               onClick={() => void savePatrolPolicy({
                                 ...patrolPolicy,
                                 minPriority: insights.patrol.recommendation.minPriority,
+                                autoArchive: insights.patrol.recommendation.autoArchive,
+                                autoTask: insights.patrol.recommendation.autoTask,
                               })}
                               disabled={patrolPolicyBusy}
                             >

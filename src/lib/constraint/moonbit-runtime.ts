@@ -197,6 +197,8 @@ export type MoonBitPatrolPolicyRecommendation = {
   minPriority: string
   reasonCode: string
   confidence: number
+  autoArchive: boolean
+  autoTask: boolean
 }
 
 type MoonBitConstraintBridge = {
@@ -683,6 +685,8 @@ export function recommendPatrolPolicyWithMoonBit(input: {
     || !priorities.includes(record.minPriority)
     || typeof record.reasonCode !== 'string'
     || !Number.isFinite(Number(record.confidence))
+    || typeof record.autoArchive !== 'boolean'
+    || typeof record.autoTask !== 'boolean'
   ) {
     throw new Error('MoonBit personal runtime returned invalid patrol policy recommendation fields')
   }
@@ -690,6 +694,8 @@ export function recommendPatrolPolicyWithMoonBit(input: {
     minPriority: record.minPriority,
     reasonCode: record.reasonCode,
     confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
+    autoArchive: record.autoArchive,
+    autoTask: record.autoTask,
   }
 }
 

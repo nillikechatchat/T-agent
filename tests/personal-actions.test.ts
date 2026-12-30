@@ -477,6 +477,8 @@ describe('personal next actions', () => {
             reasonCode: 'coverage_gap',
             confidence: 75,
             currentMinPriority: 'high',
+            autoArchive: false,
+            autoTask: true,
           },
         },
       }
@@ -506,12 +508,14 @@ describe('personal next actions', () => {
       result: {
         enabled: true,
         minPriority: 'medium',
+        autoArchive: false,
+        autoTask: true,
       },
     })
     expect(mocks.saveInboxPatrolPolicy).toHaveBeenCalledWith('agent-1', expect.objectContaining({
       enabled: true,
       minPriority: 'medium',
-      autoArchive: true,
+      autoArchive: false,
       autoTask: true,
       maxPerRun: 10,
     }))

@@ -223,6 +223,8 @@ describe('personal insights', () => {
         reasonCode: 'balanced',
         confidence: 50,
         currentMinPriority: 'high',
+        autoArchive: true,
+        autoTask: true,
       },
     })
     expect(insights.flywheel.pendingCandidates).toBe(9)
