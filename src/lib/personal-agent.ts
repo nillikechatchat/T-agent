@@ -211,3 +211,60 @@ export async function buildPersonalBrief(
     nextActions,
   }
 }
+
+/**
+ * 把今日简报、活跃目标与收件箱渲染为对话上下文片段。
+ * 只读当前 agentId 的数据，不包含其他智能体内容，也不做额外模型调用。
+ */
+export async function buildPersonalContext(
+  agentId: string,
+  options: { now?: Date; windowHours?: number; maxAttention?: number; maxGoals?: number; maxInbox?: number } = {}
+): Promise<string> {
+  const now = options.now ?? new Date()
+  const maxAttention = Math.min(20, Math.max(1, Math.floor(options.maxAttention ?? 8)))
+  const maxGoals = Math.min(20, Math.max(1, Math.floor(options.maxGoals ?? 6)))
+  const maxInbox = Math.min(30, Math.max(1, Math.floor(options.maxInbox ?? 8)))
+
+  const [brief, goals, inbox] = await Promise.all([
+    buildPersonalBrief(agentId, { now, windowHours: options.windowHours }),
+    db.personalGoal.findMany({
+      where: { agentId, status: { in: ['active', 'waiting_user', 'paused'] } },
+      orderBy: [{ priority: 'desc' }, { updatedAt: 'desc' }],
+      select: { id: true, title: true, progress: true, priority: true, status: true, lastSummary: true },
+      take: maxGoals,
+    }),
+    db.personalInboxItem.findMany({
+      where: { agentId, status: { in: ['unread', 'reading', 'snoozed'] } },
+      orderBy: [{ priority: 'desc' }, { dueAt: 'asc' }, { occurredAt: 'desc' }],
+      select: { id: true, title: true, source: true, priority: true, status: true, summary: true },
+      take: maxInbox,
+    }),
+  ])
+
+  const lines: string[] = ['## Personal Agent 当前状态（实时，按需使用，不要逐条复述）']
+  lines.push(`### 今日简报（窗口 ${brief.windowHours} 小时）`)
+  if (brief.attention.length === 0) {
+    lines.push('当前没有需要关注的紧急事项。')
+  } else {
+    for (const item of brief.attention.slice(0, maxAttention)) {
+      lines.push(`- [${item.kind}/${item.priority}${item.overdue ? '/已逾期' : ''}] ${item.title}${item.detail ? `：${item.detail.slice(0, 200)}` : ''}`)
+    }
+  }
+  if (brief.nextActions.length > 0) {
+    lines.push(`### 建议下一步\n${brief.nextActions.map((action) => `- ${action}`).join('\n')}`)
+  }
+  if (goals.length > 0) {
+    lines.push('### 活跃长期目标')
+    for (const goal of goals) {
+      lines.push(`- [${goal.priority}/${goal.status}] ${goal.title}（${goal.progress}%）${goal.lastSummary ? `：${goal.lastSummary.slice(0, 160)}` : ''}`)
+    }
+  }
+  if (inbox.length > 0) {
+    lines.push('### 待处理收件箱')
+    for (const item of inbox) {
+      lines.push(`- [${item.source}/${item.priority}/${item.status}] ${item.title}${item.summary ? `：${item.summary.slice(0, 160)}` : ''}`)
+    }
+  }
+  lines.push('使用规则：涉及发送、购买、删除或权限变更时仍必须先请求用户确认；不要声称未实际完成的操作已经完成。')
+  return lines.join('\n').slice(0, 8000)
+}

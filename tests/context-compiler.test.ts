@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   executeWorkflow: vi.fn(),
   formatWorkflowResult: vi.fn(),
   traceRagRetrieve: vi.fn(),
+  buildPersonalContext: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -71,6 +72,9 @@ vi.mock('@/lib/workspace', () => ({
   ensureWorkspace: mocks.ensureWorkspace,
   readFile: mocks.readFile,
 }))
+vi.mock('@/lib/personal-agent', () => ({
+  buildPersonalContext: mocks.buildPersonalContext,
+}))
 
 import { compileExecutionContext, loadAgentRuntimeConfig } from '@/lib/execution/context-compiler'
 
@@ -103,6 +107,7 @@ describe('Context Compiler', () => {
     )
     mocks.initAgentConfigFiles.mockResolvedValue(undefined)
     mocks.parseWorkflowMentions.mockReturnValue([])
+    mocks.buildPersonalContext.mockResolvedValue('## Personal Agent 当前状态\n- 待办：准备周报')
   })
 
   it('统一编译所有上下文来源并输出可观测报告', async () => {
@@ -125,6 +130,7 @@ describe('Context Compiler', () => {
       'workspace',
       'rules',
       'memory_blocks',
+      'personal',
     ])
     expect(result.sources.every((source) => source.durationMs >= 0)).toBe(true)
     expect(result.totalContextBytes).toBe(result.systemPrompt.length)
@@ -189,6 +195,35 @@ describe('Context Compiler', () => {
     expect(result.workflowsExecuted).toHaveLength(1)
     expect(result.systemPrompt).toContain('工作流评审结果')
     expect(mocks.executeWorkflow).toHaveBeenCalledWith('workflow-1', '评审当前架构', 'user-1')
+  })
+
+  it('为 personal 智能体注入实时状态，但不影响普通智能体', async () => {
+    const { db } = await import('@/lib/db')
+    vi.mocked(db.agent.findUnique).mockResolvedValue({
+      runtime: 'built-in',
+      runtimeConfig: '{}',
+      name: 'Nova',
+      type: 'personal',
+    } as never)
+
+    const personalResult = await compileExecutionContext(baseOptions)
+
+    expect(personalResult.systemPrompt).toContain('Personal Agent 当前状态')
+    expect(personalResult.systemPrompt).toContain('准备周报')
+    expect(personalResult.stablePrefix).not.toContain('Personal Agent 当前状态')
+    expect(mocks.buildPersonalContext).toHaveBeenCalledWith('agent-1')
+
+    vi.mocked(db.agent.findUnique).mockResolvedValue({
+      runtime: 'built-in',
+      runtimeConfig: '{}',
+      name: '普通助手',
+      type: 'assistant',
+    } as never)
+    mocks.buildPersonalContext.mockClear()
+    const assistantResult = await compileExecutionContext(baseOptions)
+
+    expect(assistantResult.systemPrompt).not.toContain('Personal Agent 当前状态')
+    expect(mocks.buildPersonalContext).not.toHaveBeenCalled()
   })
 
   it('非法运行时配置回退为空对象', async () => {

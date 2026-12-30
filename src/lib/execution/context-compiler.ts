@@ -7,6 +7,7 @@
 import { db } from '@/lib/db'
 import { localRuntime } from '@/lib/local-runtime'
 import { buildMemoryBlockContext } from '@/lib/memory-blocks'
+import { buildPersonalContext } from '@/lib/personal-agent'
 import { buildKnowledgeContext } from '@/lib/knowledge'
 import { initAgentConfigFiles } from '@/lib/agent-config'
 import { getAgenticRAGEngine } from '@/lib/agentic-rag'
@@ -23,7 +24,7 @@ import {
 } from '@/lib/workflow-engine'
 
 export interface CompiledContextSource {
-  name: 'memory' | 'rag' | 'skills' | 'workflow' | 'knowledge' | 'workspace' | 'rules' | 'memory_blocks'
+  name: 'memory' | 'rag' | 'skills' | 'workflow' | 'knowledge' | 'workspace' | 'rules' | 'memory_blocks' | 'personal'
   included: boolean
   bytes: number
   durationMs: number
@@ -102,6 +103,7 @@ export async function compileExecutionContext(
     workspaceRes,
     rulesRes,
     memoryBlocksRes,
+    personalRes,
   ] = await Promise.all([
     agentId && conversationId
       ? timed('memory', async () => {
@@ -211,6 +213,13 @@ export async function compileExecutionContext(
     agentId
       ? timed('memory_blocks', () => buildMemoryBlockContext(agentId))
       : Promise.resolve(null),
+    agentId
+      ? timed('personal', async () => {
+          const runtime = await loadAgentRuntimeConfig(agentId)
+          if (runtime.agentType !== 'personal') return ''
+          return buildPersonalContext(agentId)
+        })
+      : Promise.resolve(null),
   ])
 
   const sources: CompiledContextSource[] = [
@@ -222,6 +231,7 @@ export async function compileExecutionContext(
     workspaceRes,
     rulesRes,
     memoryBlocksRes,
+    personalRes,
   ]
     .filter((item): item is { content: string; source: CompiledContextSource } => item !== null)
     .map((item) => item.source)
@@ -234,6 +244,7 @@ export async function compileExecutionContext(
   const workspaceContext = workspaceRes?.content || ''
   const rulesContext = rulesRes?.content || ''
   const memoryBlocksContext = memoryBlocksRes?.content || ''
+  const personalContext = personalRes?.content || ''
 
   const baseSystemPrompt = messages.find((message) => message.role === 'system')?.content || defaultSystemPrompt
   const staticSections: string[] = [baseSystemPrompt]
@@ -245,6 +256,7 @@ export async function compileExecutionContext(
   const stablePrefix = staticSections.filter(Boolean).join('\n\n')
 
   const dynamicSections: string[] = []
+  if (personalContext) dynamicSections.push(personalContext)
   if (skillsContext) dynamicSections.push(skillsContext)
   const retrievedContext = ragContext
     ? `## 检索上下文（Agentic RAG）\n${ragContext}`

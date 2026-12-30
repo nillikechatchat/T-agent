@@ -22,7 +22,7 @@ vi.mock('@/lib/db', () => ({
   },
 }))
 
-import { buildPersonalBrief } from '@/lib/personal-agent'
+import { buildPersonalBrief, buildPersonalContext } from '@/lib/personal-agent'
 
 describe('personal agent brief', () => {
   const now = new Date('2026-12-12T08:00:00.000Z')
@@ -139,5 +139,16 @@ describe('personal agent brief', () => {
   it('clamps the briefing window to a safe range', async () => {
     const brief = await buildPersonalBrief('personal-1', { now, windowHours: 999 })
     expect(brief.windowHours).toBe(72)
+  })
+
+  it('renders live personal state for conversation context', async () => {
+    const context = await buildPersonalContext('personal-1', { now, windowHours: 24 })
+
+    expect(context).toContain('Personal Agent 当前状态')
+    expect(context).toContain('今日简报')
+    expect(context).toContain('提交周报')
+    expect(context).toContain('活跃长期目标')
+    expect(context).toContain('待处理收件箱')
+    expect(context).toContain('必须先请求用户确认')
   })
 })
