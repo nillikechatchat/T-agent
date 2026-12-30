@@ -1058,6 +1058,8 @@ pub(all) struct PersonalPatrolExperimentArmStat {
 ///|
 pub(all) struct PersonalPatrolExperimentInput {
   experimentId : String
+  elapsedDays : Int32
+  maxDurationDays : Int32
   stats : Array[PersonalPatrolExperimentArmStat]
 }
 
@@ -1068,6 +1070,10 @@ pub(all) struct PersonalPatrolExperimentEvaluation {
   decision : String
   reasonCode : String
   confidence : Int32
+  elapsedDays : Int32
+  maxDurationDays : Int32
+  remainingDays : Int32
+  expired : Bool
   controlAdoptionRate : Int32
   candidateAdoptionRate : Int32
   controlQualityScore : Int32
@@ -1140,7 +1146,7 @@ pub fn evaluatePersonalPatrolExperiment(
   } else {
     candidateSample
   }
-  let confidence = if minSample < 4 {
+  let mut confidence = if minSample < 4 {
     clampInt(minSample * 10, 0, 30)
   } else {
     clampInt(45 + minSample * 5, 45, 95)
@@ -1167,123 +1173,73 @@ pub fn evaluatePersonalPatrolExperiment(
   )
   let adoptionDelta = candidateRate - controlRate
   let qualityDelta = candidateQuality - controlQuality
-  if !hasControl {
-    {
-      experimentId: input.experimentId,
-      status: "insufficient_data",
-      decision: "keep_running",
-      reasonCode: "missing_control_arm",
-      confidence: 0,
-      controlAdoptionRate: controlRate,
-      candidateAdoptionRate: candidateRate,
-      controlQualityScore: controlQuality,
-      candidateQualityScore: candidateQuality,
-      adoptionDelta,
-      qualityDelta,
-    }
-  } else if !hasCandidate {
-    {
-      experimentId: input.experimentId,
-      status: "insufficient_data",
-      decision: "keep_running",
-      reasonCode: "missing_candidate_arm",
-      confidence: 0,
-      controlAdoptionRate: controlRate,
-      candidateAdoptionRate: candidateRate,
-      controlQualityScore: controlQuality,
-      candidateQualityScore: candidateQuality,
-      adoptionDelta,
-      qualityDelta,
-    }
-  } else if controlSample < 4 {
-    {
-      experimentId: input.experimentId,
-      status: "insufficient_data",
-      decision: "keep_running",
-      reasonCode: "thin_control_samples",
-      confidence,
-      controlAdoptionRate: controlRate,
-      candidateAdoptionRate: candidateRate,
-      controlQualityScore: controlQuality,
-      candidateQualityScore: candidateQuality,
-      adoptionDelta,
-      qualityDelta,
-    }
-  } else if candidateSample < 4 {
-    {
-      experimentId: input.experimentId,
-      status: "insufficient_data",
-      decision: "keep_running",
-      reasonCode: "thin_candidate_samples",
-      confidence,
-      controlAdoptionRate: controlRate,
-      candidateAdoptionRate: candidateRate,
-      controlQualityScore: controlQuality,
-      candidateQualityScore: candidateQuality,
-      adoptionDelta,
-      qualityDelta,
-    }
-  } else if qualityDelta >= 8 && adoptionDelta >= -5 {
-    {
-      experimentId: input.experimentId,
-      status: "improving",
-      decision: "adopt",
-      reasonCode: "quality_gain",
-      confidence,
-      controlAdoptionRate: controlRate,
-      candidateAdoptionRate: candidateRate,
-      controlQualityScore: controlQuality,
-      candidateQualityScore: candidateQuality,
-      adoptionDelta,
-      qualityDelta,
-    }
-  } else if adoptionDelta >= 15 && qualityDelta >= 0 {
-    {
-      experimentId: input.experimentId,
-      status: "improving",
-      decision: "adopt",
-      reasonCode: "adoption_gain",
-      confidence,
-      controlAdoptionRate: controlRate,
-      candidateAdoptionRate: candidateRate,
-      controlQualityScore: controlQuality,
-      candidateQualityScore: candidateQuality,
-      adoptionDelta,
-      qualityDelta,
-    }
-  } else if qualityDelta <= -10 || (adoptionDelta <= -20 && qualityDelta < 0) {
-    {
-      experimentId: input.experimentId,
-      status: "regressed",
-      decision: "discard",
-      reasonCode: if qualityDelta <= -10 && adoptionDelta <= -20 {
-        "quality_and_adoption_regression"
-      } else if qualityDelta <= -10 {
-        "quality_regression"
-      } else {
-        "adoption_regression"
-      },
-      confidence,
-      controlAdoptionRate: controlRate,
-      candidateAdoptionRate: candidateRate,
-      controlQualityScore: controlQuality,
-      candidateQualityScore: candidateQuality,
-      adoptionDelta,
-      qualityDelta,
-    }
+  let maxDurationDays = if input.maxDurationDays <= 0 {
+    21
   } else {
-    {
-      experimentId: input.experimentId,
-      status: "stable",
-      decision: "keep_running",
-      reasonCode: "no_significant_difference",
-      confidence,
-      controlAdoptionRate: controlRate,
-      candidateAdoptionRate: candidateRate,
-      controlQualityScore: controlQuality,
-      candidateQualityScore: candidateQuality,
-      adoptionDelta,
-      qualityDelta,
+    clampInt(input.maxDurationDays, 1, 60)
+  }
+  let elapsedDays = clampInt(input.elapsedDays, 0, 3650)
+  let expired = elapsedDays >= maxDurationDays
+  let remainingDays = if expired {
+    0
+  } else {
+    maxDurationDays - elapsedDays
+  }
+  let mut status = "stable"
+  let mut decision = "keep_running"
+  let mut reasonCode = "no_significant_difference"
+  if !hasControl {
+    status = "insufficient_data"
+    reasonCode = "missing_control_arm"
+    confidence = 0
+  } else if !hasCandidate {
+    status = "insufficient_data"
+    reasonCode = "missing_candidate_arm"
+    confidence = 0
+  } else if controlSample < 4 {
+    status = "insufficient_data"
+    reasonCode = "thin_control_samples"
+  } else if candidateSample < 4 {
+    status = "insufficient_data"
+    reasonCode = "thin_candidate_samples"
+  } else if qualityDelta >= 8 && adoptionDelta >= -5 {
+    status = "improving"
+    decision = "adopt"
+    reasonCode = "quality_gain"
+  } else if adoptionDelta >= 15 && qualityDelta >= 0 {
+    status = "improving"
+    decision = "adopt"
+    reasonCode = "adoption_gain"
+  } else if qualityDelta <= -10 || (adoptionDelta <= -20 && qualityDelta < 0) {
+    status = "regressed"
+    decision = "discard"
+    reasonCode = if qualityDelta <= -10 && adoptionDelta <= -20 {
+      "quality_and_adoption_regression"
+    } else if qualityDelta <= -10 {
+      "quality_regression"
+    } else {
+      "adoption_regression"
     }
+  }
+  if expired && decision == "keep_running" {
+    decision = "discard"
+    reasonCode = "max_duration_reached"
+  }
+  {
+    experimentId: input.experimentId,
+    status,
+    decision,
+    reasonCode,
+    confidence,
+    elapsedDays,
+    maxDurationDays,
+    remainingDays,
+    expired,
+    controlAdoptionRate: controlRate,
+    candidateAdoptionRate: candidateRate,
+    controlQualityScore: controlQuality,
+    candidateQualityScore: candidateQuality,
+    adoptionDelta,
+    qualityDelta,
   }
 }

@@ -793,6 +793,8 @@ const INBOX_PATROL_EXPERIMENT_DECISIONS: readonly InboxPatrolPolicyExperimentDec
 
 export function evaluatePatrolPolicyExperimentWithMoonBit(input: {
   experimentId: string
+  elapsedDays: number
+  maxDurationDays: number
   stats: Array<{
     arm: 'control' | 'candidate'
     runs: number
@@ -816,6 +818,10 @@ export function evaluatePatrolPolicyExperimentWithMoonBit(input: {
     || !(INBOX_PATROL_EXPERIMENT_DECISIONS as readonly string[]).includes(record.decision)
     || typeof record.reasonCode !== 'string'
     || !Number.isFinite(Number(record.confidence))
+    || !Number.isFinite(Number(record.elapsedDays))
+    || !Number.isFinite(Number(record.maxDurationDays))
+    || !Number.isFinite(Number(record.remainingDays))
+    || typeof record.expired !== 'boolean'
     || !Number.isFinite(Number(record.controlAdoptionRate))
     || !Number.isFinite(Number(record.candidateAdoptionRate))
     || !Number.isFinite(Number(record.controlQualityScore))
@@ -831,6 +837,10 @@ export function evaluatePatrolPolicyExperimentWithMoonBit(input: {
     decision: record.decision as InboxPatrolPolicyExperimentDecision,
     reasonCode: record.reasonCode,
     confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
+    elapsedDays: Math.max(0, Math.round(Number(record.elapsedDays))),
+    maxDurationDays: Math.max(1, Math.round(Number(record.maxDurationDays))),
+    remainingDays: Math.max(0, Math.round(Number(record.remainingDays))),
+    expired: record.expired,
     controlAdoptionRate: Math.min(100, Math.max(
       0,
       Math.round(Number(record.controlAdoptionRate))

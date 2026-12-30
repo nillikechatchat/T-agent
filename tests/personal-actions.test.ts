@@ -688,6 +688,7 @@ describe('personal next actions', () => {
         id: 'exp-1',
         status: 'running',
         startedAt: now.toISOString(),
+        maxDurationDays: 21,
         controlVersion: 2,
         controlPolicy: currentPolicy,
         candidatePolicy,
@@ -724,6 +725,7 @@ describe('personal next actions', () => {
         experimentId: 'exp-1',
         status: 'running',
         controlVersion: 2,
+        maxDurationDays: 21,
         candidatePolicy: expect.objectContaining({
           minPriority: 'medium',
           enabled: true,
@@ -917,6 +919,97 @@ describe('personal next actions', () => {
         controlVersion: 2,
       },
     })
+  })
+
+  it('suggests and discards an expired patrol experiment', async () => {
+    const base = mockInsights()
+    const active = {
+      experiment: {
+        id: 'exp-expired',
+        status: 'running',
+        startedAt: '2026-12-01T09:00:00.000Z',
+        maxDurationDays: 21,
+        controlVersion: 2,
+        candidateFingerprint: 'fingerprint',
+      },
+      evaluation: {
+        experimentId: 'exp-expired',
+        status: 'stable',
+        decision: 'discard',
+        reasonCode: 'max_duration_reached',
+        confidence: 65,
+        elapsedDays: 21,
+        maxDurationDays: 21,
+        remainingDays: 0,
+        expired: true,
+        controlAdoptionRate: 50,
+        candidateAdoptionRate: 50,
+        controlQualityScore: 50,
+        candidateQualityScore: 50,
+        adoptionDelta: 0,
+        qualityDelta: 0,
+        controlMetrics: {
+          arm: 'control', runs: 4, scanned: 40, triaged: 0, autoApplied: 20,
+          manualApplied: 0, waiting: 20, failed: 0, adoptionRate: 50,
+        },
+        candidateMetrics: {
+          arm: 'candidate', runs: 4, scanned: 40, triaged: 0, autoApplied: 20,
+          manualApplied: 0, waiting: 20, failed: 0, adoptionRate: 50,
+        },
+      },
+    }
+    mocks.buildPersonalInsights.mockResolvedValue({
+      ...base,
+      patrol: {
+        ...base.patrol,
+        runs: 8,
+        policyVersion: 2,
+        experiment: { active, history: [active] },
+      },
+    })
+    mocks.discardInboxPatrolExperiment.mockResolvedValue({
+      ok: true,
+      experiment: {
+        ...active.experiment,
+        status: 'discarded',
+        decidedAt: now.toISOString(),
+        decisionReasonCode: 'max_duration_reached',
+        decisionConfidence: 65,
+      },
+    })
+
+    const plan = await buildPersonalActions('agent-1', { now })
+    const action = plan.actions.find((item) => item.kind === 'patrol_experiment_discard')
+
+    expect(action).toEqual(expect.objectContaining({
+      title: '到期停止巡检策略 A/B 实验',
+      priority: 'medium',
+      body: { action: 'discard', experimentId: 'exp-expired' },
+      target: { experimentId: 'exp-expired' },
+    }))
+    expect(action?.detail).toContain('最长运行期限')
+    expect(plan.actions.some((item) => item.kind === 'patrol_policy')).toBe(false)
+
+    const outcome = await executePersonalAction('agent-1', action!.id, { now })
+    expect(outcome).toEqual({
+      ok: true,
+      actionId: action!.id,
+      kind: 'patrol_experiment_discard',
+      result: {
+        experimentId: 'exp-expired',
+        status: 'discarded',
+        controlVersion: 2,
+      },
+    })
+    expect(mocks.discardInboxPatrolExperiment).toHaveBeenCalledWith(
+      'agent-1',
+      'exp-expired',
+      expect.objectContaining({
+        reasonCode: 'max_duration_reached',
+        confidence: 65,
+        now,
+      })
+    )
   })
 
   it('suggests and executes a patrol policy rollback after adoption regression', async () => {

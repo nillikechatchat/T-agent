@@ -414,6 +414,11 @@ describe('personal inbox daily patrol', () => {
       agentId: 'agent-1',
       dateKey: inboxPatrolDateKey(NOW),
       ranAt: NOW.toISOString(),
+      policyExperiment: {
+        id: 'exp-apply',
+        arm: 'candidate',
+        controlVersion: 2,
+      },
       scanned: 3, triaged: 2, failed: 0, remainingUntriaged: 0,
       pendingConfirm: [
         {
@@ -481,6 +486,11 @@ describe('personal inbox daily patrol', () => {
       outcome: expect.objectContaining({
         mode: 'manual',
         tasksCreated: 1,
+        policyExperiment: {
+          id: 'exp-apply',
+          arm: 'candidate',
+          controlVersion: 2,
+        },
         auditItems: [expect.objectContaining({ itemId: 'inbox-task', mode: 'manual' })],
       }),
     }))
@@ -919,6 +929,7 @@ describe('personal inbox patrol policy experiments', () => {
     if (!started.ok) throw new Error('experiment did not start')
     expect(started.experiment).toEqual(expect.objectContaining({
       status: 'running',
+      maxDurationDays: 21,
       controlVersion: 2,
       candidateFingerprint: expect.any(String),
     }))
@@ -958,11 +969,16 @@ describe('personal inbox patrol policy experiments', () => {
     }))
 
     const state = JSON.parse(readStored() || '{}') as {
-      experiments: Record<string, Array<{ status: string; adoptedVersion?: number }>>
+      experiments: Record<string, Array<{
+        status: string
+        adoptedVersion?: number
+        maxDurationDays?: number
+      }>>
       policyHistory: Record<string, Array<{ version: number; actor: string }>>
     }
     expect(state.experiments['agent-1'][0]).toEqual(expect.objectContaining({
       status: 'adopted',
+      maxDurationDays: 21,
       adoptedVersion: 3,
     }))
     expect(state.policyHistory['agent-1'][0]).toEqual(expect.objectContaining({
@@ -980,6 +996,42 @@ describe('personal inbox patrol policy experiments', () => {
         adoptedVersion: 3,
       }),
     }))
+  })
+
+  it('persists experiment max duration and backfills legacy experiments', async () => {
+    const readStored = useMemoryPreference()
+    await saveInboxPatrolPolicy('agent-1', {
+      enabled: true,
+      minPriority: 'high',
+      autoArchive: true,
+      autoTask: true,
+      archiveMinPriority: 'high',
+      taskMinPriority: 'high',
+      sourceMinPriority: {},
+      maxPerRun: 5,
+    })
+    const started = await startInboxPatrolExperiment('agent-1', {
+      enabled: true,
+      minPriority: 'medium',
+      autoArchive: true,
+      autoTask: true,
+      archiveMinPriority: 'medium',
+      taskMinPriority: 'high',
+      sourceMinPriority: {},
+      maxPerRun: 5,
+    }, { now: NOW, maxDurationDays: 999 })
+    if (!started.ok) throw new Error('experiment did not start')
+    expect(started.experiment.maxDurationDays).toBe(60)
+
+    const stored = JSON.parse(readStored() || '{}') as {
+      experiments: Record<string, Array<Record<string, unknown>>>
+    }
+    expect(stored.experiments['agent-1'][0].maxDurationDays).toBe(60)
+
+    delete stored.experiments['agent-1'][0].maxDurationDays
+    mocks.prefFindUnique.mockResolvedValue({ value: JSON.stringify(stored) })
+    const legacy = await getInboxPatrolExperiments('agent-1')
+    expect(legacy[0]?.maxDurationDays).toBe(21)
   })
 
   it('stops an active experiment when control policy changes', async () => {
@@ -1110,8 +1162,19 @@ describe('personal inbox patrol policy experiments', () => {
       expect.objectContaining({
         id: started.experiment.id,
         status: 'running',
+        maxDurationDays: 21,
       }),
     ])
+    expect(mocks.recordPersonalOutcome).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'inbox_patrol_applied',
+      outcome: expect.objectContaining({
+        policyExperiment: {
+          id: started.experiment.id,
+          arm: 'candidate',
+          controlVersion: 2,
+        },
+      }),
+    }))
   })
 
   it('discards an active experiment without changing the control policy', async () => {

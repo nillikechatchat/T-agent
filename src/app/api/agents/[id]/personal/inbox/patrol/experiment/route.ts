@@ -95,7 +95,13 @@ export async function POST(
       patch = buildInboxPatrolPolicyPatch(recommendation)
     }
     const candidatePolicy = buildInboxPatrolPolicyCandidate(currentPolicy, patch)
-    const started = await startInboxPatrolExperiment(id, candidatePolicy)
+    const maxDurationDays = body.maxDurationDays === undefined
+      ? undefined
+      : Number(body.maxDurationDays)
+    if (maxDurationDays !== undefined && !Number.isFinite(maxDurationDays)) {
+      return NextResponse.json({ error: '实验最长运行天数无效' }, { status: 400 })
+    }
+    const started = await startInboxPatrolExperiment(id, candidatePolicy, { maxDurationDays })
     if (!started.ok) {
       return NextResponse.json(
         { error: started.reason, code: started.reason },

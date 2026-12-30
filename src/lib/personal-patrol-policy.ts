@@ -2,6 +2,9 @@ export const INBOX_PATROL_POLICY_MAX_PER_RUN = 10
 export const INBOX_PATROL_POLICY_MAX_SOURCES = 20
 export const INBOX_PATROL_POLICY_MAX_HISTORY = 20
 export const INBOX_PATROL_EXPERIMENT_MAX_HISTORY = 10
+export const INBOX_PATROL_EXPERIMENT_DEFAULT_MAX_DURATION_DAYS = 21
+export const INBOX_PATROL_EXPERIMENT_MAX_DURATION_DAYS = 60
+export const INBOX_PATROL_EXPERIMENT_MIN_DURATION_DAYS = 1
 
 export const INBOX_PATROL_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const
 export type InboxPatrolPriority = (typeof INBOX_PATROL_PRIORITIES)[number]
@@ -176,6 +179,7 @@ export interface InboxPatrolPolicyExperiment {
   id: string
   status: InboxPatrolPolicyExperimentStatus
   startedAt: string
+  maxDurationDays: number
   controlVersion: number
   controlPolicy: InboxPatrolPolicy
   candidatePolicy: InboxPatrolPolicy
@@ -212,6 +216,10 @@ export interface InboxPatrolPolicyExperimentSignal {
   decision: InboxPatrolPolicyExperimentDecision
   reasonCode: string
   confidence: number
+  elapsedDays: number
+  maxDurationDays: number
+  remainingDays: number
+  expired: boolean
   controlAdoptionRate: number
   candidateAdoptionRate: number
   controlQualityScore: number
@@ -450,6 +458,45 @@ export function assignInboxPatrolExperimentArm(
     hash = Math.imul(hash, 0x01000193)
   }
   return ((hash >>> 0) & 1) === 0 ? 'control' : 'candidate'
+}
+
+export function normalizeInboxPatrolExperimentMaxDurationDays(value: unknown): number {
+  if (value === undefined || value === null || value === '') {
+    return INBOX_PATROL_EXPERIMENT_DEFAULT_MAX_DURATION_DAYS
+  }
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return INBOX_PATROL_EXPERIMENT_DEFAULT_MAX_DURATION_DAYS
+  return Math.min(
+    INBOX_PATROL_EXPERIMENT_MAX_DURATION_DAYS,
+    Math.max(INBOX_PATROL_EXPERIMENT_MIN_DURATION_DAYS, Math.round(parsed))
+  )
+}
+
+export function inboxPatrolExperimentElapsedDays(startedAt: string, now: Date): number {
+  const startMs = new Date(startedAt).getTime()
+  const nowMs = now.getTime()
+  if (!Number.isFinite(startMs) || !Number.isFinite(nowMs) || nowMs <= startMs) return 0
+  return Math.floor((nowMs - startMs) / 86_400_000)
+}
+
+export function inboxPatrolExperimentTimeState(
+  experiment: Pick<InboxPatrolPolicyExperiment, 'startedAt' | 'maxDurationDays'>,
+  now: Date
+): {
+  elapsedDays: number
+  maxDurationDays: number
+  remainingDays: number
+  expired: boolean
+} {
+  const maxDurationDays = normalizeInboxPatrolExperimentMaxDurationDays(experiment.maxDurationDays)
+  const elapsedDays = inboxPatrolExperimentElapsedDays(experiment.startedAt, now)
+  const expired = elapsedDays >= maxDurationDays
+  return {
+    elapsedDays,
+    maxDurationDays,
+    remainingDays: expired ? 0 : maxDurationDays - elapsedDays,
+    expired,
+  }
 }
 
 function emptyExperimentArmMetrics(

@@ -762,7 +762,11 @@ describe('personal insights', () => {
       candidateQualityScore: 90,
       adoptionDelta: 40,
       qualityDelta: 40,
+      maxDurationDays: 21,
+      expired: false,
     }))
+    expect((active?.evaluation.elapsedDays ?? 0) + (active?.evaluation.remainingDays ?? 0))
+      .toBe(21)
     expect(active?.evaluation.controlMetrics).toEqual(expect.objectContaining({
       arm: 'control',
       runs: 4,
@@ -785,6 +789,59 @@ describe('personal insights', () => {
       adoptionRate: 50,
     }))
     expect(insights.insights.join('\n')).toContain('巡检 A/B 实验候选质量分 90')
+  })
+
+  it('marks an expired patrol experiment for safe stop without changing policy', async () => {
+    const policy = {
+      version: 2,
+      enabled: true,
+      minPriority: 'high',
+      autoArchive: true,
+      autoTask: true,
+      archiveMinPriority: 'high',
+      taskMinPriority: 'high',
+      sourceMinPriority: {},
+      maxPerRun: 5,
+    }
+    mocks.getInboxPatrolOverview.mockResolvedValue({
+      policy,
+      history: [],
+      policyHistory: [],
+      experiments: [{
+        id: 'exp-expired',
+        status: 'running',
+        startedAt: new Date(now.getTime() - 22 * 86_400_000).toISOString(),
+        maxDurationDays: 21,
+        controlVersion: 2,
+        controlPolicy: policy,
+        candidatePolicy: { ...policy, minPriority: 'medium' },
+        candidateFingerprint: 'fingerprint',
+      }],
+    })
+
+    const insights = await buildPersonalInsights('agent-1', { now, windowDays: 14 })
+    const active = insights.patrol.experiment?.active
+
+    expect(active?.evaluation).toEqual(expect.objectContaining({
+      experimentId: 'exp-expired',
+      status: 'insufficient_data',
+      decision: 'discard',
+      reasonCode: 'max_duration_reached',
+      elapsedDays: 22,
+      maxDurationDays: 21,
+      remainingDays: 0,
+      expired: true,
+    }))
+    expect(insights.patrol.policyVersion).toBe(2)
+    const lines = derivePersonalInsights({
+      dailyPlan: [],
+      inbox: { total: 0, pending: 0, done: 0, archived: 0, convertedToTasks: 0 },
+      goals: { active: 0, stepsCompleted: 0 },
+      schedule: { acceptedBlocks: 0, activeMutes: 0 },
+      patrol: { ...insights.patrol, runs: 1 },
+      flywheel: { pendingCandidates: 0, byCategory: [], recent: [] },
+    })
+    expect(lines.join('\n')).toContain('达到最长运行期限')
   })
 
   it('compares weekly buckets with watch and low-rate rules', () => {

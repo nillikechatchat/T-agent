@@ -241,6 +241,10 @@ pub(all) struct PersonalPatrolExperimentEvaluation {
   decision : String
   reasonCode : String
   confidence : Int32
+  elapsedDays : Int32
+  maxDurationDays : Int32
+  remainingDays : Int32
+  expired : Bool
   controlAdoptionRate : Int32
   candidateAdoptionRate : Int32
   controlQualityScore : Int32
@@ -251,6 +255,8 @@ pub(all) struct PersonalPatrolExperimentEvaluation {
 
 pub(all) struct PersonalPatrolExperimentInput {
   experimentId : String
+  elapsedDays : Int32
+  maxDurationDays : Int32
   stats : Array[PersonalPatrolExperimentArmStat]
 }
 

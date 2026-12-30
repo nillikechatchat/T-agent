@@ -479,6 +479,14 @@ async function tick() {
       } catch (error) {
         logger.warn('Personal Agent 收件巡检失败', { error: (error as Error).message })
       }
+      try {
+        const { reconcileExpiredPatrolExperiments } = await import(
+          '@/lib/personal-patrol-experiment-maintenance'
+        )
+        await reconcileExpiredPatrolExperiments(now)
+      } catch (error) {
+        logger.warn('Personal Agent 巡检实验维护失败', { error: (error as Error).message })
+      }
     }
     if (now.getTime() - lastScheduleRulesAt >= 5 * 60_000) {
       lastScheduleRulesAt = now.getTime()

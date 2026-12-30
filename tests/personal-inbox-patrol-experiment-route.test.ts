@@ -167,8 +167,29 @@ describe('personal inbox patrol experiment route', () => {
         minPriority: 'medium',
         archiveMinPriority: 'medium',
         taskMinPriority: 'high',
-      })
+      }),
+      { maxDurationDays: undefined }
     )
+  })
+
+  it('passes optional experiment duration and rejects invalid values', async () => {
+    const response = await POST(
+      request('POST', { action: 'start', maxDurationDays: 14 }),
+      params()
+    )
+    expect(response.status).toBe(201)
+    expect(patrolLib.startInboxPatrolExperiment).toHaveBeenCalledWith(
+      'agent-1',
+      expect.objectContaining({ minPriority: 'medium' }),
+      { maxDurationDays: 14 }
+    )
+
+    const invalid = await POST(
+      request('POST', { action: 'start', maxDurationDays: 'not-a-number' }),
+      params()
+    )
+    expect(invalid.status).toBe(400)
+    expect(patrolLib.startInboxPatrolExperiment).toHaveBeenCalledTimes(1)
   })
 
   it('requires policy enablement and write access before starting', async () => {

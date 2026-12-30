@@ -561,6 +561,8 @@ test "personal patrol policy version evaluation requires comparable samples" {
 test "personal patrol experiment adopts a quality gain" {
   let result = @constraint.evaluatePersonalPatrolExperiment({
     experimentId: "exp-1",
+    elapsedDays: 0,
+    maxDurationDays: 21,
     stats: [
       { arm: "control", runs: 4, autoApplied: 6, manualApplied: 0, waiting: 4, failed: 0 },
       { arm: "candidate", runs: 4, autoApplied: 9, manualApplied: 0, waiting: 1, failed: 0 },
@@ -583,6 +585,8 @@ test "personal patrol experiment adopts a quality gain" {
 test "personal patrol experiment discards quality and adoption regressions" {
   let qualityRegression = @constraint.evaluatePersonalPatrolExperiment({
     experimentId: "exp-2",
+    elapsedDays: 0,
+    maxDurationDays: 21,
     stats: [
       { arm: "control", runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
       { arm: "candidate", runs: 4, autoApplied: 8, manualApplied: 5, waiting: 2, failed: 0 },
@@ -596,6 +600,8 @@ test "personal patrol experiment discards quality and adoption regressions" {
 
   let bothRegression = @constraint.evaluatePersonalPatrolExperiment({
     experimentId: "exp-3",
+    elapsedDays: 0,
+    maxDurationDays: 21,
     stats: [
       { arm: "control", runs: 4, autoApplied: 7, manualApplied: 0, waiting: 3, failed: 0 },
       { arm: "candidate", runs: 4, autoApplied: 1, manualApplied: 0, waiting: 9, failed: 0 },
@@ -612,6 +618,8 @@ test "personal patrol experiment discards quality and adoption regressions" {
 test "personal patrol experiment keeps running until both arms have samples" {
   let thin = @constraint.evaluatePersonalPatrolExperiment({
     experimentId: "exp-4",
+    elapsedDays: 0,
+    maxDurationDays: 21,
     stats: [
       { arm: "control", runs: 2, autoApplied: 2, manualApplied: 0, waiting: 1, failed: 0 },
       { arm: "candidate", runs: 4, autoApplied: 8, manualApplied: 0, waiting: 0, failed: 0 },
@@ -624,6 +632,8 @@ test "personal patrol experiment keeps running until both arms have samples" {
 
   let stable = @constraint.evaluatePersonalPatrolExperiment({
     experimentId: "exp-5",
+    elapsedDays: 0,
+    maxDurationDays: 21,
     stats: [
       { arm: "control", runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
       { arm: "candidate", runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
@@ -632,4 +642,67 @@ test "personal patrol experiment keeps running until both arms have samples" {
   assert_eq(stable.status, "stable")
   assert_eq(stable.decision, "keep_running")
   assert_eq(stable.reasonCode, "no_significant_difference")
+}
+
+///|
+test "personal patrol experiment expires without a decision" {
+  let thin = @constraint.evaluatePersonalPatrolExperiment({
+    experimentId: "exp-6",
+    elapsedDays: 21,
+    maxDurationDays: 21,
+    stats: [
+      { arm: "control", runs: 2, autoApplied: 1, manualApplied: 0, waiting: 1, failed: 0 },
+      { arm: "candidate", runs: 2, autoApplied: 1, manualApplied: 0, waiting: 1, failed: 0 },
+    ],
+  })
+  assert_eq(thin.status, "insufficient_data")
+  assert_eq(thin.decision, "discard")
+  assert_eq(thin.reasonCode, "max_duration_reached")
+  assert_eq(thin.elapsedDays, 21)
+  assert_eq(thin.maxDurationDays, 21)
+  assert_eq(thin.remainingDays, 0)
+  assert_true(thin.expired)
+
+  let stable = @constraint.evaluatePersonalPatrolExperiment({
+    experimentId: "exp-7",
+    elapsedDays: 30,
+    maxDurationDays: 21,
+    stats: [
+      { arm: "control", runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
+      { arm: "candidate", runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
+    ],
+  })
+  assert_eq(stable.status, "stable")
+  assert_eq(stable.decision, "discard")
+  assert_eq(stable.reasonCode, "max_duration_reached")
+  assert_eq(stable.remainingDays, 0)
+  assert_true(stable.expired)
+
+  let adopt = @constraint.evaluatePersonalPatrolExperiment({
+    experimentId: "exp-8",
+    elapsedDays: 25,
+    maxDurationDays: 21,
+    stats: [
+      { arm: "control", runs: 4, autoApplied: 6, manualApplied: 0, waiting: 4, failed: 0 },
+      { arm: "candidate", runs: 4, autoApplied: 9, manualApplied: 0, waiting: 1, failed: 0 },
+    ],
+  })
+  assert_eq(adopt.status, "improving")
+  assert_eq(adopt.decision, "adopt")
+  assert_eq(adopt.reasonCode, "quality_gain")
+  assert_true(adopt.expired)
+
+  let notExpired = @constraint.evaluatePersonalPatrolExperiment({
+    experimentId: "exp-9",
+    elapsedDays: 20,
+    maxDurationDays: 21,
+    stats: [
+      { arm: "control", runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
+      { arm: "candidate", runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
+    ],
+  })
+  assert_eq(notExpired.decision, "keep_running")
+  assert_eq(notExpired.reasonCode, "no_significant_difference")
+  assert_eq(notExpired.remainingDays, 1)
+  assert_false(notExpired.expired)
 }

@@ -10,6 +10,7 @@ import {
   getInboxPatrolOverview,
 } from '@/lib/personal-inbox-patrol'
 import {
+  inboxPatrolExperimentTimeState,
   inboxPatrolRecommendationConfidence,
   summarizeInboxPatrolPolicyExperiment,
   summarizeInboxPatrolPolicyVersions,
@@ -209,7 +210,12 @@ export function derivePersonalInsights(input: {
     const experiment = input.patrol.experiment?.active
     if (experiment) {
       const evaluation = experiment.evaluation
-      if (evaluation.decision === 'adopt') {
+      if (evaluation.reasonCode === 'max_duration_reached') {
+        lines.push(
+          `巡检 A/B 实验已运行 ${evaluation.elapsedDays}/${evaluation.maxDurationDays} 天，`
+          + `达到最长运行期限，建议停止实验并保留控制策略（置信度 ${evaluation.confidence}%）`
+        )
+      } else if (evaluation.decision === 'adopt') {
         lines.push(
           `巡检 A/B 实验候选质量分 ${evaluation.candidateQualityScore}，`
           + `较控制组 ${evaluation.controlQualityScore} 提升 ${evaluation.qualityDelta} 分，建议采纳候选（置信度 ${evaluation.confidence}%）`
@@ -221,7 +227,8 @@ export function derivePersonalInsights(input: {
         )
       } else {
         lines.push(
-          `巡检 A/B 实验运行中：控制组覆盖率 ${evaluation.controlAdoptionRate}%，`
+          `巡检 A/B 实验运行中（最长 ${evaluation.maxDurationDays} 天，剩余 ${evaluation.remainingDays} 天）：`
+          + `控制组覆盖率 ${evaluation.controlAdoptionRate}%，`
           + `候选组 ${evaluation.candidateAdoptionRate}%，继续收集样本（置信度 ${evaluation.confidence}%）`
         )
       }
@@ -572,6 +579,7 @@ export async function buildPersonalInsights(
     }
     const evaluationSignal = evaluatePatrolPolicyExperimentWithMoonBit({
       experimentId: experiment.id,
+      ...inboxPatrolExperimentTimeState(experiment, now),
       stats: [controlMetrics, candidateMetrics].map((entry) => ({
         arm: entry.arm,
         runs: entry.runs,

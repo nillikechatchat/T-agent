@@ -17,6 +17,7 @@ import {
   inboxPatrolExperimentCandidateFingerprint,
   inboxPatrolPoliciesDiffer,
   normalizeInboxPatrolPolicy,
+  normalizeInboxPatrolExperimentMaxDurationDays,
   type InboxPatrolPolicyExperiment,
   type InboxPatrolPolicyExperimentArm,
   type InboxPatrolPolicyExperimentEvaluation,
@@ -339,6 +340,7 @@ function parsePolicyExperiment(value: unknown): InboxPatrolPolicyExperiment | nu
     id: record.id.slice(0, 80),
     status,
     startedAt: record.startedAt,
+    maxDurationDays: normalizeInboxPatrolExperimentMaxDurationDays(record.maxDurationDays),
     controlVersion: Math.floor(controlVersion),
     controlPolicy,
     candidatePolicy,
@@ -775,7 +777,7 @@ export async function getInboxPatrolExperiments(
 export async function startInboxPatrolExperiment(
   agentId: string,
   value: unknown,
-  options: { now?: Date } = {}
+  options: { now?: Date; maxDurationDays?: number } = {}
 ): Promise<InboxPatrolExperimentStartResult> {
   if (!agentId) return { ok: false, reason: 'owner_unavailable' }
   const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
@@ -802,6 +804,7 @@ export async function startInboxPatrolExperiment(
     id: `patrol-exp-${randomUUID().slice(0, 8)}`,
     status: 'running',
     startedAt: now.toISOString(),
+    maxDurationDays: normalizeInboxPatrolExperimentMaxDurationDays(options.maxDurationDays),
     controlVersion: current.version,
     controlPolicy: normalizeInboxPatrolPolicy(current),
     candidatePolicy,
@@ -975,6 +978,15 @@ async function recordPatrolApplyOutcome(input: {
       ...(input.digest.policyVersion
         ? { policyVersion: input.digest.policyVersion }
         : {}),
+      ...(input.digest.policyExperiment
+        ? {
+            policyExperiment: {
+              id: input.digest.policyExperiment.id,
+              arm: input.digest.policyExperiment.arm,
+              controlVersion: input.digest.policyExperiment.controlVersion,
+            },
+          }
+        : {}),
       processed: input.applied.processed,
       archived: input.applied.archived,
       tasksCreated: input.applied.tasksCreated,
@@ -1009,6 +1021,7 @@ async function recordPatrolExperimentOutcome(input: {
       status: input.experiment.status,
       decision: input.decision,
       controlVersion: input.experiment.controlVersion,
+      maxDurationDays: input.experiment.maxDurationDays,
       candidateFingerprint: input.experiment.candidateFingerprint,
       ...(input.experiment.decidedAt ? { decidedAt: input.experiment.decidedAt } : {}),
       ...(input.experiment.decisionReasonCode

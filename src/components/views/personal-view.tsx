@@ -2549,13 +2549,22 @@ export function PersonalView() {
                           巡检策略 A/B 实验
                         </span>
                         <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
-                          {activePatrolExperiment.evaluation.decision === 'adopt'
-                            ? '建议采纳'
-                            : activePatrolExperiment.evaluation.decision === 'discard'
-                              ? '建议停止'
-                              : '继续观察'}
+                          {activePatrolExperiment.evaluation.reasonCode === 'max_duration_reached'
+                            ? '实验到期'
+                            : activePatrolExperiment.evaluation.decision === 'adopt'
+                              ? '建议采纳'
+                              : activePatrolExperiment.evaluation.decision === 'discard'
+                                ? '建议停止'
+                                : '继续观察'}
                           {' '}· 置信度 {activePatrolExperiment.evaluation.confidence}%
                         </Badge>
+                        <span className="text-muted-foreground">
+                          已运行 {activePatrolExperiment.evaluation.elapsedDays}/
+                          {activePatrolExperiment.evaluation.maxDurationDays} 天
+                          {activePatrolExperiment.evaluation.expired
+                            ? ' · 已到期'
+                            : ` · 剩余 ${activePatrolExperiment.evaluation.remainingDays} 天`}
+                        </span>
                         <span className="text-muted-foreground">
                           控制 v{activePatrolExperiment.experiment.controlVersion}
                           {' '}→ 候选阈值 · 质量差{' '}

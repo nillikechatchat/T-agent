@@ -24,6 +24,7 @@ import {
   startInboxPatrolExperiment,
 } from '@/lib/personal-inbox-patrol'
 import {
+  INBOX_PATROL_EXPERIMENT_DEFAULT_MAX_DURATION_DAYS,
   buildInboxPatrolPolicyCandidate,
   buildInboxPatrolPolicyPatch,
   inboxPatrolRecommendationConfidence,
@@ -256,12 +257,15 @@ export async function buildPersonalActions(
     })
   } else if (activeExperiment?.evaluation.decision === 'discard') {
     const evaluation = activeExperiment.evaluation
+    const expired = evaluation.reasonCode === 'max_duration_reached'
     push({
       id: `patrol:experiment-discard:${activeExperiment.experiment.id}`,
       key: `patrol_experiment_discard:${activeExperiment.experiment.id}`,
       kind: 'patrol_experiment_discard',
-      title: '停止巡检策略 A/B 实验',
-      detail: `候选组质量分 ${evaluation.candidateQualityScore}，较控制组 ${evaluation.controlQualityScore} 下降 ${Math.abs(evaluation.qualityDelta)} 分；自动覆盖率 ${evaluation.candidateAdoptionRate}%，控制组 ${evaluation.controlAdoptionRate}%（置信度 ${evaluation.confidence}%）。停止后继续使用当前策略。`,
+      title: expired ? '到期停止巡检策略 A/B 实验' : '停止巡检策略 A/B 实验',
+      detail: expired
+        ? `实验已运行 ${evaluation.elapsedDays}/${evaluation.maxDurationDays} 天，达到最长运行期限；样本不足以形成显著结论，停止后继续使用当前控制策略 v${activeExperiment.experiment.controlVersion}（置信度 ${evaluation.confidence}%）。`
+        : `候选组质量分 ${evaluation.candidateQualityScore}，较控制组 ${evaluation.controlQualityScore} 下降 ${Math.abs(evaluation.qualityDelta)} 分；自动覆盖率 ${evaluation.candidateAdoptionRate}%，控制组 ${evaluation.controlAdoptionRate}%（置信度 ${evaluation.confidence}%）。停止后继续使用当前策略。`,
       priority: 'medium',
       method: 'POST',
       endpoint: `/api/agents/${agentId}/personal/inbox/patrol/experiment`,
@@ -329,7 +333,7 @@ export async function buildPersonalActions(
           key: `patrol_experiment_start:${experimentSignature}`,
           kind: 'patrol_experiment_start',
           title: '启动巡检策略 A/B 实验',
-          detail: `控制组继续运行 v${policyEffect?.currentVersion ?? insights.patrol.policyVersion}，候选组采用完整推荐阈值；按实验 ID 与日期稳定哈希分流，两组各至少 4 条尝试样本后比较质量分与覆盖率（置信度 ${policyRecommendationConfidence}%）。`,
+          detail: `控制组继续运行 v${policyEffect?.currentVersion ?? insights.patrol.policyVersion}，候选组采用完整推荐阈值；按实验 ID 与日期稳定哈希分流，两组各至少 4 条尝试样本后比较质量分与覆盖率，最长运行 ${INBOX_PATROL_EXPERIMENT_DEFAULT_MAX_DURATION_DAYS} 天（置信度 ${policyRecommendationConfidence}%）。`,
           priority: 'medium',
           method: 'POST',
           endpoint: `/api/agents/${agentId}/personal/inbox/patrol/experiment`,
@@ -661,6 +665,7 @@ export async function executePersonalAction(
         experimentId: started.experiment.id,
         status: started.experiment.status,
         controlVersion: started.experiment.controlVersion,
+        maxDurationDays: started.experiment.maxDurationDays,
         candidatePolicy: started.experiment.candidatePolicy,
       },
     }

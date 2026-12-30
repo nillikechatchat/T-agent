@@ -1036,6 +1036,8 @@ pub fn evaluatePersonalPatrolExperimentJson(
   let input = parsed.unwrap_or(Json::null())
   let result = @constraint.evaluatePersonalPatrolExperiment({
     experimentId: jsonString(jsonField(input, "experimentId")).unwrap_or(""),
+    elapsedDays: jsonInt(jsonField(input, "elapsedDays"), 0),
+    maxDurationDays: jsonInt(jsonField(input, "maxDurationDays"), 21),
     stats: parsePersonalPatrolExperimentStats(jsonField(input, "stats")),
   })
   let fields : Map[String, Json] = Map([])
@@ -1044,6 +1046,10 @@ pub fn evaluatePersonalPatrolExperimentJson(
   fields.set("decision", Json::string(result.decision))
   fields.set("reasonCode", Json::string(result.reasonCode))
   fields.set("confidence", Json::number(result.confidence.to_double()))
+  fields.set("elapsedDays", Json::number(result.elapsedDays.to_double()))
+  fields.set("maxDurationDays", Json::number(result.maxDurationDays.to_double()))
+  fields.set("remainingDays", Json::number(result.remainingDays.to_double()))
+  fields.set("expired", Json::boolean(result.expired))
   fields.set(
     "controlAdoptionRate",
     Json::number(result.controlAdoptionRate.to_double()),

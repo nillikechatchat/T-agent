@@ -4,8 +4,10 @@ import {
   assignInboxPatrolExperimentArm,
   buildInboxPatrolPolicyCandidate,
   buildInboxPatrolPolicyPatch,
+  inboxPatrolExperimentTimeState,
   inboxPatrolRecommendationConfidence,
   inboxPatrolPoliciesDiffer,
+  normalizeInboxPatrolExperimentMaxDurationDays,
   normalizeInboxPatrolPolicy,
   summarizeInboxPatrolPolicyExperiment,
   summarizeInboxPatrolPolicyVersions,
@@ -280,6 +282,8 @@ describe('personal patrol policy experiments', () => {
   it('evaluates quality-weighted experiment results through MoonBit', () => {
     const result = evaluatePatrolPolicyExperimentWithMoonBit({
       experimentId: 'exp-1',
+      elapsedDays: 0,
+      maxDurationDays: 21,
       stats: [
         {
           arm: 'control',
@@ -306,12 +310,108 @@ describe('personal patrol policy experiments', () => {
       decision: 'adopt',
       reasonCode: 'quality_gain',
       confidence: 95,
+      elapsedDays: 0,
+      maxDurationDays: 21,
+      remainingDays: 21,
+      expired: false,
       controlAdoptionRate: 60,
       candidateAdoptionRate: 90,
       controlQualityScore: 60,
       candidateQualityScore: 90,
       adoptionDelta: 30,
       qualityDelta: 30,
+    })
+  })
+
+  it('marks an expired experiment for discard while keeping strong decisions', () => {
+    const expired = evaluatePatrolPolicyExperimentWithMoonBit({
+      experimentId: 'exp-expired',
+      elapsedDays: 22,
+      maxDurationDays: 21,
+      stats: [
+        {
+          arm: 'control',
+          runs: 4,
+          autoApplied: 5,
+          manualApplied: 0,
+          waiting: 5,
+          failed: 0,
+        },
+        {
+          arm: 'candidate',
+          runs: 4,
+          autoApplied: 5,
+          manualApplied: 0,
+          waiting: 5,
+          failed: 0,
+        },
+      ],
+    })
+    expect(expired).toEqual(expect.objectContaining({
+      status: 'stable',
+      decision: 'discard',
+      reasonCode: 'max_duration_reached',
+      elapsedDays: 22,
+      maxDurationDays: 21,
+      remainingDays: 0,
+      expired: true,
+    }))
+
+    const winning = evaluatePatrolPolicyExperimentWithMoonBit({
+      experimentId: 'exp-expired-winner',
+      elapsedDays: 22,
+      maxDurationDays: 21,
+      stats: [
+        {
+          arm: 'control',
+          runs: 4,
+          autoApplied: 6,
+          manualApplied: 0,
+          waiting: 4,
+          failed: 0,
+        },
+        {
+          arm: 'candidate',
+          runs: 4,
+          autoApplied: 9,
+          manualApplied: 0,
+          waiting: 1,
+          failed: 0,
+        },
+      ],
+    })
+    expect(winning).toEqual(expect.objectContaining({
+      status: 'improving',
+      decision: 'adopt',
+      reasonCode: 'quality_gain',
+      expired: true,
+    }))
+  })
+
+  it('normalizes experiment duration and computes elapsed days', () => {
+    expect(normalizeInboxPatrolExperimentMaxDurationDays(undefined)).toBe(21)
+    expect(normalizeInboxPatrolExperimentMaxDurationDays(0)).toBe(1)
+    expect(normalizeInboxPatrolExperimentMaxDurationDays(999)).toBe(60)
+    expect(normalizeInboxPatrolExperimentMaxDurationDays(14.4)).toBe(14)
+
+    const now = new Date('2026-12-30T09:00:00.000Z')
+    expect(inboxPatrolExperimentTimeState({
+      startedAt: '2026-12-09T09:00:00.000Z',
+      maxDurationDays: 21,
+    }, now)).toEqual({
+      elapsedDays: 21,
+      maxDurationDays: 21,
+      remainingDays: 0,
+      expired: true,
+    })
+    expect(inboxPatrolExperimentTimeState({
+      startedAt: '2026-12-29T09:00:00.000Z',
+      maxDurationDays: undefined as unknown as number,
+    }, now)).toEqual({
+      elapsedDays: 1,
+      maxDurationDays: 21,
+      remainingDays: 20,
+      expired: false,
     })
   })
 })
