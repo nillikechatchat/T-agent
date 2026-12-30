@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  adaptDailyPlanConfig,
   clockToMinutes,
   DEFAULT_DAILY_PLAN_CONFIG,
   normalizeDailyPlanConfig,
@@ -59,5 +60,59 @@ describe('personal daily plan preferences', () => {
     expect(clockToMinutes('07:30')).toBe(450)
     expect(clockToMinutes('00:00')).toBe(0)
     expect(clockToMinutes('23:59')).toBe(1439)
+  })
+
+  it('steps density and focus down after repeated skips without leaving bounds', () => {
+    const base = { ...DEFAULT_DAILY_PLAN_CONFIG, density: 'detailed' as const, focusMinutes: 30 }
+    const adapted = adaptDailyPlanConfig(base, ['skip', 'skip', 'done'])
+    expect(adapted).toEqual({
+      density: 'standard',
+      focusMinutes: 20,
+      applied: true,
+      doneCount: 1,
+      skipCount: 2,
+      reason: 'skip_streak',
+    })
+
+    const atFloor = adaptDailyPlanConfig(
+      { ...base, density: 'concise', focusMinutes: 20 },
+      ['skip', 'skip']
+    )
+    expect(atFloor.density).toBe('concise')
+    expect(atFloor.focusMinutes).toBe(20)
+  })
+
+  it('steps density and focus up after repeated completions without exceeding bounds', () => {
+    const base = { ...DEFAULT_DAILY_PLAN_CONFIG, density: 'concise' as const, focusMinutes: 85 }
+    const adapted = adaptDailyPlanConfig(base, ['done', 'done', 'skip'])
+    expect(adapted).toEqual({
+      density: 'standard',
+      focusMinutes: 90,
+      applied: true,
+      doneCount: 2,
+      skipCount: 1,
+      reason: 'done_streak',
+    })
+
+    const atCeiling = adaptDailyPlanConfig(
+      { ...base, density: 'detailed', focusMinutes: 90 },
+      ['done', 'done']
+    )
+    expect(atCeiling.density).toBe('detailed')
+    expect(atCeiling.focusMinutes).toBe(90)
+  })
+
+  it('leaves settings unchanged when feedback is mixed or too sparse', () => {
+    const base = { ...DEFAULT_DAILY_PLAN_CONFIG, density: 'standard' as const, focusMinutes: 50 }
+    expect(adaptDailyPlanConfig(base, [])).toEqual({
+      density: 'standard',
+      focusMinutes: 50,
+      applied: false,
+      doneCount: 0,
+      skipCount: 0,
+      reason: 'balanced',
+    })
+    expect(adaptDailyPlanConfig(base, ['skip', 'done']).applied).toBe(false)
+    expect(adaptDailyPlanConfig(base, ['done']).applied).toBe(false)
   })
 })

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   inboxUpsert: vi.fn(),
   inboxFindUnique: vi.fn(),
+  inboxFindMany: vi.fn(),
   agentFindMany: vi.fn(),
   buildPersonalBrief: vi.fn(),
   buildPersonalSchedule: vi.fn(),
@@ -13,7 +14,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   db: {
-    personalInboxItem: { upsert: mocks.inboxUpsert, findUnique: mocks.inboxFindUnique },
+    personalInboxItem: {
+      upsert: mocks.inboxUpsert,
+      findUnique: mocks.inboxFindUnique,
+      findMany: mocks.inboxFindMany,
+    },
     agent: { findMany: mocks.agentFindMany },
   },
 }))
@@ -54,6 +59,7 @@ describe('personal daily plan delivery', () => {
     vi.clearAllMocks()
     mocks.inboxUpsert.mockResolvedValue({ id: 'item-1' })
     mocks.inboxFindUnique.mockResolvedValue(null)
+    mocks.inboxFindMany.mockResolvedValue([])
     mocks.resolveConfig.mockResolvedValue(defaultConfig())
     mocks.resolveAgentQuietHours.mockResolvedValue({
       enabled: true,
@@ -120,12 +126,19 @@ describe('personal daily plan delivery', () => {
       windowStart: '07:30',
       windowEnd: '11:00',
       density: 'standard',
+      adaptation: {
+        applied: false,
+        reason: 'balanced',
+        doneCount: 0,
+        skipCount: 0,
+      },
       focusBlockCount: 1,
       briefAttentionCount: 2,
     })
     const content = JSON.parse(call.create.content)
     expect(content.dateKey).toBe('2026-12-30')
     expect(content.density).toBe('standard')
+    expect(content.adaptation.applied).toBe(false)
     expect(content.brief).toBeDefined()
     expect(content.schedule).toBeDefined()
   })
@@ -173,6 +186,59 @@ describe('personal daily plan delivery', () => {
 
     expect(result).toEqual({ delivered: false, reason: 'disabled' })
     expect(mocks.inboxUpsert).not.toHaveBeenCalled()
+  })
+
+  it('reduces density and focus time after repeated skip feedback', async () => {
+    mocks.resolveConfig.mockResolvedValue(defaultConfig({ density: 'detailed', focusMinutes: 60 }))
+    mocks.inboxFindMany.mockResolvedValue([
+      { metadata: JSON.stringify({ type: 'daily_plan', dateKey: '2026-12-29', dailyPlanFeedback: { action: 'skip' } }) },
+      { metadata: JSON.stringify({ type: 'daily_plan', dateKey: '2026-12-28', dailyPlanFeedback: { action: 'skip' } }) },
+      { metadata: JSON.stringify({ type: 'daily_plan', dateKey: '2026-12-27', dailyPlanFeedback: { action: 'done' } }) },
+    ])
+
+    const result = await pushDailyPlanForAgent('agent-1', localDate(8))
+
+    expect(result.delivered).toBe(true)
+    expect(mocks.buildPersonalSchedule).toHaveBeenCalledWith('agent-1', expect.objectContaining({
+      focusMinutes: 50,
+    }))
+    const create = mocks.inboxUpsert.mock.calls[0][0].create
+    expect(JSON.parse(create.metadata)).toEqual(expect.objectContaining({
+      density: 'standard',
+      adaptation: {
+        applied: true,
+        reason: 'skip_streak',
+        doneCount: 1,
+        skipCount: 2,
+      },
+    }))
+    expect(create.summary).toContain('已根据近期反馈降低密度并缩短专注')
+    expect(mocks.inboxFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        agentId: 'agent-1',
+        externalId: { startsWith: 'daily-plan:' },
+        status: { in: ['done', 'archived'] },
+      }),
+    }))
+  })
+
+  it('raises density and focus time after repeated completion feedback', async () => {
+    mocks.resolveConfig.mockResolvedValue(defaultConfig({ density: 'concise', focusMinutes: 50 }))
+    mocks.inboxFindMany.mockResolvedValue([
+      { metadata: JSON.stringify({ type: 'daily_plan', dateKey: '2026-12-29', dailyPlanFeedback: { action: 'done' } }) },
+      { metadata: JSON.stringify({ type: 'daily_plan', dateKey: '2026-12-28', dailyPlanFeedback: { action: 'done' } }) },
+    ])
+
+    await pushDailyPlanForAgent('agent-1', localDate(8))
+
+    const create = mocks.inboxUpsert.mock.calls[0][0].create
+    expect(JSON.parse(create.metadata)).toEqual(expect.objectContaining({
+      density: 'standard',
+      adaptation: expect.objectContaining({ applied: true, reason: 'done_streak' }),
+    }))
+    expect(mocks.buildPersonalSchedule).toHaveBeenCalledWith('agent-1', expect.objectContaining({
+      focusMinutes: 60,
+    }))
   })
 
   it('respects quiet hours during the morning window', async () => {

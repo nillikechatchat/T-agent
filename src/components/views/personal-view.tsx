@@ -2410,7 +2410,7 @@ export function PersonalView() {
                 </Button>
               </div>
               <p className="text-[10px] text-muted-foreground">
-                自动投递只在窗口内进行，并跳过免打扰时段；同一天重复投递会复用同一条事件。
+                自动投递只在窗口内进行，并跳过免打扰时段；同一天重复投递会复用同一条事件；会根据近期完成/跳过反馈自适应调整密度与专注时长。
               </p>
             </CardContent>
           </Card>

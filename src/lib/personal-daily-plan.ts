@@ -3,9 +3,11 @@ import { buildPersonalBrief } from '@/lib/personal-agent'
 import { buildPersonalSchedule } from '@/lib/personal-schedule'
 import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
 import {
+  adaptDailyPlanConfig,
   clockToMinutes,
   normalizeDailyPlanConfig,
   resolveAgentDailyPlanConfig,
+  type DailyPlanFeedbackSignal,
 } from '@/lib/personal-daily-plan-prefs'
 
 export interface DailyPlanDeliveryResult {
@@ -27,6 +29,38 @@ function endOfLocalDay(date: Date): Date {
   const result = new Date(date)
   result.setHours(23, 59, 0, 0)
   return result
+}
+
+async function loadRecentPlanFeedback(agentId: string): Promise<DailyPlanFeedbackSignal[]> {
+  const rows = await db.personalInboxItem.findMany({
+    where: {
+      agentId,
+      source: 'manual',
+      externalId: { startsWith: 'daily-plan:' },
+      status: { in: ['done', 'archived'] },
+    },
+    orderBy: { updatedAt: 'desc' },
+    take: 12,
+    select: { metadata: true },
+  }).catch(() => [] as Array<{ metadata: string }>)
+  const seenDateKeys = new Set<string>()
+  const actions: DailyPlanFeedbackSignal[] = []
+  for (const row of rows) {
+    try {
+      const meta = JSON.parse(row.metadata || '{}') as Record<string, unknown>
+      const dateKey = typeof meta.dateKey === 'string' ? meta.dateKey : ''
+      const feedback = meta.dailyPlanFeedback && typeof meta.dailyPlanFeedback === 'object'
+        ? meta.dailyPlanFeedback as Record<string, unknown>
+        : null
+      const action = feedback?.action === 'done' || feedback?.action === 'skip' ? feedback.action : null
+      if (!dateKey || !action || seenDateKeys.has(dateKey)) continue
+      seenDateKeys.add(dateKey)
+      actions.push(action)
+    } catch {
+      continue
+    }
+  }
+  return actions
 }
 
 export async function pushDailyPlanForAgent(
@@ -67,9 +101,13 @@ export async function pushDailyPlanForAgent(
       return { delivered: true, itemId: existing.id, reused: true }
     }
   }
+  const recentActions = await loadRecentPlanFeedback(agentId)
+  const adaptation = adaptDailyPlanConfig(config, recentActions)
+  const effectiveDensity = adaptation.density
+  const effectiveFocusMinutes = adaptation.focusMinutes
   const [brief, schedule] = await Promise.all([
     buildPersonalBrief(agentId, { now, windowHours: 24 }),
-    buildPersonalSchedule(agentId, { now, days: 1, focusMinutes: config.focusMinutes }),
+    buildPersonalSchedule(agentId, { now, days: 1, focusMinutes: effectiveFocusMinutes }),
   ])
   const focusBlocks = schedule.blocks.filter((block) => block.kind === 'focus')
   const urgentSignals = brief.counts.pendingApprovals
@@ -86,21 +124,27 @@ export async function pushDailyPlanForAgent(
       ? `建议专注：${focusBlocks[0].title}（${focusBlocks[0].minutes} 分钟）`
       : '今日暂无建议专注块',
     `关注 ${brief.attention.length} 项`,
+    ...(adaptation.applied
+      ? [adaptation.reason === 'skip_streak'
+          ? '已根据近期反馈降低密度并缩短专注'
+          : '已根据近期反馈提高密度并延长专注']
+      : []),
   ].join('；').slice(0, 2000)
-  const contentBrief = config.density === 'concise'
+  const contentBrief = effectiveDensity === 'concise'
     ? {
         ...brief,
         nextActions: brief.nextActions.slice(0, 2),
         attention: brief.attention.slice(0, 3),
       }
     : brief
-  const contentSchedule = config.density === 'concise'
+  const contentSchedule = effectiveDensity === 'concise'
     ? { ...schedule, blocks: schedule.blocks.slice(0, 6) }
     : schedule
   const content = JSON.stringify({
     dateKey,
     generatedAt: now.toISOString(),
-    density: config.density,
+    density: effectiveDensity,
+    adaptation,
     brief: contentBrief,
     schedule: contentSchedule,
   }).slice(0, 50000)
@@ -110,7 +154,13 @@ export async function pushDailyPlanForAgent(
     windowHours: 24,
     windowStart: config.start,
     windowEnd: config.end,
-    density: config.density,
+    density: effectiveDensity,
+    adaptation: {
+      applied: adaptation.applied,
+      reason: adaptation.reason,
+      doneCount: adaptation.doneCount,
+      skipCount: adaptation.skipCount,
+    },
     focusBlockCount: focusBlocks.length,
     briefAttentionCount: brief.attention.length,
   })
