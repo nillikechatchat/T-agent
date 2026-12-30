@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { recordPersonalOutcome } from '@/lib/personal-flywheel'
+import { isQuietHours, resolveAgentQuietHours } from '@/lib/personal-quiet-hours'
 
 export const INBOX_SOURCES = ['email', 'matrix', 'calendar', 'document', 'manual', 'webhook'] as const
 export const INBOX_KINDS = ['message', 'event', 'document', 'mention', 'task'] as const
@@ -174,10 +175,29 @@ export async function convertInboxItemToTask(agentId: string, itemId: string) {
   return { item: updated, task, reused: false }
 }
 
-/** 将已过静音时间的事件重新恢复为待处理 */
+/**
+ * 将已过静音时间的事件重新恢复为待处理。
+ * 处于免打扰时段的智能体会跳过唤醒，等免打扰结束后再处理。
+ */
 export async function wakeSnoozedInboxItems(now = new Date()): Promise<number> {
-  const result = await db.personalInboxItem.updateMany({
+  const due = await db.personalInboxItem.findMany({
     where: { status: 'snoozed', snoozedUntil: { not: null, lte: now } },
+    select: { id: true, agentId: true },
+    take: 200,
+  })
+  if (due.length === 0) return 0
+  const quietByAgent = new Map<string, boolean>()
+  const wakeIds: string[] = []
+  for (const item of due) {
+    if (!quietByAgent.has(item.agentId)) {
+      const config = await resolveAgentQuietHours(item.agentId).catch(() => null)
+      quietByAgent.set(item.agentId, Boolean(config && isQuietHours(now, config)))
+    }
+    if (!quietByAgent.get(item.agentId)) wakeIds.push(item.id)
+  }
+  if (wakeIds.length === 0) return 0
+  const result = await db.personalInboxItem.updateMany({
+    where: { id: { in: wakeIds }, status: 'snoozed' },
     data: { status: 'unread', snoozedUntil: null },
   })
   return result.count

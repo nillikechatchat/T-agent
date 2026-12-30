@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   taskCreate: vi.fn(),
   taskFindUnique: vi.fn(),
   recordPersonalOutcome: vi.fn(),
+  resolveAgentQuietHours: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -30,6 +31,20 @@ vi.mock('@/lib/db', () => ({
 }))
 vi.mock('@/lib/personal-flywheel', () => ({
   recordPersonalOutcome: mocks.recordPersonalOutcome,
+}))
+vi.mock('@/lib/personal-quiet-hours', () => ({
+  isQuietHours: (now: Date, config: { enabled: boolean; start: string; end: string }) => {
+    if (!config.enabled) return false
+    const current = now.getHours() * 60 + now.getMinutes()
+    const toMinutes = (clock: string) => {
+      const [hour, minute] = clock.split(':').map(Number)
+      return hour * 60 + minute
+    }
+    const start = toMinutes(config.start)
+    const end = toMinutes(config.end)
+    return start < end ? current >= start && current < end : current >= start || current < end
+  },
+  resolveAgentQuietHours: mocks.resolveAgentQuietHours,
 }))
 
 import {
@@ -52,6 +67,12 @@ describe('personal inbox', () => {
     mocks.taskCreate.mockResolvedValue({ id: 'task-1' })
     mocks.taskFindUnique.mockResolvedValue(null)
     mocks.recordPersonalOutcome.mockResolvedValue({ id: 'candidate-1' })
+    mocks.resolveAgentQuietHours.mockResolvedValue({
+      enabled: false,
+      start: '22:00',
+      end: '07:00',
+      timezone: '',
+    })
   })
 
   it('creates an inbox event with normalized fields', async () => {
@@ -124,12 +145,33 @@ describe('personal inbox', () => {
   })
 
   it('wakes snoozed items when their timer elapses', async () => {
+    mocks.findMany.mockResolvedValue([
+      { id: 'inbox-1', agentId: 'personal-1' },
+      { id: 'inbox-2', agentId: 'personal-1' },
+    ])
     const count = await wakeSnoozedInboxItems(new Date('2026-12-30T10:00:00.000Z'))
     expect(count).toBe(2)
     expect(mocks.updateMany).toHaveBeenCalledWith({
-      where: { status: 'snoozed', snoozedUntil: { not: null, lte: new Date('2026-12-30T10:00:00.000Z') } },
+      where: { id: { in: ['inbox-1', 'inbox-2'] }, status: 'snoozed' },
       data: { status: 'unread', snoozedUntil: null },
     })
+  })
+
+  it('skips waking snoozed items during quiet hours', async () => {
+    mocks.findMany.mockResolvedValue([
+      { id: 'inbox-1', agentId: 'personal-1' },
+    ])
+    mocks.resolveAgentQuietHours.mockResolvedValue({
+      enabled: true,
+      start: '09:00',
+      end: '11:00',
+      timezone: '',
+    })
+
+    const count = await wakeSnoozedInboxItems(new Date(2026, 11, 30, 10, 0))
+
+    expect(count).toBe(0)
+    expect(mocks.updateMany).not.toHaveBeenCalled()
   })
 
   it('converts an inbox event into a task and marks the event done', async () => {
