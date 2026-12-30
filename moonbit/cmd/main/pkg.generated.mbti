@@ -26,6 +26,8 @@ pub fn planWorkflowLayersJson(String, String) -> String
 
 pub fn rankPersonalActionsJson(String) -> String
 
+pub fn recommendPersonalPatrolPolicyJson(Bool, String, Int32, Int32, Int32, Int32) -> String
+
 pub fn runDetectorJson(String, String) -> String
 
 pub fn runDetectorsJson(String) -> String

@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   candidateGroupBy: vi.fn(),
   candidateFindMany: vi.fn(),
   resolveActiveScheduleMutes: vi.fn(),
-  getInboxPatrolHistory: vi.fn(),
+  getInboxPatrolOverview: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -30,7 +30,14 @@ vi.mock('@/lib/personal-schedule-mutes', () => ({
   resolveActiveScheduleMutes: mocks.resolveActiveScheduleMutes,
 }))
 vi.mock('@/lib/personal-inbox-patrol', () => ({
-  getInboxPatrolHistory: mocks.getInboxPatrolHistory,
+  getInboxPatrolOverview: mocks.getInboxPatrolOverview,
+  DEFAULT_INBOX_PATROL_POLICY: {
+    enabled: false,
+    minPriority: 'high',
+    autoArchive: true,
+    autoTask: true,
+    maxPerRun: 3,
+  },
 }))
 
 import {
@@ -99,8 +106,15 @@ describe('personal insights', () => {
     mocks.resolveActiveScheduleMutes.mockResolvedValue([
       { agentId: 'agent-1', goalId: 'g1', stepId: 's1', until: '2026-12-31T00:00:00.000Z' },
     ])
-    mocks.getInboxPatrolHistory.mockResolvedValue([
-      {
+    mocks.getInboxPatrolOverview.mockResolvedValue({
+      policy: {
+        enabled: true,
+        minPriority: 'high',
+        autoArchive: true,
+        autoTask: true,
+        maxPerRun: 3,
+      },
+      history: [{
         agentId: 'agent-1',
         dateKey: '2026-12-29',
         ranAt: '2026-12-29T09:00:00.000Z',
@@ -108,8 +122,23 @@ describe('personal insights', () => {
         triaged: 2,
         failed: 0,
         remainingUntriaged: 0,
-        pendingConfirm: [{ itemId: 'inbox-1' }],
-        applyCandidates: [{ itemId: 'inbox-2' }],
+        pendingConfirm: [{
+          itemId: 'inbox-1', title: '客户回复', priority: 'urgent', actionType: 'reply',
+          summary: '', reason: 'reply_suggested', source: 'email', duplicateOf: '',
+          linkedGoalId: '', hasReplyDraft: true,
+        }],
+        applyCandidates: [
+          {
+            itemId: 'inbox-2', title: '广告归档', priority: 'high', actionType: 'archive',
+            summary: '', reason: 'archive', source: 'email', duplicateOf: '',
+            linkedGoalId: '', hasReplyDraft: false,
+          },
+          {
+            itemId: 'inbox-3', title: '会议转任务', priority: 'high', actionType: 'task',
+            summary: '', reason: 'task_suggested', source: 'matrix', duplicateOf: '',
+            linkedGoalId: '', hasReplyDraft: false,
+          },
+        ],
         counts: {},
         pushed: false,
         autoApplied: {
@@ -118,9 +147,11 @@ describe('personal insights', () => {
           tasksCreated: 1,
           skipped: 0,
           failed: 0,
+          byAction: { archive: 2, task: 1 },
+          bySource: { email: 2, matrix: 1 },
         },
-      },
-    ])
+      }],
+    })
   })
 
   it('aggregates daily plan trend, rates, and flywheel counters', async () => {
@@ -174,10 +205,24 @@ describe('personal insights', () => {
       triaged: 2,
       autoApplied: 3,
       pendingConfirm: 1,
-      applyCandidates: 1,
-      waiting: 2,
-      autoApplyRate: 60,
+      applyCandidates: 2,
+      waiting: 3,
+      autoApplyRate: 50,
       lastRunAt: '2026-12-29T09:00:00.000Z',
+      byAction: {
+        archive: { applied: 2, waiting: 1, adoptionRate: 67 },
+        task: { applied: 1, waiting: 1, adoptionRate: 50 },
+      },
+      bySource: [
+        { source: 'email', applied: 2, waiting: 1 },
+        { source: 'matrix', applied: 1, waiting: 1 },
+      ],
+      recommendation: {
+        minPriority: 'high',
+        reasonCode: 'balanced',
+        confidence: 50,
+        currentMinPriority: 'high',
+      },
     })
     expect(insights.flywheel.pendingCandidates).toBe(9)
     expect(insights.flywheel.byCategory).toEqual([

@@ -808,6 +808,30 @@ pub fn selectPersonalPatrolAutoApplyJson(
 }
 
 ///|
+pub fn recommendPersonalPatrolPolicyJson(
+  autoEnabled : Bool,
+  currentMinPriority : String,
+  archiveApplied : Int32,
+  taskApplied : Int32,
+  archiveWaiting : Int32,
+  taskWaiting : Int32,
+) -> String {
+  let result = @constraint.recommendPersonalPatrolPolicy({
+    autoEnabled,
+    currentMinPriority,
+    archiveApplied,
+    taskApplied,
+    archiveWaiting,
+    taskWaiting,
+  })
+  let fields : Map[String, Json] = Map([])
+  fields.set("minPriority", Json::string(result.minPriority))
+  fields.set("reasonCode", Json::string(result.reasonCode))
+  fields.set("confidence", Json::number(result.confidence.to_double()))
+  Json::object(fields).stringify()
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -830,8 +854,9 @@ extern "js" fn publishBridge(
   selectPatrolTriageIds : (String, Int32) -> String,
   selectPatrolPending : (String, Int32) -> String,
   selectPatrolAutoApply : (String, String, Bool, Bool, Int32) -> String,
+  recommendPatrolPolicy : (Bool, String, Int32, Int32, Int32, Int32) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -854,6 +879,7 @@ extern "js" fn publishBridge(
   #|     selectPatrolTriageIds,
   #|     selectPatrolPending,
   #|     selectPatrolAutoApply,
+  #|     recommendPatrolPolicy,
   #|   };
   #| }
 
@@ -875,5 +901,6 @@ fn main {
     selectPersonalPatrolTriageIdsJson,
     selectPersonalPatrolPendingJson,
     selectPersonalPatrolAutoApplyJson,
+    recommendPersonalPatrolPolicyJson,
   )
 }

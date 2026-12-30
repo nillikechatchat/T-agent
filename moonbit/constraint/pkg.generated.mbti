@@ -53,6 +53,8 @@ pub fn planWorkflowLayers(Array[String], Array[WorkflowEdge]) -> WorkflowPlanRes
 
 pub fn rankPersonalActions(Array[PersonalActionCandidate]) -> Array[String]
 
+pub fn recommendPersonalPatrolPolicy(PersonalPatrolPolicyInput) -> PersonalPatrolPolicyRecommendation
+
 pub fn runAllDetectors(Array[RunHistoryEntry]) -> Array[DetectionResult]
 
 pub fn scoreRouteCandidate(RouteCandidateMetrics, String, String, Int32) -> RouteCandidateScore
@@ -225,6 +227,21 @@ pub(all) struct PersonalPatrolPendingItem {
   priority : String
   action : String
   duplicate : Bool
+}
+
+pub(all) struct PersonalPatrolPolicyInput {
+  autoEnabled : Bool
+  currentMinPriority : String
+  archiveApplied : Int32
+  taskApplied : Int32
+  archiveWaiting : Int32
+  taskWaiting : Int32
+}
+
+pub(all) struct PersonalPatrolPolicyRecommendation {
+  minPriority : String
+  reasonCode : String
+  confidence : Int32
 }
 
 pub(all) struct PersonalPatrolTriageCandidate {

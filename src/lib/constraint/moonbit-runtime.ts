@@ -193,6 +193,12 @@ export type MoonBitPatrolPendingItem = {
   duplicate?: boolean
 }
 
+export type MoonBitPatrolPolicyRecommendation = {
+  minPriority: string
+  reasonCode: string
+  confidence: number
+}
+
 type MoonBitConstraintBridge = {
   transition: (from: string, to: string) => boolean
   detectors: (historyJson: string) => string
@@ -236,6 +242,14 @@ type MoonBitConstraintBridge = {
     allowArchive: boolean,
     allowTask: boolean,
     limit: number
+  ) => string
+  recommendPatrolPolicy: (
+    autoEnabled: boolean,
+    currentMinPriority: string,
+    archiveApplied: number,
+    taskApplied: number,
+    archiveWaiting: number,
+    taskWaiting: number
   ) => string
 }
 
@@ -640,6 +654,43 @@ export function selectPatrolAutoApplyWithMoonBit(
     throw new Error('MoonBit personal runtime returned invalid patrol auto-apply selection')
   }
   return parsed as string[]
+}
+
+export function recommendPatrolPolicyWithMoonBit(input: {
+  autoEnabled: boolean
+  currentMinPriority: string
+  archiveApplied: number
+  taskApplied: number
+  archiveWaiting: number
+  taskWaiting: number
+}): MoonBitPatrolPolicyRecommendation {
+  const output = getMoonBitBridge().recommendPatrolPolicy(
+    input.autoEnabled,
+    input.currentMinPriority,
+    input.archiveApplied,
+    input.taskApplied,
+    input.archiveWaiting,
+    input.taskWaiting
+  )
+  const parsed: unknown = JSON.parse(output)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('MoonBit personal runtime returned invalid patrol policy recommendation')
+  }
+  const record = parsed as Record<string, unknown>
+  const priorities = ['urgent', 'high', 'medium', 'low']
+  if (
+    typeof record.minPriority !== 'string'
+    || !priorities.includes(record.minPriority)
+    || typeof record.reasonCode !== 'string'
+    || !Number.isFinite(Number(record.confidence))
+  ) {
+    throw new Error('MoonBit personal runtime returned invalid patrol policy recommendation fields')
+  }
+  return {
+    minPriority: record.minPriority,
+    reasonCode: record.reasonCode,
+    confidence: Math.min(100, Math.max(0, Math.round(Number(record.confidence)))),
+  }
 }
 
 function parseMoonBitPushSelection<T extends { id: string; score: number; reason: string }>(

@@ -485,6 +485,7 @@ export interface ApplyInboxTriageResult {
   actions: Array<{
     itemId: string
     title: string
+    source: string
     action: 'archived' | 'snoozed' | 'task_created'
     detail: string
   }>
@@ -535,6 +536,7 @@ export async function applyInboxTriageBatch(
         result.actions.push({
           itemId: item.id,
           title: item.title,
+          source: item.source,
           action: 'archived',
           detail: '已按确认归档',
         })
@@ -546,6 +548,7 @@ export async function applyInboxTriageBatch(
         result.actions.push({
           itemId: item.id,
           title: item.title,
+          source: item.source,
           action: 'task_created',
           detail: converted.reused
             ? `复用已有任务 ${converted.task.id}`
@@ -564,6 +567,7 @@ export async function applyInboxTriageBatch(
         result.actions.push({
           itemId: item.id,
           title: item.title,
+          source: item.source,
           action: 'snoozed',
           detail: `已静音 ${snoozeHours} 小时`,
         })

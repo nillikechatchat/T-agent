@@ -565,6 +565,7 @@ describe('personal inbox daily patrol', () => {
       actions: [{
         itemId: 'inbox-archive',
         title: '广告邮件',
+        source: 'email',
         action: 'archived',
         detail: '已按确认归档',
       }],
@@ -580,7 +581,13 @@ describe('personal inbox daily patrol', () => {
       snoozeHours: undefined,
     })
     expect(result.autoApplied).toEqual({
-      processed: 1, archived: 1, tasksCreated: 0, skipped: 0, failed: 0,
+      processed: 1,
+      archived: 1,
+      tasksCreated: 0,
+      skipped: 0,
+      failed: 0,
+      byAction: { archive: 1, task: 0 },
+      bySource: { email: 1 },
     })
     expect(result.applyCandidates).toEqual([])
     expect(result.pendingConfirm.map((item) => item.itemId)).toEqual([

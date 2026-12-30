@@ -1,6 +1,12 @@
 import { db } from '@/lib/db'
-import { assessPersonalWeeklyRiskWithMoonBit } from '@/lib/constraint/moonbit-runtime'
-import { getInboxPatrolHistory } from '@/lib/personal-inbox-patrol'
+import {
+  assessPersonalWeeklyRiskWithMoonBit,
+  recommendPatrolPolicyWithMoonBit,
+} from '@/lib/constraint/moonbit-runtime'
+import {
+  DEFAULT_INBOX_PATROL_POLICY,
+  getInboxPatrolOverview,
+} from '@/lib/personal-inbox-patrol'
 import { resolveActiveScheduleMutes } from '@/lib/personal-schedule-mutes'
 
 export interface DailyPlanTrendEntry {
@@ -67,6 +73,17 @@ export interface PersonalInsights {
     waiting: number
     autoApplyRate: number
     lastRunAt: string
+    byAction: {
+      archive: { applied: number; waiting: number; adoptionRate: number }
+      task: { applied: number; waiting: number; adoptionRate: number }
+    }
+    bySource: Array<{ source: string; applied: number; waiting: number }>
+    recommendation: {
+      minPriority: 'urgent' | 'high' | 'medium' | 'low'
+      reasonCode: string
+      confidence: number
+      currentMinPriority: 'urgent' | 'high' | 'medium' | 'low'
+    }
   }
   flywheel: {
     pendingCandidates: number
@@ -85,6 +102,13 @@ export interface PersonalInsights {
 const ADAPTATION_LABELS: Record<string, string> = {
   skip_streak: '降低密度并缩短专注',
   done_streak: '提高密度并延长专注',
+}
+
+const PRIORITY_LABELS: Record<string, string> = {
+  urgent: '紧急及以上',
+  high: '高及以上',
+  medium: '中及以上',
+  low: '全部优先级',
 }
 
 function localDateKey(date: Date): string {
@@ -139,6 +163,13 @@ export function derivePersonalInsights(input: {
       lines.push(`最近 ${input.patrol.runs} 次巡检自动应用 ${input.patrol.autoApplied} 条低风险建议并回流 RSI`)
     } else {
       lines.push(`最近 ${input.patrol.runs} 次巡检完成 ${input.patrol.triaged} 条分诊，暂无待确认建议`)
+    }
+    const recommendation = input.patrol.recommendation
+    if (
+      recommendation.minPriority !== recommendation.currentMinPriority
+      && recommendation.confidence >= 45
+    ) {
+      lines.push(`巡检建议将自动应用阈值调整为${PRIORITY_LABELS[recommendation.minPriority] || recommendation.minPriority}（置信度 ${recommendation.confidence}%）`)
     }
   }
   if (input.flywheel.pendingCandidates > 0) {
@@ -218,7 +249,7 @@ export async function buildPersonalInsights(
     todayKeys.push(localDateKey(day))
   }
 
-  const [planItems, pendingInbox, doneInbox, archivedInbox, activeGoals, completedSteps, acceptedBlocks, mutes, pendingCandidates, groupedCandidates, pendingList, patrolHistory] = await Promise.all([
+  const [planItems, pendingInbox, doneInbox, archivedInbox, activeGoals, completedSteps, acceptedBlocks, mutes, pendingCandidates, groupedCandidates, pendingList, patrolOverview] = await Promise.all([
     db.personalInboxItem.findMany({
       where: {
         agentId,
@@ -261,7 +292,7 @@ export async function buildPersonalInsights(
       inputSummary: string
       createdAt: Date
     }>),
-    getInboxPatrolHistory(agentId, 10).catch(() => []),
+    getInboxPatrolOverview(agentId, 10).catch(() => null),
   ])
 
   const planByDate = new Map<string, DailyPlanTrendEntry>()
@@ -321,6 +352,8 @@ export async function buildPersonalInsights(
     })
   }
   const weekly = compareWeeklyPlanProgress(comparisonDays)
+  const patrolHistory = patrolOverview?.history ?? []
+  const patrolPolicy = patrolOverview?.policy ?? { ...DEFAULT_INBOX_PATROL_POLICY }
   const patrolRuns = patrolHistory.filter((entry) => {
     const ranAt = new Date(entry.ranAt).getTime()
     return Number.isFinite(ranAt) && ranAt >= windowStart.getTime()
@@ -331,10 +364,79 @@ export async function buildPersonalInsights(
     0
   )
   const pendingPatrol = latestPatrol?.pendingConfirm.length ?? 0
-  const waitingPatrol = new Set([
-    ...(latestPatrol?.pendingConfirm.map((item) => item.itemId) ?? []),
-    ...(latestPatrol?.applyCandidates.map((item) => item.itemId) ?? []),
-  ]).size
+  const waitingItems = new Map<string, { actionType: string; source: string }>()
+  for (const item of [
+    ...(latestPatrol?.pendingConfirm ?? []),
+    ...(latestPatrol?.applyCandidates ?? []),
+  ]) {
+    if (!waitingItems.has(item.itemId)) {
+      waitingItems.set(item.itemId, {
+        actionType: item.actionType,
+        source: item.source || 'unknown',
+      })
+    }
+  }
+  const waitingPatrol = waitingItems.size
+  const appliedArchive = patrolRuns.reduce(
+    (total, entry) => total + Math.max(
+      0,
+      entry.autoApplied?.byAction?.archive ?? entry.autoApplied?.archived ?? 0
+    ),
+    0
+  )
+  const appliedTask = patrolRuns.reduce(
+    (total, entry) => total + Math.max(
+      0,
+      entry.autoApplied?.byAction?.task ?? entry.autoApplied?.tasksCreated ?? 0
+    ),
+    0
+  )
+  let waitingArchive = 0
+  let waitingTask = 0
+  const waitingBySource = new Map<string, number>()
+  for (const item of waitingItems.values()) {
+    if (item.actionType === 'archive') waitingArchive += 1
+    if (item.actionType === 'task') waitingTask += 1
+    if (item.actionType === 'archive' || item.actionType === 'task') {
+      waitingBySource.set(item.source, (waitingBySource.get(item.source) ?? 0) + 1)
+    }
+  }
+  const appliedBySource = new Map<string, number>()
+  for (const entry of patrolRuns) {
+    for (const [source, count] of Object.entries(entry.autoApplied?.bySource ?? {})) {
+      appliedBySource.set(source, (appliedBySource.get(source) ?? 0) + Math.max(0, count))
+    }
+  }
+  const attributedBySource = Array.from(appliedBySource.values())
+    .reduce((total, count) => total + count, 0)
+  if (autoApplied > attributedBySource) {
+    appliedBySource.set(
+      'unknown',
+      (appliedBySource.get('unknown') ?? 0) + autoApplied - attributedBySource
+    )
+  }
+  const bySource = Array.from(new Set([
+    ...appliedBySource.keys(),
+    ...waitingBySource.keys(),
+  ])).map((source) => ({
+    source,
+    applied: appliedBySource.get(source) ?? 0,
+    waiting: waitingBySource.get(source) ?? 0,
+  })).sort((left, right) => (
+    right.applied + right.waiting - left.applied - left.waiting
+    || left.source.localeCompare(right.source)
+  )).slice(0, 6)
+  const adoptionRate = (applied: number, waiting: number) => (
+    applied + waiting === 0 ? 0 : Math.round((applied / (applied + waiting)) * 100)
+  )
+  const recommendation = recommendPatrolPolicyWithMoonBit({
+    autoEnabled: patrolPolicy.enabled,
+    currentMinPriority: patrolPolicy.minPriority,
+    archiveApplied: appliedArchive,
+    taskApplied: appliedTask,
+    archiveWaiting: waitingArchive,
+    taskWaiting: waitingTask,
+  })
   const patrol = {
     runs: patrolRuns.length,
     scanned: patrolRuns.reduce((total, entry) => total + entry.scanned, 0),
@@ -347,6 +449,25 @@ export async function buildPersonalInsights(
       ? 0
       : Math.round((autoApplied / (autoApplied + waitingPatrol)) * 100),
     lastRunAt: latestPatrol?.ranAt ?? '',
+    byAction: {
+      archive: {
+        applied: appliedArchive,
+        waiting: waitingArchive,
+        adoptionRate: adoptionRate(appliedArchive, waitingArchive),
+      },
+      task: {
+        applied: appliedTask,
+        waiting: waitingTask,
+        adoptionRate: adoptionRate(appliedTask, waitingTask),
+      },
+    },
+    bySource,
+    recommendation: {
+      minPriority: recommendation.minPriority as PersonalInsights['patrol']['recommendation']['minPriority'],
+      reasonCode: recommendation.reasonCode,
+      confidence: recommendation.confidence,
+      currentMinPriority: patrolPolicy.minPriority,
+    },
   }
   const done = trend.filter((entry) => entry.outcome === 'done').length
   const skipped = trend.filter((entry) => entry.outcome === 'skip').length

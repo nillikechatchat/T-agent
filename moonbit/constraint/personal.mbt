@@ -570,3 +570,69 @@ pub fn selectPersonalPatrolAutoApply(
   }
   ids
 }
+
+///|
+pub(all) struct PersonalPatrolPolicyInput {
+  autoEnabled : Bool
+  currentMinPriority : String
+  archiveApplied : Int32
+  taskApplied : Int32
+  archiveWaiting : Int32
+  taskWaiting : Int32
+}
+
+///|
+pub(all) struct PersonalPatrolPolicyRecommendation {
+  minPriority : String
+  reasonCode : String
+  confidence : Int32
+}
+
+///|
+fn lowerPriority(priority : String) -> String {
+  match priority {
+    "urgent" => "high"
+    "high" => "medium"
+    "medium" => "low"
+    _ => "low"
+  }
+}
+
+///|
+pub fn recommendPersonalPatrolPolicy(
+  input : PersonalPatrolPolicyInput,
+) -> PersonalPatrolPolicyRecommendation {
+  let applied = input.archiveApplied + input.taskApplied
+  let waiting = input.archiveWaiting + input.taskWaiting
+  let sample = applied + waiting
+  if !input.autoEnabled {
+    {
+      minPriority: input.currentMinPriority,
+      reasonCode: "policy_disabled",
+      confidence: 0,
+    }
+  } else if sample < 3 {
+    {
+      minPriority: input.currentMinPriority,
+      reasonCode: "insufficient_data",
+      confidence: sample * 15,
+    }
+  } else if waiting >= 3 && (applied == 0 || waiting >= applied * 2) {
+    let confidence = if waiting * 5 > 90 {
+      90
+    } else {
+      waiting * 5
+    }
+    {
+      minPriority: lowerPriority(input.currentMinPriority),
+      reasonCode: "coverage_gap",
+      confidence,
+    }
+  } else {
+    {
+      minPriority: input.currentMinPriority,
+      reasonCode: "balanced",
+      confidence: if sample * 10 > 85 { 85 } else { sample * 10 },
+    }
+  }
+}

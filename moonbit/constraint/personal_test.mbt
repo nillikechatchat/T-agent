@@ -311,3 +311,51 @@ test "personal patrol auto apply only selects allowed low-risk actions above thr
   assert_eq(ids[0], "f")
   assert_eq(ids[1], "c")
 }
+
+///|
+test "personal patrol policy recommendation lowers threshold only with a clear coverage gap" {
+  let insufficient = @constraint.recommendPersonalPatrolPolicy({
+    autoEnabled: true,
+    currentMinPriority: "high",
+    archiveApplied: 0,
+    taskApplied: 0,
+    archiveWaiting: 2,
+    taskWaiting: 0,
+  })
+  assert_eq(insufficient.minPriority, "high")
+  assert_eq(insufficient.reasonCode, "insufficient_data")
+
+  let gap = @constraint.recommendPersonalPatrolPolicy({
+    autoEnabled: true,
+    currentMinPriority: "high",
+    archiveApplied: 1,
+    taskApplied: 0,
+    archiveWaiting: 6,
+    taskWaiting: 1,
+  })
+  assert_eq(gap.minPriority, "medium")
+  assert_eq(gap.reasonCode, "coverage_gap")
+  assert_eq(gap.confidence, 35)
+
+  let balanced = @constraint.recommendPersonalPatrolPolicy({
+    autoEnabled: true,
+    currentMinPriority: "high",
+    archiveApplied: 5,
+    taskApplied: 2,
+    archiveWaiting: 1,
+    taskWaiting: 0,
+  })
+  assert_eq(balanced.minPriority, "high")
+  assert_eq(balanced.reasonCode, "balanced")
+
+  let disabled = @constraint.recommendPersonalPatrolPolicy({
+    autoEnabled: false,
+    currentMinPriority: "medium",
+    archiveApplied: 10,
+    taskApplied: 0,
+    archiveWaiting: 10,
+    taskWaiting: 0,
+  })
+  assert_eq(disabled.minPriority, "medium")
+  assert_eq(disabled.reasonCode, "policy_disabled")
+}

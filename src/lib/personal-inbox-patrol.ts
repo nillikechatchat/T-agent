@@ -49,6 +49,8 @@ export interface InboxPatrolAutoApplySummary {
   tasksCreated: number
   skipped: number
   failed: number
+  byAction?: { archive: number; task: number }
+  bySource?: Record<string, number>
 }
 
 export interface InboxPatrolItem {
@@ -219,12 +221,32 @@ function parseAutoApplied(value: unknown): InboxPatrolAutoApplySummary | undefin
   const count = (key: string) => (
     Number.isFinite(Number(record[key])) ? Math.max(0, Number(record[key])) : 0
   )
+  const byAction = record.byAction && typeof record.byAction === 'object' && !Array.isArray(record.byAction)
+    ? {
+        archive: Number.isFinite(Number((record.byAction as Record<string, unknown>).archive))
+          ? Math.max(0, Number((record.byAction as Record<string, unknown>).archive))
+          : 0,
+        task: Number.isFinite(Number((record.byAction as Record<string, unknown>).task))
+          ? Math.max(0, Number((record.byAction as Record<string, unknown>).task))
+          : 0,
+      }
+    : undefined
+  const bySource = record.bySource && typeof record.bySource === 'object' && !Array.isArray(record.bySource)
+    ? Object.fromEntries(
+        Object.entries(record.bySource as Record<string, unknown>)
+          .filter(([source, count]) => Boolean(source) && Number.isFinite(Number(count)))
+          .slice(0, 20)
+          .map(([source, count]) => [source.slice(0, 40), Math.max(0, Number(count))])
+      )
+    : undefined
   return {
     processed: count('processed'),
     archived: count('archived'),
     tasksCreated: count('tasksCreated'),
     skipped: count('skipped'),
     failed: count('failed'),
+    ...(byAction ? { byAction } : {}),
+    ...(bySource ? { bySource } : {}),
   }
 }
 
@@ -384,6 +406,27 @@ export async function getInboxPatrolPolicy(agentId: string): Promise<InboxPatrol
   if (!ownerId) return { ...DEFAULT_INBOX_PATROL_POLICY }
   const state = await loadInboxPatrolState(ownerId)
   return policyFromState(state, agentId)
+}
+
+export async function getInboxPatrolOverview(
+  agentId: string,
+  limit = INBOX_PATROL_MAX_HISTORY
+): Promise<{ history: InboxPatrolDigest[]; policy: InboxPatrolPolicy }> {
+  const fallback = {
+    history: [] as InboxPatrolDigest[],
+    policy: { ...DEFAULT_INBOX_PATROL_POLICY },
+  }
+  if (!agentId) return fallback
+  const ownerId = await resolveAgentPushOwner(agentId).catch(() => null)
+  if (!ownerId) return fallback
+  const state = await loadInboxPatrolState(ownerId)
+  const max = clampInt(limit, 1, INBOX_PATROL_MAX_HISTORY)
+  const stored = state.history[agentId] ?? []
+  const latest = state.agents[agentId]
+  return {
+    history: stored.length > 0 ? stored.slice(0, max) : latest ? [latest] : [],
+    policy: policyFromState(state, agentId),
+  }
 }
 
 export async function saveInboxPatrolPolicy(
@@ -744,12 +787,23 @@ export async function runInboxPatrolForAgent(
             automatic: true,
           })
           if (applied.processed > 0) {
+            const bySource: Record<string, number> = {}
+            for (const action of applied.actions) {
+              if (action.action === 'snoozed') continue
+              const source = action.source || 'unknown'
+              bySource[source] = (bySource[source] ?? 0) + 1
+            }
             digest.autoApplied = {
               processed: applied.processed,
               archived: applied.archived,
               tasksCreated: applied.tasksCreated,
               skipped: applied.skipped,
               failed: applied.errors.length,
+              byAction: {
+                archive: applied.archived,
+                task: applied.tasksCreated,
+              },
+              bySource,
             }
           }
         }

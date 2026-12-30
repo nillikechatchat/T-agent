@@ -340,6 +340,8 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 每次实际应用都会通过 `recordPersonalOutcome()` 回流一条 `inbox_patrol_applied` 候选（`category=personal_patrol_apply`），记录模式（自动/手动）、归档/转任务数量与处理条目 ID，不保存正文；同一巡检批次按 `agentId + ranAt + 模式` 幂等。
 - 巡检推送只包含自动应用后仍需人工确认的条目；若全部已按策略处理，则不再发送待确认摘要推送。
 - 个人数据飞轮新增“巡检自动应用”指标与采用率 Badge，并在洞察列表中提示待处理建议数量；所有统计按 `agentId` 与时间窗口过滤。
+- 洞察返回按动作与来源拆分的采用画像：归档/转任务分别统计已自动应用、待处理与采用率；来源最多返回 6 项，旧摘要缺少归因时计入 `unknown`。
+- `recommendPersonalPatrolPolicy()` 由 MoonBit 统一输出阈值建议：策略关闭返回 `policy_disabled`；样本少于 3 条返回 `insufficient_data`；待处理建议达到 3 条且约为已应用 2 倍以上时返回 `coverage_gap`，建议下调一档优先级；其余为 `balanced`。建议只在工作台展示，必须由用户点击“采用”后才会写回策略。
 - 个人数据飞轮新增“巡检自动应用”指标与采用率 Badge，并在洞察列表中提示待处理建议数量；所有统计按 `agentId` 与时间窗口过滤。
 
 ## 下一阶段

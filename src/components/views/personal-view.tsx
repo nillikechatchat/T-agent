@@ -437,6 +437,17 @@ interface PersonalInsights {
     waiting: number
     autoApplyRate: number
     lastRunAt: string
+    byAction: {
+      archive: { applied: number; waiting: number; adoptionRate: number }
+      task: { applied: number; waiting: number; adoptionRate: number }
+    }
+    bySource: Array<{ source: string; applied: number; waiting: number }>
+    recommendation: {
+      minPriority: 'urgent' | 'high' | 'medium' | 'low'
+      reasonCode: string
+      confidence: number
+      currentMinPriority: 'urgent' | 'high' | 'medium' | 'low'
+    }
   }
   flywheel: {
     pendingCandidates: number
@@ -498,6 +509,18 @@ const GOAL_STATUS: Record<PersonalGoal['status'], { label: string; className: st
 }
 
 const PRIORITY_LABEL = { urgent: '紧急', high: '高', medium: '中', low: '低' }
+const PATROL_PRIORITY_LABEL = {
+  urgent: '紧急及以上',
+  high: '高及以上',
+  medium: '中及以上',
+  low: '全部优先级',
+}
+const PATROL_RECOMMENDATION_LABEL: Record<string, string> = {
+  coverage_gap: '待处理建议积压，建议下调优先级门槛',
+  balanced: '当前自动应用覆盖平稳',
+  insufficient_data: '样本不足，继续积累巡检记录',
+  policy_disabled: '自动应用策略尚未开启',
+}
 const AUTONOMY_LABEL = { suggest: '只建议', confirm: '确认后推进', autonomous: '后台自主推进' }
 const INBOX_TRIAGE_ACTION_LABEL: Record<InboxTriaged['actionType'], string> = {
   reply: '建议回复',
@@ -2330,6 +2353,53 @@ export function PersonalView() {
                       <Save className="mr-1 h-3 w-3" />保存策略
                     </Button>
                   </div>
+                  {insights && insights.patrol.runs > 0 && (
+                    <div className="space-y-1 rounded-md border border-emerald-500/20 bg-emerald-500/5 p-2">
+                      <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                        <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                          数据建议
+                        </span>
+                        <span className="text-muted-foreground">
+                          {PATROL_RECOMMENDATION_LABEL[insights.patrol.recommendation.reasonCode]
+                            || insights.patrol.recommendation.reasonCode}
+                          {' '}（置信度 {insights.patrol.recommendation.confidence}%）
+                        </span>
+                        {insights.patrol.recommendation.minPriority !== patrolPolicy.minPriority
+                          && insights.patrol.recommendation.confidence >= 45 && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-6 text-[10px]"
+                              onClick={() => void savePatrolPolicy({
+                                ...patrolPolicy,
+                                minPriority: insights.patrol.recommendation.minPriority,
+                              })}
+                              disabled={patrolPolicyBusy}
+                            >
+                              采用：{PATROL_PRIORITY_LABEL[insights.patrol.recommendation.minPriority]}
+                            </Button>
+                          )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                        <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                          归档 采用 {insights.patrol.byAction.archive.adoptionRate}%
+                          {' '}· 应用 {insights.patrol.byAction.archive.applied}
+                          {' '}· 待处理 {insights.patrol.byAction.archive.waiting}
+                        </Badge>
+                        <Badge variant="outline" className="h-4 px-1.5 text-[9px]">
+                          转任务 采用 {insights.patrol.byAction.task.adoptionRate}%
+                          {' '}· 应用 {insights.patrol.byAction.task.applied}
+                          {' '}· 待处理 {insights.patrol.byAction.task.waiting}
+                        </Badge>
+                        {insights.patrol.bySource.slice(0, 4).map((entry) => (
+                          <span key={entry.source}>
+                            {INBOX_SOURCE_LABEL[entry.source as InboxItem['source']] || entry.source}
+                            {' '}{entry.applied}/{entry.applied + entry.waiting}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="space-y-2 rounded-lg border border-violet-500/20 bg-violet-500/5 p-3">
