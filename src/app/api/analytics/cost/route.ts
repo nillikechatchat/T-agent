@@ -18,8 +18,16 @@ export async function GET(req: NextRequest) {
   const ownedAgentIds = session.role === 'admin'
     ? null
     : (await db.agent.findMany({ where: visibleScope, select: { id: true } })).map((agent) => agent.id)
+  // 统计窗口固定为近 14 天：前端标注「近14天成本」，月预估也按 14 天日均推算。
+  // 此前只按 take: 1000 取最近若干条、不限时间，高频使用时 1000 条可能只覆盖几小时，
+  // 低频使用时又跨越数月 —— 两种情况算出的「月预估」都严重失真。
+  const WINDOW_DAYS = 14
+  const windowStart = new Date(Date.now() - WINDOW_DAYS * 86400000)
   const runs = await db.agentRun.findMany({
-    where: ownedAgentIds ? { agentId: { in: ownedAgentIds } } : {},
+    where: {
+      createdAt: { gte: windowStart },
+      ...(ownedAgentIds ? { agentId: { in: ownedAgentIds } } : {}),
+    },
     orderBy: { createdAt: 'desc' },
     take: 1000,
     select: {
@@ -120,20 +128,24 @@ export async function GET(req: NextRequest) {
   // 按天计算成本趋势（近 14 天）
   const now = Date.now()
   const dailyCost: Array<{ date: string; cost: number; tokens: number; inputTokens: number; outputTokens: number }> = []
+  // 复用上面按 runs 顺序算好的价格，避免每天每条记录再 await 一次价格查询
+  const runsWithPricing = runs.map((run, index) => ({
+    run,
+    pricing: runPricing[index],
+  }))
   for (let d = 13; d >= 0; d--) {
     const day = new Date(now - d * 86400000)
     const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime()
     const dayEnd = dayStart + 86400000
-    const dayRuns = runs.filter((r) => {
-      const t = r.createdAt.getTime()
+    const dayRuns = runsWithPricing.filter(({ run }) => {
+      const t = run.createdAt.getTime()
       return t >= dayStart && t < dayEnd
     })
     let dayCost = 0
     let dayTokens = 0
     let dayInputTokens = 0
     let dayOutputTokens = 0
-    for (const r of dayRuns) {
-      const pricing = await getPricing(r.model || FALLBACK_MODEL)
+    for (const { run: r, pricing } of dayRuns) {
       const priceInput = pricing?.input ?? 0
       const priceOutput = pricing?.output ?? 0
       const { inputTokens, outputTokens } = resolveTokens(r)
@@ -152,7 +164,7 @@ export async function GET(req: NextRequest) {
   }
 
   // 月度预估（基于近 14 天日均）
-  const dailyAvgCost = totalCost / 14
+  const dailyAvgCost = totalCost / WINDOW_DAYS
   const monthlyEst = Math.round(dailyAvgCost * 30 * 100) / 100
 
   return withApiMetrics(req, NextResponse.json({

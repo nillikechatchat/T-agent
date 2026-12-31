@@ -72,4 +72,38 @@ describe('cost analytics pricing aggregation', () => {
     expect(body.totalOutputTokens).toBe(1500)
     expect(body.dailyCost.reduce((sum: number, day: { cost: number }) => sum + day.cost, 0)).toBeCloseTo(body.totalCost, 3)
   })
+
+  it('只统计近 14 天，避免月预估被更早的记录污染', async () => {
+    await GET(request())
+
+    const call = mocks.agentRunFindMany.mock.calls[0][0]
+    expect(call.where.createdAt).toBeDefined()
+    const windowMs = Date.now() - new Date(call.where.createdAt.gte).getTime()
+    expect(windowMs).toBeGreaterThan(13 * 86400000)
+    expect(windowMs).toBeLessThan(15 * 86400000)
+  })
+
+  it('非管理员只统计自己可见智能体的运行记录', async () => {
+    mocks.requireSession.mockResolvedValue({
+      ok: true,
+      userId: 'user-1',
+      username: 'user',
+      role: 'user',
+    })
+    mocks.agentFindMany.mockResolvedValue([{ id: 'agent-1' }])
+
+    await GET(request())
+
+    const call = mocks.agentRunFindMany.mock.calls[0][0]
+    expect(call.where.agentId).toEqual({ in: ['agent-1'] })
+    expect(call.where.createdAt).toBeDefined()
+  })
+
+  it('月预估按 14 天日均推算', async () => {
+    const response = await GET(request())
+    const body = await response.json()
+
+    expect(body.dailyAvgCost).toBeCloseTo(body.totalCost / 14, 2)
+    expect(body.monthlyEst).toBeCloseTo((body.totalCost / 14) * 30, 1)
+  })
 })
