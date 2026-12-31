@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { verifyPassword, revokeUserSessions } from '@/lib/auth'
 import { requireSession } from '@/lib/session-guard'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -58,6 +60,14 @@ export async function POST(req: NextRequest) {
   }
 
   // 6. 吊销该用户所有 session（包括当前 session），强制重新登录
+  await recordAudit({
+    action: 'auth.otp.disabled',
+    userId: user.id,
+    resource: `user:${user.username}`,
+    ipAddress: resolveClientIp(req),
+    userAgent: req.headers.get('user-agent') || '',
+  })
+
   await revokeUserSessions(user.id)
 
   // 7. 清除当前 cookie

@@ -5,6 +5,7 @@ import { rateLimit } from '@/lib/rate-limit'
 import { generateCsrfToken, setCsrfCookie } from '@/lib/csrf'
 import { setSessionCookie } from '@/lib/cookie-utils'
 import { resolveClientIp } from '@/lib/client-ip'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,6 +25,7 @@ export async function POST(req: NextRequest) {
 
   // 速率限制：每用户每分钟 5 次 + 每 IP 每分钟 15 次（防暴力破解与分布式撞库）
   const clientIp = resolveClientIp(req)
+  const userAgent = req.headers.get('user-agent') || ''
   const limited = rateLimit(`otp:${userId}`, { max: 5, windowMs: 60_000 })
     ?? rateLimit(`otp-ip:${clientIp}`, { max: 15, windowMs: 60_000 })
   if (limited) return limited
@@ -34,11 +36,27 @@ export async function POST(req: NextRequest) {
   }
 
   if (!verifyOTP(otpToken, user.otpSecret)) {
+    await recordAudit({
+      action: 'auth.otp.failed',
+      userId: user.id,
+      resource: `user:${user.username}`,
+      ipAddress: clientIp,
+      userAgent,
+    })
     return NextResponse.json({ error: '验证码错误或已过期' }, { status: 401 })
   }
 
+  await recordAudit({
+    action: 'auth.login.success',
+    userId: user.id,
+    resource: `user:${user.username}`,
+    details: { username: user.username, via: 'otp' },
+    ipAddress: clientIp,
+    userAgent,
+  })
+
   const token = await createSession(user.id, user.username, user.role, {
-    userAgent: req.headers.get('user-agent') || '',
+    userAgent,
     ip: clientIp,
   })
   // 生成并下发 CSRF token

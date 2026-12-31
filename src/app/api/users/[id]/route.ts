@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { hashPassword, revokeUserSessions } from '@/lib/auth'
 import { requireSession } from '@/lib/session-guard'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -200,6 +202,20 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       await revokeUserSessions(id)
     }
 
+    // 审计：仅记录变更了哪些字段，不记录密码明文
+    await recordAudit({
+      action: 'user.update',
+      userId: sessionCheck.userId,
+      resource: `user:${target.username}`,
+      details: {
+        targetUserId: id,
+        changedFields: Object.keys(data).filter((k) => k !== 'passwordHash'),
+        passwordChanged: body.password !== undefined,
+      },
+      ipAddress: resolveClientIp(req),
+      userAgent: req.headers.get('user-agent') || '',
+    })
+
     return NextResponse.json({ user: sanitizeUser(updated) })
   } catch (e) {
     console.error('[users] 更新用户失败:', e)
@@ -242,6 +258,14 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   // 6. 执行删除（Session 表通过 onDelete: Cascade 级联清理）
   try {
     await db.user.delete({ where: { id } })
+    await recordAudit({
+      action: 'user.delete',
+      userId: sessionCheck.userId,
+      resource: `user:${target.username}`,
+      details: { targetUserId: id, username: target.username, role: target.role },
+      ipAddress: resolveClientIp(req),
+      userAgent: req.headers.get('user-agent') || '',
+    })
     return NextResponse.json({ ok: true })
   } catch (e) {
     console.error('[users] 删除用户失败:', e)

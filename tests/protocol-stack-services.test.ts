@@ -193,6 +193,26 @@ describe('audit-log', () => {
     const logs = await queryAuditLogs({ agentId: 'a1', limit: 10 })
     expect(logs.length).toBe(1)
   })
+
+  it('写入失败不应抛出异常（审计不阻断业务流程）', async () => {
+    const { db } = await import('@/lib/db')
+    vi.mocked(db.auditLog.create).mockRejectedValueOnce(new Error('db down') as never)
+    await expect(recordAudit({ action: 'auth.login.failed', resource: 'user:x' })).resolves.toBeUndefined()
+  })
+
+  it('limit 被限制在 1-1000 之间', async () => {
+    const { db } = await import('@/lib/db')
+    vi.mocked(db.auditLog.findMany).mockResolvedValue([] as never)
+
+    await queryAuditLogs({ limit: 99999 })
+    expect(db.auditLog.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 1000 }))
+
+    await queryAuditLogs({ limit: 0 })
+    expect(db.auditLog.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 100 }))
+
+    await queryAuditLogs({ limit: -5 })
+    expect(db.auditLog.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ take: 1 }))
+  })
 })
 
 describe('agent-card', () => {

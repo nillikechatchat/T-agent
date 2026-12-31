@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { isValidBackupName, restoreBackup } from '@/lib/backup'
 import { PLATFORM_VERSION } from '@/lib/version'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,6 +39,18 @@ export async function POST(
 
   try {
     const result = await restoreBackup(name, PLATFORM_VERSION)
+    await recordAudit({
+      action: 'backup.restore',
+      userId: session.userId,
+      resource: name,
+      details: {
+        safetyBackup: result.safetyBackup,
+        restoredFiles: result.restoredFiles,
+        sourceCreatedAt: result.manifest.createdAt,
+      },
+      ipAddress: resolveClientIp(req),
+      userAgent: req.headers.get('user-agent') || '',
+    })
     return NextResponse.json({
       ok: true,
       ...result,

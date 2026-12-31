@@ -6,6 +6,8 @@ import {
   hashRecoveryCodes,
 } from '@/lib/auth'
 import { requireSession } from '@/lib/session-guard'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -66,6 +68,14 @@ export async function POST(req: NextRequest) {
   }
 
   // 7. 返回明文恢复码（仅此次返回，前端需提示用户保存）
+  await recordAudit({
+    action: 'auth.otp.enabled',
+    userId: user.id,
+    resource: `user:${user.username}`,
+    ipAddress: resolveClientIp(req),
+    userAgent: req.headers.get('user-agent') || '',
+  })
+
   return NextResponse.json({
     ok: true,
     recoveryCodes,

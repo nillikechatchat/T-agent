@@ -6,6 +6,8 @@ import {
   revokeOtherSessions,
 } from '@/lib/auth'
 import { requireSession } from '@/lib/session-guard'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -87,6 +89,14 @@ export async function POST(req: NextRequest) {
   if (currentToken) {
     await revokeOtherSessions(currentToken)
   }
+
+  await recordAudit({
+    action: 'auth.password.changed',
+    userId: user.id,
+    resource: `user:${user.username}`,
+    ipAddress: resolveClientIp(req),
+    userAgent: req.headers.get('user-agent') || '',
+  })
 
   return NextResponse.json({
     ok: true,

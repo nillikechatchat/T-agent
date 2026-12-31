@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { createBackup, listBackups } from '@/lib/backup'
 import { PLATFORM_VERSION } from '@/lib/version'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,6 +33,14 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await createBackup(PLATFORM_VERSION)
+    await recordAudit({
+      action: 'backup.create',
+      userId: session.userId,
+      resource: result.name,
+      details: { size: result.size, fileCount: result.manifest.fileCount },
+      ipAddress: resolveClientIp(req),
+      userAgent: req.headers.get('user-agent') || '',
+    })
     return NextResponse.json({ backup: result }, { status: 201 })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 })

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { deleteBackup, isValidBackupName, readBackupFile } from '@/lib/backup'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +24,14 @@ export async function GET(
 
   try {
     const data = await readBackupFile(name)
+    await recordAudit({
+      action: 'backup.download',
+      userId: session.userId,
+      resource: name,
+      details: { size: data.length },
+      ipAddress: resolveClientIp(req),
+      userAgent: req.headers.get('user-agent') || '',
+    })
     return new NextResponse(new Uint8Array(data), {
       status: 200,
       headers: {
@@ -54,6 +64,13 @@ export async function DELETE(
 
   try {
     await deleteBackup(name)
+    await recordAudit({
+      action: 'backup.delete',
+      userId: session.userId,
+      resource: name,
+      ipAddress: resolveClientIp(req),
+      userAgent: req.headers.get('user-agent') || '',
+    })
     return NextResponse.json({ ok: true })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 })

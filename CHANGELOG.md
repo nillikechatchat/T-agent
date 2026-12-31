@@ -6,6 +6,13 @@
 
 ## 未发布
 
+### 审计与合规
+
+- **接入审计日志**：此前 `AuditLog` 表与 `recordAudit` 存在但零调用者，安全事件无留痕。现已覆盖登录成功/失败/限流、OTP 启用/禁用/失败、恢复码使用、修改密码、登出、用户创建/更新/删除、备份创建/下载/删除/恢复。
+- **审计不阻断业务**：`recordAudit` 改为吞掉写入异常并降级为日志告警，避免数据库抖动导致登录或用户管理失败。
+- **新增审计动作类型**：补充 `auth.*`、`user.*`、`backup.*`、`system.update` 等动作；查询 `limit` 限制在 1–1000。
+- **修复日志页展示假数据**：`/platform/logs` 此前调用类型不匹配的 `/api/notifications`，失败时静默回落到 8 条硬编码假日志，会误导运维判断。现改为读取真实 `/api/audit-logs`，支持按类别与「仅失败事件」筛选，接口失败时明确报错而非显示假数据。
+
 ### 安全加固
 
 - **修复 CSRF 校验形同虚设（高危）**：`src/proxy.ts` 原先在 cookie/header 缺失或不一致时只是下发新 token 并放行，任何跨站写请求都能通过。现改为强制校验，失败返回 403 `CSRF_INVALID`；同时修正 `/api/auth` 整段在公开白名单中提前放行、导致所有认证路由完全跳过 CSRF 的问题。
@@ -37,9 +44,10 @@
 
 ### 验证
 
-- TypeScript 严格检查、ESLint 与 Next.js 生产构建通过；129 个 Vitest 测试文件、977 项测试通过；MoonBit 58 项测试通过。
+- TypeScript 严格检查、ESLint 与 Next.js 生产构建通过；129 个 Vitest 测试文件、979 项测试通过；MoonBit 58 项测试通过。
 - 新增 `tests/proxy-csrf.test.ts`（13 项，覆盖路由分层与 CSRF 强制校验）、`tests/client-ip.test.ts`（5 项）、`tests/backup.test.ts`（10 项，含创建 → 破坏 → 恢复的端到端流程）。
 - 真实服务验证：无 CSRF header → 403；错误 token → 403；正确 token → 200；备份归档解压后为有效 SQLite，Prisma 可正常读取用户/智能体/会话数据。
+- 真实服务验证审计写入：失败登录、成功登录、备份创建均正确落库并可通过 `/api/audit-logs` 查询。
 
 ---
 

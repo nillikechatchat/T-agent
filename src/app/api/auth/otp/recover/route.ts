@@ -9,6 +9,7 @@ import { setSessionCookie } from '@/lib/cookie-utils'
 import { generateCsrfToken, setCsrfCookie } from '@/lib/csrf'
 import { resolveClientIp } from '@/lib/client-ip'
 import { rateLimit } from '@/lib/rate-limit'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,6 +33,7 @@ export async function POST(req: NextRequest) {
 
   // 限流：恢复码是恢复账号的最后一道门，必须防爆破
   const clientIp = resolveClientIp(req)
+  const userAgent = req.headers.get('user-agent') || ''
   const limited = rateLimit(`otp-recover:${userId}`, { max: 5, windowMs: 60_000 })
     ?? rateLimit(`otp-recover-ip:${clientIp}`, { max: 10, windowMs: 60_000 })
   if (limited) return limited
@@ -48,6 +50,14 @@ export async function POST(req: NextRequest) {
   // 3. 校验恢复码
   const matchedIndex = await verifyRecoveryCode(recoveryCode, user.otpRecoveryCodes)
   if (matchedIndex < 0) {
+    await recordAudit({
+      action: 'auth.recovery.used',
+      userId: user.id,
+      resource: `user:${user.username}`,
+      details: { success: false },
+      ipAddress: clientIp,
+      userAgent,
+    })
     return NextResponse.json({ error: '恢复码无效或已使用' }, { status: 401 })
   }
 
@@ -64,8 +74,17 @@ export async function POST(req: NextRequest) {
   }
 
   // 5. 生成新 session（恢复码登录不要求 OTP 二次验证）
+  await recordAudit({
+    action: 'auth.recovery.used',
+    userId: user.id,
+    resource: `user:${user.username}`,
+    details: { success: true },
+    ipAddress: clientIp,
+    userAgent,
+  })
+
   const token = await createSession(user.id, user.username, user.role, {
-    userAgent: req.headers.get('user-agent') || '',
+    userAgent,
     ip: clientIp,
   })
 

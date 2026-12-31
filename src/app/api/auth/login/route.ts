@@ -11,12 +11,19 @@ import {
 import { generateCsrfToken, setCsrfCookie } from '@/lib/csrf'
 import { setSessionCookie } from '@/lib/cookie-utils'
 import { resolveClientIp } from '@/lib/client-ip'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(req: NextRequest) {
   await ensureDefaultAdmin()
-  const { username, password } = await req.json()
+  let body: { username?: string; password?: string }
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+  }
+  const { username, password } = body
 
   if (!username || !password) {
     return NextResponse.json({ error: '用户名和密码必填' }, { status: 400 })
@@ -25,8 +32,16 @@ export async function POST(req: NextRequest) {
   // 限流检查：默认不信任 X-Forwarded-For（可被客户端伪造以绕过限流）
   // 部署在可信反向代理之后时，设置 TRUST_PROXY=true 再采信代理头
   const clientIP = resolveClientIp(req)
+  const userAgent = req.headers.get('user-agent') || ''
   const rateCheck = checkRateLimit(clientIP)
   if (!rateCheck.allowed) {
+    await recordAudit({
+      action: 'auth.login.rate_limited',
+      resource: `user:${username}`,
+      details: { username },
+      ipAddress: clientIP,
+      userAgent,
+    })
     return NextResponse.json({ error: '登录尝试过多，请 15 分钟后再试' }, { status: 429 })
   }
 
@@ -37,10 +52,25 @@ export async function POST(req: NextRequest) {
     : await verifyPassword(password, DUMMY_PASSWORD_HASH)
   if (!user || !passwordOk) {
     recordLoginAttempt(clientIP, false)
+    await recordAudit({
+      action: 'auth.login.failed',
+      resource: `user:${username}`,
+      details: { username, reason: user ? 'bad_password' : 'unknown_user' },
+      ipAddress: clientIP,
+      userAgent,
+    })
     return NextResponse.json({ error: `用户名或密码错误（剩余 ${rateCheck.remaining - 1} 次尝试）` }, { status: 401 })
   }
 
   recordLoginAttempt(clientIP, true)
+  await recordAudit({
+    action: 'auth.login.success',
+    userId: user.id,
+    resource: `user:${user.username}`,
+    details: { username: user.username, requireOTP: Boolean(user.otpEnabled && user.otpSecret) },
+    ipAddress: clientIP,
+    userAgent,
+  })
 
   if (user.otpEnabled && user.otpSecret) {
     return NextResponse.json({
@@ -51,7 +81,7 @@ export async function POST(req: NextRequest) {
   }
 
   const token = await createSession(user.id, user.username, user.role, {
-    userAgent: req.headers.get('user-agent') || '',
+    userAgent,
     ip: clientIP,
   })
   // 生成并下发 CSRF token

@@ -75,6 +75,16 @@ export const AUDIT_ACTIONS = [
   'card.publish', 'card.update',
   'provider.add', 'provider.update', 'provider.delete',
   'route.add', 'route.update', 'route.delete',
+  // 认证与账号安全
+  'auth.login.success', 'auth.login.failed', 'auth.login.rate_limited',
+  'auth.logout', 'auth.otp.enabled', 'auth.otp.disabled', 'auth.otp.failed',
+  'auth.recovery.used', 'auth.password.changed',
+  // 用户与权限管理
+  'user.create', 'user.update', 'user.delete',
+  // 数据保护
+  'backup.create', 'backup.restore', 'backup.delete', 'backup.download',
+  // 系统
+  'system.update',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

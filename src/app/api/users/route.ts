@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { hashPassword } from '@/lib/auth'
 import { requireSession } from '@/lib/session-guard'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -167,6 +169,14 @@ export async function POST(req: NextRequest) {
         createdAt: true,
         updatedAt: true,
       },
+    })
+    await recordAudit({
+      action: 'user.create',
+      userId: sessionCheck.userId,
+      resource: `user:${user.username}`,
+      details: { username: user.username, role: user.role },
+      ipAddress: resolveClientIp(req),
+      userAgent: req.headers.get('user-agent') || '',
     })
     return NextResponse.json({ user: sanitizeUser(user) }, { status: 201 })
   } catch (e) {
