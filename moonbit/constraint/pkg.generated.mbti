@@ -9,6 +9,8 @@ import {
 // Values
 pub fn adaptPersonalDailyPlan(PersonalDailyPlanInput) -> PersonalDailyPlanAdaptation
 
+pub fn aggregatePatrolFamilyHistory(Array[PersonalPatrolCandidateHistory], String) -> PersonalPatrolCandidateHistory
+
 pub fn analyzeToolCall(String, @json.Json?) -> ToolCallRisk
 
 pub fn assessPersonalWeeklyRisk(PersonalWeeklyRiskInput) -> PersonalWeeklyRiskDecision
@@ -57,6 +59,8 @@ pub fn newStateMachine(initialState? : AgentRunState, maxTransitions? : Int32) -
 
 pub fn parseAgentRunState(String) -> AgentRunState?
 
+pub fn patrolCandidateHistoryWithPrior(Array[PersonalPatrolCandidateHistory], Array[PersonalPatrolCandidateContext], String) -> (PersonalPatrolCandidateHistory, String)
+
 pub fn planEvolutionBudget(Int32, Int32, Int32, Int32, Int32) -> EvolutionBudgetPlan
 
 pub fn planWorkflowLayers(Array[String], Array[WorkflowEdge]) -> WorkflowPlanResult
@@ -82,6 +86,8 @@ pub fn selectPersonalPatrolAutoApply(Array[PersonalPatrolPendingItem], String, S
 pub fn selectPersonalPatrolExperimentCandidate(PersonalPatrolExperimentSelectionInput) -> PersonalPatrolExperimentSelection
 
 pub fn selectPersonalPatrolExperimentCandidateWithBudget(PersonalPatrolExperimentSelectionInput, Array[PersonalPatrolCandidateHistory], Int32) -> PersonalPatrolExperimentSelection
+
+pub fn selectPersonalPatrolExperimentCandidateWithContexts(PersonalPatrolExperimentSelectionInput, Array[PersonalPatrolCandidateHistory], Int32, Array[PersonalPatrolCandidateContext]) -> PersonalPatrolExperimentSelection
 
 pub fn selectPersonalPatrolExperimentCandidateWithHistory(PersonalPatrolExperimentSelectionInput, Array[PersonalPatrolCandidateHistory]) -> PersonalPatrolExperimentSelection
 
@@ -292,6 +298,12 @@ pub(all) struct PersonalPatrolBanditCalibration {
   reasonCode : String
 }
 
+pub(all) struct PersonalPatrolCandidateContext {
+  candidateId : String
+  family : String
+  fingerprint : String
+}
+
 pub(all) struct PersonalPatrolCandidateEvaluation {
   candidateId : String
   runs : Int32
@@ -301,10 +313,14 @@ pub(all) struct PersonalPatrolCandidateEvaluation {
   adoptionDelta : Int32
   qualityDelta : Int32
   banditScore : Int32
+  family : String
+  historySource : String
+  historyStatus : String
 }
 
 pub(all) struct PersonalPatrolCandidateHistory {
   candidateId : String
+  family : String
   fingerprint : String
   status : String
   adoptedVersion : Int32

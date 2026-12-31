@@ -5,16 +5,20 @@ import {
   buildInboxPatrolExperimentCandidatePatches,
   buildInboxPatrolPolicyCandidate,
   buildInboxPatrolPolicyPatch,
+  buildInboxPatrolBanditHistory,
+  buildInboxPatrolCandidateContexts,
   inboxPatrolArmQualityScore,
   inboxPatrolExperimentBanditScore,
   inboxPatrolExperimentTimeState,
   inboxPatrolRecommendationConfidence,
+  inboxPatrolExperimentCandidateFingerprint,
   inboxPatrolPoliciesDiffer,
   normalizeInboxPatrolExperimentMaxDurationDays,
   normalizeInboxPatrolPolicy,
   summarizeInboxPatrolPolicyExperiment,
   summarizeInboxPatrolPolicyExperimentSeries,
   summarizeInboxPatrolPolicyVersions,
+  inboxPatrolPolicyCandidateFamily,
   type InboxPatrolPolicyExperiment,
   type InboxPatrolPolicyRecommendation,
 } from '@/lib/personal-patrol-policy'
@@ -627,6 +631,229 @@ describe('personal patrol policy experiments', () => {
       candidateId: 'candidate-1',
       sample: 10,
       qualityDelta: 40,
+      family: '',
+      historySource: 'none',
+      historyStatus: '',
     }))
+  })
+
+  it('classifies patrol candidate policy families for prior matching', () => {
+    const current = normalizeInboxPatrolPolicy({
+      ...DEFAULT_INBOX_PATROL_POLICY,
+      version: 6,
+      enabled: true,
+      minPriority: 'high',
+      archiveMinPriority: 'high',
+      taskMinPriority: 'high',
+    })
+    const patches = buildInboxPatrolExperimentCandidatePatches(current, {
+      minPriority: 'medium',
+      autoArchive: true,
+      autoTask: false,
+      archiveMinPriority: 'medium',
+      taskMinPriority: 'high',
+      sourceMinPriority: { email: 'medium' },
+    })
+    expect(patches).toHaveLength(3)
+    const candidates = patches.map((patch) => (
+      buildInboxPatrolPolicyCandidate(current, patch)
+    ))
+    expect(candidates.map((candidate) => (
+      inboxPatrolPolicyCandidateFamily(candidate, current)
+    ))).toEqual(['full', 'threshold_only', 'global_only'])
+
+    const experiment: InboxPatrolPolicyExperiment = {
+      id: 'series-contexts',
+      status: 'running',
+      startedAt: '2026-12-20T08:00:00.000Z',
+      maxDurationDays: 21,
+      controlVersion: 6,
+      controlPolicy: current,
+      candidatePolicy: candidates[0],
+      candidateFingerprint: inboxPatrolExperimentCandidateFingerprint(candidates[0]),
+      candidates: candidates.map((policy, index) => ({
+        id: `candidate-${index + 1}`,
+        policy,
+        fingerprint: inboxPatrolExperimentCandidateFingerprint(policy),
+      })),
+    }
+    const contexts = buildInboxPatrolCandidateContexts(experiment)
+    expect(contexts).toHaveLength(3)
+    expect(contexts.map((context) => context.family)).toEqual([
+      'full',
+      'threshold_only',
+      'global_only',
+    ])
+    expect(contexts[1].fingerprint).toBe(
+      experiment.candidates?.[1].fingerprint
+    )
+  })
+
+  it('stamps candidate policy families into bandit history entries', () => {
+    const current = normalizeInboxPatrolPolicy({
+      ...DEFAULT_INBOX_PATROL_POLICY,
+      version: 6,
+      enabled: true,
+      minPriority: 'high',
+    })
+    const thresholdPolicy = normalizeInboxPatrolPolicy({
+      ...current,
+      minPriority: 'medium',
+      taskMinPriority: 'high',
+    })
+    const globalPolicy = normalizeInboxPatrolPolicy({
+      ...current,
+      minPriority: 'medium',
+      archiveMinPriority: 'medium',
+      taskMinPriority: 'medium',
+      sourceMinPriority: {},
+    })
+    const history = buildInboxPatrolBanditHistory(
+      [
+        {
+          status: 'adopted',
+          controlPolicy: current,
+          adoptedCandidateId: 'old-2',
+          adoptedVersion: 7,
+          candidates: [
+            {
+              id: 'old-2',
+              policy: globalPolicy,
+              fingerprint: inboxPatrolExperimentCandidateFingerprint(globalPolicy),
+            },
+          ],
+        },
+        {
+          status: 'discarded',
+          controlPolicy: current,
+          candidates: [
+            {
+              id: 'old-1',
+              policy: thresholdPolicy,
+              fingerprint: inboxPatrolExperimentCandidateFingerprint(thresholdPolicy),
+            },
+          ],
+        },
+      ],
+      [
+        {
+          outcome: JSON.stringify({
+            adoptedVersion: 7,
+            processed: 8,
+            waiting: 2,
+            failed: 1,
+          }),
+        },
+      ]
+    )
+    expect(history).toHaveLength(2)
+    expect(history[0]).toEqual(expect.objectContaining({
+      candidateId: 'old-2',
+      family: 'global_only',
+      status: 'adopted',
+      sample: 10,
+      qualityScore: 60,
+    }))
+    expect(history[1]).toEqual(expect.objectContaining({
+      candidateId: 'old-1',
+      family: 'threshold_only',
+      status: 'discarded',
+      sample: 0,
+    }))
+  })
+
+  it('resolves cross-experiment fingerprint and family priors through the bridge', () => {
+    const current = normalizeInboxPatrolPolicy({
+      ...DEFAULT_INBOX_PATROL_POLICY,
+      version: 8,
+      enabled: true,
+      minPriority: 'high',
+    })
+    const thresholdPolicy = normalizeInboxPatrolPolicy({
+      ...current,
+      minPriority: 'medium',
+      taskMinPriority: 'high',
+    })
+    const globalPolicy = normalizeInboxPatrolPolicy({
+      ...current,
+      minPriority: 'medium',
+      archiveMinPriority: 'medium',
+      taskMinPriority: 'medium',
+      sourceMinPriority: {},
+    })
+    const thresholdFingerprint = inboxPatrolExperimentCandidateFingerprint(thresholdPolicy)
+    const history = buildInboxPatrolBanditHistory(
+      [
+        {
+          status: 'discarded',
+          controlPolicy: current,
+          candidates: [
+            { id: 'old-1', policy: thresholdPolicy, fingerprint: thresholdFingerprint },
+          ],
+        },
+      ],
+      []
+    )
+    const selectionInput = {
+      experimentId: 'series-priors',
+      elapsedDays: 2,
+      maxDurationDays: 21,
+      control: { runs: 4, autoApplied: 5, manualApplied: 0, waiting: 5, failed: 0 },
+      candidates: [
+        {
+          candidateId: 'candidate-1',
+          runs: 2,
+          autoApplied: 9,
+          manualApplied: 0,
+          waiting: 1,
+          failed: 0,
+        },
+        {
+          candidateId: 'candidate-2',
+          runs: 0,
+          autoApplied: 0,
+          manualApplied: 0,
+          waiting: 0,
+          failed: 0,
+        },
+      ],
+      history,
+    }
+    const withoutContexts = selectPatrolPolicyExperimentCandidateWithMoonBit(selectionInput)
+    expect(withoutContexts.evaluations[0]).toEqual(expect.objectContaining({
+      candidateId: 'candidate-1',
+      historySource: 'none',
+    }))
+
+    const withContexts = selectPatrolPolicyExperimentCandidateWithMoonBit({
+      ...selectionInput,
+      contexts: [
+        {
+          candidateId: 'candidate-1',
+          family: 'global_only',
+          fingerprint: thresholdFingerprint,
+        },
+        {
+          candidateId: 'candidate-2',
+          family: 'threshold_only',
+          fingerprint: inboxPatrolExperimentCandidateFingerprint(globalPolicy),
+        },
+      ],
+    })
+    expect(withContexts.evaluations[0]).toEqual(expect.objectContaining({
+      candidateId: 'candidate-1',
+      family: 'global_only',
+      historySource: 'fingerprint',
+      historyStatus: 'discarded',
+    }))
+    expect(withContexts.evaluations[1]).toEqual(expect.objectContaining({
+      candidateId: 'candidate-2',
+      family: 'threshold_only',
+      historySource: 'family',
+      historyStatus: 'discarded',
+    }))
+    expect(withContexts.evaluations[0].banditScore).toBeLessThan(
+      withoutContexts.evaluations[0].banditScore
+    )
   })
 })

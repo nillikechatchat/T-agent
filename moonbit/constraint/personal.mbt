@@ -1275,6 +1275,9 @@ pub(all) struct PersonalPatrolCandidateEvaluation {
   adoptionDelta : Int32
   qualityDelta : Int32
   banditScore : Int32
+  family : String
+  historySource : String
+  historyStatus : String
 }
 
 ///|
@@ -1320,12 +1323,20 @@ pub(all) struct PersonalPatrolExperimentSelection {
 ///|
 pub(all) struct PersonalPatrolCandidateHistory {
   candidateId : String
+  family : String
   fingerprint : String
   status : String
   adoptedVersion : Int32
   rejected : Bool
   sample : Int32
   qualityScore : Int32
+}
+
+///|
+pub(all) struct PersonalPatrolCandidateContext {
+  candidateId : String
+  family : String
+  fingerprint : String
 }
 
 ///|
@@ -1477,6 +1488,9 @@ fn emptyPatrolCandidateEvaluation() -> PersonalPatrolCandidateEvaluation {
     adoptionDelta: 0,
     qualityDelta: 0,
     banditScore: 0,
+    family: "",
+    historySource: "none",
+    historyStatus: "",
   }
 }
 
@@ -1490,8 +1504,44 @@ fn patrolCandidateRegressed(
 ///|
 fn patrolCandidateStrongEarly(
   evaluation : PersonalPatrolCandidateEvaluation,
+  calibrationStatus : String,
 ) -> Bool {
-  evaluation.sample >= 4 && evaluation.runs >= 2 && ((evaluation.qualityDelta >= 18 && evaluation.adoptionDelta >= -5 && evaluation.qualityScore >= 60) || (evaluation.adoptionDelta >= 25 && evaluation.qualityDelta >= 0 && evaluation.adoptionRate >= 70))
+  let mut bias = 0
+  if calibrationStatus == "positive" {
+    bias += 1
+  } else if calibrationStatus == "negative" {
+    bias -= 1
+  }
+  if evaluation.historyStatus == "adopted" {
+    bias += 1
+  } else if evaluation.historyStatus == "discarded" || evaluation.historyStatus == "rejected" {
+    bias -= 1
+  }
+  let minQualityDelta = if bias > 0 {
+    14
+  } else if bias < 0 {
+    24
+  } else {
+    18
+  }
+  let minAdoptionDelta = if bias > 0 {
+    20
+  } else if bias < 0 {
+    32
+  } else {
+    25
+  }
+  let minSample = if bias < 0 {
+    6
+  } else {
+    4
+  }
+  let minRuns = if bias < 0 {
+    3
+  } else {
+    2
+  }
+  evaluation.sample >= minSample && evaluation.runs >= minRuns && ((evaluation.qualityDelta >= minQualityDelta && evaluation.adoptionDelta >= -5 && evaluation.qualityScore >= 60) || (evaluation.adoptionDelta >= minAdoptionDelta && evaluation.qualityDelta >= 0 && evaluation.adoptionRate >= 70))
 }
 
 ///|
@@ -1506,14 +1556,9 @@ fn patrolCandidateHistoryFor(
   history : Array[PersonalPatrolCandidateHistory],
   candidateId : String,
 ) -> PersonalPatrolCandidateHistory {
-  let mut selected : PersonalPatrolCandidateHistory = {
-    candidateId: "",
-    fingerprint: "",
-    status: "",
-    adoptedVersion: 0,
-    rejected: false,
-    sample: 0,
-    qualityScore: 0,
+  let mut selected = emptyPatrolCandidateHistory()
+  if candidateId.is_empty() {
+    return selected
   }
   for raw in history {
     if raw.candidateId == candidateId && selected.candidateId.is_empty() {
@@ -1521,6 +1566,141 @@ fn patrolCandidateHistoryFor(
     }
   }
   selected
+}
+
+///|
+fn emptyPatrolCandidateHistory() -> PersonalPatrolCandidateHistory {
+  {
+    candidateId: "",
+    family: "",
+    fingerprint: "",
+    status: "",
+    adoptedVersion: 0,
+    rejected: false,
+    sample: 0,
+    qualityScore: 0,
+  }
+}
+
+///|
+fn patrolCandidateContextFor(
+  contexts : Array[PersonalPatrolCandidateContext],
+  candidateId : String,
+) -> PersonalPatrolCandidateContext {
+  for context in contexts {
+    if context.candidateId == candidateId {
+      return context
+    }
+  }
+  { candidateId: "", family: "", fingerprint: "" }
+}
+
+///|
+fn patrolCandidateHistoryByFingerprint(
+  history : Array[PersonalPatrolCandidateHistory],
+  fingerprint : String,
+) -> PersonalPatrolCandidateHistory {
+  let mut selected = emptyPatrolCandidateHistory()
+  if fingerprint.is_empty() {
+    return selected
+  }
+  for raw in history {
+    if raw.fingerprint == fingerprint && selected.fingerprint.is_empty() {
+      selected = raw
+    }
+  }
+  selected
+}
+
+///|
+pub fn aggregatePatrolFamilyHistory(
+  history : Array[PersonalPatrolCandidateHistory],
+  family : String,
+) -> PersonalPatrolCandidateHistory {
+  if family.is_empty() {
+    return emptyPatrolCandidateHistory()
+  }
+  let mut adoptedCount = 0
+  let mut rejectedCount = 0
+  let mut sample = 0
+  let mut qualityWeighted = 0
+  let mut qualitySample = 0
+  for raw in history {
+    if raw.family != family {
+      continue
+    }
+    if raw.status == "adopted" {
+      adoptedCount += 1
+      let rawSample = clampInt(raw.sample, 0, 1_000_000)
+      sample += rawSample
+      if rawSample > 0 {
+        qualityWeighted += clampInt(raw.qualityScore, 0, 100) * rawSample
+        qualitySample += rawSample
+      }
+    } else if raw.rejected || raw.status == "discarded" {
+      rejectedCount += 1
+    }
+  }
+  if adoptedCount == 0 && rejectedCount == 0 {
+    return emptyPatrolCandidateHistory()
+  }
+  let qualityScore = if qualitySample > 0 {
+    clampInt((qualityWeighted + qualitySample / 2) / qualitySample, 0, 100)
+  } else {
+    0
+  }
+  {
+    candidateId: "",
+    family,
+    fingerprint: "",
+    status: if adoptedCount > rejectedCount {
+      "adopted"
+    } else if rejectedCount > adoptedCount {
+      "discarded"
+    } else {
+      "mixed"
+    },
+    adoptedVersion: 0,
+    rejected: rejectedCount > adoptedCount,
+    sample: clampInt(sample, 0, 1_000_000),
+    qualityScore,
+  }
+}
+
+///|
+fn patrolCandidatePriorMatches(
+  history : PersonalPatrolCandidateHistory,
+) -> Bool {
+  !history.status.is_empty()
+}
+
+///|
+pub fn patrolCandidateHistoryWithPrior(
+  history : Array[PersonalPatrolCandidateHistory],
+  contexts : Array[PersonalPatrolCandidateContext],
+  candidateId : String,
+) -> (PersonalPatrolCandidateHistory, String) {
+  let context = patrolCandidateContextFor(contexts, candidateId)
+  if !context.fingerprint.is_empty() {
+    let byFingerprint = patrolCandidateHistoryByFingerprint(
+      history,
+      context.fingerprint,
+    )
+    if patrolCandidatePriorMatches(byFingerprint) {
+      return (byFingerprint, "fingerprint")
+    }
+  }
+  if !context.family.is_empty() {
+    let byFamily = aggregatePatrolFamilyHistory(history, context.family)
+    if patrolCandidatePriorMatches(byFamily) {
+      return (byFamily, "family")
+    }
+  }
+  let byCandidate = patrolCandidateHistoryFor(history, candidateId)
+  if !byCandidate.candidateId.is_empty() {
+    return (byCandidate, "candidate")
+  }
+  (emptyPatrolCandidateHistory(), "none")
 }
 
 ///|
@@ -1544,6 +1724,21 @@ pub fn selectPersonalPatrolExperimentCandidateWithBudget(
   history : Array[PersonalPatrolCandidateHistory],
   explorationBudgetPercent : Int32,
 ) -> PersonalPatrolExperimentSelection {
+  selectPersonalPatrolExperimentCandidateWithContexts(
+    input,
+    history,
+    explorationBudgetPercent,
+    [],
+  )
+}
+
+///|
+pub fn selectPersonalPatrolExperimentCandidateWithContexts(
+  input : PersonalPatrolExperimentSelectionInput,
+  history : Array[PersonalPatrolCandidateHistory],
+  explorationBudgetPercent : Int32,
+  contexts : Array[PersonalPatrolCandidateContext],
+) -> PersonalPatrolExperimentSelection {
   let budgetPercent = clampInt(explorationBudgetPercent, 50, 150)
   let calibration = calibratePersonalPatrolBanditHistory(history)
   let controlAuto = clampInt(input.control.autoApplied, 0, 1_000_000)
@@ -1561,7 +1756,17 @@ pub fn selectPersonalPatrolExperimentCandidateWithBudget(
   let evaluations : Array[PersonalPatrolCandidateEvaluation] = []
   for raw in input.candidates {
     if evaluations.length() < 4 && !raw.candidateId.is_empty() && findPatrolCandidateIndex(evaluations, raw.candidateId) < 0 {
-      let candidateHistory = patrolCandidateHistoryFor(history, raw.candidateId)
+      let context = patrolCandidateContextFor(contexts, raw.candidateId)
+      let (candidateHistory, historySource) = patrolCandidateHistoryWithPrior(
+        history,
+        contexts,
+        raw.candidateId,
+      )
+      let candidateFamily = if !context.family.is_empty() {
+        context.family
+      } else {
+        candidateHistory.family
+      }
       let runs = clampInt(raw.runs, 0, 1_000_000)
       let autoApplied = clampInt(raw.autoApplied, 0, 1_000_000)
       let manualApplied = clampInt(raw.manualApplied, 0, 1_000_000)
@@ -1610,6 +1815,9 @@ pub fn selectPersonalPatrolExperimentCandidateWithBudget(
         adoptionDelta,
         qualityDelta: historyAdjustedDelta,
         banditScore: historyAdjustedDelta * 100 + adoptionDelta * 25 + explorationBonus,
+        family: candidateFamily,
+        historySource,
+        historyStatus: candidateHistory.status,
       })
     }
   }
@@ -1685,7 +1893,7 @@ pub fn selectPersonalPatrolExperimentCandidateWithBudget(
     let mut index = 0
     while index < evaluations.length() {
       let evaluation = evaluations[index]
-      if patrolCandidateStrongEarly(evaluation) && (evaluation.qualityDelta > strongEarlyQuality || (evaluation.qualityDelta == strongEarlyQuality && evaluation.adoptionDelta > strongEarlyAdoption)) {
+      if patrolCandidateStrongEarly(evaluation, calibration.status) && (evaluation.qualityDelta > strongEarlyQuality || (evaluation.qualityDelta == strongEarlyQuality && evaluation.adoptionDelta > strongEarlyAdoption)) {
         strongEarlyIndex = index
         strongEarlyQuality = evaluation.qualityDelta
         strongEarlyAdoption = evaluation.adoptionDelta

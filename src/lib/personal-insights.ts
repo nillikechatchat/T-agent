@@ -26,6 +26,7 @@ import {
   summarizeInboxPatrolPolicyExperimentSeries,
   summarizeInboxPatrolPolicyVersions,
   buildInboxPatrolBanditHistory,
+  buildInboxPatrolCandidateContexts,
   type InboxPatrolPolicyExperimentEvaluation,
   type InboxPatrolPolicyExperimentSeriesCandidate,
   type InboxPatrolPolicyExperimentView,
@@ -725,13 +726,22 @@ export async function buildPersonalInsights(
           failed: candidate.failed,
         })),
         history: patrolBanditHistory,
+        contexts: buildInboxPatrolCandidateContexts(experiment),
       })
       const candidates: InboxPatrolPolicyExperimentSeriesCandidate[] = summary.candidates.map(
-        (candidate) => ({
-          ...candidate,
-          selected: candidate.candidateId === selection.selectedCandidateId,
-          recommended: candidate.candidateId === selection.recommendedCandidateId,
-        })
+        (candidate) => {
+          const prior = selection.evaluations.find(
+            (evaluation) => evaluation.candidateId === candidate.candidateId
+          )
+          return {
+            ...candidate,
+            family: prior?.family ?? '',
+            historySource: prior?.historySource ?? 'none',
+            historyStatus: prior?.historyStatus ?? '',
+            selected: candidate.candidateId === selection.selectedCandidateId,
+            recommended: candidate.candidateId === selection.recommendedCandidateId,
+          }
+        }
       )
       const focus = candidates.find((candidate) => candidate.recommended)
         ?? candidates.find((candidate) => candidate.selected)

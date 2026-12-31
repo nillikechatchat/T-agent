@@ -1020,16 +1020,24 @@ export type MoonBitPatrolExperimentSelectionInput = {
   candidates: MoonBitPatrolExperimentCandidateInput[]
   history?: MoonBitPatrolCandidateHistoryInput[]
   explorationBudgetPercent?: number
+  contexts?: MoonBitPatrolCandidateContextInput[]
 }
 
 export type MoonBitPatrolCandidateHistoryInput = {
   candidateId: string
+  family?: string
   fingerprint: string
   status: 'adopted' | 'discarded'
   adoptedVersion: number
   rejected: boolean
   sample: number
   qualityScore: number
+}
+
+export type MoonBitPatrolCandidateContextInput = {
+  candidateId: string
+  family: string
+  fingerprint: string
 }
 
 export function selectPatrolPolicyExperimentCandidateWithMoonBit(
@@ -1042,6 +1050,7 @@ export function selectPatrolPolicyExperimentCandidateWithMoonBit(
       currentCandidateId: input.currentCandidateId ?? '',
       history: input.history ?? [],
       explorationBudgetPercent: input.explorationBudgetPercent ?? 100,
+      contexts: input.contexts ?? [],
     })
   )
   const parsed: unknown = JSON.parse(output)
@@ -1125,6 +1134,13 @@ export function selectPatrolPolicyExperimentCandidateWithMoonBit(
       adoptionDelta: Math.round(Number(candidate.adoptionDelta)),
       qualityDelta: Math.round(Number(candidate.qualityDelta)),
       banditScore: Math.round(Number(candidate.banditScore)),
+      family: typeof candidate.family === 'string' ? candidate.family : '',
+      historySource: typeof candidate.historySource === 'string'
+        ? candidate.historySource
+        : 'none',
+      historyStatus: typeof candidate.historyStatus === 'string'
+        ? candidate.historyStatus
+        : '',
     }
   })
   const action = record.action as InboxPatrolPolicyExperimentSelection['action']

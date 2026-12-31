@@ -411,6 +411,9 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - `adopt` 支持候选级采纳：系列实验只能采纳 MoonBit 评估推荐的候选，写入该候选策略并生成新版本，实验记录 `adoptedCandidateId`；`patrol_experiment_decided` 的 RSI outcome 额外携带候选数量、采纳候选 ID/指纹、系列动作、是否提前收敛以及每个候选的质量/覆盖率和 bandit 快照，形成从探索、收敛、采纳到长期效果归因的数据飞轮。
 - 接口 `POST /api/agents/[id]/personal/inbox/patrol/experiment` 的 `start` 支持 `mode: "series"`（服务端按当前策略与推荐 patch 生成候选）及显式 `candidatePatches`（2–4 个）；旧请求不传模式时保持单候选行为。工作台卡片与行动中心展示多候选列表、当前/下一步/推荐候选、探索进度、bandit 分值、提前收敛标记和候选级阈值，并提供多候选启动、推荐候选采纳与停止操作。
 - MoonBit 组件 `calibratePersonalPatrolBanditHistory()` 将已结案实验的候选指纹、采纳/停止状态与采纳版本长期结果（自动应用、待处理、失败）转化为策略指纹先验；`selectPersonalPatrolExperimentCandidateWithHistory()` 用该先验按权重混合候选质量分，对“曾经高质量采纳”的指纹降低探索 bonus、对“曾经停止”的候选进一步减少 bonus，并在置信度上限 95 内提升决策置信度。校准摘要（指纹数、采纳/停止数、证据数、先验质量、先验权重、状态与原因码）随洞察 `series.calibration`、行动中心候选采纳详情和巡检运行选择链路输出，使候选级长期结果反向校准下一轮探索。
+- 跨策略族先验扩展：`buildInboxPatrolBanditHistory()` 会按控制策略把候选归类为 `full / threshold_only / global_only`，`buildInboxPatrolCandidateContexts()` 把当前候选的指纹与策略族传给 MoonBit。`selectPersonalPatrolExperimentCandidateWithContexts()` 按“相同指纹 → 相同策略族聚合 → 相同候选 ID”的顺序解析先验；指纹先验权重最高，策略族先验聚合采纳/停止样本、按样本加权质量分，并把 `historySource/historyStatus` 随逐候选评估输出。
+- 提前收敛阈值会根据全局校准与候选先验自适应：正向先验放宽到质量提升 14 或覆盖率提升 20 点，负向先验收紧到质量提升 24 或覆盖率提升 32 点且要求更多样本/运行；无先验时保持 18/25 点的原始阈值。没有 contexts 或策略族时，原有 `WithHistory`、预算选择与单候选行为完全不变。
+- 工作台候选徽标显示先验来源（指纹/策略族）与状态，长期闭环变为：历史结案 → 策略指纹/族先验 → 当前探索收敛 → 采纳/停止 → 长期结果再入库校准。
 
 ### 34. 目标推进离线回放与自主度门控
 
@@ -440,5 +443,5 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 
 ## 下一阶段
 
-1. 将多候选实验扩展到跨策略族/跨任务的序列化调度，并按策略族聚合指纹先验，进一步校准提前收敛阈值。
+1. 将多候选实验扩展到跨任务的序列化调度，在现有策略族先验之上加入任务形态与时段上下文先验。
 2. 在已有“在线暂存升级 + 启动校验 + 重启切换”（见 `docs/ONLINE_UPDATE.md`）基础上，演进为双进程蓝绿/滚动切换，在不中断活跃会话的前提下完成版本替换与自动回退。

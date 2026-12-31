@@ -909,12 +909,34 @@ fn parsePersonalPatrolCandidateHistory(
         if rows.length() < 64 {
           rows.push({
             candidateId: jsonString(jsonField(item, "candidateId")).unwrap_or(""),
+            family: jsonString(jsonField(item, "family")).unwrap_or(""),
             fingerprint: jsonString(jsonField(item, "fingerprint")).unwrap_or(""),
             status: jsonString(jsonField(item, "status")).unwrap_or(""),
             adoptedVersion: jsonInt(jsonField(item, "adoptedVersion"), 0),
             rejected: jsonBool(jsonField(item, "rejected")).unwrap_or(false),
             sample: jsonInt(jsonField(item, "sample"), 0),
             qualityScore: jsonInt(jsonField(item, "qualityScore"), 0),
+          })
+        }
+      }
+    _ => ()
+  }
+  rows
+}
+
+///|
+fn parsePersonalPatrolCandidateContexts(
+  value : Json?,
+) -> Array[@constraint.PersonalPatrolCandidateContext] {
+  let rows : Array[@constraint.PersonalPatrolCandidateContext] = []
+  match value {
+    Some(Json::Array(items)) =>
+      for item in items {
+        if rows.length() < 64 {
+          rows.push({
+            candidateId: jsonString(jsonField(item, "candidateId")).unwrap_or(""),
+            family: jsonString(jsonField(item, "family")).unwrap_or(""),
+            fingerprint: jsonString(jsonField(item, "fingerprint")).unwrap_or(""),
           })
         }
       }
@@ -1130,7 +1152,7 @@ pub fn selectPersonalPatrolExperimentCandidateJson(
   let parsed = Some(@json.parse(inputJson)) catch { _ => None }
   let input = parsed.unwrap_or(Json::null())
   let control = jsonField(input, "control").unwrap_or(Json::null())
-  let result = @constraint.selectPersonalPatrolExperimentCandidateWithBudget(
+  let result = @constraint.selectPersonalPatrolExperimentCandidateWithContexts(
     {
       experimentId: jsonString(jsonField(input, "experimentId")).unwrap_or(""),
       elapsedDays: jsonInt(jsonField(input, "elapsedDays"), 0),
@@ -1153,6 +1175,7 @@ pub fn selectPersonalPatrolExperimentCandidateJson(
     },
     parsePersonalPatrolCandidateHistory(jsonField(input, "history")),
     jsonInt(jsonField(input, "explorationBudgetPercent"), 100),
+    parsePersonalPatrolCandidateContexts(jsonField(input, "contexts")),
   )
   let fields : Map[String, Json] = Map([])
   fields.set("experimentId", Json::string(result.experimentId))
@@ -1279,6 +1302,9 @@ pub fn selectPersonalPatrolExperimentCandidateJson(
       Json::number(evaluation.qualityDelta.to_double()),
     )
     row.set("banditScore", Json::number(evaluation.banditScore.to_double()))
+    row.set("family", Json::string(evaluation.family))
+    row.set("historySource", Json::string(evaluation.historySource))
+    row.set("historyStatus", Json::string(evaluation.historyStatus))
     evaluationRows.push(Json::object(row))
   }
   fields.set("evaluations", Json::array(evaluationRows))

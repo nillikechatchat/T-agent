@@ -3125,6 +3125,7 @@ export function PersonalView() {
                               {candidate.qualityDelta >= 0 ? '+' : ''}
                               {candidate.qualityDelta}）· 覆盖率{' '}
                               {candidate.adoptionRate}% · bandit {candidate.banditScore}
+                              {candidate.historySource !== 'none' ? ` · ${candidate.historySource}先验${candidate.historyStatus ? `/${candidate.historyStatus}` : ''}` : ''}
                               {candidate.recommended
                                 ? ' · 推荐'
                                 : candidate.selected

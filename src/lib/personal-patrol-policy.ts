@@ -256,6 +256,9 @@ export interface InboxPatrolPolicyExperimentCandidateEvaluation {
   adoptionDelta: number
   qualityDelta: number
   banditScore: number
+  family: string
+  historySource: string
+  historyStatus: string
 }
 
 export interface InboxPatrolPolicyExperimentSignal {
@@ -300,6 +303,9 @@ export interface InboxPatrolPolicyExperimentSelection
 
 export interface InboxPatrolPolicyExperimentSeriesCandidate
   extends InboxPatrolPolicyExperimentCandidateMetrics {
+  family: string
+  historySource: string
+  historyStatus: string
   selected: boolean
   recommended: boolean
 }
@@ -563,6 +569,7 @@ export function inboxPatrolPoliciesDiffer(
 
 export interface InboxPatrolBanditHistoryEntry {
   candidateId: string
+  family: string
   fingerprint: string
   status: 'adopted' | 'discarded'
   adoptedVersion: number
@@ -571,13 +578,36 @@ export interface InboxPatrolBanditHistoryEntry {
   qualityScore: number
 }
 
+export interface InboxPatrolBanditExperimentInput {
+  status: string
+  controlPolicy?: InboxPatrolPolicy
+  candidates?: Array<{
+    id: string
+    policy: InboxPatrolPolicy
+    fingerprint: string
+  }>
+  adoptedCandidateId?: string
+  adoptedVersion?: number
+}
+
+export function inboxPatrolPolicyCandidateFamily(
+  policy: InboxPatrolPolicy,
+  current: InboxPatrolPolicy
+): 'full' | 'global_only' | 'threshold_only' {
+  if (
+    policy.archiveMinPriority === policy.minPriority
+    && policy.taskMinPriority === policy.minPriority
+    && Object.keys(normalizeSourceMinPriority(policy.sourceMinPriority)).length === 0
+  ) return 'global_only'
+  if (
+    policy.autoArchive !== current.autoArchive
+    || policy.autoTask !== current.autoTask
+  ) return 'full'
+  return 'threshold_only'
+}
+
 export function buildInboxPatrolBanditHistory(
-  experiments: Array<{
-    status: string
-    candidates?: Array<{ id: string; fingerprint: string }>
-    adoptedCandidateId?: string
-    adoptedVersion?: number
-  }>,
+  experiments: Array<InboxPatrolBanditExperimentInput>,
   outcomes: Array<{ outcome: string }>
 ): InboxPatrolBanditHistoryEntry[] {
   const concluded = experiments.filter(
@@ -619,6 +649,10 @@ export function buildInboxPatrolBanditHistory(
       if (status === 'discarded' || isAdopted) {
         history.push({
           candidateId: candidate.id,
+          family: inboxPatrolPolicyCandidateFamily(
+            candidate.policy,
+            experiment.controlPolicy ?? candidate.policy
+          ),
           fingerprint: candidate.fingerprint,
           status,
           adoptedVersion,
@@ -630,6 +664,23 @@ export function buildInboxPatrolBanditHistory(
     }
   }
   return history
+}
+
+export function buildInboxPatrolCandidateContexts(
+  experiment: InboxPatrolPolicyExperiment
+): Array<{
+  candidateId: string
+  family: string
+  fingerprint: string
+}> {
+  return (experiment.candidates ?? []).map(candidate => ({
+    candidateId: candidate.id,
+    family: inboxPatrolPolicyCandidateFamily(
+      candidate.policy,
+      experiment.controlPolicy
+    ),
+    fingerprint: candidate.fingerprint,
+  }))
 }
 
 export function assignInboxPatrolExperimentArm(

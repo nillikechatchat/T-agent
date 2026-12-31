@@ -1190,6 +1190,7 @@ test "personal patrol bandit history calibrates confidence and exploration" {
   let calibration = @constraint.calibratePersonalPatrolBanditHistory([
     {
       candidateId: "candidate-1",
+      family: "full",
       fingerprint: "fp-1",
       status: "adopted",
       adoptedVersion: 5,
@@ -1199,6 +1200,7 @@ test "personal patrol bandit history calibrates confidence and exploration" {
     },
     {
       candidateId: "candidate-2",
+      family: "threshold_only",
       fingerprint: "fp-2",
       status: "discarded",
       adoptedVersion: 0,
@@ -1252,6 +1254,7 @@ test "personal patrol bandit history calibrates confidence and exploration" {
     [
       {
         candidateId: "candidate-1",
+        family: "full",
         fingerprint: "fp-1",
         status: "adopted",
         adoptedVersion: 5,
@@ -1261,6 +1264,7 @@ test "personal patrol bandit history calibrates confidence and exploration" {
       },
       {
         candidateId: "candidate-2",
+        family: "threshold_only",
         fingerprint: "fp-2",
         status: "discarded",
         adoptedVersion: 0,
@@ -1275,6 +1279,10 @@ test "personal patrol bandit history calibrates confidence and exploration" {
   assert_eq(selection.calibrationReasonCode, "balanced_history")
   assert_eq(selection.evaluations[0].qualityDelta, 23)
   assert_eq(selection.evaluations[0].banditScore, 2857)
+  assert_eq(selection.evaluations[0].historySource, "candidate")
+  assert_eq(selection.evaluations[0].historyStatus, "adopted")
+  assert_eq(selection.evaluations[1].historySource, "candidate")
+  assert_eq(selection.evaluations[1].historyStatus, "discarded")
 }
 
 ///|
@@ -1403,6 +1411,7 @@ test "personal patrol selection scales exploration bonus by budget" {
   let history : Array[@constraint.PersonalPatrolCandidateHistory] = [
     {
       candidateId: "candidate-1",
+      family: "full",
       fingerprint: "fp-1",
       status: "adopted",
       adoptedVersion: 5,
@@ -1412,6 +1421,7 @@ test "personal patrol selection scales exploration bonus by budget" {
     },
     {
       candidateId: "candidate-2",
+      family: "threshold_only",
       fingerprint: "fp-2",
       status: "discarded",
       adoptedVersion: 0,
@@ -1462,6 +1472,325 @@ test "personal patrol selection scales exploration bonus by budget" {
     cautious.evaluations[0].adoptionDelta,
     normal.evaluations[0].adoptionDelta,
   )
+}
+
+///|
+fn familyPriorHistory() -> Array[@constraint.PersonalPatrolCandidateHistory] {
+  [
+    {
+      candidateId: "old-1",
+      family: "global_only",
+      fingerprint: "fp-a",
+      status: "adopted",
+      adoptedVersion: 3,
+      rejected: false,
+      sample: 6,
+      qualityScore: 80,
+    },
+    {
+      candidateId: "old-2",
+      family: "global_only",
+      fingerprint: "fp-b",
+      status: "adopted",
+      adoptedVersion: 4,
+      rejected: false,
+      sample: 6,
+      qualityScore: 80,
+    },
+    {
+      candidateId: "old-3",
+      family: "threshold_only",
+      fingerprint: "fp-c",
+      status: "discarded",
+      adoptedVersion: 0,
+      rejected: true,
+      sample: 0,
+      qualityScore: 0,
+    },
+  ]
+}
+
+///|
+fn familyPriorInput(experimentId : String) -> @constraint.PersonalPatrolExperimentSelectionInput {
+  {
+    experimentId,
+    elapsedDays: 3,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 4,
+    currentCandidateId: "candidate-1",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 5,
+      manualApplied: 0,
+      waiting: 5,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 3,
+        autoApplied: 6,
+        manualApplied: 0,
+        waiting: 2,
+        failed: 0,
+      },
+      {
+        candidateId: "candidate-2",
+        runs: 3,
+        autoApplied: 7,
+        manualApplied: 0,
+        waiting: 3,
+        failed: 0,
+      },
+    ],
+  }
+}
+
+///|
+test "personal patrol candidate family aggregation summarizes prior outcomes" {
+  let history = familyPriorHistory()
+  let adopted = @constraint.aggregatePatrolFamilyHistory(history, "global_only")
+  assert_eq(adopted.family, "global_only")
+  assert_eq(adopted.status, "adopted")
+  assert_eq(adopted.rejected, false)
+  assert_eq(adopted.sample, 12)
+  assert_eq(adopted.qualityScore, 80)
+
+  let discarded = @constraint.aggregatePatrolFamilyHistory(history, "threshold_only")
+  assert_eq(discarded.status, "discarded")
+  assert_eq(discarded.rejected, true)
+  assert_eq(discarded.sample, 0)
+  assert_eq(discarded.qualityScore, 0)
+
+  let missing = @constraint.aggregatePatrolFamilyHistory(history, "unknown_family")
+  assert_eq(missing.status, "")
+  assert_eq(@constraint.aggregatePatrolFamilyHistory(history, "").status, "")
+
+  let resolved = @constraint.patrolCandidateHistoryWithPrior(
+    history,
+    [
+      {
+        candidateId: "candidate-1",
+        family: "threshold_only",
+        fingerprint: "fp-new-1",
+      },
+    ],
+    "candidate-1",
+  )
+  assert_eq(resolved.1, "family")
+  assert_eq(resolved.0.status, "discarded")
+}
+
+///|
+test "personal patrol selection prefers fingerprint priors over candidate ids" {
+  let history : Array[@constraint.PersonalPatrolCandidateHistory] = [
+    {
+      candidateId: "candidate-1",
+      family: "full",
+      fingerprint: "fp-legacy",
+      status: "discarded",
+      adoptedVersion: 0,
+      rejected: true,
+      sample: 9,
+      qualityScore: 20,
+    },
+    {
+      candidateId: "candidate-2",
+      family: "full",
+      fingerprint: "fp-adopted",
+      status: "adopted",
+      adoptedVersion: 5,
+      rejected: false,
+      sample: 8,
+      qualityScore: 90,
+    },
+  ]
+  let contexts : Array[@constraint.PersonalPatrolCandidateContext] = [
+    { candidateId: "candidate-1", family: "full", fingerprint: "fp-adopted" },
+    { candidateId: "candidate-2", family: "full", fingerprint: "fp-legacy" },
+  ]
+  let withPriors = @constraint.selectPersonalPatrolExperimentCandidateWithContexts(
+    familyPriorInput("series-fingerprint"),
+    history,
+    100,
+    contexts,
+  )
+  assert_eq(withPriors.evaluations[0].historySource, "fingerprint")
+  assert_eq(withPriors.evaluations[0].historyStatus, "adopted")
+  assert_eq(withPriors.evaluations[0].qualityDelta, 28)
+  assert_eq(withPriors.evaluations[0].banditScore, 3486)
+  assert_eq(withPriors.evaluations[1].historySource, "fingerprint")
+  assert_eq(withPriors.evaluations[1].historyStatus, "discarded")
+  assert_eq(withPriors.evaluations[1].banditScore, 1380)
+  assert_eq(withPriors.action, "promote")
+  assert_eq(withPriors.reasonCode, "early_convergence")
+  assert_eq(withPriors.recommendedCandidateId, "candidate-1")
+
+  let withoutPriors = @constraint.selectPersonalPatrolExperimentCandidateWithContexts(
+    familyPriorInput("series-fingerprint"),
+    [],
+    100,
+    [],
+  )
+  assert_eq(withoutPriors.evaluations[0].historySource, "none")
+  assert_eq(withoutPriors.evaluations[0].historyStatus, "")
+  assert_eq(withoutPriors.evaluations[0].qualityDelta, 25)
+  assert_eq(withoutPriors.evaluations[0].banditScore, 3432)
+  assert_eq(withoutPriors.evaluations[1].banditScore, 2766)
+}
+
+///|
+test "personal patrol selection falls back to candidate family priors" {
+  let contexts : Array[@constraint.PersonalPatrolCandidateContext] = [
+    {
+      candidateId: "candidate-1",
+      family: "threshold_only",
+      fingerprint: "fp-new-1",
+    },
+    {
+      candidateId: "candidate-2",
+      family: "global_only",
+      fingerprint: "fp-new-2",
+    },
+  ]
+  let selection = @constraint.selectPersonalPatrolExperimentCandidateWithContexts(
+    familyPriorInput("series-family"),
+    familyPriorHistory(),
+    100,
+    contexts,
+  )
+  assert_eq(selection.calibrationStatus, "positive")
+  assert_eq(selection.evaluations[0].family, "threshold_only")
+  assert_eq(selection.evaluations[0].historySource, "family")
+  assert_eq(selection.evaluations[0].historyStatus, "discarded")
+  assert_eq(selection.evaluations[0].banditScore, 3217)
+  assert_eq(selection.evaluations[1].family, "global_only")
+  assert_eq(selection.evaluations[1].historySource, "family")
+  assert_eq(selection.evaluations[1].historyStatus, "adopted")
+  assert_eq(selection.evaluations[1].qualityDelta, 24)
+  assert_eq(selection.evaluations[1].banditScore, 2953)
+  assert_eq(selection.action, "promote")
+  assert_eq(selection.recommendedCandidateId, "candidate-1")
+}
+
+///|
+test "personal patrol calibration tightens or relaxes early convergence" {
+  let input : @constraint.PersonalPatrolExperimentSelectionInput = {
+    experimentId: "series-calibration",
+    elapsedDays: 3,
+    maxDurationDays: 21,
+    minRunsPerCandidate: 2,
+    currentCandidateId: "candidate-1",
+    control: {
+      arm: "control",
+      runs: 4,
+      autoApplied: 5,
+      manualApplied: 0,
+      waiting: 5,
+      failed: 0,
+    },
+    candidates: [
+      {
+        candidateId: "candidate-1",
+        runs: 2,
+        autoApplied: 7,
+        manualApplied: 0,
+        waiting: 3,
+        failed: 0,
+      },
+      {
+        candidateId: "candidate-2",
+        runs: 0,
+        autoApplied: 0,
+        manualApplied: 0,
+        waiting: 0,
+        failed: 0,
+      },
+    ],
+  }
+  let contexts : Array[@constraint.PersonalPatrolCandidateContext] = [
+    { candidateId: "candidate-1", family: "full", fingerprint: "fp-new" },
+    { candidateId: "candidate-2", family: "full", fingerprint: "fp-new-2" },
+  ]
+  let positiveHistory : Array[@constraint.PersonalPatrolCandidateHistory] = [
+    {
+      candidateId: "old-1",
+      family: "full",
+      fingerprint: "fp-pos-1",
+      status: "adopted",
+      adoptedVersion: 4,
+      rejected: false,
+      sample: 4,
+      qualityScore: 70,
+    },
+    {
+      candidateId: "old-2",
+      family: "full",
+      fingerprint: "fp-pos-2",
+      status: "adopted",
+      adoptedVersion: 5,
+      rejected: false,
+      sample: 4,
+      qualityScore: 70,
+    },
+  ]
+  let relaxed = @constraint.selectPersonalPatrolExperimentCandidateWithContexts(
+    input,
+    positiveHistory,
+    100,
+    contexts,
+  )
+  assert_eq(relaxed.calibrationStatus, "positive")
+  assert_eq(relaxed.evaluations[0].qualityDelta, 20)
+  assert_eq(relaxed.action, "promote")
+  assert_eq(relaxed.reasonCode, "early_convergence")
+  assert_eq(relaxed.selectedCandidateId, "candidate-1")
+
+  let negativeHistory : Array[@constraint.PersonalPatrolCandidateHistory] = [
+    {
+      candidateId: "old-1",
+      family: "full",
+      fingerprint: "fp-neg-1",
+      status: "adopted",
+      adoptedVersion: 4,
+      rejected: false,
+      sample: 5,
+      qualityScore: 62,
+    },
+    {
+      candidateId: "old-2",
+      family: "full",
+      fingerprint: "fp-neg-2",
+      status: "discarded",
+      adoptedVersion: 0,
+      rejected: true,
+      sample: 6,
+      qualityScore: 0,
+    },
+    {
+      candidateId: "old-3",
+      family: "full",
+      fingerprint: "fp-neg-3",
+      status: "discarded",
+      adoptedVersion: 0,
+      rejected: true,
+      sample: 4,
+      qualityScore: 0,
+    },
+  ]
+  let tightened = @constraint.selectPersonalPatrolExperimentCandidateWithContexts(
+    input,
+    negativeHistory,
+    100,
+    contexts,
+  )
+  assert_eq(tightened.calibrationStatus, "negative")
+  assert_eq(tightened.evaluations[0].historyStatus, "discarded")
+  assert_eq(tightened.evaluations[0].qualityDelta, 19)
+  assert_eq(tightened.action, "continue")
+  assert_eq(tightened.reasonCode, "candidate_exploration")
+  assert_eq(tightened.selectedCandidateId, "candidate-2")
 }
 
 ///|

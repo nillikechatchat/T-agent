@@ -18,6 +18,7 @@ import {
   INBOX_PATROL_POLICY_ACTORS,
   assignInboxPatrolExperimentArm,
   buildInboxPatrolBanditHistory,
+  buildInboxPatrolCandidateContexts,
   inboxPatrolExperimentCandidateFingerprint,
   inboxPatrolExperimentTimeState,
   inboxPatrolPoliciesDiffer,
@@ -1294,6 +1295,9 @@ async function recordPatrolExperimentOutcome(input: {
                 adoptionDelta: candidate.adoptionDelta,
                 qualityDelta: candidate.qualityDelta,
                 banditScore: candidate.banditScore,
+                family: candidate.family,
+                historySource: candidate.historySource,
+                historyStatus: candidate.historyStatus,
                 selected: candidate.selected,
                 recommended: candidate.recommended,
               })),
@@ -1638,6 +1642,7 @@ export async function runInboxPatrolForAgent(
             select: { outcome: true },
           }).catch(() => [])
         ),
+        contexts: buildInboxPatrolCandidateContexts(activeExperiment),
         })
         if (selection.action === 'promote' || selection.action === 'stop') {
           experimentConcluded = true
