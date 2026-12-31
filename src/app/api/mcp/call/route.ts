@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { mcpClientManager } from '@/lib/mcp-client'
+import { mcpRateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,6 +10,10 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+
+  // 限流：MCP 工具可能触发外部系统调用并产生费用，按用户限制调用频率
+  const limited = mcpRateLimit(session.userId)
+  if (limited) return limited
 
   try {
     const body = await req.json()

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { chatCompletion, resolveModel } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
+import { rateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -59,6 +60,11 @@ export async function POST(req: NextRequest) {
   try {
     const session = await requireSession(req)
     if (!session.ok) return session.response
+
+    // 限流：一次执行会按节点数链式调用 LLM（单个工作流可达数十次模型调用），
+    // 不限流等于给每个用户一张无限额的模型账单。
+    const limited = rateLimit(`workflow-run:${session.userId}`, { max: 10, windowMs: 60_000 })
+    if (limited) return limited
 
     const body = await req.json()
     const { nodes = [], edges = [], input = '', workflowName = '未命名工作流', workflowId } = body as {

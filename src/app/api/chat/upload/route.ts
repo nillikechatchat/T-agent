@@ -5,6 +5,7 @@ import path from 'path'
 import { validateUploadedFile } from '@/lib/security'
 import { requireSession } from '@/lib/session-guard'
 import { TIMEOUT } from '@/lib/constants'
+import { rateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -13,6 +14,10 @@ export async function POST(req: NextRequest) {
   try {
     const session = await requireSession(req)
     if (!session.ok) return session.response
+
+    // 限流：上传会写磁盘，按用户限制频率避免被用来耗尽存储
+    const limited = rateLimit(`chat-upload:${session.userId}`, { max: 20, windowMs: 60_000 })
+    if (limited) return limited
 
     const formData = await req.formData()
     const file = formData.get('file') as File | null

@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { executeScheduledTask } from '@/lib/scheduler'
 import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess } from '@/lib/agent-access'
+import { rateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 // 手动触发可能耗时较长（LLM 调用），放宽超时
@@ -12,6 +13,10 @@ export const maxDuration = 300
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+
+  // 限流：手动触发会真实调用 LLM，按用户限制频率避免刷爆模型账单
+  const limited = rateLimit(`task-run:${session.userId}`, { max: 10, windowMs: 60_000 })
+  if (limited) return limited
 
   const { id } = await params
   const task = await db.task.findUnique({ where: { id } })
