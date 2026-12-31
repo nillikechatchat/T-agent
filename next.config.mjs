@@ -3,7 +3,14 @@ const nextConfig = {
   output: "standalone",
   typescript: { ignoreBuildErrors: false },
   reactStrictMode: true,
-  allowedDevOrigins: ["*.space-z.ai", "*.z.ai", "*.monkeycode-ai.online", "36.151.150.131"],
+  allowedDevOrigins: [
+    "*.space-z.ai",
+    "*.z.ai",
+    "*.monkeycode-ai.online",
+    "36.151.150.131",
+    "localhost",
+    "127.0.0.1",
+  ],
 
   // 性能优化（系统之美·模块化）：
   // optimizePackageImports 让 Next.js 只打包实际使用到的导出，
