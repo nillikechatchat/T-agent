@@ -46,9 +46,9 @@ export function AgentList({
   onCreateAgent,
 }: AgentListProps) {
   return (
-    <div className="flex h-full flex-col rounded-xl border border-border bg-card/50 overflow-hidden">
+    <div className="flex h-full flex-col overflow-hidden bg-background">
       {/* 顶部：标题 + 模式切换 Tab */}
-      <div className="p-3 border-b border-border space-y-2.5">
+      <div className="space-y-2.5 border-b border-border p-3">
         <div className="flex items-center gap-1.5 px-0.5">
           {groupMode ? (
             <Users className="h-3.5 w-3.5 text-violet-500" />
@@ -60,7 +60,7 @@ export function AgentList({
           </h2>
         </div>
         <div
-          className="flex items-center gap-1 rounded-lg border border-border bg-muted/30 p-0.5"
+          className="flex items-center gap-1 rounded-xl border border-border bg-muted/30 p-0.5"
           role="tablist"
           aria-label="对话模式切换"
         >
@@ -70,7 +70,7 @@ export function AgentList({
             aria-selected={!groupMode}
             onClick={() => onModeChange(false)}
             className={cn(
-              'flex-1 flex items-center justify-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40',
+              'flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-emerald-500/40',
               !groupMode ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -82,7 +82,7 @@ export function AgentList({
             aria-selected={groupMode}
             onClick={() => onModeChange(true)}
             className={cn(
-              'flex-1 flex items-center justify-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-violet-500/40',
+              'flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-violet-500/40',
               groupMode ? 'bg-violet-500 text-white' : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -149,16 +149,16 @@ export function AgentList({
                       aria-label={`选择智能体 ${a.name}`}
                       aria-pressed={active}
                       className={cn(
-                        'group relative w-full rounded-lg border p-2.5 text-left cursor-pointer transition-all outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40',
+                        'group relative w-full cursor-pointer rounded-xl border p-2.5 text-left outline-none transition-all focus-visible:ring-2 focus-visible:ring-emerald-500/40',
                         active
-                          ? 'border-emerald-500/50 bg-emerald-500/10'
-                          : 'border-transparent hover:border-border hover:bg-accent/50'
+                          ? 'border-emerald-500/25 bg-emerald-500/10'
+                          : 'border-transparent hover:border-border/70 hover:bg-muted/40'
                       )}
                     >
                       <div className="flex items-start gap-2">
                         <span
                           className={cn(
-                            'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-gradient-to-br text-white shadow-sm',
+                            'mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow-sm',
                             info.gradient
                           )}
                         >

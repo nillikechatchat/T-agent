@@ -1,9 +1,10 @@
 'use client'
 
+import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { getAgentTypeInfo } from '@/lib/agents'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { LoadingState, ErrorState } from '@/components/ui/feedback'
+import { Button } from '@/components/ui/button'
 import {
   GroupMessageBubble,
   GroupTypingIndicator,
@@ -16,7 +17,7 @@ import {
   EmptyMessages,
 } from '@/components/chat/message-parts'
 import { TYPE_ICON_MAP } from '@/components/chat/constants'
-import { Bot, Users } from 'lucide-react'
+import { ArrowDown, Bot, Users } from 'lucide-react'
 import type { Agent, Conversation, Message, GroupConversation, GroupMessage } from '@/components/chat/types'
 
 export interface MessageListProps {
@@ -32,7 +33,6 @@ export interface MessageListProps {
   loadError: string | null
   loadGroupError: string | null
   groupConversations: GroupConversation[]
-  messagesEndRef: React.RefObject<HTMLDivElement | null>
   onNewConversation: () => Promise<string | undefined>
   onSend: (text: string, convId?: string) => void
   onLoadConversation: (id: string) => void
@@ -57,7 +57,6 @@ export function MessageList({
   loadError,
   loadGroupError,
   groupConversations,
-  messagesEndRef,
   onNewConversation,
   onSend,
   onLoadConversation,
@@ -68,9 +67,69 @@ export function MessageList({
   onHITLDecision,
   getAgentTypeById,
 }: MessageListProps) {
-  if (!currentAgent) return null
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
+  const [showJump, setShowJump] = useState(false)
 
-  const agentInfo = getAgentTypeInfo(currentAgent.type)
+  const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
+    const element = scrollRef.current
+    if (!element) return
+    stickToBottomRef.current = true
+    setShowJump(false)
+    element.scrollTo({ top: element.scrollHeight, behavior })
+  }
+
+  const activeKey = groupMode ? currentGroupConv?.id : currentConv?.id
+  useEffect(() => {
+    stickToBottomRef.current = true
+    setShowJump(false)
+    requestAnimationFrame(() => scrollToBottom('auto'))
+  }, [activeKey])
+
+  useEffect(() => {
+    const latest = groupMode ? groupMessages.at(-1) : messages.at(-1)
+    const userJustSent = latest?.role === 'user'
+    if (stickToBottomRef.current || userJustSent) {
+      requestAnimationFrame(() => scrollToBottom(sending ? 'auto' : 'smooth'))
+    } else if (latest) {
+      setShowJump(true)
+    }
+  }, [messages, groupMessages, sending, groupMode])
+
+  const handleScroll = () => {
+    const element = scrollRef.current
+    if (!element) return
+    const distance = element.scrollHeight - element.scrollTop - element.clientHeight
+    const atBottom = distance < 120
+    stickToBottomRef.current = atBottom
+    if (atBottom) setShowJump(false)
+  }
+
+  const scrollContainer = (children: React.ReactNode) => (
+    <div className="relative h-full">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="h-full overflow-y-auto overscroll-contain scroll-smooth"
+      >
+        {children}
+      </div>
+      {showJump && (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          onClick={() => scrollToBottom('smooth')}
+          className="absolute bottom-4 left-1/2 z-10 h-8 -translate-x-1/2 rounded-full border border-border/70 px-3 text-[11px] shadow-lg"
+        >
+          <ArrowDown className="mr-1 h-3.5 w-3.5" />
+          回到底部
+        </Button>
+      )}
+    </div>
+  )
+
+  if (!currentAgent) return null
 
   if (groupMode) {
     if (!currentGroupConv) {
@@ -93,9 +152,8 @@ export function MessageList({
         />
       )
     }
-    return (
-      <ScrollArea className="h-full">
-        <div className="space-y-4 p-4 pb-6">
+    return scrollContainer(
+        <div className="mx-auto w-full max-w-4xl space-y-5 px-4 pb-10 pt-6 sm:px-6">
           {groupMessages.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <Users className="h-12 w-12 text-violet-500/30 mb-3" />
@@ -130,9 +188,7 @@ export function MessageList({
           {sending && !groupMessages.some((m) => m.isStreaming) && (
             <GroupTypingIndicator agents={currentGroupConv.agents} />
           )}
-          <div ref={messagesEndRef} />
         </div>
-      </ScrollArea>
     )
   }
 
@@ -165,9 +221,8 @@ export function MessageList({
     )
   }
 
-  return (
-    <ScrollArea className="h-full">
-      <div className="space-y-4 p-4 pb-6">
+  return scrollContainer(
+      <div className="mx-auto w-full max-w-4xl space-y-5 px-4 pb-10 pt-6 sm:px-6">
         {messages.length === 0 ? (
           <EmptyMessages
             agentName={currentAgent.name}
@@ -190,8 +245,6 @@ export function MessageList({
         {sending && !messages.some((m) => m.isStreaming) && (
           <TypingIndicator agentName={currentAgent.name} agentType={currentAgent.type} />
         )}
-        <div ref={messagesEndRef} />
       </div>
-    </ScrollArea>
   )
 }

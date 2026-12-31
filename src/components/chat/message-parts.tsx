@@ -67,7 +67,13 @@ export const MessageBubble = memo(function MessageBubble({
   const closeContextMenu = useCallback(() => setContextMenu(null), [])
 
   return (
-    <div className={cn('group flex gap-2.5 stagger-in', isUser ? 'flex-row-reverse' : 'flex-row')} onContextMenu={handleContextMenu}>
+    <div
+      className={cn(
+        'group flex gap-3 stagger-in',
+        isUser ? 'flex-row-reverse' : 'flex-row'
+      )}
+      onContextMenu={handleContextMenu}
+    >
       {/* 右键菜单 */}
       {contextMenu && (
         <MessageContextMenu
@@ -81,15 +87,15 @@ export const MessageBubble = memo(function MessageBubble({
         />
       )}
       {/* 头像 */}
-      <Avatar className="h-7 w-7 shrink-0 shadow-sm">
+      <Avatar className="mt-5 h-8 w-8 shrink-0 shadow-sm">
         {isUser ? (
-          <AvatarFallback className="bg-muted text-muted-foreground text-[10px]">
+          <AvatarFallback className="rounded-xl bg-foreground text-[10px] text-background">
             你
           </AvatarFallback>
         ) : (
           <AvatarFallback
             className={cn(
-              'bg-gradient-to-br text-white text-[10px]',
+              'rounded-xl bg-gradient-to-br text-[10px] text-white',
               info.gradient
             )}
           >
@@ -99,10 +105,15 @@ export const MessageBubble = memo(function MessageBubble({
       </Avatar>
 
       {/* 气泡 */}
-      <div className={cn('max-w-[88%] sm:max-w-[78%] space-y-1 relative', isUser && 'items-end')}>
+      <div
+        className={cn(
+          'relative space-y-1',
+          isUser ? 'max-w-[88%] items-end sm:max-w-[76%]' : 'max-w-[92%] flex-1 sm:max-w-[84%]'
+        )}
+      >
         <div
           className={cn(
-            'text-[10px] text-muted-foreground px-1',
+            'px-1 text-[10px] font-medium text-muted-foreground',
             isUser ? 'text-right' : 'text-left'
           )}
         >
@@ -113,10 +124,10 @@ export const MessageBubble = memo(function MessageBubble({
         </div>
         <div
           className={cn(
-            'rounded-xl px-3 py-2 text-sm break-words',
+            'break-words text-sm',
             isUser
-              ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white rounded-tr-sm whitespace-pre-wrap'
-              : 'bg-muted text-foreground rounded-tl-sm border border-border/50'
+              ? 'whitespace-pre-wrap rounded-2xl rounded-tr-md bg-gradient-to-br from-emerald-500 to-teal-600 px-4 py-2.5 text-white shadow-sm'
+              : 'rounded-2xl rounded-tl-md border border-border/55 bg-card/85 px-4 py-3 text-foreground shadow-[0_8px_30px_-24px_rgba(15,23,42,0.5)] backdrop-blur-sm'
           )}
         >
           {isUser ? message.content : (
@@ -133,18 +144,26 @@ export const MessageBubble = memo(function MessageBubble({
         </div>
         {/* 操作按钮组（hover 显示） */}
         {!message.isStreaming && (
-          <div className={cn('absolute -bottom-7 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity', isUser ? 'right-0' : 'left-0')}>
-            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={handleCopy} title="复制" aria-label="复制消息">
+          <div
+            className={cn(
+              'flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100',
+              isUser ? 'justify-end' : 'justify-start'
+            )}
+          >
+            <Button size="sm" variant="ghost" className="h-6 gap-1 rounded-lg px-1.5 text-[10px] text-muted-foreground" onClick={handleCopy} title="复制" aria-label="复制消息">
               <Copy className="h-3 w-3" />
+              复制
             </Button>
             {isUser && onResend && (
-              <Button size="icon" variant="ghost" className="h-6 w-6" onClick={handleResend} title="重发" aria-label="重发消息">
+              <Button size="sm" variant="ghost" className="h-6 gap-1 rounded-lg px-1.5 text-[10px] text-muted-foreground" onClick={handleResend} title="重发" aria-label="重发消息">
                 <RotateCcw className="h-3 w-3" />
+                重发
               </Button>
             )}
             {!isUser && onRegenerate && (
-              <Button size="icon" variant="ghost" className="h-6 w-6" onClick={handleRegenerate} title={message.truncated ? '继续生成' : '重新生成'} aria-label={message.truncated ? '继续生成' : '重新生成'}>
+              <Button size="sm" variant="ghost" className="h-6 gap-1 rounded-lg px-1.5 text-[10px] text-muted-foreground" onClick={handleRegenerate} title={message.truncated ? '继续生成' : '重新生成'} aria-label={message.truncated ? '继续生成' : '重新生成'}>
                 <RotateCcw className="h-3 w-3" />
+                {message.truncated ? '继续' : '重新生成'}
               </Button>
             )}
           </div>
@@ -167,17 +186,17 @@ export function TypingIndicator({
   const info = getAgentTypeInfo(agentType)
   const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
   return (
-    <div className="flex gap-2.5">
-      <Avatar className="h-7 w-7 shrink-0 shadow-sm">
+    <div className="flex gap-3">
+      <Avatar className="mt-5 h-8 w-8 shrink-0 shadow-sm">
         <AvatarFallback
-          className={cn('bg-gradient-to-br text-white', info.gradient)}
+          className={cn('rounded-xl bg-gradient-to-br text-white', info.gradient)}
         >
           <Icon className="h-3.5 w-3.5" />
         </AvatarFallback>
       </Avatar>
       <div className="space-y-1">
-        <div className="text-[10px] text-muted-foreground px-1">{agentName} 正在思考…</div>
-        <div className="rounded-xl rounded-tl-sm border border-border/50 bg-muted px-3 py-2.5 flex items-center gap-1">
+        <div className="px-1 text-[10px] font-medium text-muted-foreground">{agentName} 正在思考…</div>
+        <div className="flex items-center gap-1 rounded-2xl rounded-tl-md border border-border/55 bg-card/85 px-4 py-3 shadow-sm">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.3s]" />
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.15s]" />
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-bounce" />
@@ -204,38 +223,46 @@ export function EmptyChat({
   const suggestions = SUGGESTIONS[agentType as AgentType] ?? SUGGESTIONS.assistant
 
   return (
-    <div className="flex h-full items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-md space-y-6 text-center">
-        <div className="space-y-3">
+    <div className="relative flex h-full items-center justify-center overflow-hidden p-4 sm:p-6">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(16,185,129,0.10),transparent_34%)]" />
+      <div className="relative w-full max-w-xl space-y-7 text-center">
+        <div className="space-y-4">
           <div
             className={cn(
-              'mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br text-white shadow-lg',
+              'mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br text-white shadow-xl',
               info.gradient
             )}
             aria-hidden="true"
           >
             <Icon className="h-8 w-8" />
           </div>
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold">与 {agentName} 开始对话</h3>
-            <p className="text-xs text-muted-foreground">{info.description}</p>
+          <div className="space-y-1.5">
+            <h3 className="text-xl font-semibold tracking-tight">与 {agentName} 开始协作</h3>
+            <p className="mx-auto max-w-md text-xs leading-relaxed text-muted-foreground">
+              {info.description}
+            </p>
           </div>
         </div>
 
-        <div className="space-y-2">
-          <p className="text-[11px] uppercase tracking-wide text-muted-foreground">建议提示词</p>
-          <div className="grid gap-2">
+        <div className="space-y-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+            从一个任务开始
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
             {suggestions.map((s, i) => (
               <button
                 key={i}
                 type="button"
                 onClick={() => onPick(s)}
                 aria-label={`使用建议提示词：${s}`}
-                className="group flex items-center gap-2 rounded-lg border border-border bg-card/50 p-2.5 text-left text-xs transition-all hover:border-emerald-500/40 hover:bg-emerald-500/5 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+                className="group flex items-start gap-2.5 rounded-2xl border border-border/70 bg-card/70 p-3 text-left text-xs shadow-sm backdrop-blur-sm transition-all hover:-translate-y-0.5 hover:border-emerald-500/40 hover:bg-emerald-500/5 hover:shadow-md focus-visible:ring-2 focus-visible:ring-emerald-500/40"
               >
                 <Sparkles className="h-3.5 w-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
-                <span className="flex-1">{s}</span>
-                <ArrowRight className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
+                <span className="flex-1 leading-relaxed">{s}</span>
+                <ArrowRight
+                  className="mt-0.5 h-3 w-3 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+                  aria-hidden="true"
+                />
               </button>
             ))}
           </div>
@@ -259,21 +286,27 @@ export function EmptyMessages({
 }) {
   const suggestions = SUGGESTIONS[agentType as AgentType] ?? SUGGESTIONS.assistant
   return (
-    <div className="space-y-3 py-4">
-      <p className="text-center text-xs text-muted-foreground">
-        欢迎和 {agentName} 开始全新对话，试试这些：
-      </p>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+    <div className="space-y-4 py-8">
+      <div className="text-center">
+        <p className="text-sm font-medium">开始一段新的对话</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          给 {agentName} 一个目标，或从下方选择一个起点
+        </p>
+      </div>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {suggestions.map((s, i) => (
           <button
             key={i}
             type="button"
             onClick={() => onPick(s)}
             aria-label={`使用建议提示词：${s}`}
-            className="group rounded-lg border border-border bg-card/40 p-3 text-left text-xs transition-all hover:border-emerald-500/40 hover:bg-emerald-500/5 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+            className="group rounded-2xl border border-border/70 bg-card/60 p-4 text-left text-xs shadow-sm transition-all hover:-translate-y-0.5 hover:border-emerald-500/40 hover:bg-emerald-500/5 hover:shadow-md outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
           >
-            <Sparkles className="h-3.5 w-3.5 text-emerald-500 mb-1.5" aria-hidden="true" />
-            <p className="leading-snug">{s}</p>
+            <div className="mb-2 flex items-center justify-between">
+              <Sparkles className="h-4 w-4 text-emerald-500" aria-hidden="true" />
+              <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+            </div>
+            <p className="leading-relaxed">{s}</p>
           </button>
         ))}
       </div>

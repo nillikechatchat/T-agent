@@ -29,18 +29,29 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  Trash2,
   Bot,
   Users,
   CheckSquare,
-  Loader2,
   PanelLeft,
   FolderOpen,
   MessageSquare,
   Settings,
+  MoreHorizontal,
+  PanelRightClose,
+  PanelRightOpen,
+  Sparkles,
+  Trash2,
 } from 'lucide-react'
-import { AgentList } from '@/components/chat/agent-list'
-import { ConversationList } from '@/components/chat/conversation-list'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { ChatAgentRail } from '@/components/chat/chat-agent-rail'
+import { ChatSidebar } from '@/components/chat/chat-sidebar'
+import { PersonalDock } from '@/components/chat/personal-dock'
 import { MessageList } from '@/components/chat/message-list'
 import { InputArea } from '@/components/chat/input-area'
 import { ChatDialogs } from '@/components/chat/chat-dialogs'
@@ -130,6 +141,7 @@ export function ChatView() {
   const isMobile = useIsMobile()
   const [mobileAgentOpen, setMobileAgentOpen] = useState(false)
   const [mobileConvOpen, setMobileConvOpen] = useState(false)
+  const [personalDockOpen, setPersonalDockOpen] = useState(false)
 
   const [input, setInput] = useState('')
   const [executionPolicy, setExecutionPolicy] = useState<ChatExecutionPreferences>({
@@ -176,7 +188,6 @@ export function ChatView() {
   const [updatingGroup, setUpdatingGroup] = useState(false)
   const [deletingGroup, setDeletingGroup] = useState(false)
 
-  const messagesEndRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const skipNextConversationLoadRef = useRef<string | null>(null)
 
@@ -187,6 +198,34 @@ export function ChatView() {
     }
     return agents[0] ?? null
   }, [agents, selectedAgentId])
+
+  // Personal Agent 自动打开助手坞（桌面宽屏），用户仍可手动关闭。
+  useEffect(() => {
+    if (!currentAgent || currentAgent.type !== 'personal') {
+      setPersonalDockOpen(false)
+      return
+    }
+    if (window.innerWidth >= 1280) setPersonalDockOpen(true)
+  }, [currentAgent?.id, currentAgent?.type])
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPersonalDockOpen(false)
+        return
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === 'j' &&
+        currentAgent?.type === 'personal'
+      ) {
+        event.preventDefault()
+        setPersonalDockOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
+  }, [currentAgent?.type])
 
   // 按服务商分组的自定义模型（用于对话内切换模型下拉框）
   const [customModels, setCustomModels] = useState<Array<{ id: string; name: string; providerName: string }>>([])
@@ -306,15 +345,6 @@ export function ChatView() {
       setMessages([])
     }
   }, [selectedConversationId, loadConversation])
-
-  // 自动滚动到底部
-  useEffect(() => {
-    if (messagesEndRef.current) {
-      // 流式期间用瞬时滚动，避免 smooth 动画被打断导致"一弹一弹"
-      const behavior = sending ? 'auto' : 'smooth'
-      messagesEndRef.current.scrollIntoView({ behavior, block: 'end' })
-    }
-  }, [messages, groupMessages, sending])
 
   // 恢复当前会话的执行策略；没有保存记录时继承智能体的默认授权级别。
   useEffect(() => {
@@ -777,6 +807,19 @@ export function ChatView() {
 
   // 清空当前对话输入
   const handleClearInput = () => setInput('')
+
+  // Personal 助手坞 → 输入框：把建议转成可编辑指令，避免直接静默发送。
+  const handleAskPersonal = useCallback((prompt: string) => {
+    setInput((previous) => {
+      const next = previous.trim() ? `${previous.trim()}\n\n${prompt}` : prompt
+      return next
+    })
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus()
+      const length = textareaRef.current?.value.length ?? 0
+      textareaRef.current?.setSelectionRange(length, length)
+    })
+  }, [])
 
   // 文件上传
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1255,10 +1298,11 @@ export function ChatView() {
   // ---------- 加载中 ----------
   if (loadingAgents) {
     return (
-      <div className="flex h-[calc(100vh-9rem)] gap-3">
-        <Skeleton className="hidden xl:block w-[15rem] shrink-0 rounded-xl" />
-        <Skeleton className="hidden lg:block w-[16rem] shrink-0 rounded-xl" />
-        <Skeleton className="flex-1 rounded-xl" />
+      <div className="flex h-[calc(100vh-7.5rem)] overflow-hidden rounded-2xl border border-border/60">
+        <Skeleton className="hidden w-[76px] shrink-0 rounded-none lg:block" />
+        <Skeleton className="hidden w-[286px] shrink-0 rounded-none border-x border-border/60 lg:block" />
+        <Skeleton className="flex-1 rounded-none" />
+        <Skeleton className="hidden w-[336px] shrink-0 rounded-none border-l border-border/60 xl:block" />
       </div>
     )
   }
@@ -1266,7 +1310,7 @@ export function ChatView() {
   // ---------- 无智能体 ----------
   if (!currentAgent) {
     return (
-      <div className="flex h-[calc(100vh-9rem)] items-center justify-center p-4">
+      <div className="flex h-[calc(100vh-7.5rem)] items-center justify-center rounded-2xl border border-border/60 bg-card/30 p-4">
         <EmptyState
           icon={<Bot className="h-8 w-8" />}
           title="还没有可对话的智能体"
@@ -1288,250 +1332,242 @@ export function ChatView() {
   const agentInfo = getAgentTypeInfo(currentAgent.type)
   const AgentIcon = TYPE_ICON_MAP[agentInfo.icon] ?? Bot
 
+  const isPersonalAgent = currentAgent.type === 'personal'
+
   return (
-    <div className="flex h-[calc(100vh-9rem)] gap-3">
-      {/* ============ 左栏：智能体/群聊列表（xl+ 桌面端） ============ */}
-      <div className="hidden xl:flex w-[15rem] shrink-0 flex-col">
-        <AgentList
-          agents={agents}
-          currentAgentId={currentAgent.id}
-          onAgentChange={handleAgentChange}
-          groupMode={groupMode}
-          onModeChange={setGroupMode}
-          groupConversations={groupConversations}
-          loadingGroupConvs={loadingGroupConvs}
-          selectedGroupConvId={selectedGroupConvId}
-          onSelectGroupConversation={(id) => setSelectedGroupConvId(id)}
-          onDeleteGroupConversation={setDeleteGroupConvId}
-          onManageGroup={handleOpenManageGroup}
-          onCreateGroup={() => setShowCreateGroup(true)}
-          onCreateAgent={() => setView('agents')}
-        />
-      </div>
+    <div className="relative flex h-[calc(100vh-7.5rem)] overflow-hidden rounded-2xl border border-border/60 bg-background shadow-[0_24px_70px_-38px_rgba(15,23,42,0.45)]">
+      <ChatAgentRail
+        agents={agents}
+        currentAgentId={currentAgent.id}
+        groupMode={groupMode}
+        onModeChange={setGroupMode}
+        onAgentChange={handleAgentChange}
+        onCreateAgent={() => setView('agents')}
+      />
 
-      {/* ============ 中栏：会话列表（lg+ 桌面端，群聊模式隐藏） ============ */}
-      {!groupMode && (
-        <div className="hidden lg:flex w-[16rem] shrink-0 flex-col">
-          <ConversationList
-            conversations={conversations}
-            selectedId={selectedConversationId}
-            onSelect={(id) => {
-              setSelectedConversationId(id)
-              setMobileConvOpen(false)
-            }}
-            onDelete={setDeleteConvId}
-            onNew={handleNewConversation}
-            loading={loadingConvs}
-            currentAgent={currentAgent}
-          />
-        </div>
-      )}
+      <ChatSidebar
+        currentAgent={currentAgent}
+        groupMode={groupMode}
+        conversations={conversations}
+        groupConversations={groupConversations}
+        selectedConversationId={selectedConversationId}
+        selectedGroupConvId={selectedGroupConvId}
+        loadingConversations={loadingConvs}
+        loadingGroupConversations={loadingGroupConvs}
+        onSelectConversation={(id) => {
+          setSelectedConversationId(id)
+          setMobileConvOpen(false)
+        }}
+        onSelectGroupConversation={(id) => {
+          setSelectedGroupConvId(id)
+          setMobileAgentOpen(false)
+        }}
+        onNewConversation={() => void handleNewConversation()}
+        onNewGroup={() => setShowCreateGroup(true)}
+        onDeleteConversation={setDeleteConvId}
+        onDeleteGroupConversation={setDeleteGroupConvId}
+        onManageGroup={handleOpenManageGroup}
+        onOpenPersonal={() => {
+          if (isPersonalAgent) setPersonalDockOpen(true)
+        }}
+      />
 
-      {/* ============ 右栏：对话区 ============ */}
-      <section className="flex-1 flex flex-col rounded-xl border border-border bg-card/30 overflow-hidden min-w-0">
-        {/* 顶部：会话标题 + 智能体信息 */}
-        <header className="flex items-center justify-between gap-2 sm:gap-3 border-b border-border px-3 sm:px-4 py-3 bg-card/60">
-          {/* 移动端：切换智能体/群聊抽屉（xl 以下可见） */}
+      <section className="relative flex min-w-0 flex-1 flex-col bg-[radial-gradient(circle_at_50%_0%,rgba(16,185,129,0.06),transparent_36%)]">
+        <header className="flex h-[68px] shrink-0 items-center gap-2 border-b border-border/60 bg-background/75 px-3 backdrop-blur-xl sm:px-4">
           <Button
-            variant="outline"
+            variant="ghost"
             size="icon"
-            className="xl:hidden h-8 w-8 shrink-0 focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+            className="h-8 w-8 shrink-0 lg:hidden"
             onClick={() => setMobileAgentOpen(true)}
             aria-label="打开智能体列表"
           >
             <PanelLeft className="h-4 w-4" />
           </Button>
-          {/* 移动端：切换会话抽屉（lg 以下可见，仅单聊模式） */}
           {!groupMode && (
             <Button
-              variant="outline"
+              variant="ghost"
               size="icon"
-              className="lg:hidden h-8 w-8 shrink-0 focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+              className="h-8 w-8 shrink-0 lg:hidden"
               onClick={() => setMobileConvOpen(true)}
               aria-label="打开会话列表"
             >
               <MessageSquare className="h-4 w-4" />
             </Button>
           )}
+
           {groupMode ? (
-            /* 群聊 header */
-            <>
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-                <div
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow-sm"
-                  aria-hidden="true"
-                >
-                  <Users className="h-4.5 w-4.5" />
-                </div>
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-semibold truncate">
-                      {currentGroupConv?.title ?? '群聊'}
-                    </h3>
-                    <Badge variant="outline" className="h-4 text-[10px] px-1.5 font-normal shrink-0">
-                      群聊 · {currentGroupConv?.agents.length ?? 0} 个智能体
-                    </Badge>
-                  </div>
-                  {currentGroupConv ? (
-                    <div className="flex items-center gap-0.5 overflow-x-auto scrollbar-thin flex-nowrap">
-                      {currentGroupConv.agents.slice(0, 6).map((a, i) => {
-                        const info = getAgentTypeInfo(a.type)
-                        const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
-                        return (
-                          <span
-                            key={a.id}
-                            title={a.name}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 pl-0.5 pr-1.5 py-0.5 text-[10px]"
-                            style={{ marginLeft: i > 0 ? -4 : 0 }}
-                          >
-                            <span className={cn('flex h-3.5 w-3.5 items-center justify-center rounded-full bg-gradient-to-br text-white', info.gradient)}>
-                              <Icon className="h-2 w-2" />
-                            </span>
-                            <span className="truncate max-w-[60px]">{a.name}</span>
-                          </span>
-                        )
-                      })}
-                      {currentGroupConv.agents.length > 6 && (
-                        <span className="text-[10px] text-muted-foreground ml-1 shrink-0">
-                          +{currentGroupConv.agents.length - 6}
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-[11px] text-muted-foreground truncate">
-                      从左侧选择一个群聊，或点击新建
-                    </p>
-                  )}
-                </div>
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow-md">
+                <Users className="h-4.5 w-4.5" />
               </div>
-              {currentGroupConv && (
-                <div className="flex items-center gap-1 shrink-0">
-                  <Button
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <h3 className="truncate text-sm font-semibold">
+                    {currentGroupConv?.title ?? '群聊'}
+                  </h3>
+                  <Badge
                     variant="outline"
-                    size="sm"
-                    className="h-8 gap-1 focus-visible:ring-2 focus-visible:ring-violet-500/40"
-                    onClick={() => handleOpenManageGroup(currentGroupConv)}
-                    aria-label="管理群聊"
+                    className="h-4 shrink-0 rounded-full px-1.5 text-[9px] font-normal"
                   >
-                    <Settings className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">管理</span>
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 w-8 p-0 text-destructive hover:bg-destructive hover:text-destructive-foreground focus-visible:ring-2 focus-visible:ring-destructive/40"
-                    onClick={() => setDeleteGroupConvId(currentGroupConv.id)}
-                    aria-label="删除群聊"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
+                    {currentGroupConv?.agents.length ?? 0} 位成员
+                  </Badge>
                 </div>
-              )}
-            </>
+                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                  {currentGroupConv
+                    ? currentGroupConv.agents.map((agent) => agent.name).slice(0, 4).join(' · ')
+                    : '选择一个协作空间，或新建群聊'}
+                </p>
+              </div>
+            </div>
           ) : (
-            /* 单智能体 header */
-            <>
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                <div
-                  className={cn(
-                    'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br text-white shadow-sm',
-                    agentInfo.gradient
-                  )}
-                  aria-hidden="true"
-                >
-                  <AgentIcon className="h-4.5 w-4.5" />
-                </div>
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-semibold truncate">
-                      {currentConv?.title ?? `与 ${currentAgent.name} 对话`}
-                    </h3>
-                    {currentConv && (
-                      <Badge variant="outline" className="h-4 text-[10px] px-1.5 font-normal shrink-0">
-                        {agentInfo.label}
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    {currentAgent.description}
-                    <span className="ml-2 text-muted-foreground/70 hidden sm:inline">
-                      · 温度 {currentAgent.temperature.toFixed(2)}
-                    </span>
-                  </p>
-                </div>
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div
+                className={cn(
+                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br text-white shadow-md',
+                  agentInfo.gradient
+                )}
+              >
+                <AgentIcon className="h-4.5 w-4.5" />
               </div>
-              <div className="flex items-center gap-1 shrink-0">
-                {/* 对话内切换模型：选择后立即 PATCH 更新 agent.model，后续消息生效 */}
-                <Select
-                  value={currentAgent.model || ''}
-                  onValueChange={handleModelChange}
-                  disabled={switchingModel || sending}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    className="h-8 w-[150px] gap-1 border-emerald-500/30 text-[11px] text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400 focus-visible:ring-emerald-500/40"
-                    aria-label="切换模型"
-                  >
-                    <SelectValue placeholder="选择模型" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {modelsByProvider.map((group) => (
-                      <SelectGroup key={group.key}>
-                        <SelectLabel className="text-[10px]">{group.label}</SelectLabel>
-                        {group.models.map((m) => (
-                          <SelectItem key={m.id} value={m.id} className="text-xs">
-                            {m.name}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {currentConv && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 text-destructive hover:bg-destructive hover:text-destructive-foreground focus-visible:ring-2 focus-visible:ring-destructive/40"
-                    onClick={() => setDeleteConvId(currentConv.id)}
-                    aria-label="删除当前会话"
-                  >
-                    <Trash2 className="h-3.5 w-3.5 mr-1" />
-                    <span className="hidden sm:inline">删除</span>
-                  </Button>
-                )}
-                {currentConv && currentAgent && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-1 border-violet-500/30 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 focus-visible:ring-2 focus-visible:ring-violet-500/40"
-                    onClick={() => handleCreateTask()}
-                    title="从对话内容创建任务"
-                    aria-label="从对话内容创建任务"
-                  >
-                    <CheckSquare className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">创建任务</span>
-                  </Button>
-                )}
-                {currentAgent && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-1 border-amber-500/30 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 focus-visible:ring-2 focus-visible:ring-amber-500/40"
-                    onClick={() => useAppStore.getState().setView('workspace')}
-                    title="查看智能体工作空间"
-                    aria-label="查看智能体工作空间"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">工作空间</span>
-                  </Button>
-                )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <h3 className="truncate text-sm font-semibold">
+                    {currentConv?.title ?? `与 ${currentAgent.name} 对话`}
+                  </h3>
+                  <span className="hidden shrink-0 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-medium text-emerald-600 dark:text-emerald-400 sm:inline">
+                    {agentInfo.label}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                  <span className="mr-1.5 inline-flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    在线
+                  </span>
+                  {currentAgent.description || '随时可以开始新的任务'}
+                </p>
               </div>
-            </>
+            </div>
           )}
+
+          <div className="flex shrink-0 items-center gap-1">
+            {isPersonalAgent && (
+              <Button
+                variant={personalDockOpen ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setPersonalDockOpen((open) => !open)}
+                className={cn(
+                  'h-8 gap-1 rounded-xl text-[11px]',
+                  personalDockOpen
+                    ? 'bg-cyan-600 text-white hover:bg-cyan-700'
+                    : 'border-cyan-500/25 text-cyan-700 hover:bg-cyan-500/10 dark:text-cyan-300'
+                )}
+                title="切换 Personal 助手坞 (Ctrl/Cmd+J)"
+              >
+                {personalDockOpen ? (
+                  <PanelRightClose className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelRightOpen className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">Personal</span>
+              </Button>
+            )}
+
+            {!groupMode && (
+              <Select
+                value={currentAgent.model || ''}
+                onValueChange={handleModelChange}
+                disabled={switchingModel || sending}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="hidden h-8 w-[142px] gap-1 rounded-xl border-border/70 text-[11px] focus-visible:ring-emerald-500/40 md:flex"
+                  aria-label="切换模型"
+                >
+                  <SelectValue placeholder="选择模型" />
+                </SelectTrigger>
+                <SelectContent>
+                  {modelsByProvider.map((group) => (
+                    <SelectGroup key={group.key}>
+                      <SelectLabel className="text-[10px]">{group.label}</SelectLabel>
+                      {group.models.map((m) => (
+                        <SelectItem key={m.id} value={m.id} className="text-xs">
+                          {m.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 rounded-xl"
+                  aria-label="更多对话操作"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                {groupMode ? (
+                  <>
+                    <DropdownMenuItem
+                      disabled={!currentGroupConv}
+                      onClick={() => currentGroupConv && handleOpenManageGroup(currentGroupConv)}
+                    >
+                      <Settings className="mr-2 h-3.5 w-3.5" />
+                      管理群聊
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      disabled={!currentGroupConv}
+                      onClick={() => currentGroupConv && setDeleteGroupConvId(currentGroupConv.id)}
+                    >
+                      <Trash2 className="mr-2 h-3.5 w-3.5" />
+                      删除群聊
+                    </DropdownMenuItem>
+                  </>
+                ) : (
+                  <>
+                    <DropdownMenuItem onClick={() => setView('workspace')}>
+                      <FolderOpen className="mr-2 h-3.5 w-3.5" />
+                      打开工作空间
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={!currentConv}
+                      onClick={() => void handleCreateTask()}
+                    >
+                      <CheckSquare className="mr-2 h-3.5 w-3.5" />
+                      从对话创建任务
+                    </DropdownMenuItem>
+                    {isPersonalAgent && (
+                      <DropdownMenuItem onClick={() => setView('personal')}>
+                        <Sparkles className="mr-2 h-3.5 w-3.5" />
+                        完整 Personal 工作台
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      disabled={!currentConv}
+                      onClick={() => currentConv && setDeleteConvId(currentConv.id)}
+                    >
+                      <Trash2 className="mr-2 h-3.5 w-3.5" />
+                      删除会话
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </header>
 
         {/* 消息列表 */}
-        <div className="flex-1 min-h-0">
+        <div className="relative min-h-0 flex-1">
           <MessageList
             groupMode={groupMode}
             currentAgent={currentAgent}
@@ -1545,7 +1581,6 @@ export function ChatView() {
             loadError={loadError}
             loadGroupError={loadGroupError}
             groupConversations={groupConversations}
-            messagesEndRef={messagesEndRef}
             onNewConversation={handleNewConversation as any}
             onSend={(text, convId) => {
               if (convId) {
@@ -1594,6 +1629,26 @@ export function ChatView() {
           onExecutionPolicyChange={handleExecutionPolicyChange}
         />
       </section>
+
+      {isPersonalAgent && personalDockOpen && (
+        <>
+          <button
+            type="button"
+            aria-label="关闭 Personal 助手坞"
+            onClick={() => setPersonalDockOpen(false)}
+            className="fixed inset-0 z-30 bg-slate-950/30 backdrop-blur-[2px] xl:hidden"
+          />
+          <div className="absolute inset-y-0 right-0 z-40 xl:static xl:z-auto">
+            <PersonalDock
+              agentId={currentAgent.id}
+              agentName={currentAgent.name}
+              onClose={() => setPersonalDockOpen(false)}
+              onOpenWorkspace={() => setView('personal')}
+              onAsk={handleAskPersonal}
+            />
+          </div>
+        </>
+      )}
 
       {/* ============ 对话框区 ============ */}
       <ChatDialogs
