@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '@/lib/db'
-import { getCollabMode, setCollabMode, shouldConfirm } from '@/lib/collab-mode'
+import {
+  getCollabMode,
+  setCollabMode,
+  shouldConfirm,
+  shouldConfirmForMode,
+} from '@/lib/collab-mode'
 
 describe('collaboration policy', () => {
   beforeEach(() => {
@@ -42,6 +47,27 @@ describe('collaboration policy', () => {
       where: { agentId: 'agent-1' },
       create: { agentId: 'agent-1', mode: 'confirm_each' },
       update: { mode: 'confirm_each' },
+    })
+  })
+
+  it('full_access never blocks and request-level mode overrides stored config', async () => {
+    const action = {
+      toolName: 'shell',
+      args: { command: 'ls' },
+      agentId: 'agent-1',
+    }
+    vi.mocked(db.collabModeConfig.findUnique).mockResolvedValue({
+      mode: 'confirm_each',
+    } as never)
+
+    expect(shouldConfirmForMode('full_access', action)).toBe(false)
+    await expect(shouldConfirm('agent-1', action, 'full_access')).resolves.toBe(false)
+
+    await setCollabMode('agent-1', 'full_access')
+    expect(db.collabModeConfig.upsert).toHaveBeenCalledWith({
+      where: { agentId: 'agent-1' },
+      create: { agentId: 'agent-1', mode: 'full_access' },
+      update: { mode: 'full_access' },
     })
   })
 })

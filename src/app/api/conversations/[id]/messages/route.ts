@@ -4,6 +4,7 @@ import { hermesChat } from '@/lib/hermes'
 import { resolveModel } from '@/lib/llm'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { requireSession } from '@/lib/session-guard'
+import { parseChatExecutionPolicy } from '@/lib/chat-execution-policy'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -34,6 +35,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const body = await req.json()
   const { content } = body
   if (!content) return NextResponse.json({ error: 'content 必填' }, { status: 400 })
+  const parsedPolicy = parseChatExecutionPolicy(body?.executionPolicy)
+  if (!parsedPolicy.ok) {
+    return NextResponse.json({ error: parsedPolicy.error }, { status: 400 })
+  }
 
   const conversation = await db.conversation.findUnique({
     where: { id },
@@ -74,6 +79,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     agentId: conversation.agentId,
     conversationId: id,
     userId: session.userId,
+    executionPolicy: parsedPolicy.policy,
   })
   const duration = Date.now() - start
   const failed = reply.startsWith('抱歉，调用模型时出错')

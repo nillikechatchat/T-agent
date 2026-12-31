@@ -30,4 +30,14 @@ describe('ToolLoopProgressTracker', () => {
     tracker.record([{ ...observation, args: { line: 1, path: 'notes.md' } }])
     expect(tracker.record([{ ...observation, args: { path: 'notes.md', line: 1 } }])).toContain('连续 3 次')
   })
+
+  it('达到配置轮次上限时立即停止', () => {
+    const tracker = new ToolLoopProgressTracker(2)
+    expect(
+      tracker.record([{ ...observation, args: { path: 'first.md' } }])
+    ).toBeNull()
+    expect(
+      tracker.record([{ ...observation, args: { path: 'second.md' } }])
+    ).toContain('上限 2 轮')
+  })
 })

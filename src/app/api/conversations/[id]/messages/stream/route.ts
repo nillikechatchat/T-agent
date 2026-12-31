@@ -1,7 +1,8 @@
-import { NextRequest } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { db } from '@/lib/db'
 import { hermesChatStream, type StreamSnapshot } from '@/lib/hermes'
+import { parseChatExecutionPolicy } from '@/lib/chat-execution-policy'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { rateLimit } from '@/lib/rate-limit'
 import { resolveModel } from '@/lib/llm'
@@ -29,6 +30,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const { id } = await params
   const body = await req.json()
+  const parsedPolicy = parseChatExecutionPolicy(body?.executionPolicy)
+  if (!parsedPolicy.ok) {
+    return NextResponse.json({ error: parsedPolicy.error }, { status: 400 })
+  }
+  const executionPolicy = parsedPolicy.policy
   const traceContext = createTraceContext(req.headers.get('traceparent'))
 
   const stream = new ReadableStream({
@@ -87,6 +93,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           agentId: conversation.agentId,
           conversationId: id,
           isResume,
+          authorization: executionPolicy.authorization ?? 'inherit',
+          toolRounds: executionPolicy.toolRounds,
         })
 
         // 3. 获取历史消息（自适应窗口：根据对话复杂度动态调整，不超过 80 条）
@@ -179,6 +187,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             conversationId: id,
             userId: session.userId,
             resumeSnapshot,
+            executionPolicy,
             onCheckpoint: async (snapshot) => {
               await db.streamCheckpoint.upsert({
                 where: { agentId_conversationId: { agentId: conversation.agentId, conversationId: id } },

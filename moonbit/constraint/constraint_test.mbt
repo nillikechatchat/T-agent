@@ -223,6 +223,8 @@ test "reply verifier and loop progress evaluator" {
   assert_true(
     @constraint.evaluateLoopProgress(repeatedRounds, 10, 3) is Some(_),
   )
+  assert_true(@constraint.evaluateLoopProgress([], 2, 2) is Some(_))
+  assert_true(@constraint.evaluateLoopProgress([], 2, 1) is None)
 }
 
 ///|

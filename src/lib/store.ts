@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { ChatAuthorizationMode } from '@/lib/chat-execution-policy'
 
 export type ViewKey =
   | 'dashboard'
@@ -16,7 +17,7 @@ export type ViewKey =
   | 'settings'    // 合并原 platform（系统设置 + 平台配置）
   | 'users'       // 用户管理（账号与权限管理）
 
-export type CollabMode = 'confirm_each' | 'on_exception' | 'post_audit'
+export type CollabMode = ChatAuthorizationMode
 
 interface AppState {
   view: ViewKey

@@ -46,6 +46,7 @@ import { recordTokenOptimizationRun } from '@/lib/token-optimization-service'
 import { ToolLoopProgressTracker } from '@/lib/tool-loop-progress'
 import { compactSessionHistory } from '@/lib/execution/session-compaction'
 import type { EvolutionCandidateConfig } from '@/lib/evolution/types'
+import type { ChatExecutionPolicy, ChatToolRoundSetting } from '@/lib/chat-execution-policy'
 
 const logger = createNamedLogger('hermes')
 
@@ -89,6 +90,7 @@ export interface HermesOptions {
   compactionBudgetChars?: number
   evolutionOverrides?: EvolutionCandidateConfig | null
   evaluationMode?: boolean
+  executionPolicy?: ChatExecutionPolicy
 }
 
 // 流式中断检查点快照
@@ -125,6 +127,19 @@ function convertToolsToOpenAI(tools: ToolDefinition[]): OpenAITool[] {
       },
     },
   }))
+}
+
+const UNLIMITED_RUNTIME_TURNS = 10_000
+
+function resolveRuntimeMaxTurns(setting?: ChatToolRoundSetting): number | undefined {
+  if (!setting) {
+    return undefined
+  }
+  if (setting.mode === 'unlimited') return UNLIMITED_RUNTIME_TURNS
+  if (setting.mode === 'limited' && typeof setting.maxRounds === 'number') {
+    return setting.maxRounds
+  }
+  return undefined
 }
 
 // ====================================================
@@ -201,6 +216,7 @@ export async function hermesChat(
     systemPrompt: fullSystemPrompt,
     stablePrefix,
     messages,
+    toolRounds: options.executionPolicy?.toolRounds,
   })
   const { tokenPlan, runtimeMessages, fallbackUsed } = budgetPlan
   if (tokenPlan.status === 'budget_exceeded') {
@@ -243,6 +259,7 @@ export async function hermesChat(
     temperature,
     systemPrompt: fullSystemPrompt,
     timeout: runtimeConfig.timeout as number | undefined,
+    maxTurns: resolveRuntimeMaxTurns(options.executionPolicy?.toolRounds),
     workingDir: runtimeConfig.workingDir as string | undefined,
     provider: runtimeConfig.provider as string | undefined,
     hermesProfile: runtimeConfig.hermesProfile as string | undefined,
@@ -498,6 +515,7 @@ export async function* hermesChatStream(
     systemPrompt: fullSystemPrompt,
     stablePrefix,
     messages,
+    toolRounds: options.executionPolicy?.toolRounds,
   })
   const { tokenPlan, runtimeMessages, fallbackUsed } = budgetPlan
   if (tokenPlan.status === 'budget_exceeded') {
@@ -522,6 +540,7 @@ export async function* hermesChatStream(
     const runtimeOptions: RuntimeOptions = {
       model, temperature, systemPrompt: fullSystemPrompt,
       timeout: runtimeConfig.timeout as number | undefined,
+      maxTurns: resolveRuntimeMaxTurns(options.executionPolicy?.toolRounds),
       workingDir: runtimeConfig.workingDir as string | undefined,
       provider: runtimeConfig.provider as string | undefined,
       hermesProfile: runtimeConfig.hermesProfile as string | undefined,
@@ -823,6 +842,7 @@ export async function* hermesChatStream(
         fullReply,
         fullThinking,
         trace: otTrace,
+        authorizationMode: options.executionPolicy?.authorization ?? undefined,
       })
       let batchStep = await batchExecution.next()
       while (!batchStep.done) {

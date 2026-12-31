@@ -187,6 +187,10 @@ class HITLManager {
     this.sessionAllowAll.add(conversationId)
   }
 
+  isAllowAllForSession(conversationId?: string): boolean {
+    return Boolean(conversationId && this.sessionAllowAll.has(conversationId))
+  }
+
   /**
    * 清除会话缓存
    */

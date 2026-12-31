@@ -5,12 +5,16 @@
 
 import { db } from '@/lib/db'
 import { logger } from '@/lib/logger'
+import {
+  isChatAuthorizationMode,
+  type ChatAuthorizationMode,
+} from '@/lib/chat-execution-policy'
 
 // ====================================================
 // 类型定义
 // ====================================================
 
-export type CollabMode = 'confirm_each' | 'on_exception' | 'post_audit'
+export type CollabMode = ChatAuthorizationMode
 
 export type RiskLevel = 'low' | 'medium' | 'high' | 'critical'
 
@@ -58,7 +62,7 @@ function assessRisk(action: AgentAction): RiskLevel {
 
 export async function getCollabMode(agentId: string): Promise<CollabMode> {
   const config = await db.collabModeConfig.findUnique({ where: { agentId } })
-  return (config?.mode as CollabMode) || 'on_exception'
+  return isChatAuthorizationMode(config?.mode) ? config.mode : 'on_exception'
 }
 
 export async function setCollabMode(agentId: string, mode: CollabMode): Promise<void> {
@@ -70,9 +74,7 @@ export async function setCollabMode(agentId: string, mode: CollabMode): Promise<
   logger.info('协作模式已更新', { agentId, mode })
 }
 
-export async function shouldConfirm(agentId: string, action: AgentAction): Promise<boolean> {
-  const mode = await getCollabMode(agentId)
-
+export function shouldConfirmForMode(mode: CollabMode, action: AgentAction): boolean {
   switch (mode) {
     case 'confirm_each':
       return !action.isReadOnly
@@ -81,8 +83,18 @@ export async function shouldConfirm(agentId: string, action: AgentAction): Promi
       return risk === 'high' || risk === 'critical'
     }
     case 'post_audit':
+    case 'full_access':
       return false
   }
+}
+
+export async function shouldConfirm(
+  agentId: string,
+  action: AgentAction,
+  modeOverride?: CollabMode
+): Promise<boolean> {
+  const mode = modeOverride ?? await getCollabMode(agentId)
+  return shouldConfirmForMode(mode, action)
 }
 
 // 审批统一由 HITL 快照持久化与恢复；此处仅保留策略评估，避免出现第二套

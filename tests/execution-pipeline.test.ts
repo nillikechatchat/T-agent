@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   shouldPause: vi.fn(),
   createSnapshot: vi.fn(),
   markSessionApproved: vi.fn(),
+  isAllowAllForSession: vi.fn(),
   traceToolCall: vi.fn(),
   scheduleMemoryExtraction: vi.fn(),
   extractTasksFromReply: vi.fn(),
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   createExecutionTrace: vi.fn(),
   isPiAgent: vi.fn(),
   shouldConfirm: vi.fn(),
+  getCollabMode: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -40,6 +42,7 @@ vi.mock('@/lib/hitl-manager', () => ({
     shouldPause: mocks.shouldPause,
     createSnapshot: mocks.createSnapshot,
     markSessionApproved: mocks.markSessionApproved,
+    isAllowAllForSession: mocks.isAllowAllForSession,
   }),
 }))
 vi.mock('@/lib/otel-exporter', () => ({
@@ -69,6 +72,7 @@ vi.mock('@/lib/pi-evolution', () => ({
 }))
 vi.mock('@/lib/collab-mode', () => ({
   shouldConfirm: mocks.shouldConfirm,
+  getCollabMode: mocks.getCollabMode,
 }))
 
 import type { StreamChunk } from '@/lib/llm'
@@ -98,6 +102,8 @@ describe('Execution Pipeline Architecture', () => {
     mocks.executeTool.mockResolvedValue({ success: true, output: 'file content' })
     mocks.shouldPause.mockResolvedValue(null)
     mocks.shouldConfirm.mockResolvedValue(false)
+    mocks.getCollabMode.mockResolvedValue('on_exception')
+    mocks.isAllowAllForSession.mockReturnValue(false)
     mocks.traceToolCall.mockResolvedValue(undefined)
     mocks.extractTasksFromReply.mockResolvedValue(undefined)
     mocks.createExecutionTrace.mockResolvedValue(undefined)
@@ -120,6 +126,26 @@ describe('Execution Pipeline Architecture', () => {
     expect(plan.maxToolRounds).toBe(25)
     expect(plan.tokenPlan.status).toBe('ready')
     expect(plan.promptCacheKey).toBeTruthy()
+  })
+
+  it('planExecutionBudget 支持请求级指定轮次与不限轮次', async () => {
+    const limited = await planExecutionBudget({
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      systemPrompt: '系统提示',
+      messages: [{ role: 'user', content: '请快速查询' }],
+      toolRounds: { mode: 'limited', maxRounds: 7 },
+    })
+    expect(limited.maxToolRounds).toBe(7)
+
+    const unlimited = await planExecutionBudget({
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      systemPrompt: '系统提示',
+      messages: [{ role: 'user', content: '请持续执行' }],
+      toolRounds: { mode: 'unlimited' },
+    })
+    expect(unlimited.maxToolRounds).toBe(2_147_483_647)
   })
 
   it('verifyReplyQuality 使用 MoonBit 确定性验证器输出质量评分与问题列表', () => {
@@ -303,5 +329,66 @@ describe('Execution Pipeline Architecture', () => {
     }))
     expect(mocks.executeTool).not.toHaveBeenCalled()
     expect(step.value.blockedCallIds.has('call-1')).toBe(true)
+  })
+
+  it('full_access 跳过交互式审批但保持工具执行与审计链路', async () => {
+    mocks.shouldPause.mockResolvedValue('CRITICAL')
+    mocks.shouldConfirm.mockResolvedValue(true)
+
+    const generator = executeGovernedToolBatch({
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      toolTurn: 1,
+      pendingToolCalls: [
+        { id: 'call-1', name: 'shell', args: { command: 'echo ok' } },
+      ],
+      chatMessages: [],
+      fullReply: '',
+      fullThinking: '',
+      authorizationMode: 'full_access',
+    })
+
+    const chunks: StreamChunk[] = []
+    let step = await generator.next()
+    while (!step.done) {
+      chunks.push(step.value)
+      step = await generator.next()
+    }
+
+    expect(chunks).toHaveLength(0)
+    expect(mocks.shouldPause).not.toHaveBeenCalled()
+    expect(mocks.shouldConfirm).not.toHaveBeenCalled()
+    expect(mocks.executeTool).toHaveBeenCalledWith('agent-1', 'shell', { command: 'echo ok' })
+    expect(step.value.blockedCallIds.size).toBe(0)
+    expect(step.value.toolResults).toHaveLength(1)
+  })
+
+  it('当前会话全部允许后同时跳过 HITL 与协作确认', async () => {
+    mocks.isAllowAllForSession.mockReturnValue(true)
+    mocks.shouldPause.mockResolvedValue('CRITICAL')
+    mocks.shouldConfirm.mockResolvedValue(true)
+
+    const generator = executeGovernedToolBatch({
+      agentId: 'agent-1',
+      conversationId: 'conv-1',
+      toolTurn: 1,
+      pendingToolCalls: [
+        { id: 'call-1', name: 'shell', args: { command: 'echo ok' } },
+      ],
+      chatMessages: [],
+      fullReply: '',
+      fullThinking: '',
+      authorizationMode: 'confirm_each',
+    })
+
+    let step = await generator.next()
+    while (!step.done) {
+      step = await generator.next()
+    }
+
+    expect(mocks.shouldPause).not.toHaveBeenCalled()
+    expect(mocks.shouldConfirm).not.toHaveBeenCalled()
+    expect(mocks.executeTool).toHaveBeenCalledTimes(1)
+    expect(step.value.blockedCallIds.size).toBe(0)
   })
 })

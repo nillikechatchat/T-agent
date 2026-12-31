@@ -257,7 +257,7 @@ pub fn evaluateLoopProgress(
   maxRounds : Int32,
   roundCount : Int32,
 ) -> String? {
-  if roundCount > maxRounds {
+  if roundCount >= maxRounds {
     return Some(
       "工具循环已达到上限 " +
       maxRounds.to_string() +

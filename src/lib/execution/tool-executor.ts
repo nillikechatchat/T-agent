@@ -8,6 +8,8 @@
 
 import { executeTool, getToolsForAgent } from '@/lib/tools'
 import { getHITLManager, ApprovalLevel } from '@/lib/hitl-manager'
+import { getCollabMode, shouldConfirm } from '@/lib/collab-mode'
+import type { ChatAuthorizationMode } from '@/lib/chat-execution-policy'
 import { createNamedLogger } from '@/lib/logger'
 import { getTraceManager, type OtelHerTrace } from '@/lib/otel-exporter'
 import type { ConstraintEngine } from '@/lib/constraint'
@@ -120,6 +122,7 @@ export interface ExecuteToolBatchOptions {
   fullReply: string
   fullThinking: string
   trace?: OtelHerTrace
+  authorizationMode?: ChatAuthorizationMode
 }
 
 export interface ToolBatchSummary {
@@ -139,6 +142,7 @@ export async function* executeGovernedToolBatch(
     fullReply,
     fullThinking,
     trace,
+    authorizationMode: requestedAuthorizationMode,
   } = options
   const tracer = getTraceManager()
   const agentTools = await getToolsForAgent(agentId || '')
@@ -147,8 +151,27 @@ export async function* executeGovernedToolBatch(
 
   // 1. 先串行执行 HITL 风险分级审批检查，确定可执行工具集合
   const hitlManager = getHITLManager()
+  const authorizationMode: ChatAuthorizationMode =
+    requestedAuthorizationMode ??
+    (agentId
+      ? await getCollabMode(agentId).catch((): ChatAuthorizationMode => 'on_exception')
+      : 'on_exception')
+  const allowAllForSession = hitlManager.isAllowAllForSession(conversationId)
+  if (authorizationMode === 'full_access') {
+    logger.info('授权策略：全部放权，跳过交互式审批', {
+      agentId,
+      conversationId,
+      toolCount: pendingToolCalls.length,
+      tools: pendingToolCalls.map((tc) => tc.name),
+    })
+  }
   const approvedCalls: PendingToolCallItem[] = []
   for (const tc of pendingToolCalls) {
+    if (authorizationMode === 'full_access' || allowAllForSession) {
+      approvedCalls.push(tc)
+      continue
+    }
+
     let hitlLevel = await hitlManager.shouldPause(
       tc.name,
       tc.args,
@@ -157,12 +180,17 @@ export async function* executeGovernedToolBatch(
     )
     if (!hitlLevel && conversationId) {
       try {
-        const { shouldConfirm } = await import('@/lib/collab-mode')
-        if (await shouldConfirm(agentId || '', {
-          toolName: tc.name,
-          args: tc.args,
-          agentId: agentId || '',
-        })) {
+        if (
+          await shouldConfirm(
+            agentId || '',
+            {
+              toolName: tc.name,
+              args: tc.args,
+              agentId: agentId || '',
+            },
+            authorizationMode
+          )
+        ) {
           hitlLevel = ApprovalLevel.HIGH
         }
       } catch {

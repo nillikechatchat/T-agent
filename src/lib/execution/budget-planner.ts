@@ -21,6 +21,10 @@ import {
 } from '@/lib/token-optimization'
 import { resolveTokenOptimizationPolicy } from '@/lib/token-optimization-service'
 import { DEFAULT_TOOL_LOOP_ROUNDS, TOOL_LOOP_ROUND_LIMITS } from '@/lib/tool-loop-progress'
+import {
+  resolveToolRoundLimit,
+  type ChatToolRoundSetting,
+} from '@/lib/chat-execution-policy'
 import type { RuntimeMessage } from '@/lib/runtime'
 
 export interface ExecutionBudgetPlan {
@@ -44,12 +48,21 @@ export interface PlanExecutionBudgetOptions {
   systemPrompt: string
   stablePrefix?: string
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
+  toolRounds?: ChatToolRoundSetting
 }
 
 export async function planExecutionBudget(
   options: PlanExecutionBudgetOptions
 ): Promise<ExecutionBudgetPlan> {
-  const { agentId, conversationId, tokenScope = 'chat', systemPrompt, stablePrefix, messages } = options
+  const {
+    agentId,
+    conversationId,
+    tokenScope = 'chat',
+    systemPrompt,
+    stablePrefix,
+    messages,
+    toolRounds,
+  } = options
   const resolvedTokenPolicy = await resolveTokenOptimizationPolicy(agentId, tokenScope).catch(
     () => ({
       id: null,
@@ -101,8 +114,9 @@ export async function planExecutionBudget(
     fallbackUsed = tokenPlan.status === 'ready'
   }
 
-  const maxToolRounds =
+  const adaptiveToolRounds =
     TOOL_LOOP_ROUND_LIMITS[conversationComplexityTier] || DEFAULT_TOOL_LOOP_ROUNDS
+  const maxToolRounds = resolveToolRoundLimit(adaptiveToolRounds, toolRounds)
 
   return {
     policyId: resolvedTokenPolicy.id,

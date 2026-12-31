@@ -5,6 +5,8 @@ import { useState, useCallback } from 'react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { ChatExecutionSettings } from '@/components/chat/execution-settings'
+import type { ChatExecutionPreferences } from '@/lib/chat-execution-policy'
 import {
   Search,
   Hash,
@@ -50,6 +52,9 @@ export interface ChatInputProps {
   // 上下文（用于 placeholder / 发送按钮 disabled 判断）
   currentAgent: Agent | null
   currentGroupConv: GroupConversation | null
+  // 请求级执行策略（授权级别 + 工具轮次）
+  executionPolicy: ChatExecutionPreferences
+  onExecutionPolicyChange: (next: ChatExecutionPreferences) => void
 }
 
 export function ChatInput({
@@ -73,6 +78,8 @@ export function ChatInput({
   onQuickCommand,
   currentAgent,
   currentGroupConv,
+  executionPolicy,
+  onExecutionPolicyChange,
 }: ChatInputProps) {
   const [mobileFullscreen, setMobileFullscreen] = useState(false)
 
@@ -267,7 +274,7 @@ export function ChatInput({
           )}
         </div>
       </div>
-      <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted-foreground">
+      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
         <span className="flex items-center gap-2 min-w-0">
           <span className="shrink-0">Enter 发送 · Shift+Enter 换行</span>
           {groupMode ? (
@@ -281,7 +288,15 @@ export function ChatInput({
             </>
           )}
         </span>
-        <span className="tabular-nums shrink-0">{input.length} 字</span>
+        <span className="ml-auto flex items-center gap-2 shrink-0">
+          {!groupMode && (
+            <ChatExecutionSettings
+              value={executionPolicy}
+              onChange={onExecutionPolicyChange}
+            />
+          )}
+          <span className="tabular-nums">{input.length} 字</span>
+        </span>
       </div>
     </footer>
   )

@@ -44,6 +44,13 @@ import { MessageList } from '@/components/chat/message-list'
 import { InputArea } from '@/components/chat/input-area'
 import { ChatDialogs } from '@/components/chat/chat-dialogs'
 import { TYPE_ICON_MAP } from '@/components/chat/constants'
+import {
+  DEFAULT_CHAT_EXECUTION_PREFERENCES,
+  isChatAuthorizationMode,
+  parseChatExecutionPolicy,
+  type ChatAuthorizationMode,
+  type ChatExecutionPreferences,
+} from '@/lib/chat-execution-policy'
 import type {
   Agent,
   Conversation,
@@ -60,6 +67,18 @@ import type {
 // 用于实现 tool_call 的流式两阶段渲染：LLM 声明 → 占位（result: undefined）→ 执行 → 更新 result
 // ====================================================
 type ToolCallEntry = { tool: string; args: Record<string, unknown>; result?: unknown; callId?: string }
+interface ChatStreamEvent {
+  type?: string
+  content?: string
+  tool?: string
+  args?: Record<string, unknown>
+  callId?: string
+  result?: unknown
+  tokens?: number
+  truncated?: boolean
+  message?: string
+}
+
 function upsertToolCall(
   calls: ToolCallEntry[],
   json: { tool: string; args: Record<string, unknown>; result?: unknown; callId?: string }
@@ -103,6 +122,14 @@ export function ChatView() {
   const [mobileConvOpen, setMobileConvOpen] = useState(false)
 
   const [input, setInput] = useState('')
+  const [executionPolicy, setExecutionPolicy] = useState<ChatExecutionPreferences>({
+    authorization: DEFAULT_CHAT_EXECUTION_PREFERENCES.authorization,
+    toolRounds: { ...DEFAULT_CHAT_EXECUTION_PREFERENCES.toolRounds },
+  })
+  const [agentDefaultAuthorization, setAgentDefaultAuthorization] =
+    useState<ChatAuthorizationMode>(
+      DEFAULT_CHAT_EXECUTION_PREFERENCES.authorization
+    )
   const [deleteConvId, setDeleteConvId] = useState<string | null>(null)
   const [mentionable, setMentionable] = useState<Mentionable>({ workflows: [], agents: [] })
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
@@ -203,8 +230,21 @@ export function ChatView() {
       abortRef.current = null
     }
     setSending(false)
+    setExecutionPolicy({
+      authorization: DEFAULT_CHAT_EXECUTION_PREFERENCES.authorization,
+      toolRounds: { ...DEFAULT_CHAT_EXECUTION_PREFERENCES.toolRounds },
+    })
+    setAgentDefaultAuthorization(DEFAULT_CHAT_EXECUTION_PREFERENCES.authorization)
+    let cancelled = false
     if (currentAgent) {
       loadConversations(currentAgent.id)
+      api<{ mode: string }>(`/api/agents/${currentAgent.id}/collab-mode`)
+        .then((res) => {
+          if (!cancelled && isChatAuthorizationMode(res.mode)) {
+            setAgentDefaultAuthorization(res.mode)
+          }
+        })
+        .catch(() => {})
     } else {
       setConversations([])
     }
@@ -212,6 +252,9 @@ export function ChatView() {
     setSelectedConversationId(null)
     setCurrentConv(null)
     setMessages([])
+    return () => {
+      cancelled = true
+    }
   }, [currentAgent?.id])
 
   // 加载会话详情
@@ -257,6 +300,48 @@ export function ChatView() {
       messagesEndRef.current.scrollIntoView({ behavior, block: 'end' })
     }
   }, [messages, groupMessages, sending])
+
+  // 恢复当前会话的执行策略；没有保存记录时继承智能体的默认授权级别。
+  useEffect(() => {
+    let restoredAuthorization: ChatAuthorizationMode | null = null
+    if (currentConv?.id) {
+      try {
+        const raw = window.localStorage.getItem(`tagent:chat-policy:${currentConv.id}`)
+        if (raw) {
+          const parsed = parseChatExecutionPolicy(JSON.parse(raw))
+          if (parsed.ok && parsed.policy.authorization) {
+            restoredAuthorization = parsed.policy.authorization
+            setExecutionPolicy({
+              authorization: parsed.policy.authorization,
+              toolRounds: parsed.policy.toolRounds,
+            })
+          }
+        }
+      } catch {
+        // 本地缓存损坏时回退到智能体默认策略
+      }
+    }
+    if (!restoredAuthorization) {
+      setExecutionPolicy({
+        authorization: agentDefaultAuthorization,
+        toolRounds: { ...DEFAULT_CHAT_EXECUTION_PREFERENCES.toolRounds },
+      })
+    }
+  }, [currentConv?.id, agentDefaultAuthorization])
+
+  const handleExecutionPolicyChange = (next: ChatExecutionPreferences) => {
+    setExecutionPolicy(next)
+    if (currentConv?.id) {
+      try {
+        window.localStorage.setItem(
+          `tagent:chat-policy:${currentConv.id}`,
+          JSON.stringify(next)
+        )
+      } catch {
+        // 本地存储不可用时仅保留当前页面状态
+      }
+    }
+  }
 
   // 新建会话
   const handleNewConversation = async (): Promise<string | null> => {
@@ -352,16 +437,80 @@ export function ChatView() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, executionPolicy }),
         signal: abortRef.current.signal,
       })
 
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      if (!res.ok) {
+        const errorBody = await res.json().catch(() => null) as { error?: string } | null
+        throw new Error(errorBody?.error || `HTTP ${res.status}`)
+      }
 
       const reader = res.body!.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
       const assistantId = optimisticAssistant.id
+
+      const applyStreamEvent = (json: ChatStreamEvent) => {
+        if (json.type === 'thinking') {
+          setMessages((prev) => prev.map((m) =>
+            m.id === assistantId
+              ? { ...m, thinking: (m.thinking || '') + (json.content || '') }
+              : m
+          ))
+        } else if (json.type === 'token') {
+          setMessages((prev) => prev.map((m) =>
+            m.id === assistantId
+              ? { ...m, content: m.content + (json.content || '') }
+              : m
+          ))
+        } else if (json.type === 'tool_call' || json.type === 'hitl_approval_required') {
+          const toolCall = {
+            tool: json.tool || '',
+            args: json.args || {},
+            result: json.result,
+            callId: json.callId,
+          }
+          setMessages((prev) => prev.map((m) =>
+            m.id === assistantId
+              ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], toolCall) }
+              : m
+          ))
+        } else if (json.type === 'done') {
+          setMessages((prev) => prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  isStreaming: false,
+                  tokens: json.tokens ?? m.tokens,
+                  truncated: json.truncated,
+                }
+              : m
+          ))
+        } else if (json.type === 'error') {
+          const message = json.message || '未知错误'
+          setMessages((prev) => prev.map((m) =>
+            m.id === assistantId
+              ? { ...m, content: `抱歉，出错了：${message}`, isStreaming: false }
+              : m
+          ))
+          toast.error('回复失败', { description: message })
+        }
+      }
+
+      const processSseBlock = (block: string) => {
+        const data = block
+          .split('\n')
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trim())
+          .join('\n')
+        if (!data) return
+        try {
+          applyStreamEvent(JSON.parse(data) as ChatStreamEvent)
+        } catch {
+          // 忽略不完整或非 JSON 的 SSE 片段
+        }
+      }
 
       while (true) {
         const { done, value } = await reader.read()
@@ -369,92 +518,14 @@ export function ChatView() {
         buffer += decoder.decode(value, { stream: true })
         const events = buffer.split('\n\n')
         buffer = events.pop() || ''
-        for (const evt of events) {
-          const line = evt.trim()
-          if (!line.startsWith('data:')) continue
-          const data = line.slice(5).trim()
-          try {
-            const json = JSON.parse(data)
-            if (json.type === 'thinking') {
-              // 追加思考内容
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId ? { ...m, thinking: (m.thinking || '') + json.content } : m
-              ))
-            } else if (json.type === 'token') {
-              // 追加回复内容
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId ? { ...m, content: m.content + json.content } : m
-              ))
-            } else if (json.type === 'tool_call') {
-              // 工具调用：增量更新（有 callId 时关联开始/结果两个阶段）
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
-                  : m
-              ))
-            } else if (json.type === 'hitl_approval_required') {
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
-                  : m
-              ))
-            } else if (json.type === 'done') {
-              // 完成：标记为非流式，更新 tokens 和截断标记
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId ? { ...m, isStreaming: false, tokens: json.tokens, truncated: json.truncated } : m
-              ))
-            } else if (json.type === 'error') {
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId ? { ...m, content: `抱歉，出错了：${json.message}`, isStreaming: false } : m
-              ))
-              toast.error('回复失败', { description: json.message })
-            }
-          } catch {}
-        }
+        for (const evt of events) processSseBlock(evt)
       }
 
       // 兜底：确保所有消息的 isStreaming 状态被重置
       setMessages(prev => prev.map(m => m.isStreaming ? { ...m, isStreaming: false } : m))
 
       // while 循环结束后，flush 残留 buffer（最后未以 \n\n 结尾的事件）
-      if (buffer.trim()) {
-        for (const line of buffer.split('\n')) {
-          if (!line.startsWith('data: ')) continue
-          try {
-            const json = JSON.parse(line.slice(6))
-            if (json.type === 'thinking') {
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId ? { ...m, thinking: (m.thinking || '') + json.content } : m
-              ))
-            } else if (json.type === 'token') {
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId ? { ...m, content: m.content + json.content } : m
-              ))
-            } else if (json.type === 'hitl_approval_required') {
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], { ...json, result: json.result }) }
-                  : m
-              ))
-            } else if (json.type === 'tool_call') {
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
-                  : m
-              ))
-            } else if (json.type === 'done') {
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId ? { ...m, isStreaming: false, tokens: json.tokens, truncated: json.truncated } : m
-              ))
-            } else if (json.type === 'error') {
-              setMessages((prev) => prev.map((m) =>
-                m.id === assistantId ? { ...m, content: `抱歉，出错了：${json.message}`, isStreaming: false } : m
-              ))
-              toast.error('回复失败', { description: json.message })
-            }
-          } catch {}
-        }
-      }
+      if (buffer.trim()) processSseBlock(buffer)
 
       // 刷新会话列表
       if (currentAgent) {
@@ -1511,6 +1582,8 @@ export function ChatView() {
           onQuickCommand={handleQuickCommand}
           currentAgent={currentAgent}
           currentGroupConv={currentGroupConv}
+          executionPolicy={executionPolicy}
+          onExecutionPolicyChange={handleExecutionPolicyChange}
         />
       </section>
 

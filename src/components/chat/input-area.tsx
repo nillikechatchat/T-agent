@@ -2,6 +2,7 @@
 
 import { ChatInput } from '@/components/chat/chat-input'
 import type { Agent, GroupConversation, MentionCandidate, UploadedFile } from '@/components/chat/types'
+import type { ChatExecutionPreferences } from '@/lib/chat-execution-policy'
 
 export interface InputAreaProps {
   groupMode: boolean
@@ -26,6 +27,8 @@ export interface InputAreaProps {
   onQuickCommand: (prompt: string) => void
   currentAgent: Agent | null
   currentGroupConv: GroupConversation | null
+  executionPolicy: ChatExecutionPreferences
+  onExecutionPolicyChange: (next: ChatExecutionPreferences) => void
 }
 
 export function InputArea({
@@ -51,6 +54,8 @@ export function InputArea({
   onQuickCommand,
   currentAgent,
   currentGroupConv,
+  executionPolicy,
+  onExecutionPolicyChange,
 }: InputAreaProps) {
   if (!(currentConv || (groupMode && hasGroupConv))) return null
 
@@ -76,6 +81,8 @@ export function InputArea({
       onQuickCommand={onQuickCommand}
       currentAgent={currentAgent}
       currentGroupConv={currentGroupConv}
+      executionPolicy={executionPolicy}
+      onExecutionPolicyChange={onExecutionPolicyChange}
     />
   )
 }
