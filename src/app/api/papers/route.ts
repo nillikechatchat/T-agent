@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { fetchAihotItems } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
+import { clampFeedLimit, getFeedSettings } from '@/lib/feed-settings'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -26,8 +27,11 @@ export async function GET(req: NextRequest) {
   if (!session.ok) return session.response
 
   const refresh = req.nextUrl.searchParams.get('refresh') === '1'
-  const rawLimit = Number.parseInt(req.nextUrl.searchParams.get('limit') || '30', 10)
-  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 30
+  const rawLimit = req.nextUrl.searchParams.get('limit')
+  // 未显式传 limit 时使用「设置 → 数据与检索 → 最大结果数」
+  const limit = rawLimit
+    ? clampFeedLimit(rawLimit)
+    : (await getFeedSettings()).maxResults
 
   if (!refresh) {
     const cached = await db.paper.findMany({

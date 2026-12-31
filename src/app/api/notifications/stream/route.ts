@@ -1,7 +1,7 @@
 import { db } from '@/lib/db'
 import { NextRequest } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
-import { getDismissedNotifications, notificationAgentFilter } from '@/lib/notifications'
+import { getDismissedNotifications, getNotificationPreferences, notificationAgentFilter } from '@/lib/notifications'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
           const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
           const fiveMinAgo = new Date(now.getTime() - 5 * 60 * 1000)
 
-          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount] = await Promise.all([
+          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount, preferences] = await Promise.all([
             db.task.findMany({
               where: { updatedAt: { gte: dayAgo }, ...agentFilter },
               orderBy: { updatedAt: 'desc' },
@@ -65,6 +65,7 @@ export async function GET(req: NextRequest) {
             db.task.count({ where: { status: { in: ['pending', 'in_progress'] }, ...agentFilter } }),
             db.agentRun.count({ where: { createdAt: { gte: dayAgo }, ...agentFilter } }),
             db.agentRun.count({ where: { createdAt: { gte: fiveMinAgo }, ...agentFilter } }),
+            getNotificationPreferences(),
           ])
 
           // await 完成后再次检查 closed（流可能在查询期间被关闭）
@@ -86,6 +87,8 @@ export async function GET(req: NextRequest) {
           const notifications: Notification[] = []
 
           for (const t of recentTasks) {
+            // 通知偏好：关闭「任务完成通知」时不推送完成事件
+            if (t.status === 'completed' && !preferences.taskDone) continue
             let severity: Notification['severity'] = 'info'
             let title = ''
             if (t.status === 'completed') { severity = 'success'; title = `任务完成 · ${t.title}` }
@@ -104,6 +107,8 @@ export async function GET(req: NextRequest) {
           }
 
           for (const r of failedRuns) {
+            // 通知偏好：关闭「错误告警」时不推送运行异常
+            if (!preferences.error) continue
             notifications.push({
               id: `alert-${r.id}`,
               type: 'alert',

@@ -13,8 +13,10 @@ import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
 import { RuntimesSection } from '@/components/views/runtimes-section'
 import { MatrixSection } from '@/components/views/matrix-section'
 import { SystemUpdateSection } from '@/components/settings/system-update-section'
+import { BackupSection } from '@/components/settings/backup-section'
 import { PluginMarketSection } from '@/components/settings/plugin-market-section'
 import { CircuitBreakerSection } from '@/components/settings/circuit-breaker-section'
+import { AuditLogSection } from '@/components/settings/audit-log-section'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -2209,13 +2211,23 @@ function ModelPricingSection() {
   }, [load])
 
   const handleInitialize = async () => {
-    if (!confirm('确认将所有内置模型价格初始化到数据库？（美元 × 7.2 转人民币，已存在的记录会被覆盖）')) return
+    if (!confirm('从已启用的自定义服务商同步模型价格到价格表？\n\n仅会写入尚未存在的模型，已有价格不会被覆盖。')) return
     setInitializing(true)
     try {
-      const data = await api<{ initialized: number }>('/api/settings/model-pricing/initialize', {
+      const data = await api<{ ok: boolean; initialized: number; skipped: number }>('/api/settings/model-pricing/initialize', {
         method: 'POST',
       })
-      toast.success(`已初始化 ${data.initialized} 个模型价格`)
+      if (data.initialized === 0) {
+        toast.info('没有可同步的新价格', {
+          description: data.skipped > 0
+            ? `${data.skipped} 个模型已存在价格或服务商未填写价格`
+            : '请先在自定义服务商中为模型填写输入/输出价格',
+        })
+      } else {
+        toast.success(`已同步 ${data.initialized} 个模型价格`, {
+          description: data.skipped > 0 ? `跳过 ${data.skipped} 个（已存在或无价格）` : undefined,
+        })
+      }
       load()
     } catch (e) {
       toast.error('初始化失败', { description: (e as Error).message })
@@ -2314,7 +2326,7 @@ function ModelPricingSection() {
             <div>
               <CardTitle className="text-sm font-semibold">模型价格配置</CardTitle>
               <CardDescription className="text-xs">
-                自定义模型价格（元 / 百万 tokens），DB 优先于内置价格（内置为美元 × 7.2 汇率）
+                自定义模型价格（元 / 百万 tokens），用于 Token 成本核算；可从已配置服务商同步
               </CardDescription>
             </div>
           </div>
@@ -2331,7 +2343,7 @@ function ModelPricingSection() {
               ) : (
                 <RotateCcw className="h-3 w-3 mr-1" />
               )}
-              初始化内置价格
+              从服务商同步价格
             </Button>
             <Button
               size="sm"
@@ -2355,7 +2367,7 @@ function ModelPricingSection() {
           <div className="text-center py-8 text-muted-foreground">
             <DollarSign className="h-8 w-8 mx-auto mb-2 opacity-40" />
             <p className="text-sm">暂无自定义价格配置</p>
-            <p className="text-xs mt-1">点击"初始化内置价格"将所有内置模型价格写入数据库，或手动添加</p>
+            <p className="text-xs mt-1">点击"从服务商同步价格"导入已配置服务商的价格，或手动添加</p>
           </div>
         ) : (
           <Table>
@@ -2536,7 +2548,7 @@ function ModelPricingSection() {
 // ============ 主组件 ============
 export function SettingsView() {
   const { theme, setTheme } = useTheme()
-  const [settingsTab, setSettingsTab] = useState<'system' | 'platform' | 'plugins' | 'circuit-breaker'>('system')
+  const [settingsTab, setSettingsTab] = useState<'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit'>('system')
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -2601,19 +2613,6 @@ export function SettingsView() {
   const getNumber = (k: string, def = 0) => {
     const n = parseFloat(values[k] ?? '')
     return isNaN(n) ? def : n
-  }
-
-  // paperSources 字符串 -> 数组
-  const sources = useMemo(
-    () => (getValue('data.paperSources') || '').split(',').filter(Boolean),
-    [values]
-  )
-
-  const toggleSource = (s: string) => {
-    const cur = new Set(sources)
-    if (cur.has(s)) cur.delete(s)
-    else cur.add(s)
-    setValue('data.paperSources', Array.from(cur).join(','))
   }
 
   // ============ 计算脏字段 ============
@@ -2691,12 +2690,13 @@ export function SettingsView() {
       </div>
 
       {/* 子标签切换：系统设置 / 插件市场 / 平台配置 */}
-      <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as 'system' | 'platform' | 'plugins' | 'circuit-breaker')}>
+      <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as 'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit')}>
         <TabsList>
           <TabsTrigger value="system">系统设置</TabsTrigger>
           <TabsTrigger value="plugins">插件市场</TabsTrigger>
           <TabsTrigger value="platform">平台配置</TabsTrigger>
           <TabsTrigger value="circuit-breaker">工具熔断</TabsTrigger>
+          <TabsTrigger value="audit">审计日志</TabsTrigger>
         </TabsList>
 
       <TabsContent value="system" className="space-y-5">
@@ -2744,26 +2744,6 @@ export function SettingsView() {
                 </button>
               ))}
             </div>
-          </SettingRow>
-
-          <SettingRow
-            title="默认语言"
-            desc="平台界面与智能体回复的默认语言"
-            icon={Languages}
-            iconClass="bg-cyan-500/15 text-cyan-600 dark:text-cyan-400"
-          >
-            <Select
-              value={getValue('general.language', 'zh-CN')}
-              onValueChange={(v) => setValue('general.language', v)}
-            >
-              <SelectTrigger size="sm" className="w-[140px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="zh-CN">简体中文</SelectItem>
-                <SelectItem value="en-US">English</SelectItem>
-              </SelectContent>
-            </Select>
           </SettingRow>
 
           <SettingRow
@@ -2872,23 +2852,10 @@ export function SettingsView() {
             </p>
           </div>
 
-          <Separator />
-
-          <SettingRow
-            title="自动保存对话"
-            desc="智能体回复后自动持久化到数据库"
-            icon={Save}
-            iconClass="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-          >
-            <Switch
-              checked={getBool('agent.autoSaveConversation')}
-              onCheckedChange={(c) => setValue('agent.autoSaveConversation', c ? 'true' : 'false')}
-            />
-          </SettingRow>
         </CardContent>
       </Card>
 
-      {/* 4. 数据与检索 */}
+      {/* 4. 数据与检索：仅保留后端真正读取的「最大结果数」 */}
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-sm font-semibold flex items-center gap-2">
@@ -2897,78 +2864,9 @@ export function SettingsView() {
             </div>
             数据与检索
           </CardTitle>
-          <CardDescription className="text-xs">AI 资讯抓取与论文检索源配置</CardDescription>
+          <CardDescription className="text-xs">资讯与论文列表每次返回的条数上限</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <SettingRow
-            title="资讯抓取频率"
-            desc="自动抓取 AI 前沿资讯的间隔"
-            icon={Clock}
-            iconClass="bg-cyan-500/15 text-cyan-600 dark:text-cyan-400"
-          >
-            <Select
-              value={getValue('data.crawlFrequency', '6h')}
-              onValueChange={(v) => setValue('data.crawlFrequency', v)}
-            >
-              <SelectTrigger size="sm" className="w-[130px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="1h">每小时</SelectItem>
-                <SelectItem value="6h">每 6 小时</SelectItem>
-                <SelectItem value="12h">每 12 小时</SelectItem>
-                <SelectItem value="24h">每天</SelectItem>
-              </SelectContent>
-            </Select>
-          </SettingRow>
-
-          <Separator />
-
-          <div className="space-y-2 py-1">
-            <Label className="text-xs flex items-center gap-2">
-              <Database className="h-3 w-3 text-cyan-500" />
-              论文检索源
-            </Label>
-            <p className="text-[11px] text-muted-foreground">选择启用的学术资源平台</p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-              {[
-                { key: 'arxiv', label: 'arXiv', desc: '预印本论文库' },
-                { key: 'github', label: 'GitHub', desc: '开源项目' },
-                { key: 'blogs', label: 'Research Blogs', desc: '研究博客' },
-              ].map((s) => {
-                const checked = sources.includes(s.key)
-                return (
-                  <div
-                    key={s.key}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => toggleSource(s.key)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        toggleSource(s.key)
-                      }
-                    }}
-                    className={cn(
-                      'flex items-start gap-2 rounded-lg border p-2.5 text-left transition-all cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40',
-                      checked
-                        ? 'border-emerald-500/50 bg-emerald-500/5 shadow-sm'
-                        : 'border-border hover:border-emerald-500/30 hover:bg-accent/40'
-                    )}
-                  >
-                    <Checkbox checked={checked} className="mt-0.5 pointer-events-none" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium">{s.label}</div>
-                      <div className="text-[10px] text-muted-foreground">{s.desc}</div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-
-          <Separator />
-
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label className="text-xs flex items-center gap-2">
@@ -3030,17 +2928,6 @@ export function SettingsView() {
               onCheckedChange={(c) => setValue('notify.error', c ? 'true' : 'false')}
             />
           </SettingRow>
-          <SettingRow
-            title="资讯摘要"
-            desc="每日推送 AI 前沿资讯摘要"
-            icon={Bell}
-            iconClass="bg-amber-500/15 text-amber-600 dark:text-amber-400"
-          >
-            <Switch
-              checked={getBool('notify.digest')}
-              onCheckedChange={(c) => setValue('notify.digest', c ? 'true' : 'false')}
-            />
-          </SettingRow>
         </CardContent>
       </Card>
 
@@ -3099,6 +2986,9 @@ export function SettingsView() {
 
       {/* 在线更新卡片 */}
       <SystemUpdateSection />
+
+      {/* 数据备份与恢复（管理员） */}
+      <BackupSection />
       </TabsContent>
 
       {/* 插件市场标签：官方技能 / MCP / 模板 / 工作流一键安装 */}
@@ -3114,6 +3004,11 @@ export function SettingsView() {
       {/* 运维监控标签：内置工具熔断器状态 */}
       <TabsContent value="circuit-breaker" className="space-y-5">
         <CircuitBreakerSection />
+      </TabsContent>
+
+      {/* 审计日志标签：安全事件留痕（管理员） */}
+      <TabsContent value="audit" className="space-y-5">
+        <AuditLogSection />
       </TabsContent>
       </Tabs>
 

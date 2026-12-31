@@ -6,6 +6,36 @@
 
 ## 未发布
 
+### 清理「假功能」与失效设置
+
+- **移除只存不读的设置项**：「默认语言」「自动保存对话」「资讯抓取频率」「论文检索源」「资讯摘要」这 5 项此前写入数据库后没有任何消费方，用户改完以为生效、实际毫无作用。现已从设置页与 `DEFAULT_SETTINGS` 移除。
+- **设置接口不再下发失效配置**：`GET /api/settings` 只返回当前有效的配置键，历史遗留的废弃键不再下发；`PUT /api/settings` 遇到未知键显式返回 400（原先静默忽略，会让前端误以为保存成功）。
+- **接通「智能体默认配置」**：新建智能体的默认温度与默认系统提示词此前写死为 0.7 与内置提示词，「设置 → 智能体默认配置」改了也不生效。现改为读取 `agent.defaultTemperature` / `agent.defaultSystemPrompt`。
+- **接通「通知偏好」**：`notify.taskDone` / `notify.error` 此前只存不读。现由 `/api/notifications` 与 SSE 通知流真正按偏好过滤（关闭后不再推送任务完成 / 运行异常通知）。
+- **接通「最大结果数」**：`data.maxResults` 此前只存不读。现作为 `/api/news`、`/api/papers` 未显式传 `limit` 时的默认返回条数（夹紧到 1–100）。
+- **修复「初始化内置价格」按钮必然 404**：该按钮此前调用不存在的 `POST /api/settings/model-pricing/initialize`，且文案宣称写入「内置价格（美元 × 7.2）」——平台早已不再维护内置厂商目录。新增该路由，改为从已启用的自定义服务商同步带价格的模型到价格表，不覆盖已有记录；按钮文案同步更正为「从服务商同步价格」。
+
+### 删除无入口的重复路由
+
+- **删除 `/settings/*`、`/platform/*`、`/workflows/*` 三棵路由树**：这些页面在 UI 中没有任何入口（侧栏、命令面板、移动端导航均指向主工作台视图），且多数存在「保存必失败」或「展示假数据」的问题：
+  - `/settings/*` 全部用扁平 body 调用 `PUT /api/settings`（后端要求 `{ settings: {...} }`），保存必然失败；引用的 `general.llmModel` 等键在后端不存在。
+  - `/platform/config` 调用不存在的 `/api/settings/platform`，其「自动优化 / 做梦模块 / 记忆模块 / 最大并发 / 限流 / 日志级别」全部为无消费方的假开关。
+  - `/platform/stats` 按扁平结构读取 `/api/analytics`（实际返回 `{ overview, runsPerDay, ... }`），所有指标显示为 0 或 `NaN`。
+  - `/workflows/editor`、`/workflows/history` 内含硬编码假数据，且早已被 `WorkflowsView` 取代。
+- **旧链接重定向**：`/settings/*`、`/platform/*` → `/?view=settings`，`/workflows/*` → `/?view=workflows`，避免历史书签与外链 404；主工作台支持 `?view=` 深链。
+
+### 新增：备份与审计日志接入主界面
+
+- 「数据备份与恢复」与「审计日志」此前只存在于无入口的孤儿路由，功能实际不可达。现已接入「设置」页：备份区块位于系统设置，审计日志作为独立标签页；`/platform/logs` 复用同一 `AuditLogSection` 组件，消除重复代码。
+
+### 验证
+
+- TypeScript 严格检查、ESLint（0 errors）与 Next.js 生产构建通过；130 个 Vitest 测试文件、987 项测试通过。
+- 新增 `tests/settings-integrity.test.ts`（10 项）：覆盖通知偏好回退与读取、资讯条数夹紧、价格初始化的去重与权限、设置接口的失效键过滤与未知键报错。
+- 真实服务验证：旧路由 `/settings/general`、`/platform/stats`、`/workflows/editor` 均 307 重定向到对应视图；价格初始化写入 39 条、跳过 14 条，无 CSRF token 时返回 403。
+
+---
+
 ### 审计与合规
 
 - **接入审计日志**：此前 `AuditLog` 表与 `recordAudit` 存在但零调用者，安全事件无留痕。现已覆盖登录成功/失败/限流、OTP 启用/禁用/失败、恢复码使用、修改密码、登出、用户创建/更新/删除、备份创建/下载/删除/恢复。

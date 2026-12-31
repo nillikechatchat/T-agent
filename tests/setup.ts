@@ -111,6 +111,7 @@ vi.mock('@/lib/db', () => ({
     },
     setting: {
       findUnique: vi.fn(),
+      findMany: vi.fn(),
       upsert: vi.fn(),
     },
     evolvedSkill: {

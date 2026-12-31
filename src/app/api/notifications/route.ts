@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
-import { getDismissedNotifications, notificationAgentFilter } from '@/lib/notifications'
+import { getDismissedNotifications, getNotificationPreferences, notificationAgentFilter } from '@/lib/notifications'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
   const agentFilter = notificationAgentFilter(session.role, session.userId)
 
-  const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount] = await Promise.all([
+  const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, preferences] = await Promise.all([
     db.task.findMany({
       where: { updatedAt: { gte: dayAgo }, ...agentFilter },
       orderBy: { updatedAt: 'desc' },
@@ -35,6 +35,7 @@ export async function GET(req: NextRequest) {
     db.agent.count(session.role === 'admin' ? undefined : { where: { createdBy: session.userId } }),
     db.task.count({ where: { status: { in: ['pending', 'in_progress'] }, ...agentFilter } }),
     db.agentRun.count({ where: { createdAt: { gte: dayAgo }, ...agentFilter } }),
+    getNotificationPreferences(),
   ])
 
   // 组装统一通知列表
@@ -55,6 +56,8 @@ export async function GET(req: NextRequest) {
   const notifications: Notification[] = []
 
   for (const t of recentTasks) {
+    // 通知偏好：关闭「任务完成通知」时不推送完成事件
+    if (t.status === 'completed' && !preferences.taskDone) continue
     let severity: Notification['severity'] = 'info'
     let title = ''
     if (t.status === 'completed') {
@@ -85,6 +88,8 @@ export async function GET(req: NextRequest) {
   }
 
   for (const r of failedRuns) {
+    // 通知偏好：关闭「错误告警」时不推送运行异常
+    if (!preferences.error) continue
     notifications.push({
       id: `alert-${r.id}`,
       type: 'alert',

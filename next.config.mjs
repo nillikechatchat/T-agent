@@ -59,6 +59,19 @@ const nextConfig = {
       },
     ]
   },
+
+  // 旧版独立路由已合并进主工作台（单页视图 + 设置标签页）。
+  // 保留重定向，避免历史书签 / 外链 404。
+  async redirects() {
+    return [
+      { source: '/settings', destination: '/?view=settings', permanent: false },
+      { source: '/settings/:path*', destination: '/?view=settings', permanent: false },
+      { source: '/platform', destination: '/?view=settings', permanent: false },
+      { source: '/platform/:path*', destination: '/?view=settings', permanent: false },
+      { source: '/workflows', destination: '/?view=workflows', permanent: false },
+      { source: '/workflows/:path*', destination: '/?view=workflows', permanent: false },
+    ]
+  },
 };
 
 export default nextConfig;

@@ -154,18 +154,20 @@ interface AgentForm {
   systemPrompt: string
 }
 
-// 构造新建智能体表单初始值，model 取自平台配置的默认模型
-function createEmptyForm(defaultModel: string): AgentForm {
+// 构造新建智能体表单初始值：model / temperature / systemPrompt 取自平台默认配置
+function createEmptyForm(
+  defaults: { model?: string; temperature?: number; systemPrompt?: string } = {}
+): AgentForm {
   return {
     name: '',
     description: '',
     type: 'assistant',
-    model: defaultModel,
-    temperature: 0.7,
+    model: defaults.model || FALLBACK_MODEL,
+    temperature: typeof defaults.temperature === 'number' ? defaults.temperature : 0.7,
     runtime: 'built-in',
     capabilities: '',
     tags: '',
-    systemPrompt: DEFAULT_SYSTEM_PROMPTS.assistant,
+    systemPrompt: defaults.systemPrompt || DEFAULT_SYSTEM_PROMPTS.assistant,
   }
 }
 
@@ -185,16 +187,29 @@ export function AgentsView() {
   const [formOpen, setFormOpen] = useState(false)
   const [factoryOpen, setFactoryOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [form, setForm] = useState<AgentForm>(() => createEmptyForm(FALLBACK_MODEL))
-  // 平台配置的默认模型，挂载时从 /api/settings 读取，避免硬编码
+  const [form, setForm] = useState<AgentForm>(() => createEmptyForm())
+  // 平台配置的默认值，挂载时从 /api/settings 读取，避免硬编码
   const [configuredDefaultModel, setConfiguredDefaultModel] = useState(FALLBACK_MODEL)
+  const [configuredDefaults, setConfiguredDefaults] = useState<{
+    model: string
+    temperature?: number
+    systemPrompt?: string
+  }>({ model: FALLBACK_MODEL })
 
   useEffect(() => {
     fetch('/api/settings')
       .then((res) => res.json())
       .then((data) => {
         // settings API 返回结构：{ settings: { "general.defaultModel": { value } } }
-        const defaultModel = data.settings?.['general.defaultModel']?.value
+        const settings = data.settings || {}
+        const defaultModel = settings['general.defaultModel']?.value
+        const rawTemperature = parseFloat(settings['agent.defaultTemperature']?.value ?? '')
+        const defaultSystemPrompt = settings['agent.defaultSystemPrompt']?.value
+        setConfiguredDefaults({
+          model: defaultModel || FALLBACK_MODEL,
+          temperature: Number.isFinite(rawTemperature) ? rawTemperature : undefined,
+          systemPrompt: defaultSystemPrompt || undefined,
+        })
         if (defaultModel) {
           setConfiguredDefaultModel(defaultModel)
         }
@@ -341,7 +356,7 @@ export function AgentsView() {
   // 打开新建弹窗
   const openCreate = () => {
     setEditingId(null)
-    setForm(createEmptyForm(configuredDefaultModel))
+    setForm(createEmptyForm(configuredDefaults))
     // 默认勾选 5 个核心技能（等 allSkills 加载后匹配）
     const DEFAULT_SKILL_NAMES = ['task-planning', 'deep-research', 'summarizer', 'remember', 'code-review']
     const defaultIds = new Set(
@@ -378,7 +393,9 @@ export function AgentsView() {
   const handleTypeChange = (type: AgentType) => {
     setForm((prev) => {
       // 若 systemPrompt 是某类型的默认值或为空，则同步切换为对应默认值
-      const isDefault = Object.values(DEFAULT_SYSTEM_PROMPTS).includes(prev.systemPrompt)
+      const isDefault =
+        Object.values(DEFAULT_SYSTEM_PROMPTS).includes(prev.systemPrompt) ||
+        (!!configuredDefaults.systemPrompt && prev.systemPrompt === configuredDefaults.systemPrompt)
       return {
         ...prev,
         type,

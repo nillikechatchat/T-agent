@@ -19,6 +19,37 @@ export type ViewKey =
 
 export type CollabMode = ChatAuthorizationMode
 
+const VIEW_KEYS: ViewKey[] = [
+  'dashboard',
+  'agents',
+  'chat',
+  'tasks',
+  'personal',
+  'workflows',
+  'skills',
+  'knowledge',
+  'workspace',
+  'memory',
+  'analytics',
+  'feed',
+  'settings',
+  'users',
+]
+
+/** 支持 ?view=settings 这类深链（旧路由重定向后落到正确视图） */
+function resolveInitialView(): ViewKey {
+  if (typeof window === 'undefined') return 'dashboard'
+  try {
+    const requested = new URLSearchParams(window.location.search).get('view')
+    if (requested && (VIEW_KEYS as string[]).includes(requested)) {
+      return requested as ViewKey
+    }
+  } catch {
+    // 解析失败时回退默认视图
+  }
+  return 'dashboard'
+}
+
 interface AppState {
   view: ViewKey
   setView: (v: ViewKey) => void
@@ -53,7 +84,7 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set) => ({
-  view: 'dashboard',
+  view: resolveInitialView(),
   setView: (view) => set({ view, mobileSidebarOpen: false }),
   selectedAgentId: null,
   setSelectedAgentId: (id) => set({ selectedAgentId: id }),
