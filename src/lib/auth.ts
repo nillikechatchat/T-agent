@@ -154,9 +154,17 @@ interface SessionData {
   expiresAt: number
   userAgent?: string
   ip?: string
+  /** 上次向 DB 复验角色/状态的时刻（缓存命中超过阈值后需重新查库） */
+  verifiedAt?: number
 }
 
 const SESSION_TTL = 8 * 60 * 60 * 1000 // 8h
+/**
+ * 缓存会话的角色/状态复验间隔。
+ * 管理员禁用账号或调整角色后，旧会话最迟在 1 分钟内失效，
+ * 而不必每个请求都查一次 User 表。
+ */
+const SESSION_REVALIDATE_MS = 60 * 1000
 const MAX_CACHE_SIZE = 1000
 const MAX_LOGIN_ATTEMPTS_CACHE = 2000
 const MAX_CSRF_TOKENS = 1000
@@ -193,6 +201,7 @@ export async function createSession(
     expiresAt,
     userAgent: meta?.userAgent || '',
     ip: meta?.ip || '',
+    verifiedAt: Date.now(),
   }
   // 写入 DB（权威源）
   try {
@@ -219,29 +228,44 @@ export async function createSession(
 
 export async function getSession(token: string | null | undefined): Promise<SessionData | null> {
   if (!token) return null
+  const now = Date.now()
   // 1. 先查内存缓存（快速路径）
   const cached = sessionCache.get(token)
   if (cached) {
-    if (Date.now() > cached.expiresAt) {
+    if (now > cached.expiresAt) {
       sessionCache.delete(token)
       db.session.delete({ where: { token } }).catch((e) =>
         logger.warn('清理过期 session 失败', { error: (e as Error).message })
       )
       return null
     }
-    return cached
+    // 复验窗口内直接放行；超期则回落到 DB 路径，重新确认角色与账号状态
+    if (now - (cached.verifiedAt ?? 0) < SESSION_REVALIDATE_MS) {
+      return cached
+    }
   }
-  // 2. miss 时查 DB（dev server 重启后恢复）
+  // 2. miss 或超过复验窗口：查 DB（权威源）
   try {
     const row = await db.session.findUnique({ where: { token } })
-    if (!row) return null
+    if (!row) {
+      sessionCache.delete(token)
+      return null
+    }
     if (Date.now() > row.expiresAt.getTime()) {
+      sessionCache.delete(token)
       await db.session.delete({ where: { token } })
       return null
     }
     const user = await db.user.findUnique({ where: { id: row.userId } })
     if (!user) {
+      sessionCache.delete(token)
       await db.session.delete({ where: { token } })
+      return null
+    }
+    if (user.status === 'disabled') {
+      // 账号已被管理员禁用：立即失效并清理会话，无需等到 8 小时过期
+      sessionCache.delete(token)
+      await db.session.delete({ where: { token } }).catch(() => {})
       return null
     }
     const sessionData: SessionData = {
@@ -252,10 +276,16 @@ export async function getSession(token: string | null | undefined): Promise<Sess
       expiresAt: row.expiresAt.getTime(),
       userAgent: row.userAgent,
       ip: row.ip,
+      verifiedAt: Date.now(),
     }
     sessionCache.set(token, sessionData)
     return sessionData
-  } catch {
+  } catch (e) {
+    // DB 异常时若有未过期的缓存会话则降级放行，避免数据库抖动把所有人踢下线
+    if (cached && now <= cached.expiresAt) {
+      logger.warn('会话复验失败，降级使用缓存会话', { error: (e as Error).message })
+      return cached
+    }
     return null
   }
 }

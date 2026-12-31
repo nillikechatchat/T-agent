@@ -97,6 +97,16 @@ export async function api<T>(
     throw new Error(msg)
   }
 
+  // 403 且为只读账号：给出明确原因，避免用户误以为是系统故障
+  if (res.status === 403) {
+    const body = (await res.clone().json().catch(() => null)) as
+      | { code?: string; error?: string }
+      | null
+    if (body?.code === 'READ_ONLY') {
+      throw new Error(body.error || '当前账号为只读权限，无法执行该操作')
+    }
+  }
+
   if (!res.ok) {
     const txt = await res.text()
     throw new Error(txt || `请求失败 (${res.status})`)

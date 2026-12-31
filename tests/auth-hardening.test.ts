@@ -1,0 +1,254 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { NextRequest } from 'next/server'
+
+const authMocks = vi.hoisted(() => ({
+  verifyPassword: vi.fn(),
+  createSession: vi.fn(),
+  ensureDefaultAdmin: vi.fn(),
+  checkRateLimit: vi.fn(),
+  recordLoginAttempt: vi.fn(),
+  verifyOTP: vi.fn(),
+  verifyRecoveryCode: vi.fn(),
+  removeRecoveryCodeByIndex: vi.fn(),
+}))
+
+const dbMocks = vi.hoisted(() => ({
+  userFindUnique: vi.fn(),
+  userUpdate: vi.fn(),
+  auditLogCreate: vi.fn(),
+}))
+
+vi.mock('@/lib/auth', () => ({
+  verifyPassword: authMocks.verifyPassword,
+  createSession: authMocks.createSession,
+  ensureDefaultAdmin: authMocks.ensureDefaultAdmin,
+  checkRateLimit: authMocks.checkRateLimit,
+  recordLoginAttempt: authMocks.recordLoginAttempt,
+  verifyOTP: authMocks.verifyOTP,
+  verifyRecoveryCode: authMocks.verifyRecoveryCode,
+  removeRecoveryCodeByIndex: authMocks.removeRecoveryCodeByIndex,
+  DUMMY_PASSWORD_HASH: 'dummy-hash',
+}))
+
+vi.mock('@/lib/db', () => ({
+  db: {
+    user: { findUnique: dbMocks.userFindUnique, update: dbMocks.userUpdate },
+    auditLog: { create: dbMocks.auditLogCreate },
+  },
+}))
+
+import { POST as loginPost } from '@/app/api/auth/login/route'
+import { POST as otpPost } from '@/app/api/auth/otp/route'
+import { POST as recoverPost } from '@/app/api/auth/otp/recover/route'
+import {
+  consumeLoginChallenge,
+  issueLoginChallenge,
+  LOGIN_CHALLENGE_MAX_FAILURES,
+  recordChallengeFailure,
+  resetLoginChallenges,
+  verifyLoginChallenge,
+} from '@/lib/login-challenge'
+import { isReadOnlyViolation } from '@/lib/rbac'
+
+function request(path: string, body: unknown) {
+  return new NextRequest(`http://localhost${path}`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+const activeUser = {
+  id: 'user-1',
+  username: 'alice',
+  passwordHash: 'hash',
+  role: 'user',
+  status: 'active',
+  otpEnabled: false,
+  otpSecret: '',
+  otpRecoveryCodes: '[]',
+}
+
+describe('登录挑战令牌', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetLoginChallenges()
+    authMocks.ensureDefaultAdmin.mockResolvedValue(undefined)
+    authMocks.checkRateLimit.mockReturnValue({ allowed: true, remaining: 5 })
+    authMocks.createSession.mockResolvedValue('session-token')
+    dbMocks.auditLogCreate.mockResolvedValue({})
+    dbMocks.userUpdate.mockResolvedValue({})
+  })
+
+  it('签发的令牌只能被对应用户使用，且消费后失效', () => {
+    const token = issueLoginChallenge('user-1')
+    expect(verifyLoginChallenge(token, 'user-1')).toBe('user-1')
+    expect(verifyLoginChallenge(token, 'user-2')).toBeNull()
+    expect(consumeLoginChallenge(token, 'user-1')).toBe('user-1')
+    expect(verifyLoginChallenge(token, 'user-1')).toBeNull()
+  })
+
+  it('伪造或篡改的令牌一律无效', () => {
+    const token = issueLoginChallenge('user-1')
+    const [nonce, expiresAt] = token.split('.')
+    expect(verifyLoginChallenge(`${nonce}.${expiresAt}.forged-signature`, 'user-1')).toBeNull()
+    expect(verifyLoginChallenge('not-a-token', 'user-1')).toBeNull()
+    expect(verifyLoginChallenge(undefined, 'user-1')).toBeNull()
+  })
+
+  it('错误次数达到上限后令牌作废', () => {
+    const token = issueLoginChallenge('user-1')
+    for (let i = 0; i < LOGIN_CHALLENGE_MAX_FAILURES; i++) {
+      expect(verifyLoginChallenge(token, 'user-1')).toBe('user-1')
+      recordChallengeFailure(token)
+    }
+    expect(verifyLoginChallenge(token, 'user-1')).toBeNull()
+  })
+
+  it('同一用户重复登录时顶掉最旧的令牌', () => {
+    const oldest = issueLoginChallenge('user-1')
+    issueLoginChallenge('user-1')
+    issueLoginChallenge('user-1')
+    issueLoginChallenge('user-1')
+    expect(verifyLoginChallenge(oldest, 'user-1')).toBeNull()
+  })
+})
+
+describe('登录安全：禁用账号与 OTP 绑定密码环节', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetLoginChallenges()
+    authMocks.ensureDefaultAdmin.mockResolvedValue(undefined)
+    authMocks.checkRateLimit.mockReturnValue({ allowed: true, remaining: 5 })
+    authMocks.createSession.mockResolvedValue('session-token')
+    authMocks.verifyPassword.mockResolvedValue(true)
+    dbMocks.auditLogCreate.mockResolvedValue({})
+    dbMocks.userUpdate.mockResolvedValue({})
+  })
+
+  it('禁用账号即使密码正确也拒绝登录', async () => {
+    dbMocks.userFindUnique.mockResolvedValue({ ...activeUser, status: 'disabled' })
+
+    const res = await loginPost(request('/api/auth/login', { username: 'alice', password: 'correct' }))
+
+    expect(res.status).toBe(403)
+    expect(authMocks.createSession).not.toHaveBeenCalled()
+    expect(authMocks.recordLoginAttempt).toHaveBeenCalledWith(expect.anything(), false)
+  })
+
+  it('启用 OTP 的账号在密码通过后签发挑战令牌', async () => {
+    dbMocks.userFindUnique.mockResolvedValue({ ...activeUser, otpEnabled: true, otpSecret: 'secret' })
+
+    const res = await loginPost(request('/api/auth/login', { username: 'alice', password: 'correct' }))
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body.requireOTP).toBe(true)
+    expect(typeof body.challengeToken).toBe('string')
+    expect(authMocks.createSession).not.toHaveBeenCalled()
+  })
+
+  it('没有挑战令牌时 OTP 接口直接拒绝（不能绕过密码）', async () => {
+    dbMocks.userFindUnique.mockResolvedValue({ ...activeUser, otpEnabled: true, otpSecret: 'secret' })
+    authMocks.verifyOTP.mockReturnValue(true)
+
+    const res = await otpPost(request('/api/auth/otp', { userId: 'user-1', otpToken: '123456' }))
+    const body = await res.json()
+
+    expect(res.status).toBe(401)
+    expect(body.code).toBe('CHALLENGE_INVALID')
+    expect(authMocks.verifyOTP).not.toHaveBeenCalled()
+    expect(authMocks.createSession).not.toHaveBeenCalled()
+  })
+
+  it('持有有效挑战令牌且验证码正确时登录成功并消费令牌', async () => {
+    dbMocks.userFindUnique.mockResolvedValue({ ...activeUser, otpEnabled: true, otpSecret: 'secret' })
+    authMocks.verifyOTP.mockReturnValue(true)
+    const challengeToken = issueLoginChallenge('user-1')
+
+    const res = await otpPost(request('/api/auth/otp', {
+      userId: 'user-1', otpToken: '123456', challengeToken,
+    }))
+
+    expect(res.status).toBe(200)
+    expect(authMocks.createSession).toHaveBeenCalledOnce()
+    // 令牌一次性：再次使用必须失效
+    const replay = await otpPost(request('/api/auth/otp', {
+      userId: 'user-1', otpToken: '123456', challengeToken,
+    }))
+    expect(replay.status).toBe(401)
+  })
+
+  it('验证码错误时令牌仍然有效，但错误次数累计', async () => {
+    dbMocks.userFindUnique.mockResolvedValue({ ...activeUser, otpEnabled: true, otpSecret: 'secret' })
+    authMocks.verifyOTP.mockReturnValue(false)
+    const challengeToken = issueLoginChallenge('user-1')
+
+    const first = await otpPost(request('/api/auth/otp', {
+      userId: 'user-1', otpToken: '000000', challengeToken,
+    }))
+    expect(first.status).toBe(401)
+    expect((await first.json()).error).toContain('剩余 4 次')
+
+    // 令牌未被销毁，用户可以直接重试
+    expect(verifyLoginChallenge(challengeToken, 'user-1')).toBe('user-1')
+  })
+
+  it('恢复码登录同样要求挑战令牌', async () => {
+    dbMocks.userFindUnique.mockResolvedValue({
+      ...activeUser, otpEnabled: true, otpSecret: 'secret', otpRecoveryCodes: '["h1"]',
+    })
+    authMocks.verifyRecoveryCode.mockResolvedValue(0)
+
+    const res = await recoverPost(request('/api/auth/otp/recover', {
+      userId: 'user-1', recoveryCode: 'ABCD2345',
+    }))
+
+    expect(res.status).toBe(401)
+    expect((await res.json()).code).toBe('CHALLENGE_INVALID')
+    expect(authMocks.verifyRecoveryCode).not.toHaveBeenCalled()
+  })
+
+  it('禁用账号不能通过恢复码登录', async () => {
+    dbMocks.userFindUnique.mockResolvedValue({
+      ...activeUser, status: 'disabled', otpEnabled: true, otpSecret: 'secret', otpRecoveryCodes: '["h1"]',
+    })
+    authMocks.verifyRecoveryCode.mockResolvedValue(0)
+    const challengeToken = issueLoginChallenge('user-1')
+
+    const res = await recoverPost(request('/api/auth/otp/recover', {
+      userId: 'user-1', recoveryCode: 'ABCD2345', challengeToken,
+    }))
+
+    expect(res.status).toBe(403)
+    expect(authMocks.createSession).not.toHaveBeenCalled()
+  })
+})
+
+describe('viewer 只读角色执行', () => {
+  it('拦截 viewer 的所有业务写操作', () => {
+    expect(isReadOnlyViolation('viewer', 'POST', '/api/agents')).toBe(true)
+    expect(isReadOnlyViolation('viewer', 'PUT', '/api/settings')).toBe(true)
+    expect(isReadOnlyViolation('viewer', 'PATCH', '/api/agents/a1')).toBe(true)
+    expect(isReadOnlyViolation('viewer', 'DELETE', '/api/conversations/c1')).toBe(true)
+  })
+
+  it('放行 viewer 的读操作', () => {
+    expect(isReadOnlyViolation('viewer', 'GET', '/api/agents')).toBe(false)
+    expect(isReadOnlyViolation('viewer', 'HEAD', '/api/agents')).toBe(false)
+  })
+
+  it('放行 viewer 的账号自助写操作', () => {
+    expect(isReadOnlyViolation('viewer', 'POST', '/api/auth/logout')).toBe(false)
+    expect(isReadOnlyViolation('viewer', 'POST', '/api/auth/change-password')).toBe(false)
+    expect(isReadOnlyViolation('viewer', 'POST', '/api/auth/otp/setup')).toBe(false)
+    expect(isReadOnlyViolation('viewer', 'POST', '/api/auth/otp/enable')).toBe(false)
+    expect(isReadOnlyViolation('viewer', 'POST', '/api/auth/otp/disable')).toBe(false)
+  })
+
+  it('不影响 admin 与普通用户', () => {
+    expect(isReadOnlyViolation('admin', 'POST', '/api/agents')).toBe(false)
+    expect(isReadOnlyViolation('user', 'DELETE', '/api/conversations/c1')).toBe(false)
+    expect(isReadOnlyViolation(undefined, 'POST', '/api/agents')).toBe(false)
+  })
+})

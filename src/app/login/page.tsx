@@ -18,6 +18,7 @@ export default function LoginPage() {
   const [otpToken, setOtpToken] = useState('')
   const [recoveryCode, setRecoveryCode] = useState('')
   const [userId, setUserId] = useState('')
+  const [challengeToken, setChallengeToken] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -37,6 +38,7 @@ export default function LoginPage() {
       }
       if (data.requireOTP) {
         setUserId(data.userId)
+        setChallengeToken(data.challengeToken || '')
         setStep('otp')
       } else {
         // 登录成功，使用 window.location 确保完整刷新（携带新 cookie）
@@ -56,11 +58,17 @@ export default function LoginPage() {
       const res = await fetch('/api/auth/otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, otpToken: code }),
+        body: JSON.stringify({ userId, otpToken: code, challengeToken }),
       })
       const data = await res.json()
       if (!res.ok) {
         setError(data.error || '验证失败')
+        // 挑战令牌失效：必须回到密码环节重新登录
+        if (data.code === 'CHALLENGE_INVALID' || data.code === 'CHALLENGE_EXHAUSTED') {
+          setStep('login')
+          setOtpToken('')
+          setChallengeToken('')
+        }
         return false
       }
       // OTP 验证成功，使用 window.location 确保完整刷新（携带新 cookie）
@@ -81,11 +89,16 @@ export default function LoginPage() {
       const res = await fetch('/api/auth/otp/recover', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, recoveryCode }),
+        body: JSON.stringify({ userId, recoveryCode, challengeToken }),
       })
       const data = await res.json()
       if (!res.ok) {
         setError(data.error || '恢复码无效')
+        if (data.code === 'CHALLENGE_INVALID' || data.code === 'CHALLENGE_EXHAUSTED') {
+          setStep('login')
+          setRecoveryCode('')
+          setChallengeToken('')
+        }
         return
       }
       // 恢复码验证成功，使用 window.location 确保完整刷新（携带新 cookie）
@@ -212,7 +225,7 @@ export default function LoginPage() {
             )}
             {(step === 'otp' || step === 'recover') && (
               <button
-                onClick={() => { setStep('login'); setOtpToken(''); setRecoveryCode(''); setError('') }}
+                onClick={() => { setStep('login'); setOtpToken(''); setRecoveryCode(''); setChallengeToken(''); setError('') }}
                 className="w-full text-center text-[10px] text-muted-foreground hover:text-foreground"
               >
                 ← 返回登录

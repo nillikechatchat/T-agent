@@ -198,7 +198,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     })
 
     // 若修改了密码或禁用了账号，吊销该用户的所有 session（强制重新登录）
-    if (body.password !== undefined || body.status === 'disabled') {
+    // 角色变更同样要吊销：旧 session 的 role 会被缓存，继续以旧权限访问
+    const roleChanged = body.role !== undefined && body.role !== target.role
+    if (body.password !== undefined || body.status === 'disabled' || roleChanged) {
       await revokeUserSessions(id)
     }
 

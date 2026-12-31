@@ -12,6 +12,7 @@ import { generateCsrfToken, setCsrfCookie } from '@/lib/csrf'
 import { setSessionCookie } from '@/lib/cookie-utils'
 import { resolveClientIp } from '@/lib/client-ip'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { issueLoginChallenge } from '@/lib/login-challenge'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,6 +63,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `用户名或密码错误（剩余 ${rateCheck.remaining - 1} 次尝试）` }, { status: 401 })
   }
 
+  // 账号被管理员禁用：拒绝登录（此前 status 字段只存不读，禁用后仍可登录）
+  if (user.status === 'disabled') {
+    recordLoginAttempt(clientIP, false)
+    await recordAudit({
+      action: 'auth.login.failed',
+      userId: user.id,
+      resource: `user:${user.username}`,
+      details: { username: user.username, reason: 'account_disabled' },
+      ipAddress: clientIP,
+      userAgent,
+    })
+    return NextResponse.json({ error: '账号已被禁用，请联系管理员' }, { status: 403 })
+  }
+
   recordLoginAttempt(clientIP, true)
   await recordAudit({
     action: 'auth.login.success',
@@ -73,9 +88,12 @@ export async function POST(req: NextRequest) {
   })
 
   if (user.otpEnabled && user.otpSecret) {
+    // 密码已通过：签发一次性挑战令牌，OTP / 恢复码步骤必须携带，
+    // 否则知道 userId 的人可直接撞验证码绕过密码环节。
     return NextResponse.json({
       requireOTP: true,
       userId: user.id,
+      challengeToken: issueLoginChallenge(user.id),
       message: '请输入二次验证码',
     })
   }
