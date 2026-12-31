@@ -2,9 +2,10 @@
 // 1. 敏感命令拦截
 // 2. Shell 执行限制（工作目录/超时/输出长度/环境隔离）
 // 3. API Key 加密存储（re-export 自 crypto.ts）
-// 4. 审计日志
-// 5. SSRF 防护（re-export 自 crypto.ts）
-// 6. 文件上传安全
+// 4. SSRF 防护（re-export 自 crypto.ts）
+// 5. 文件上传安全
+//
+// 审计日志见 src/lib/protocol-stack/audit-log.ts（落库、跨重启保留）。
 
 export { encryptApiKey, decryptApiKey, isEncrypted, isSSRFSafe, isModelProviderUrlSafe } from '@/lib/crypto'
 
@@ -102,38 +103,6 @@ export function validateCommand(command: string): { valid: boolean; reason?: str
     }
   }
   return { valid: true }
-}
-
-// ============ 审计日志 ============
-export interface AuditLogEntry {
-  timestamp: string
-  action: string
-  agentId?: string
-  runtime?: string
-  command?: string
-  input?: string
-  output?: string
-  status: 'success' | 'failed' | 'blocked' | 'timeout'
-  duration?: number
-  reason?: string
-}
-
-const auditLogs: AuditLogEntry[] = []
-const MAX_AUDIT_LOGS = 1000
-
-export function logAudit(entry: Omit<AuditLogEntry, 'timestamp'>): void {
-  const fullEntry: AuditLogEntry = { ...entry, timestamp: new Date().toISOString() }
-  auditLogs.push(fullEntry)
-  if (auditLogs.length > MAX_AUDIT_LOGS) auditLogs.shift()
-  console.log(`[AUDIT] ${fullEntry.timestamp} ${fullEntry.action} ${fullEntry.status} ${fullEntry.reason || ''}`)
-}
-
-export function getAuditLogs(limit = 50): AuditLogEntry[] {
-  return auditLogs.slice(-limit).reverse()
-}
-
-export function clearAuditLogs(): void {
-  auditLogs.length = 0
 }
 
 // ============ 文件上传安全 ============

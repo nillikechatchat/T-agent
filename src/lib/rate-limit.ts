@@ -105,27 +105,11 @@ export function withRateLimit<T extends (...args: never[]) => Promise<unknown>>(
 
 // ====================================================
 // 预设限流策略
+//
+// 只保留真正有调用方的预设。登录与 OTP 在各自路由里用更严格的专用策略
+// （登录 15 分钟 5 次、OTP 每用户每分钟 5 次 + 每 IP 每分钟 15 次），
+// 此处不再重复定义 loginRateLimit / otpRateLimit，避免两套阈值并存造成误判。
 // ====================================================
-
-// 登录接口：每 IP 每分钟 5 次（防爆破）
-export function loginRateLimit(ip: string): NextResponse | null {
-  return rateLimit(`login:${ip}`, { max: 5, windowMs: 60_000 })
-}
-
-// OTP 接口：每用户每分钟 3 次
-export function otpRateLimit(userId: string): NextResponse | null {
-  return rateLimit(`otp:${userId}`, { max: 3, windowMs: 60_000 })
-}
-
-// 通用 API：每用户每分钟 60 次
-export function apiRateLimit(userId: string): NextResponse | null {
-  return rateLimit(`api:${userId}`, { max: 60, windowMs: 60_000 })
-}
-
-// 写操作（创建/更新）：每用户每分钟 30 次
-export function writeRateLimit(userId: string): NextResponse | null {
-  return rateLimit(`write:${userId}`, { max: 30, windowMs: 60_000 })
-}
 
 // MCP 工具调用：每用户每分钟 20 次
 export function mcpRateLimit(userId: string): NextResponse | null {
