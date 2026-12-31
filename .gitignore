@@ -63,6 +63,8 @@ db/*.db
 db/*.db-journal
 prisma/db/*.db
 prisma/db/*.db-journal
+prisma/db/*.db-shm
+prisma/db/*.db-wal
 
 # 运行环境脚本（沙箱特定）
 .zscripts/

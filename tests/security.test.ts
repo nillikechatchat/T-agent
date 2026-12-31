@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { checkCommandSafety, isSSRFSafe, validateCommand } from '@/lib/security'
+import { checkCommandSafety, isModelProviderUrlSafe, isSSRFSafe, validateCommand } from '@/lib/security'
 
 describe('security 命令安全检查', () => {
   it('安全命令应通过', () => {
@@ -64,5 +64,23 @@ describe('security SSRF 防护', () => {
   it('非 HTTP 协议应被拒绝', () => {
     expect(isSSRFSafe('file:///etc/passwd')).toBe(false)
     expect(isSSRFSafe('ftp://evil.com/malware')).toBe(false)
+  })
+
+  describe('model provider URL safety', () => {
+    it('allows local and private model deployments over HTTP', () => {
+      expect(isModelProviderUrlSafe('http://localhost:11434/v1')).toBe(true)
+      expect(isModelProviderUrlSafe('http://127.0.0.1:1234/v1')).toBe(true)
+      expect(isModelProviderUrlSafe('http://192.168.1.10:8080/v1')).toBe(true)
+      expect(isModelProviderUrlSafe('http://10.0.0.8:8000/v1')).toBe(true)
+      expect(isModelProviderUrlSafe('https://api.openai.com/v1')).toBe(true)
+    })
+
+    it('still rejects metadata endpoints and non-HTTP schemes', () => {
+      expect(isModelProviderUrlSafe('http://169.254.169.254/latest/meta-data/')).toBe(false)
+      expect(isModelProviderUrlSafe('http://metadata.google.internal/computeMetadata/v1/')).toBe(false)
+      expect(isModelProviderUrlSafe('file:///etc/passwd')).toBe(false)
+      expect(isModelProviderUrlSafe('ftp://example.com')).toBe(false)
+      expect(isModelProviderUrlSafe('not-a-url')).toBe(false)
+    })
   })
 })

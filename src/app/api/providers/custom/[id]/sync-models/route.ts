@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { decryptApiKey, isSSRFSafe } from '@/lib/crypto'
+import { decryptApiKey, isModelProviderUrlSafe } from '@/lib/crypto'
 import { requireSession } from '@/lib/session-guard'
 import {
   discoverRemoteModels,
@@ -30,9 +30,9 @@ export async function POST(
   ) {
     return NextResponse.json({ error: '无权操作该服务商' }, { status: 403 })
   }
-  if (!isSSRFSafe(existing.baseUrl)) {
+  if (!isModelProviderUrlSafe(existing.baseUrl)) {
     return NextResponse.json(
-      { error: 'baseUrl 不安全：不允许指向内网或元数据服务' },
+      { error: 'baseUrl 不安全：仅支持 HTTP(S)，且禁止云元数据地址' },
       { status: 400 }
     )
   }

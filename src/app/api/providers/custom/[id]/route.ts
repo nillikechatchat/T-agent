@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { decryptApiKey, encryptApiKey, isSSRFSafe } from '@/lib/crypto'
+import { decryptApiKey, encryptApiKey, isModelProviderUrlSafe } from '@/lib/crypto'
 import { requireSession } from '@/lib/session-guard'
 import { invalidateProviderApiKeyCache } from '@/lib/provider-config-cache'
 import { invalidateModelPricingCache } from '@/lib/models'
@@ -82,8 +82,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const data: Record<string, unknown> = {}
   if (body.name !== undefined) data.name = String(body.name)
   if (body.baseUrl !== undefined) {
-    if (!isSSRFSafe(String(body.baseUrl))) {
-      return withApiMetrics(req, NextResponse.json({ error: 'baseUrl 不安全：不允许指向内网或元数据服务' }, { status: 400 }))
+    if (!isModelProviderUrlSafe(String(body.baseUrl))) {
+      return withApiMetrics(req, NextResponse.json({ error: 'baseUrl 不安全：仅支持 HTTP(S)，且禁止云元数据地址' }, { status: 400 }))
     }
     data.baseUrl = String(body.baseUrl)
   }

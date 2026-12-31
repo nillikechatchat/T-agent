@@ -89,3 +89,27 @@ export function isSSRFSafe(url: string): boolean {
     return false
   }
 }
+
+/// 模型服务商允许本地与内网部署（Ollama、LM Studio、OneAPI 等），
+/// 仍限制为 HTTP(S) 并阻止云元数据地址；其他连接继续使用 isSSRFSafe。
+export function isModelProviderUrlSafe(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false
+    const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    const blockedHosts = new Set([
+      'metadata.google.internal',
+      '100.100.100.200',
+    ])
+    if (blockedHosts.has(hostname)) return false
+    const ipv4 = hostname.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
+    if (ipv4) {
+      const octets = [1, 2, 3, 4].map(index => Number(ipv4[index]))
+      if (octets[0] === 169 && octets[1] === 254) return false
+      if (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}

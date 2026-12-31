@@ -6,7 +6,7 @@
 // 5. SSRF 防护（re-export 自 crypto.ts）
 // 6. 文件上传安全
 
-export { encryptApiKey, decryptApiKey, isEncrypted, isSSRFSafe } from '@/lib/crypto'
+export { encryptApiKey, decryptApiKey, isEncrypted, isSSRFSafe, isModelProviderUrlSafe } from '@/lib/crypto'
 
 import { exec } from 'child_process'
 import { promisify } from 'util'

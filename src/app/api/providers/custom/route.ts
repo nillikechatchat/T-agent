@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { isSSRFSafe, encryptApiKey, decryptApiKey } from '@/lib/crypto'
+import { isModelProviderUrlSafe, encryptApiKey, decryptApiKey } from '@/lib/crypto'
 import { requireSession } from '@/lib/session-guard'
 import { invalidateModelPricingCache } from '@/lib/models'
 import { withApiMetrics } from '@/lib/api-response-metrics'
@@ -70,8 +70,8 @@ export async function POST(req: NextRequest) {
       return withApiMetrics(req, NextResponse.json({ error: 'name 和 baseUrl 必填' }, { status: 400 }))
     }
     // SSRF 防护：验证 baseUrl 不指向内网
-    if (!isSSRFSafe(String(baseUrl))) {
-      return withApiMetrics(req, NextResponse.json({ error: 'baseUrl 不安全：不允许指向内网或元数据服务' }, { status: 400 }))
+    if (!isModelProviderUrlSafe(String(baseUrl))) {
+      return withApiMetrics(req, NextResponse.json({ error: 'baseUrl 不安全：仅支持 HTTP(S)，且禁止云元数据地址' }, { status: 400 }))
     }
     const provider = await db.customProvider.create({
       data: {
