@@ -221,7 +221,40 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: 'asc' },
     include: { _count: { select: { tasks: true, conversations: true } } },
   })
-  return NextResponse.json({ agents })
+
+  // Agent.successRate 是创建时写死的 95.0 且从未更新，直接下发会让
+  // 智能体列表 / 对比页 / 命令面板显示虚构的成功率。
+  // 这里按 AgentRun 明细实时计算，与 /api/agents/[id]/stats 口径一致；
+  // 无运行记录时返回 null，前端显示「暂无数据」而不是 95%。
+  const agentIds = agents.map((a) => a.id)
+  const runStats = agentIds.length > 0
+    ? await db.agentRun.groupBy({
+        by: ['agentId', 'status'],
+        where: { agentId: { in: agentIds } },
+        _count: { _all: true },
+      })
+    : []
+
+  const statsByAgent = new Map<string, { total: number; success: number }>()
+  for (const row of runStats) {
+    const entry = statsByAgent.get(row.agentId) ?? { total: 0, success: 0 }
+    entry.total += row._count._all
+    if (row.status === 'success') entry.success += row._count._all
+    statsByAgent.set(row.agentId, entry)
+  }
+
+  return NextResponse.json({
+    agents: agents.map((agent) => {
+      const stat = statsByAgent.get(agent.id)
+      return {
+        ...agent,
+        totalRuns: stat?.total ?? 0,
+        successRate: stat && stat.total > 0
+          ? Math.round((stat.success / stat.total) * 1000) / 10
+          : null,
+      }
+    }),
+  })
 }
 
 export async function POST(req: NextRequest) {

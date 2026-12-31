@@ -26,7 +26,10 @@ export async function GET(req: NextRequest) {
 
   const totalAgents = agents.length
   const activeAgents = agents.filter((a) => a.status === 'active').length
-  const totalRuns = agents.reduce((s, a) => s + a.totalRuns, 0) + runs.length
+  // 以 AgentRun 明细为准：Agent.totalRuns 是每次对话同步递增的累计值，
+  // 与 runs.length 相加会把同一次运行统计两次（单智能体统计 /api/agents/[id]/stats
+  // 一直只用 runs.length，两处口径必须一致）。
+  const totalRuns = runs.length
   const totalTokens = runs.reduce((s, r) => s + r.tokensUsed, 0)
   const successRuns = runs.filter((r) => r.status === 'success').length
   const successRate = runs.length ? Math.round((successRuns / runs.length) * 1000) / 10 : 100
@@ -62,9 +65,13 @@ export async function GET(req: NextRequest) {
   const runsPerAgent = agents.map((a) => ({
     name: a.name,
     type: a.type,
-    runs: runs.filter((r) => r.agentId === a.id).length + a.totalRuns,
+    runs: runs.filter((r) => r.agentId === a.id).length,
     tokens: runs.filter((r) => r.agentId === a.id).reduce((s, r) => s + r.tokensUsed, 0),
-    successRate: a.successRate,
+    successRate: (() => {
+      const own = runs.filter((r) => r.agentId === a.id)
+      if (own.length === 0) return a.successRate
+      return Math.round((own.filter((r) => r.status === 'success').length / own.length) * 1000) / 10
+    })(),
   }))
 
   // Token usage by model

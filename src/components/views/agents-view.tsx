@@ -102,7 +102,8 @@ interface Agent {
   status: string
   capabilities: string
   tags: string
-  successRate: number
+  /** 无运行记录时为 null（后端不再下发写死的 95.0） */
+  successRate: number | null
   totalRuns: number
   createdAt: string
   updatedAt: string
@@ -1358,8 +1359,13 @@ function AgentCard({
               <CheckCircle2 className="h-2.5 w-2.5" />
               成功率
             </div>
-            <div className="text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-              {agent.successRate.toFixed(1)}%
+            <div className={cn(
+              'text-sm font-semibold tabular-nums',
+              agent.successRate === null
+                ? 'text-muted-foreground'
+                : 'text-emerald-600 dark:text-emerald-400'
+            )}>
+              {agent.successRate === null ? '暂无' : `${agent.successRate.toFixed(1)}%`}
             </div>
           </div>
           <div className="space-y-0.5 text-center">
@@ -1375,10 +1381,12 @@ function AgentCard({
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[10px] text-muted-foreground">
             <span>近期表现</span>
-            <span className="tabular-nums">{agent.successRate.toFixed(1)}%</span>
+            <span className="tabular-nums">
+              {agent.successRate === null ? '暂无运行记录' : `${agent.successRate.toFixed(1)}%`}
+            </span>
           </div>
           <Progress
-            value={agent.successRate}
+            value={agent.successRate ?? 0}
             className="h-1.5"
           />
         </div>

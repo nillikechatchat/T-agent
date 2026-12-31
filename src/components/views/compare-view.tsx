@@ -81,7 +81,8 @@ interface Agent {
   status: string
   capabilities: string
   tags: string
-  successRate: number
+  /** 无运行记录时为 null（后端不再下发写死的 95.0） */
+  successRate: number | null
   totalRuns: number
   createdAt: string
   updatedAt: string
@@ -420,15 +421,16 @@ export function CompareView() {
 
     // 成功率（最高为最佳）
     {
-      const max = Math.max(...selectedAgents.map((a) => a.successRate))
+      const known = selectedAgents.map((a) => a.successRate).filter((v): v is number => v !== null)
+      const max = known.length > 0 ? Math.max(...known) : null
       rows.push({
         label: '成功率',
         icon: Target,
         bestHint: '最高为佳',
         cells: selectedAgents.map((a) => ({
           agentId: a.id,
-          value: `${a.successRate.toFixed(1)}%`,
-          isBest: a.successRate === max,
+          value: a.successRate === null ? '暂无' : `${a.successRate.toFixed(1)}%`,
+          isBest: a.successRate !== null && a.successRate === max,
         })),
       })
     }
@@ -495,7 +497,7 @@ export function CompareView() {
     () =>
       selectedAgents.map((a, i) => ({
         name: a.name,
-        successRate: Number(a.successRate.toFixed(1)),
+        successRate: a.successRate === null ? 0 : Number(a.successRate.toFixed(1)),
         color: COMPARE_COLORS[i % COMPARE_COLORS.length],
       })),
     [selectedAgents]
