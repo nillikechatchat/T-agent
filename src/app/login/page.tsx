@@ -6,9 +6,12 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Sparkles, Lock, User, ShieldCheck, Loader2, KeyRound } from 'lucide-react'
+import { useTheme } from 'next-themes'
 import { PLATFORM_VERSION } from '@/lib/version'
+import { OtpCode } from '@/components/mova/otp-code'
 
 export default function LoginPage() {
+  const { resolvedTheme } = useTheme()
   const [step, setStep] = useState<'login' | 'otp' | 'recover'>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -46,24 +49,26 @@ export default function LoginPage() {
     }
   }
 
-  const handleOTP = async () => {
+  const handleOTP = async (code = otpToken): Promise<boolean> => {
     setLoading(true)
     setError('')
     try {
       const res = await fetch('/api/auth/otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, otpToken }),
+        body: JSON.stringify({ userId, otpToken: code }),
       })
       const data = await res.json()
       if (!res.ok) {
         setError(data.error || '验证失败')
-        return
+        return false
       }
       // OTP 验证成功，使用 window.location 确保完整刷新（携带新 cookie）
       window.location.href = '/'
+      return true
     } catch (e) {
       setError('网络错误')
+      return false
     } finally {
       setLoading(false)
     }
@@ -145,21 +150,25 @@ export default function LoginPage() {
             )}
 
             {step === 'otp' && (
-              <div className="space-y-1.5">
-                <Label className="text-xs flex items-center gap-1"><ShieldCheck className="h-3 w-3" /> 验证码</Label>
-                <Input
-                  value={otpToken}
-                  onChange={(e) => setOtpToken(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  onKeyDown={(e) => e.key === 'Enter' && handleOTP()}
-                  placeholder="000000"
-                  className="h-12 text-center text-xl tracking-[0.5em] font-mono"
-                  maxLength={6}
-                  autoFocus
+              <div className="space-y-2">
+                <OtpCode
+                  length={6}
+                  onValueChange={(value) => {
+                    setOtpToken(value)
+                    if (error) setError('')
+                  }}
+                  onComplete={handleOTP}
+                  theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
+                  prompt="请输入验证器 App 中的 6 位验证码"
+                  helperText="输入完成后自动验证"
+                  verifyingLabel="正在验证…"
+                  errorLabel={error || '验证码不正确，请重试'}
+                  resetLabel="重新输入"
+                  verifiedLabel="验证成功"
                 />
-                <p className="text-[10px] text-muted-foreground">打开验证器 App（如 Google Authenticator）获取 6 位验证码</p>
                 <button
                   onClick={() => { setStep('recover'); setOtpToken(''); setError('') }}
-                  className="text-[10px] text-muted-foreground hover:text-foreground underline"
+                  className="mx-auto block text-[10px] text-muted-foreground hover:text-foreground underline"
                 >
                   无法接收验证码？使用恢复码登录
                 </button>
@@ -182,14 +191,14 @@ export default function LoginPage() {
               </div>
             )}
 
-            {error && (
+            {error && step !== 'otp' && (
               <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
                 {error}
               </div>
             )}
 
             <Button
-              onClick={step === 'login' ? handleLogin : step === 'otp' ? handleOTP : handleRecover}
+              onClick={step === 'login' ? handleLogin : step === 'otp' ? () => { void handleOTP() } : handleRecover}
               disabled={loading || (step === 'login' ? (!username || !password) : step === 'otp' ? otpToken.length !== 6 : recoveryCode.length < 4)}
               className="w-full h-10 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
             >
