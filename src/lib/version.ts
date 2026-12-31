@@ -16,7 +16,7 @@ export const PLATFORM_INFO = {
     // 基础能力
     'ReAct 循环（Reason→Act→Observe 迭代）',
     'Rails 钩子系统（安全/完成/限流/日志）',
-    'Skills 可插拔技能包（4 个内置）',
+    'Skills 可插拔技能包（5 个内置 + 56 项技能目录）',
     'MCP 客户端（stdio/http 传输）',
     'ToolGuard 工具安全拦截',
     '子智能体 + 独立工作区',
@@ -26,7 +26,7 @@ export const PLATFORM_INFO = {
     '定时任务（cron/interval/daily/weekly）',
     'Matrix 协议集成',
     '模型价格配置 + Token 精确成本',
-    '多厂商模型集成（15+ 厂商）',
+    '自定义 OpenAI 兼容服务商（6 个预设模板 + 远程模型拉取）',
     // v7.0.0 企业级能力
     '真流式输出（token-by-token SSE 透传）',
     '全量写操作强制 CSRF 校验（Double Submit Cookie）',
@@ -50,7 +50,7 @@ export const PLATFORM_INFO = {
     '56 项技能目录（7 大分类）',
     '19 个预置 MCP 服务器目录',
     '配置向导（7步 Onboarding Wizard）',
-    'CLI 工具链集成（8个工具 + 一键安装脚本）',
+    'CLI 运行时集成（6 个外部 CLI 运行时 + 内置运行时）',
   ],
 }
 

@@ -34,6 +34,12 @@
 - 新增 `tests/settings-integrity.test.ts`（10 项）：覆盖通知偏好回退与读取、资讯条数夹紧、价格初始化的去重与权限、设置接口的失效键过滤与未知键报错。
 - 真实服务验证：旧路由 `/settings/general`、`/platform/stats`、`/workflows/editor` 均 307 重定向到对应视图；价格初始化写入 39 条、跳过 14 条，无 CSRF token 时返回 403。
 
+### 文档与代码对齐
+
+- `src/lib/version.ts`：「4 个内置技能」实为 5 个、「多厂商模型集成（15+ 厂商）」实为 6 个自定义服务商预设模板、「CLI 工具链集成（8个工具）」实为 6 个外部 CLI 运行时，均按代码实际更正。
+- `ARCHITECTURE.md`：架构图中的「15+ 厂商」改为「自定义服务商」，「5 维检测」改为与 `src/lib/constraint/detectors.ts` 一致的「9 维检测」。
+- `README.md`：「7 种 CLI 运行时适配」实际列出 6 个 CLI，改为「7 种运行时适配（内置 + 6 个 CLI）」。其余数字（12 个内置工具、19 个 MCP、56 项技能）经核对准确。
+
 ---
 
 ### 审计与合规
