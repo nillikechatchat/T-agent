@@ -4,6 +4,45 @@
 
 ---
 
+## 未发布
+
+### 安全加固
+
+- **修复 CSRF 校验形同虚设（高危）**：`src/proxy.ts` 原先在 cookie/header 缺失或不一致时只是下发新 token 并放行，任何跨站写请求都能通过。现改为强制校验，失败返回 403 `CSRF_INVALID`；同时修正 `/api/auth` 整段在公开白名单中提前放行、导致所有认证路由完全跳过 CSRF 的问题。
+- **路由分层重构**：区分「完全公开」「外部回调（自带签名/密钥/Bearer）」「登录前流程」与「需 session + CSRF」四类路径。路径匹配改为精确匹配或按路径段前缀，避免 `/api/auth/otp` 这类前缀把 `otp/enable`、`otp/disable` 等已登录路由一并豁免。
+- **前端自动补齐 CSRF**：新增 `apiFetch`，写操作自动携带 token；遇到 CSRF 校验失败时自动刷新 token 并重试一次（仅一次，避免死循环）。修正此前「只在完全没有 token 时才重试」的缺陷。
+- **登录限流不可绕过**：新增 `src/lib/client-ip.ts`，默认不信任 `X-Forwarded-For`（原先可每请求伪造新 IP 绕过限流），仅在显式设置 `TRUST_PROXY` 时采信代理头；无连接 IP 时回退到固定桶。
+- **登录与 OTP 加固**：用户不存在时也执行一次哈希比对，避免通过响应耗时枚举用户名；OTP 与恢复码登录增加每 IP 限流；恢复码登录改为下发 CSRF token。
+- **初始密码不再外泄**：`ensureDefaultAdmin` 不再把明文密码打到控制台；未设置 `ADMIN_PASSWORD` 时使用随机密码，生产环境仅告警不打印。
+- **补齐写入口鉴权**：`/api/news`、`/api/papers` 原本无任何鉴权且会 `upsert` 写库，现要求登录；`limit` 参数增加上下界。
+
+### 修复
+
+- **技能上传可用**：技能页「上传文件」此前调用不存在的 `POST /api/skills/upload`，必然失败。现改为前端解析 `SKILL.md` 的 frontmatter（`name`/`description`/`tags`/`tools`/`category`/`version`）后走标准 `POST /api/skills`。
+- **代码块工具栏可用**：移除调用不存在接口的「运行」按钮；「保存到工作空间」改用真实端点 `POST /api/workspace/[agentId]`，并透传 `agentId`（无 `agentId` 时隐藏按钮）。
+- **账号安全页可用**：`/settings/api-keys` 此前调用不存在的 `/api/auth/otp/status`，且启用/禁用 OTP 的请求体与后端契约不符。现改为读取 `/api/auth/me`，字段名对齐后端，并补充恢复码的一次性展示与下载。
+- **引导向导可用**：新建智能体改用带 CSRF 的 `api()`，避免强制校验生效后 403。
+- **`/api` 占位符**：`Hello, world!` 占位路由改为返回平台版本与端点导航的 API 索引。
+
+### 新增
+
+- **数据备份与恢复（管理员）**：`GET/POST /api/system/backups`、`GET/DELETE /api/system/backups/[name]`、`POST /api/system/backups/[name]/restore`。备份覆盖数据库、智能体工作空间与上传文件，采用 SQLite 原生 `VACUUM INTO` 在线一致性快照（回退链：`sqlite3 .backup` → 文件复制）；恢复前自动生成当前状态快照用于回退，需显式 `confirm: true`。归档为自实现 ustar + gzip，不引入新依赖；管理界面接入「设置 → 通用」。
+
+### 文档与可信度
+
+- 新增 `LICENSE`（MIT）与 `package.json` 的 `license` 字段，此前 README 徽章宣称 MIT 但仓库无许可证文件。
+- README 测试数字由「58 文件 / 451 项」更正为实测的「128 文件 / 967 项」，MoonBit 内核测试更正为 58 项。
+- OpenAPI 版本由写死的 `7.0.0` 改为跟随平台版本，contact 链接修正为实际仓库。
+- **撤回多租户宣称**：`prisma/schema.prisma` 中没有任何 `tenantId` 字段，`createTenantMiddleware` 从未安装，`checkTenantQuota`/`runWithTenant`/`extractTenantId` 均无调用方。ARCHITECTURE、`/api/tenant` 与 `src/lib/tenant.ts` 现明确说明当前为单实例部署，数据隔离按 `createdBy`（用户）与 `agentId`（智能体）实施，并列出启用多租户所需的步骤。
+
+### 验证
+
+- TypeScript 严格检查、ESLint 与 Next.js 生产构建通过；129 个 Vitest 测试文件、977 项测试通过；MoonBit 58 项测试通过。
+- 新增 `tests/proxy-csrf.test.ts`（13 项，覆盖路由分层与 CSRF 强制校验）、`tests/client-ip.test.ts`（5 项）、`tests/backup.test.ts`（10 项，含创建 → 破坏 → 恢复的端到端流程）。
+- 真实服务验证：无 CSRF header → 403；错误 token → 403；正确 token → 200；备份归档解压后为有效 SQLite，Prisma 可正常读取用户/智能体/会话数据。
+
+---
+
 ## v8.1.4（2026-12-21）
 
 ### 新增

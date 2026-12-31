@@ -4,19 +4,28 @@ import { verifyOTP, createSession } from '@/lib/auth'
 import { rateLimit } from '@/lib/rate-limit'
 import { generateCsrfToken, setCsrfCookie } from '@/lib/csrf'
 import { setSessionCookie } from '@/lib/cookie-utils'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
 // POST /api/auth/otp — OTP 二次验证
 export async function POST(req: NextRequest) {
-  const { userId, otpToken } = await req.json()
+  let body: { userId?: string; otpToken?: string }
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+  }
+  const { userId, otpToken } = body
 
   if (!userId || !otpToken) {
     return NextResponse.json({ error: 'userId 和 otpToken 必填' }, { status: 400 })
   }
 
-  // 速率限制：每用户每分钟 5 次 OTP 验证（防暴力破解）
+  // 速率限制：每用户每分钟 5 次 + 每 IP 每分钟 15 次（防暴力破解与分布式撞库）
+  const clientIp = resolveClientIp(req)
   const limited = rateLimit(`otp:${userId}`, { max: 5, windowMs: 60_000 })
+    ?? rateLimit(`otp-ip:${clientIp}`, { max: 15, windowMs: 60_000 })
   if (limited) return limited
 
   const user = await db.user.findUnique({ where: { id: userId } })
@@ -28,7 +37,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '验证码错误或已过期' }, { status: 401 })
   }
 
-  const token = await createSession(user.id, user.username, user.role)
+  const token = await createSession(user.id, user.username, user.role, {
+    userAgent: req.headers.get('user-agent') || '',
+    ip: clientIp,
+  })
   // 生成并下发 CSRF token
   const csrfToken = generateCsrfToken()
   const res = NextResponse.json({

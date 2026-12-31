@@ -25,6 +25,7 @@ import {
 import { RuntimesSection } from '@/components/views/runtimes-section'
 import { MatrixSection } from '@/components/views/matrix-section'
 import { SystemUpdateSection } from '@/components/settings/system-update-section'
+import { BackupSection } from '@/components/settings/backup-section'
 import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
 import {
   Settings as SettingsIcon,
@@ -295,6 +296,7 @@ export default function GeneralSettingsPage() {
       </Card>
 
       <SystemUpdateSection />
+      <BackupSection />
 
       <Card>
         <CardHeader>

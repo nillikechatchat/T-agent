@@ -12,7 +12,7 @@ import {
   RefreshCw, Download, CheckCircle2, AlertCircle, GitCommit,
   ArrowUpCircle, Loader2,
 } from 'lucide-react'
-import { api } from '@/lib/api'
+import { api, apiFetch } from '@/lib/api'
 
 interface UpdateStatus {
   hasUpdate: boolean
@@ -97,7 +97,7 @@ export function SystemUpdateSection() {
     abortRef.current = new AbortController()
 
     try {
-      const response = await fetch('/api/system/update/perform', {
+      const response = await apiFetch('/api/system/update/perform', {
         method: 'POST',
         signal: abortRef.current.signal,
         credentials: 'include',

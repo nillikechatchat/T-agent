@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { isRequestSecure } from '@/lib/cookie-utils'
+import { resolveClientIp } from '@/lib/client-ip'
 
 // ====================================================
 // Next.js Middleware（全局入口）
@@ -15,12 +16,10 @@ import { isRequestSecure } from '@/lib/cookie-utils'
 
 const PUBLIC_PATHS = [
   '/login',
-  '/api/auth',
   '/api/matrix/incoming',
   '/api/health',
   '/api/api-docs',
   '/api/openapi.json',
-  '/api/route',
 ]
 
 const SESSION_COOKIE = 't-agent-session'
@@ -28,6 +27,72 @@ const CSRF_COOKIE = 't-agent-csrf'
 const CSRF_HEADER = 'x-csrf-token'
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const REQUEST_START_HEADER = 'x-tagent-request-start'
+
+// ====================================================
+// 路由分层
+// 1. PUBLIC_PATHS：完全公开（登录页、健康检查、文档）
+// 2. EXTERNAL_AUTH_PATHS：外部系统调用，自带独立鉴权（共享密钥 / Bearer token / 签名）
+//    不依赖浏览器 cookie，因此既不需要 session，也不需要 CSRF
+// 3. 其余 /api/：必须携带 session cookie，写操作额外强制 CSRF
+//
+// 注意：以下列表一律「精确匹配」或「按路径段前缀匹配」，
+// 避免 /api/auth/otp 这类前缀把 otp/enable、otp/disable 等已登录路由一并豁免。
+// ====================================================
+const EXTERNAL_AUTH_PATHS = [
+  '/api/matrix/incoming',
+  '/api/a2a/agent.json',
+]
+
+// 按路径段前缀匹配（覆盖 /api/a2a/tasks 与 /api/a2a/tasks/{id}）
+const EXTERNAL_AUTH_PREFIXES = ['/api/a2a/tasks']
+
+// 登录前流程（尚未建立 session，只能靠自身凭据校验）
+const PRE_AUTH_PATHS = [
+  '/api/auth/login',
+  '/api/auth/otp',
+  '/api/auth/otp/recover',
+  '/api/auth/status',
+]
+
+function matchesExact(pathname: string, list: string[]): boolean {
+  return list.includes(pathname)
+}
+
+function matchesSegmentPrefix(pathname: string, list: string[]): boolean {
+  return list.some((p) => pathname === p || pathname.startsWith(`${p}/`))
+}
+
+/** 外部系统回调入口（自带签名/密钥/Bearer 鉴权） */
+function isExternalAuthPath(pathname: string): boolean {
+  // Personal webhook 回调使用 HMAC 签名校验
+  if (pathname.endsWith('/personal/webhooks/receive')) return true
+  return matchesExact(pathname, EXTERNAL_AUTH_PATHS) || matchesSegmentPrefix(pathname, EXTERNAL_AUTH_PREFIXES)
+}
+
+/** 登录前流程：无需 session，也不做 CSRF（浏览器尚无 token） */
+function isPreAuthPath(pathname: string): boolean {
+  return matchesExact(pathname, PRE_AUTH_PATHS)
+}
+
+/** CSRF 豁免：外部回调、登录前流程、SSE 流式端点 */
+function isCsrfExempt(pathname: string): boolean {
+  if (isExternalAuthPath(pathname) || isPreAuthPath(pathname)) return true
+  // SSE 流式端点：请求体为自定义 JSON，浏览器无法用简单表单跨站伪造
+  if (pathname.endsWith('/stream') || pathname.endsWith('/sse')) return true
+  return false
+}
+
+function isCsrfRequired(pathname: string, method: string): boolean {
+  if (!pathname.startsWith('/api/')) return false
+  if (!WRITE_METHODS.has(method.toUpperCase())) return false
+  return !isCsrfExempt(pathname)
+}
+
+function isCsrfValid(req: NextRequest): boolean {
+  const cookieToken = req.cookies.get(CSRF_COOKIE)?.value
+  const headerToken = req.headers.get(CSRF_HEADER)
+  return Boolean(cookieToken && headerToken && cookieToken === headerToken)
+}
 
 // 需要额外限流兜底的高危接口（路径前缀）
 const RATE_LIMITED_PATHS = [
@@ -78,10 +143,19 @@ function generateEdgeCsrfToken(): string {
   return result
 }
 
+/** 在响应上下发新的 CSRF cookie（Double Submit Cookie，需前端 JS 可读） */
+function setCsrfCookieOn(res: NextResponse, req: NextRequest): void {
+  res.cookies.set(CSRF_COOKIE, generateEdgeCsrfToken(), {
+    httpOnly: false,
+    secure: isRequestSecure(req),
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 7 * 24 * 60 * 60,
+  })
+}
+
 function getClientIp(req: NextRequest): string {
-  const forwarded = req.headers.get('x-forwarded-for')
-  if (forwarded) return forwarded.split(',')[0].trim()
-  return req.headers.get('x-real-ip') ?? 'anonymous'
+  return resolveClientIp(req, 'anonymous')
 }
 
 function checkRateLimit(req: NextRequest): boolean {
@@ -111,13 +185,17 @@ export function proxy(req: NextRequest) {
   }
 
   // 2. API 路由必须携带 session cookie
+  //    例外：外部系统回调（自带签名/密钥鉴权）与登录前流程
   if (pathname.startsWith('/api/')) {
-    const sessionToken = req.cookies.get(SESSION_COOKIE)?.value
-    if (!sessionToken) {
-      return NextResponse.json(
-        { error: '未登录或会话已过期', code: 'UNAUTHORIZED' },
-        { status: 401 }
-      )
+    const skipSession = isExternalAuthPath(pathname) || isPreAuthPath(pathname)
+    if (!skipSession) {
+      const sessionToken = req.cookies.get(SESSION_COOKIE)?.value
+      if (!sessionToken) {
+        return NextResponse.json(
+          { error: '未登录或会话已过期', code: 'UNAUTHORIZED' },
+          { status: 401 }
+        )
+      }
     }
 
     // 3. 高危接口限流兜底
@@ -136,24 +214,12 @@ export function proxy(req: NextRequest) {
     }
   }
 
-  // 4. CSRF 校验（仅对 /api/ 写操作，排除 SSE 流式端点）
-  let newCsrfToken: string | null = null
-  let shouldSkipCsrf = false
-
-  if (pathname.startsWith('/api/') && WRITE_METHODS.has(req.method.toUpperCase())) {
-    const isSseEndpoint = pathname.endsWith('/stream') || pathname.endsWith('/sse')
-    if (!isSseEndpoint) {
-      const cookieToken = req.cookies.get(CSRF_COOKIE)?.value
-      const headerToken = req.headers.get(CSRF_HEADER)
-
-      if (!cookieToken) {
-        newCsrfToken = generateEdgeCsrfToken()
-        shouldSkipCsrf = true
-      } else if (!headerToken || cookieToken !== headerToken) {
-        newCsrfToken = generateEdgeCsrfToken()
-        shouldSkipCsrf = true
-      }
-    }
+  // 4. CSRF 校验（仅对需要保护的 /api/ 写操作）
+  //    强制校验：cookie 与 header 必须同时存在且一致。
+  //    缺失 token 时下发新 token 并返回 403，引导前端携带后重试，
+  //    避免出现「无 token 即放行」的 CSRF 绕过。
+  if (isCsrfRequired(pathname, req.method) && !isCsrfValid(req)) {
+    return rejectCsrf(req)
   }
 
   // 5. 安全响应头
@@ -164,35 +230,21 @@ export function proxy(req: NextRequest) {
   res.headers.set('X-Frame-Options', 'DENY')
   res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
 
-  if (newCsrfToken) {
-    res.cookies.set(CSRF_COOKIE, newCsrfToken, {
-      httpOnly: false,
-      secure: isRequestSecure(req),
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 7 * 24 * 60 * 60,
-    })
-  }
+  return res
+}
 
-  // 兜底的 CSRF 拒绝
-  if (
-    !shouldSkipCsrf &&
-    pathname.startsWith('/api/') &&
-    WRITE_METHODS.has(req.method.toUpperCase())
-  ) {
-    const isSseEndpoint = pathname.endsWith('/stream') || pathname.endsWith('/sse')
-    if (!isSseEndpoint) {
-      const cookieToken = req.cookies.get(CSRF_COOKIE)?.value
-      const headerToken = req.headers.get(CSRF_HEADER)
-      if (cookieToken && (!headerToken || cookieToken !== headerToken)) {
-        return NextResponse.json(
-          { error: 'CSRF token 缺失或无效', code: 'CSRF_INVALID' },
-          { status: 403 }
-        )
-      }
-    }
+/** CSRF 校验失败：返回 403，并在缺少 cookie 时下发新 token 引导前端重试 */
+function rejectCsrf(req: NextRequest): NextResponse {
+  const res = NextResponse.json(
+    { error: 'CSRF token 缺失或无效，请重试', code: 'CSRF_INVALID' },
+    { status: 403 }
+  )
+  if (!req.cookies.get(CSRF_COOKIE)?.value) {
+    setCsrfCookieOn(res, req)
   }
-
+  res.headers.set('X-Content-Type-Options', 'nosniff')
+  res.headers.set('X-Frame-Options', 'DENY')
+  res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
   return res
 }
 

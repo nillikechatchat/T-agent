@@ -14,32 +14,71 @@ function getCookie(name: string): string | null {
 // 写操作方法集合
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
+function readCsrfCookie(): string | null {
+  return getCookie('t-agent-csrf')
+}
+
+/** 向服务端申请全新的 CSRF token（服务端会覆盖 cookie） */
+async function refreshCsrfToken(): Promise<string | null> {
+  try {
+    const res = await fetch('/api/auth/csrf', { credentials: 'same-origin', cache: 'no-store' })
+    if (!res.ok) return null
+    const data = (await res.json()) as { token?: string }
+    return data.token || readCsrfCookie()
+  } catch {
+    return null
+  }
+}
+
+/** 判断响应是否为 CSRF 校验失败（不消耗原始响应体） */
+async function isCsrfRejection(res: Response): Promise<boolean> {
+  if (res.status !== 403) return false
+  try {
+    const body = (await res.clone().json()) as { code?: string }
+    return body?.code === 'CSRF_INVALID' || body?.code === 'CSRF_MISSING'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 带 CSRF token 的 fetch 封装（保留原始 Response，供 SSE / FormData / 流式读取使用）
+ * - 写操作自动附带 X-CSRF-Token
+ * - 遇到 CSRF 校验失败（含 token 过期/被轮换）时刷新 token 后自动重试一次
+ */
+export async function apiFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  const method = (options.method || 'GET').toUpperCase()
+  const isWrite = WRITE_METHODS.has(method)
+
+  const buildHeaders = (overrideToken?: string | null) => {
+    const headers = new Headers(options.headers || {})
+    if (!isWrite) return headers
+    const token = overrideToken || readCsrfCookie()
+    if (token) headers.set('X-CSRF-Token', token)
+    return headers
+  }
+
+  let res = await fetch(url, { ...options, headers: buildHeaders() })
+
+  // token 缺失/过期/被轮换：刷新后重试一次（仅一次，避免死循环）
+  if (isWrite && (await isCsrfRejection(res))) {
+    const token = await refreshCsrfToken()
+    if (token) {
+      res = await fetch(url, { ...options, headers: buildHeaders(token) })
+    }
+  }
+  return res
+}
+
 export async function api<T>(
   url: string,
   options?: RequestInit
 ): Promise<T> {
-  const method = (options?.method || 'GET').toUpperCase()
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options?.headers as Record<string, string> || {}),
-  }
+  const headers = new Headers(options?.headers || {})
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
 
-  // 写操作自动携带 CSRF token
-  if (WRITE_METHODS.has(method)) {
-    // SSE 流式端点豁免
-    const isSse = url.endsWith('/stream') || url.endsWith('/sse')
-    if (!isSse) {
-      const csrfToken = getCookie('t-agent-csrf')
-      if (csrfToken) {
-        headers['X-CSRF-Token'] = csrfToken
-      }
-    }
-  }
-
-  const res = await fetch(url, {
-    ...options,
-    headers,
-  })
+  // 复用 apiFetch 的 CSRF 附加与自动重试逻辑
+  const res = await apiFetch(url, { ...options, headers })
 
   // 401：跳转登录
   if (res.status === 401) {

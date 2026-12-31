@@ -105,6 +105,13 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
   }
 }
 
+/**
+ * 用户不存在时用于「假比对」的占位哈希。
+ * 保证无论用户名是否存在，登录接口的响应耗时大致相同，避免用户名枚举。
+ * 该哈希不对应任何真实密码。
+ */
+export const DUMMY_PASSWORD_HASH = bcrypt.hashSync('tagent-nonexistent-user-placeholder', BCRYPT_ROUNDS)
+
 // ============ OTP ============
 export function generateOTPSecret(): string {
   return new OTPAuth.Secret({ size: 20 }).base32
@@ -393,8 +400,9 @@ export function consumeCSRFToken(token: string): void {
 export async function ensureDefaultAdmin(): Promise<void> {
   const count = await db.user.count()
   if (count > 0) return
-  // 从环境变量读取初始密码，不硬编码
-  const adminPassword = process.env.ADMIN_PASSWORD || randomBytes(12).toString('hex')
+  // 从环境变量读取初始密码，不硬编码、不落日志
+  const configured = process.env.ADMIN_PASSWORD?.trim()
+  const adminPassword = configured || randomBytes(16).toString('base64url')
   const hash = await hashPassword(adminPassword)
   await db.user.create({
     data: {
@@ -403,8 +411,19 @@ export async function ensureDefaultAdmin(): Promise<void> {
       role: 'admin',
     },
   })
-  console.log(`[Auth] Admin created: admin / ${adminPassword}`)
-  if (!process.env.ADMIN_PASSWORD) {
-    console.log('[Auth] ⚠️ 请尽快修改默认密码！设置 ADMIN_PASSWORD 环境变量可自定义初始密码。')
+  if (configured) {
+    logger.info('已创建初始管理员账号', { username: 'admin', source: 'ADMIN_PASSWORD' })
+    return
+  }
+  // 随机生成的初始密码只输出一次，且仅在非生产环境输出，避免写入生产日志
+  if (process.env.NODE_ENV === 'production') {
+    logger.warn('已创建初始管理员账号，初始密码为随机值；请通过 ADMIN_PASSWORD 指定或使用恢复流程重置', {
+      username: 'admin',
+    })
+  } else {
+    logger.warn('已创建初始管理员账号（随机初始密码，仅本次显示）', {
+      username: 'admin',
+      password: adminPassword,
+    })
   }
 }

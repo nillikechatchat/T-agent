@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import { api, apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
 import { getAgentTypeInfo, getOptimizationDirection } from '@/lib/agents'
@@ -377,7 +377,7 @@ export function MemoryView() {
   // 收录记忆到知识库
   const saveMemoryToKnowledge = async (memory: MemoryItem) => {
     try {
-      const res = await fetch('/api/knowledge', {
+      const res = await apiFetch('/api/knowledge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

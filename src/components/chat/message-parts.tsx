@@ -26,6 +26,7 @@ export const MessageBubble = memo(function MessageBubble({
   message,
   agentName,
   agentType,
+  agentId,
   onResend,
   onRegenerate,
   onDelete,
@@ -34,6 +35,7 @@ export const MessageBubble = memo(function MessageBubble({
   message: Message
   agentName: string
   agentType: string
+  agentId?: string | null
   onResend?: (message: Message) => void
   onRegenerate?: (message: Message) => void
   onDelete?: (messageId: string) => void
@@ -138,7 +140,7 @@ export const MessageBubble = memo(function MessageBubble({
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500/60 animate-pulse" style={{ animationDelay: '300ms' }} />
               </div>
             ) : (
-              <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} toolCalls={message.toolCalls} truncated={message.truncated} onContinue={message.truncated ? handleRegenerate : undefined} onHITLDecision={onHITLDecision} />
+              <MessageContent content={message.content} thinking={message.thinking} isStreaming={message.isStreaming} toolCalls={message.toolCalls} truncated={message.truncated} onContinue={message.truncated ? handleRegenerate : undefined} onHITLDecision={onHITLDecision} agentId={agentId} />
             )
           )}
         </div>

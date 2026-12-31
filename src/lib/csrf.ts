@@ -31,9 +31,13 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 /**
- * 校验 CSRF token
- * 用于写操作（POST/PUT/PATCH/DELETE）API 路由
- * GET/HEAD/OPTIONS 不需要校验
+ * 校验 CSRF token（Double Submit Cookie）
+ *
+ * 注意：全局强制校验已在 `src/proxy.ts` 完成（覆盖所有 /api/ 写操作）。
+ * 本函数仅供个别绕过 proxy 的路由（如独立服务、脚本调用）显式复用，
+ * 常规 API 路由无需重复调用。
+ *
+ * @returns 校验通过返回 null，否则返回可直接下发的 403 响应
  */
 export function validateCsrf(req: NextRequest): NextResponse | null {
   const method = req.method.toUpperCase()

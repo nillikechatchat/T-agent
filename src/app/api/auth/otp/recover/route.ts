@@ -5,7 +5,10 @@ import {
   removeRecoveryCodeByIndex,
   createSession,
 } from '@/lib/auth'
-import { getCookieSecure } from '@/lib/cookie-utils'
+import { setSessionCookie } from '@/lib/cookie-utils'
+import { generateCsrfToken, setCsrfCookie } from '@/lib/csrf'
+import { resolveClientIp } from '@/lib/client-ip'
+import { rateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,6 +29,12 @@ export async function POST(req: NextRequest) {
   if (!userId || !recoveryCode) {
     return NextResponse.json({ error: 'userId 和 recoveryCode 必填' }, { status: 400 })
   }
+
+  // 限流：恢复码是恢复账号的最后一道门，必须防爆破
+  const clientIp = resolveClientIp(req)
+  const limited = rateLimit(`otp-recover:${userId}`, { max: 5, windowMs: 60_000 })
+    ?? rateLimit(`otp-recover-ip:${clientIp}`, { max: 10, windowMs: 60_000 })
+  if (limited) return limited
 
   // 2. 取出用户
   const user = await db.user.findUnique({ where: { id: userId } })
@@ -55,9 +64,10 @@ export async function POST(req: NextRequest) {
   }
 
   // 5. 生成新 session（恢复码登录不要求 OTP 二次验证）
-  const userAgent = req.headers.get('user-agent') || ''
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0] || ''
-  const token = await createSession(user.id, user.username, user.role, { userAgent, ip })
+  const token = await createSession(user.id, user.username, user.role, {
+    userAgent: req.headers.get('user-agent') || '',
+    ip: clientIp,
+  })
 
   // 6. 计算剩余恢复码数量（提示用户）
   let remainingCount = 0
@@ -68,21 +78,18 @@ export async function POST(req: NextRequest) {
   }
 
   // 7. 设 cookie 并返回
+  const csrfToken = generateCsrfToken()
   const res = NextResponse.json({
     ok: true,
     user: { id: user.id, username: user.username, role: user.role },
+    csrfToken,
     remainingRecoveryCodes: remainingCount,
     message:
       remainingCount === 0
         ? '已用尽所有恢复码，建议尽快禁用并重新启用 OTP 生成新恢复码'
         : `登录成功，剩余 ${remainingCount} 条恢复码`,
   })
-  res.cookies.set('t-agent-session', token, {
-    httpOnly: true,
-    secure: getCookieSecure(req),
-    sameSite: 'lax',
-    maxAge: 8 * 3600,
-    path: '/',
-  })
+  setSessionCookie(res, token, req)
+  setCsrfCookie(res, csrfToken, req)
   return res
 }

@@ -66,52 +66,131 @@ import type { SkillData, CatalogSkill, SkillFormData } from '@/components/skills
 
 // ----------------------------------------------------
 // 上传辅助函数
+// 技能文件在前端解析为结构化字段后，走标准 POST /api/skills 创建，
+// 与「创建技能」对话框共用同一套校验与鉴权。
 // ----------------------------------------------------
 
-function getCsrfToken(): string | null {
-  if (typeof document === 'undefined') return null
-  const match = document.cookie.match(/(?:^|; )t-agent-csrf=([^;]*)/)
-  return match ? decodeURIComponent(match[1]) : null
+const SKILL_CATEGORIES = new Set<string>(CATEGORIES.map((c) => c.value))
+
+function parseStringList(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map((item) => String(item).trim()).filter(Boolean)
+  if (typeof raw !== 'string') return []
+  return raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+/** 去掉 YAML 标量两侧的引号 */
+function unquote(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.length >= 2) {
+    const first = trimmed[0]
+    const last = trimmed[trimmed.length - 1]
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return trimmed.slice(1, -1)
+    }
+  }
+  return trimmed
+}
+
+/**
+ * 解析 SKILL.md 的 YAML frontmatter
+ * 仅支持 `key: value`、行内数组 `[a, b]` 与多行 `- item`，覆盖技能文件的常见写法。
+ * 不引入额外 YAML 依赖；遇到不支持的语法时返回 ok=false，由调用方给出明确报错。
+ */
+function parseFrontmatter(source: string): { data: Record<string, unknown>; ok: boolean } {
+  const data: Record<string, unknown> = {}
+  const lines = source.split(/\r?\n/)
+  let currentListKey: string | null = null
+
+  for (const line of lines) {
+    if (!line.trim() || line.trim().startsWith('#')) continue
+
+    // 多行数组项：  - value
+    const listItem = /^\s*-\s+(.*)$/.exec(line)
+    if (listItem && currentListKey) {
+      const arr = data[currentListKey]
+      if (Array.isArray(arr)) arr.push(unquote(listItem[1]))
+      continue
+    }
+
+    const kv = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line)
+    if (!kv) return { data: {}, ok: false }
+    const [, key, rawValue] = kv
+    const value = rawValue.trim()
+
+    if (value === '') {
+      data[key] = []
+      currentListKey = key
+      continue
+    }
+    currentListKey = null
+    if (value.startsWith('[') && value.endsWith(']')) {
+      data[key] = value
+        .slice(1, -1)
+        .split(',')
+        .map((item) => unquote(item))
+        .filter(Boolean)
+    } else {
+      data[key] = unquote(value)
+    }
+  }
+  return { data, ok: true }
+}
+
+/**
+ * 解析技能文件
+ * - .md：解析 YAML frontmatter（name/description/tags/tools/category/version），正文作为 content
+ * - .yml/.yaml：整个文件视为 YAML，字段同上
+ */
+async function parseSkillFile(file: File): Promise<SkillFormData> {
+  const text = await file.text()
+  const fallbackName = file.name.replace(/\.(md|ya?ml)$/i, '').trim() || '未命名技能'
+
+  let frontmatter: Record<string, unknown> = {}
+  let content = text
+
+  const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text)
+  if (fmMatch) {
+    const parsed = parseFrontmatter(fmMatch[1])
+    if (!parsed.ok) throw new Error('技能文件的 frontmatter 不是合法 YAML（仅支持 key: value 与列表语法）')
+    frontmatter = parsed.data
+    content = text.slice(fmMatch[0].length)
+  } else if (/\.ya?ml$/i.test(file.name)) {
+    const parsed = parseFrontmatter(text)
+    if (!parsed.ok) throw new Error('技能文件不是合法 YAML（仅支持 key: value 与列表语法）')
+    frontmatter = parsed.data
+    content = typeof frontmatter.content === 'string' ? frontmatter.content : ''
+  }
+
+  const rawCategory = String(frontmatter.category ?? 'general').trim()
+  const name = String(frontmatter.name ?? fallbackName).trim()
+  if (!name) throw new Error('技能文件缺少 name 字段')
+
+  return {
+    name,
+    description: String(frontmatter.description ?? '').trim(),
+    content: content.trim(),
+    tools: parseStringList(frontmatter.tools),
+    tags: parseStringList(frontmatter.tags),
+    category: SKILL_CATEGORIES.has(rawCategory) ? rawCategory : 'general',
+    version: String(frontmatter.version ?? '1.0.0').trim() || '1.0.0',
+    enabled: frontmatter.enabled === undefined ? true : String(frontmatter.enabled) !== 'false',
+  }
 }
 
 async function uploadSkillFile(file: File, onProgress?: (percent: number) => void): Promise<SkillData> {
-  const formData = new FormData()
-  formData.append('file', file)
-  const headers: Record<string, string> = {}
-  const csrfToken = getCsrfToken()
-  if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+  onProgress?.(10)
+  const form = await parseSkillFile(file)
+  onProgress?.(60)
 
-  let progressTimer: ReturnType<typeof setInterval> | null = null
-  if (onProgress) {
-    let percent = 0
-    onProgress(0)
-    progressTimer = setInterval(() => {
-      percent = Math.min(percent + Math.random() * 15, 90)
-      onProgress(Math.round(percent))
-    }, 200)
-  }
-
-  try {
-    const res = await fetch('/api/skills/upload', { method: 'POST', headers, body: formData })
-    if (progressTimer) clearInterval(progressTimer)
-    if (onProgress) onProgress(100)
-    if (res.status === 401) throw new Error('未登录或会话已过期')
-    if (res.status === 429) throw new Error('请求过于频繁，请稍后再试')
-    if (!res.ok) {
-      const txt = await res.text()
-      try {
-        const data = JSON.parse(txt)
-        throw new Error(data.error || `上传失败 (${res.status})`)
-      } catch {
-        throw new Error(txt || `上传失败 (${res.status})`)
-      }
-    }
-    const data = await res.json()
-    return data.skill as SkillData
-  } catch (e) {
-    if (progressTimer) clearInterval(progressTimer)
-    throw e
-  }
+  const res = await api<{ skill: SkillData }>('/api/skills', {
+    method: 'POST',
+    body: JSON.stringify(form),
+  })
+  onProgress?.(100)
+  return res.skill
 }
 
 // ----------------------------------------------------

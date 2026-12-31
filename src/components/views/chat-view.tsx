@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import { api, apiFetch } from '@/lib/api'
 import { consumeSse, parseSseJson } from '@/lib/sse-client'
 import { useAppStore } from '@/lib/store'
 import { Button } from '@/components/ui/button'
@@ -899,7 +899,7 @@ export function ChatView() {
     try {
       const formData = new FormData()
       formData.append('file', file)
-      const res = await fetch('/api/chat/upload', { method: 'POST', body: formData })
+      const res = await apiFetch('/api/chat/upload', { method: 'POST', body: formData })
       const data = await res.json()
       if (data.ok) {
         setUploadedFile({
@@ -948,7 +948,7 @@ export function ChatView() {
       if (res.triggerDream && currentAgent?.id) {
         toast.info('正在做梦…')
         try {
-          const dreamRes = await fetch(`/api/agents/${currentAgent.id}/dreams`, { method: 'POST' })
+          const dreamRes = await apiFetch(`/api/agents/${currentAgent.id}/dreams`, { method: 'POST' })
           if (dreamRes.ok) {
             const dreamData = await dreamRes.json()
             toast.success(

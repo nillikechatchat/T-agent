@@ -229,6 +229,7 @@ export function MessageList({
               message={msg}
               agentName={currentAgent.name}
               agentType={currentAgent.type}
+              agentId={currentAgent.id}
               onResend={msg.role === 'user' ? onResendMessage : undefined}
               onRegenerate={msg.role === 'assistant' ? onRegenerateMessage : undefined}
               onHITLDecision={onHITLDecision}

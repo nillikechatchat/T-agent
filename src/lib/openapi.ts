@@ -5,16 +5,17 @@
 // ====================================================
 
 import { FALLBACK_MODEL } from '@/lib/constants'
+import { PLATFORM_VERSION } from '@/lib/version'
 
 export const openapiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'T-agent API',
-    description: 'T-agent 智能体管理平台 API 文档\n\n## 认证\n所有 API（除 /api/auth/login 和 /api/health）需要携带 session cookie。\n\n## CSRF 防护\n写操作（POST/PUT/PATCH/DELETE）需在 header 中携带 X-CSRF-Token，值与 cookie t-agent-csrf 一致。\n\n## 速率限制\n- 登录：每 IP 每分钟 5 次\n- OTP：每用户每分钟 5 次\n- 聊天：每用户每分钟 20 次\n- 通用 API：每用户每分钟 60 次',
-    version: '7.0.0',
+    description: 'T-agent 智能体管理平台 API 文档\n\n## 认证\n除登录前流程（/api/auth/login、/api/auth/otp、/api/auth/status）、健康检查与外部回调外，所有 API 都需要携带 session cookie。\n\n## CSRF 防护\n写操作（POST/PUT/PATCH/DELETE）必须在 header 中携带 X-CSRF-Token，且与 cookie t-agent-csrf 一致；缺失或不匹配返回 403（code=CSRF_INVALID）。\n\n## 速率限制\n- 登录：每 IP 15 分钟 5 次\n- OTP：每用户每分钟 5 次\n- 高危接口：每 IP 每分钟 60 次',
+    version: PLATFORM_VERSION,
     contact: {
       name: 'T-agent',
-      url: 'https://github.com/u012823422/T-agent',
+      url: 'https://atomgit.com/hongjianjian/T-agent',
     },
   },
   servers: [

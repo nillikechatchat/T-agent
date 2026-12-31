@@ -10,7 +10,7 @@
 [![MoonBit](https://img.shields.io/badge/MoonBit-Deterministic_Core-7c3aed?style=for-the-badge)](https://www.moonbitlang.com)
 [![Next.js](https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=next.js)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x_Strict-2563eb?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org)
-[![Tests](https://img.shields.io/badge/Tests-451_Passed-22c55e?style=for-the-badge&logo=vitest)](https://atomgit.com/hongjianjian/T-agent)
+[![Tests](https://img.shields.io/badge/Tests-967_Passed-22c55e?style=for-the-badge&logo=vitest)](https://atomgit.com/hongjianjian/T-agent)
 [![License](https://img.shields.io/badge/License-MIT-0ea5e9?style=for-the-badge)](https://atomgit.com/hongjianjian/T-agent)
 
 **[** [架构总览](#-系统全景架构) **·** [五大技术突破](#-五大核心技术突破) **·** [智能路由与模型发现](#-智能路由负载与远程模型拉取) **·** [快速开始](#-快速开始) **·** [工程质量门禁](#-工程验证与开发命令) **]**
@@ -169,12 +169,13 @@ sequenceDiagram
 
 | 能力域 | 核心指标与技术实现 |
 | :--- | :--- |
-| **前端工作台** | **13 大核心视图**（仪表盘、智能体管理、流式对话、DAG 工作流画布、任务中心、技能中心、知识库、独立工作空间、记忆与梦境、AI 资讯流、数据中心、用户管理、平台设置） |
+| **前端工作台** | **14 大核心视图**（仪表盘、智能体管理、流式对话、Personal Agent 工作台、DAG 工作流画布、任务中心、技能中心、知识库、独立工作空间、记忆与梦境、AI 资讯流、数据中心、用户管理、平台设置） |
 | **记忆与认知治理** | **5 类记忆** + **前瞻记忆** + **4 种离线梦境** + Jaccard 去重 + 遗忘曲线 + **反馈归因效用排序 / 幂等审计 / 正向证据遗忘保护** |
-| **开放协议与工具链** | **8 大内置工具** + **19 个预置 MCP 服务器** + **54+ 技能生态** + **7 种 CLI 运行时适配**（Hermes / OpenClaw / Kimi-Code / MiniMax-Code / MiMo-Code / Atom-Code） |
+| **开放协议与工具链** | **12 个内置工具** + **19 个预置 MCP 服务器** + **56 项技能目录** + **7 种 CLI 运行时适配**（Hermes / OpenClaw / Kimi-Code / MiniMax-Code / MiMo-Code / Atom-Code） |
 | **全链路可观测与计费** | OpenTelemetry 标准 Span 树 + SLO 去重告警与定时巡检 + Token 预算压缩审计 + **网关分位延迟/错误归因/熔断监控与模型级成本账单** |
-| **企业级安全防线** | Session + TOTP 两步验证 · Double Submit CSRF · AES-256-GCM 密钥加密 · SSRF 内网防护 · 19 类高危 Shell 拦截 · ToolGuard 规则引擎 · `agentId` 行级数据隔离 |
-| **自动化测试覆盖** | **58 个 Vitest 测试套件（451 项测试）+ 9 项 MoonBit 内核测试全部通过；TypeScript 与生产构建通过** |
+| **企业级安全防线** | Session + TOTP 两步验证 · **全量写操作强制 CSRF 校验** · 不可伪造的客户端 IP 限流 · AES-256-GCM 密钥加密 · SSRF 内网防护 · 19 类高危 Shell 拦截 · ToolGuard 规则引擎 · `createdBy` / `agentId` 数据隔离 |
+| **数据保护** | 管理员可一键备份数据库、工作空间与上传文件（SQLite 在线一致性快照），恢复前自动生成回退快照 |
+| **自动化测试覆盖** | **128 个 Vitest 测试套件（967 项测试）+ 58 项 MoonBit 内核测试全部通过；TypeScript 与生产构建通过** |
 
 ---
 
@@ -246,9 +247,9 @@ T-agent/
 │       ├── engineering-harness.ts  # 双通道工程证据流转与子智能体调用契约
 │       ├── hermes.ts               # Hermes 流式编排主入口
 │       └── llm.ts                  # 统一多模型路由、自动 Failover 与 SSE 流式网关
-├── prisma/schema.prisma            # 30+ 领域数据模型 (SQLite / PostgreSQL)
+├── prisma/schema.prisma            # 74 个领域数据模型 (SQLite / PostgreSQL)
 ├── docs/RSI.md                     # 受约束 RSI 闭环设计、门禁、API 与论文依据
-├── tests/                          # 58 个测试文件 / 451 项自动化单元测试
+├── tests/                          # 128 个测试文件 / 967 项自动化单元测试
 └── ARCHITECTURE.md                 # 深度架构设计文档
 ```
 
@@ -264,7 +265,7 @@ npm run moonbit:build    # 编译生成 MoonBit JS Release 产物
 
 # 全栈开发与验证
 npm run dev              # 启动开发服务器 (0.0.0.0:19981)
-npm test                 # 编译 MoonBit 并运行全部 451 项 Vitest 测试
+npm test                 # 编译 MoonBit 并运行全部 967 项 Vitest 测试
 npx tsc --noEmit         # TypeScript 严格类型检查
 npm run build            # 生产环境构建
 ```

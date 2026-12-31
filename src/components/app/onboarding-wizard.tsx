@@ -8,6 +8,7 @@
 import { useState, useEffect } from 'react'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
+import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -242,20 +243,20 @@ export function OnboardingWizard() {
   const handleComplete = async () => {
     setCreating(true)
     try {
-      const res = await fetch('/api/agents', {
+      const data = await api<{ agent?: { id: string } }>('/api/agents', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: templateName,
           description: `${templateName} - 由向导自动创建`,
           type: selectedTemplate === 'coder' ? 'coder' : selectedTemplate === 'researcher' ? 'researcher' : 'assistant',
         }),
       })
-      const data = await res.json()
       if (data.agent?.id) {
         setSelectedAgentId(data.agent.id)
       }
-    } catch {}
+    } catch {
+      // 创建失败不阻断向导完成：用户可在聊天页自行新建智能体
+    }
     setCreating(false)
     setOnboardingCompleted(true)
     setView('chat')

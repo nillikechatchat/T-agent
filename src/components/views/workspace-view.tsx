@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import { api, apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -443,7 +443,7 @@ export function WorkspaceView() {
   const saveToKnowledge = useCallback(async () => {
     if (!selectedFile || !fileContent) return
     try {
-      const res = await fetch('/api/knowledge', {
+      const res = await apiFetch('/api/knowledge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

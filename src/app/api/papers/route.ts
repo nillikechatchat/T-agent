@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { fetchAihotItems } from '@/lib/llm'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -20,8 +21,13 @@ function extractTags(text: string): string {
 }
 
 export async function GET(req: NextRequest) {
+  // 鉴权：该端点会触发外部抓取并写库，必须登录后调用
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
   const refresh = req.nextUrl.searchParams.get('refresh') === '1'
-  const limit = parseInt(req.nextUrl.searchParams.get('limit') || '30')
+  const rawLimit = Number.parseInt(req.nextUrl.searchParams.get('limit') || '30', 10)
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 30
 
   if (!refresh) {
     const cached = await db.paper.findMany({

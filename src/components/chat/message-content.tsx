@@ -418,6 +418,7 @@ export function MessageContent({
   truncated,
   onHITLDecision,
   onContinue,
+  agentId,
 }: {
   content: string
   thinking?: string
@@ -426,6 +427,8 @@ export function MessageContent({
   truncated?: boolean
   onContinue?: () => void
   onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
+  /** 当前智能体 ID，用于代码块「保存到工作空间」 */
+  agentId?: string | null
 }) {
   // 流式快速通道：流式中且 content 尚未出现 Markdown 结构标记时，
   // 跳过 segments useMemo 与 ReactMarkdown 重算，直接渲染纯文本。
@@ -497,7 +500,7 @@ export function MessageContent({
 
                   return (
                     <div className="my-2 rounded-lg overflow-hidden border border-border/50">
-                      <CodeBlockToolbar code={codeStr} language={lang} />
+                      <CodeBlockToolbar code={codeStr} language={lang} agentId={agentId} />
                       <SyntaxHighlighter
                         style={oneDark as Record<string, React.CSSProperties>}
                         language={lang}

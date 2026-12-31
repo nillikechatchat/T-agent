@@ -3,7 +3,7 @@
 // 最新动态视图：合并 AI 资讯 + 论文，使用 AITOP API（原 AI HOT）
 import { useEffect, useState, useMemo } from 'react'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import { api, apiFetch } from '@/lib/api'
 import { cn, formatTime } from '@/lib/utils'
 import { fetchAihotItems } from '@/lib/llm'
 import { matchOptimizationDirections, getOptimizationDirection } from '@/lib/agents'
@@ -86,7 +86,7 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
   const saveToKnowledge = async (item: FeedItem) => {
     try {
       const isPaper = item.type === 'paper'
-      const res = await fetch('/api/knowledge', {
+      const res = await apiFetch('/api/knowledge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
