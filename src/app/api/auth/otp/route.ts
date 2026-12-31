@@ -82,6 +82,11 @@ export async function POST(req: NextRequest) {
   // 验证成功：消费挑战令牌（一次性）
   consumeLoginChallenge(challengeToken, userId)
 
+  await db.user.update({
+    where: { id: user.id },
+    data: { lastLoginAt: new Date() },
+  }).catch((e) => console.error('[otp] 记录最后登录时间失败:', e))
+
   await recordAudit({
     action: 'auth.login.success',
     userId: user.id,

@@ -78,6 +78,11 @@ export async function POST(req: NextRequest) {
   }
 
   recordLoginAttempt(clientIP, true)
+  // 记录最后登录时间（用户管理页「最后登录」列此前永远显示为空）
+  await db.user.update({
+    where: { id: user.id },
+    data: { lastLoginAt: new Date() },
+  }).catch((e) => console.error('[login] 记录最后登录时间失败:', e))
   await recordAudit({
     action: 'auth.login.success',
     userId: user.id,

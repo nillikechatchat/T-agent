@@ -94,12 +94,15 @@ export async function POST(req: NextRequest) {
   // 恢复码校验通过：消费挑战令牌（一次性）
   consumeLoginChallenge(challengeToken, userId)
 
-  // 4. 删除该恢复码（一次性使用）
+  // 4. 删除该恢复码（一次性使用），同时记录最后登录时间
   const newHashedCodes = removeRecoveryCodeByIndex(user.otpRecoveryCodes, matchedIndex)
   try {
     await db.user.update({
       where: { id: user.id },
-      data: { otpRecoveryCodes: newHashedCodes },
+      data: {
+        otpRecoveryCodes: newHashedCodes,
+        lastLoginAt: new Date(),
+      },
     })
   } catch (e) {
     console.error('[otp/recover] 删除恢复码失败:', e)

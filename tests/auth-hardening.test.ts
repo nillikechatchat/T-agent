@@ -148,6 +148,28 @@ describe('登录安全：禁用账号与 OTP 绑定密码环节', () => {
     expect(authMocks.createSession).not.toHaveBeenCalled()
   })
 
+  it('登录成功后记录最后登录时间（用户管理页「最后登录」列依赖该字段）', async () => {
+    dbMocks.userFindUnique.mockResolvedValue({ ...activeUser })
+
+    const res = await loginPost(request('/api/auth/login', { username: 'alice', password: 'correct' }))
+
+    expect(res.status).toBe(200)
+    expect(dbMocks.userUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'user-1' },
+      data: expect.objectContaining({ lastLoginAt: expect.any(Date) }),
+    }))
+  })
+
+  it('记录最后登录时间失败不阻断登录', async () => {
+    dbMocks.userFindUnique.mockResolvedValue({ ...activeUser })
+    dbMocks.userUpdate.mockRejectedValue(new Error('db down'))
+
+    const res = await loginPost(request('/api/auth/login', { username: 'alice', password: 'correct' }))
+
+    expect(res.status).toBe(200)
+    expect(authMocks.createSession).toHaveBeenCalledOnce()
+  })
+
   it('没有挑战令牌时 OTP 接口直接拒绝（不能绕过密码）', async () => {
     dbMocks.userFindUnique.mockResolvedValue({ ...activeUser, otpEnabled: true, otpSecret: 'secret' })
     authMocks.verifyOTP.mockReturnValue(true)
