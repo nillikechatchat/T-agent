@@ -27,6 +27,7 @@ export const MessageBubble = memo(function MessageBubble({
   agentName,
   agentType,
   onResend,
+  onRegenerate,
   onDelete,
   onHITLDecision,
 }: {
@@ -34,6 +35,7 @@ export const MessageBubble = memo(function MessageBubble({
   agentName: string
   agentType: string
   onResend?: (message: Message) => void
+  onRegenerate?: (message: Message) => void
   onDelete?: (messageId: string) => void
   onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
 }) {
@@ -50,6 +52,10 @@ export const MessageBubble = memo(function MessageBubble({
   const handleResend = useCallback(() => {
     onResend?.(message)
   }, [onResend, message])
+
+  const handleRegenerate = useCallback(() => {
+    onRegenerate?.(message)
+  }, [onRegenerate, message])
 
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
@@ -133,6 +139,11 @@ export const MessageBubble = memo(function MessageBubble({
             </Button>
             {isUser && onResend && (
               <Button size="icon" variant="ghost" className="h-6 w-6" onClick={handleResend} title="重发" aria-label="重发消息">
+                <RotateCcw className="h-3 w-3" />
+              </Button>
+            )}
+            {!isUser && onRegenerate && (
+              <Button size="icon" variant="ghost" className="h-6 w-6" onClick={handleRegenerate} title={message.truncated ? '继续生成' : '重新生成'} aria-label={message.truncated ? '继续生成' : '重新生成'}>
                 <RotateCcw className="h-3 w-3" />
               </Button>
             )}

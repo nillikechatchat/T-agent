@@ -12,11 +12,13 @@ import type { WorkflowExecutionResult } from '@/lib/workflow-engine'
 import { getHITLManager } from '@/lib/hitl-manager'
 import { createTraceContext, injectTraceHeaders, withTraceContext } from '@/lib/trace-context'
 import { assessConversationComplexity } from '@/lib/memory-growth'
+import { classifyLlmError } from '@/lib/llm-retry'
 
 const logger = createNamedLogger('chat-stream')
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 120
+// 长任务（多轮工具调用 + 模型重试）需要更长的流式生命周期
+export const maxDuration = 300
 
 // SSE 真流式输出 LLM 回复
 // body: { content: string }（用户消息）
@@ -51,8 +53,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           send({ type: 'done', ...data, traceId: traceContext.traceId })
         }
         try {
-        const { content } = body
-        if (!content) {
+        const content = typeof body?.content === 'string' ? body.content : ''
+        const resumeRequested = body?.resume === true || content.trim() === '继续'
+        if (!content.trim() && !resumeRequested) {
           send({ type: 'error', message: 'content 必填' })
           finish()
           return
@@ -74,8 +77,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           return
         }
 
-        // 2. 保存用户消息（“继续”为恢复指令，不重复保存）
-        const isResume = content.trim() === '继续'
+        // 2. 保存用户消息（“继续”/resume 为恢复指令，不重复保存）
+        const isResume = resumeRequested
         let userMsg
         if (!isResume) {
           userMsg = await db.message.create({
@@ -178,6 +181,33 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         let workflowsExecuted: WorkflowExecutionResult[] = []
         let aborted = false
         let hitlSnapshotId: string | undefined
+        let keepCheckpoint = false
+        let latestSnapshot: StreamSnapshot | undefined
+
+        const persistSnapshot = async (snapshot: StreamSnapshot) => {
+          latestSnapshot = snapshot
+          await db.streamCheckpoint.upsert({
+            where: { agentId_conversationId: { agentId: conversation.agentId, conversationId: id } },
+            create: {
+              agentId: conversation.agentId,
+              conversationId: id,
+              snapshot: JSON.stringify(snapshot),
+            },
+            update: { snapshot: JSON.stringify(snapshot) },
+          })
+        }
+
+        const buildFallbackSnapshot = (): StreamSnapshot =>
+          latestSnapshot ?? {
+            chatMessages: llmMessages.map((message) => ({
+              role: message.role,
+              content: message.content,
+            })),
+            fullReply,
+            fullThinking,
+            toolTurn: 0,
+            usage: { inputTokens, outputTokens, totalTokens },
+          }
 
         try {
           for await (const chunk of hermesChatStream(llmMessages, {
@@ -188,16 +218,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             userId: session.userId,
             resumeSnapshot,
             executionPolicy,
+            signal: req.signal,
             onCheckpoint: async (snapshot) => {
-              await db.streamCheckpoint.upsert({
-                where: { agentId_conversationId: { agentId: conversation.agentId, conversationId: id } },
-                create: {
-                  agentId: conversation.agentId,
-                  conversationId: id,
-                  snapshot: JSON.stringify(snapshot),
-                },
-                update: { snapshot: JSON.stringify(snapshot) },
-              })
+              await persistSnapshot(snapshot)
             },
           })) {
             if (chunk.type === 'token' && chunk.content) {
@@ -206,6 +229,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             } else if (chunk.type === 'thinking' && chunk.content) {
               fullThinking += chunk.content
               send({ type: 'thinking', content: chunk.content })
+            } else if (chunk.type === 'retry') {
+              // 限流等待 / 候选切换状态，前端展示重试进度
+              send({
+                type: 'retry',
+                content: chunk.content,
+                attempt: chunk.attempt,
+                maxAttempts: chunk.maxAttempts,
+                delayMs: chunk.delayMs,
+                retryAfter: chunk.retryAfter,
+                reason: chunk.reason,
+                providerName: chunk.providerName,
+                modelId: chunk.modelId,
+              })
             } else if (chunk.type === 'tool_call') {
               // 透传工具调用事件给前端（LLM function calling + 非 built-in 运行时工具调用）
               // callId 用于前端关联「工具开始」（result: undefined）与「工具结果」两个阶段
@@ -227,6 +263,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
               const result = chunk.result as { hitlSnapshotId?: string } | undefined
               hitlSnapshotId = result?.hitlSnapshotId
               if (hitlSnapshotId) {
+                keepCheckpoint = true
                 const snapshot = await getHITLManager().getSnapshot(hitlSnapshotId)
                 if (snapshot) {
                   const checkpoint: StreamSnapshot = {
@@ -237,11 +274,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                     usage: { inputTokens, outputTokens, totalTokens },
                     hitlSnapshotId,
                   }
-                  await db.streamCheckpoint.upsert({
-                    where: { agentId_conversationId: { agentId: conversation.agentId, conversationId: id } },
-                    create: { agentId: conversation.agentId, conversationId: id, snapshot: JSON.stringify(checkpoint) },
-                    update: { snapshot: JSON.stringify(checkpoint) },
-                  })
+                  await persistSnapshot(checkpoint)
                 }
               }
             } else if (chunk.type === 'done') {
@@ -267,35 +300,40 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                 }
               }
             } else if (chunk.type === 'error') {
-              send({ type: 'error', message: chunk.error })
+              keepCheckpoint = true
+              await persistSnapshot(buildFallbackSnapshot()).catch(() => {})
+              send({
+                type: 'error',
+                message: chunk.error,
+                retryable: chunk.retryable,
+                retryAfter: chunk.retryAfter,
+              })
               finish()
               return
             }
           }
         } catch (e) {
           const err = e as Error
-          if (err.name === 'AbortError' || err.message?.includes('abort')) {
+          if (err.name === 'AbortError' || err.message?.includes('abort') || req.signal.aborted) {
             aborted = true
-            const checkpoint: StreamSnapshot = {
-              chatMessages: llmMessages,
-              fullReply,
-              fullThinking,
-              toolTurn: 0,
-              usage: { inputTokens, outputTokens, totalTokens },
-            }
-            await db.streamCheckpoint.upsert({
-              where: { agentId_conversationId: { agentId: conversation.agentId, conversationId: id } },
-              create: { agentId: conversation.agentId, conversationId: id, snapshot: JSON.stringify(checkpoint) },
-              update: { snapshot: JSON.stringify(checkpoint) },
-            }).catch(() => {})
+            keepCheckpoint = true
+            await persistSnapshot(buildFallbackSnapshot()).catch(() => {})
             send({ type: 'error', message: '流式响应被中断，可发送“继续”恢复生成' })
           } else {
-            send({ type: 'error', message: err.message })
+            keepCheckpoint = true
+            await persistSnapshot(buildFallbackSnapshot()).catch(() => {})
+            const info = classifyLlmError(err)
+            send({
+              type: 'error',
+              message: err.message,
+              retryable: info.retryable,
+              retryAfter: info.retryAfterMs ? Math.ceil(info.retryAfterMs / 1000) : undefined,
+            })
           }
           finish()
           return
         } finally {
-          if (!aborted && !hitlSnapshotId) {
+          if (!keepCheckpoint && !aborted && !hitlSnapshotId) {
             // 正常完成：清理检查点
             await db.streamCheckpoint.deleteMany({
               where: { agentId: conversation.agentId, conversationId: id },

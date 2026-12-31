@@ -15,6 +15,14 @@ import {
 import { recordLlmCall } from '@/lib/metrics'
 import { getDecryptedProviderApiKey } from '@/lib/provider-config-cache'
 import type { TaskType } from '@/lib/protocol-stack/types'
+import {
+  LlmRequestError,
+  classifyLlmError,
+  computeRetryDelayMs,
+  getLlmRetryPolicy,
+  parseRetryAfterMs,
+  type LlmErrorInfo,
+} from '@/lib/llm-retry'
 
 // ====================================================
 // 统一模型路由：只使用自定义 OpenAI 兼容服务商。
@@ -168,23 +176,113 @@ function recordModelCallAsync(params: {
 }
 
 function createGatewayLimitError(message: string, code: string, retryAfter?: number) {
-  const error = new Error(message) as Error & { code: string; retryAfter?: number }
+  const error = new Error(message) as Error & {
+    code: string
+    retryAfter?: number
+    retryAfterMs?: number
+    status?: number
+  }
   error.name = 'GatewayLimitError'
   error.code = code
   error.retryAfter = retryAfter
+  error.retryAfterMs = typeof retryAfter === 'number' ? retryAfter * 1000 : undefined
+  error.status = 429
   return error
 }
 
-async function assertGatewayAllowed(agentId: string | undefined, maxTokens?: number) {
-  const decision = await checkGatewayRequest({ agentId, estimatedTokens: maxTokens })
-  if (!decision.allowed) {
-    throw createGatewayLimitError(
-      decision.message || '模型网关请求已被限流',
-      decision.code || 'GATEWAY_RATE_LIMITED',
-      decision.retryAfter
-    )
-  }
+function createAbortError(): Error {
+  const error = new Error('请求已取消')
+  error.name = 'AbortError'
+  return error
 }
+
+function withDeadline(ms: number, signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(ms)
+  if (!signal) return timeout
+  if (signal.aborted) return signal
+  if (typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([timeout, signal])
+  }
+  const controller = new AbortController()
+  const abort = (source: AbortSignal) => controller.abort(source.reason)
+  signal.addEventListener('abort', () => abort(signal), { once: true })
+  timeout.addEventListener('abort', () => abort(timeout), { once: true })
+  return controller.signal
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError())
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(createAbortError())
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/**
+ * 统一解析候选端点：优先智能路由排序结果，未命中时回退到显式模型配置。
+ * 自定义模型请求会优先精确服务商，其次同名模型与其他同任务模型（由 route-engine 提供）。
+ */
+async function resolveExecutionCandidates(
+  model: string,
+  taskType: TaskType
+): Promise<ResolvedProviderEndpoint[]> {
+  const smartRoute = await resolveSmartRouteCandidates({
+    requestedModel: model,
+    taskType,
+  })
+  if (smartRoute.candidates.length > 0) return smartRoute.candidates
+
+  const cfg = await resolveCustomProviderModel(model)
+  if (!cfg) return []
+  return [
+    {
+      routeId: 'direct',
+      providerId: cfg.providerId,
+      providerName: cfg.providerName,
+      baseUrl: cfg.baseUrl,
+      apiKey: cfg.apiKey,
+      modelId: cfg.modelId,
+      taskType,
+      score: 100,
+      healthy: true,
+      reason: 'direct',
+      inputPricePerMillion: 0,
+      outputPricePerMillion: 0,
+    },
+  ]
+}
+
+function candidateLabel(endpoint: ResolvedProviderEndpoint): string {
+  return `${endpoint.providerName || 'custom'}/${endpoint.modelId}`
+}
+
+/** 限流/网络错误时，是否允许换下一个候选端点（鉴权与未知错误也值得换服务商尝试）。 */
+function canFailoverToNextCandidate(info: LlmErrorInfo): boolean {
+  if (info.category === 'aborted') return false
+  // 400/422 多为请求本身问题（上下文过长等），换模型意义不大；404（模型不存在）仍值得换服务商。
+  if (info.category === 'bad_request' && info.status !== 404) return false
+  return true
+}
+
+const GATEWAY_MAX_WAIT_MS = Math.max(
+  0,
+  Number(process.env.LLM_GATEWAY_MAX_WAIT_MS) || 5_000
+)
+const GATEWAY_MAX_ATTEMPTS = Math.max(
+  1,
+  Math.floor(Number(process.env.LLM_GATEWAY_MAX_ATTEMPTS) || 3)
+)
 
 function getCustomModelConfigError(model: string): string {
   if (parseCustomModel(model)) {
@@ -326,7 +424,15 @@ export async function getPlatformModelConfig(model?: string): Promise<PlatformMo
 // OpenAI 兼容接口
 async function callOpenAICompatible(
   messages: Array<ChatMessage>,
-  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string; maxTokens?: number }
+  options: {
+    model: string
+    temperature?: number
+    apiKey: string
+    baseUrl: string
+    provider?: string
+    maxTokens?: number
+    signal?: AbortSignal
+  }
 ): Promise<ChatCompletionResult> {
   const baseUrl = options.baseUrl.replace(/\/$/, '')
   const url = `${baseUrl}/chat/completions`
@@ -348,7 +454,9 @@ async function callOpenAICompatible(
       method: 'POST',
       headers,
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT.LLM_NON_STREAM),
+      signal: options.signal
+        ? withDeadline(TIMEOUT.LLM_NON_STREAM, options.signal)
+        : AbortSignal.timeout(TIMEOUT.LLM_NON_STREAM),
     })
   } catch (fetchError) {
     const err = fetchError as Error
@@ -362,11 +470,19 @@ async function callOpenAICompatible(
     } else if (err.message.includes('ENOTFOUND')) {
       errorMsg = '域名解析失败，请检查网络 DNS 配置'
     }
-    throw new Error(errorMsg)
+    throw new LlmRequestError(errorMsg, {
+      code: err.name === 'AbortError' ? 'ABORTED' : 'NETWORK',
+    })
   }
   if (!res.ok) {
     const txt = await res.text()
-    throw new Error(`${options.provider || options.baseUrl} 调用失败 (${res.status}): ${txt.slice(0, 300)}`)
+    throw new LlmRequestError(
+      `${options.provider || options.baseUrl} 调用失败 (${res.status}): ${txt.slice(0, 300)}`,
+      {
+        status: res.status,
+        retryAfterMs: parseRetryAfterMs(res.headers.get('retry-after')),
+      }
+    )
   }
   const data = await res.json()
   const message = data.choices?.[0]?.message
@@ -393,6 +509,7 @@ export async function chatCompletion(
     maxTokens?: number
     agentId?: string
     taskType?: TaskType
+    signal?: AbortSignal
   } = {}
 ): Promise<ChatCompletionResult> {
   let model = options.model
@@ -406,77 +523,93 @@ export async function chatCompletion(
   }
   const temperature = options.temperature ?? 0.7
   const taskType = options.taskType || inferTaskTypeFromMessages(messages)
-  await assertGatewayAllowed(options.agentId, options.maxTokens)
-  const smartRoute = await resolveSmartRouteCandidates({
-    requestedModel: model,
-    taskType,
-  })
+  const policy = getLlmRetryPolicy()
 
-  let candidates = smartRoute.candidates
-  if (candidates.length === 0) {
-    const cfg = await resolveCustomProviderModel(model)
-    if (!cfg) {
-      throw new Error(getCustomModelConfigError(model))
+  for (let gatewayAttempt = 1; ; gatewayAttempt++) {
+    const decision = await checkGatewayRequest({
+      agentId: options.agentId,
+      estimatedTokens: options.maxTokens,
+    })
+    if (decision.allowed) break
+    const waitMs = Math.max(0, (decision.retryAfter ?? 1) * 1000)
+    if (gatewayAttempt >= GATEWAY_MAX_ATTEMPTS || waitMs > GATEWAY_MAX_WAIT_MS) {
+      throw createGatewayLimitError(
+        decision.message || '模型网关请求已被限流',
+        decision.code || 'GATEWAY_RATE_LIMITED',
+        decision.retryAfter
+      )
     }
-    candidates = [
-      {
-        routeId: 'direct',
-        providerId: cfg.providerId,
-        providerName: cfg.providerName,
-        baseUrl: cfg.baseUrl,
-        apiKey: cfg.apiKey,
-        modelId: cfg.modelId,
-        taskType,
-        score: 100,
-        healthy: true,
-        reason: 'direct',
-        inputPricePerMillion: 0,
-        outputPricePerMillion: 0,
-      },
-    ]
+    await sleep(waitMs, options.signal)
+  }
+
+  const candidates = await resolveExecutionCandidates(model, taskType)
+  if (candidates.length === 0) {
+    throw new Error(getCustomModelConfigError(model))
   }
 
   let lastError: Error | null = null
-  const maxAttempts = Math.min(candidates.length, 2)
   const releaseSlot = acquireGatewaySlot(options.agentId)
   try {
-  for (let i = 0; i < maxAttempts; i++) {
-    const endpoint = candidates[i]
-    const startTime = Date.now()
-    try {
-      const result = await callOpenAICompatible(messages, {
-        model: endpoint.modelId,
-        temperature,
-        apiKey: endpoint.apiKey,
-        baseUrl: endpoint.baseUrl,
-        provider: endpoint.providerName || 'custom',
-        maxTokens: options.maxTokens,
-      })
-      recordModelCallAsync({
-        agentId: options.agentId,
-        endpoint,
-        taskType,
-        inputTokens: result.inputTokens,
-        outputTokens: result.outputTokens,
-        latencyMs: Date.now() - startTime,
-        success: true,
-      })
-      return result
-    } catch (err) {
-      lastError = err as Error
-      recordModelCallAsync({
-        agentId: options.agentId,
-        endpoint,
-        taskType,
-        inputTokens: 0,
-        outputTokens: 0,
-        latencyMs: Date.now() - startTime,
-        success: false,
-        errorMessage: lastError.message,
-      })
+    const routeLimit = Math.min(candidates.length, Math.max(1, policy.maxRouteAttempts))
+    outer: for (let candidateIndex = 0; candidateIndex < routeLimit; candidateIndex++) {
+      const endpoint = candidates[candidateIndex]
+      const hasNextCandidate = candidateIndex < routeLimit - 1
+      for (let attempt = 1; attempt <= policy.maxAttemptsPerCandidate; attempt++) {
+        const startTime = Date.now()
+        try {
+          const result = await callOpenAICompatible(messages, {
+            model: endpoint.modelId,
+            temperature,
+            apiKey: endpoint.apiKey,
+            baseUrl: endpoint.baseUrl,
+            provider: endpoint.providerName || 'custom',
+            maxTokens: options.maxTokens,
+            signal: options.signal,
+          })
+          recordModelCallAsync({
+            agentId: options.agentId,
+            endpoint,
+            taskType,
+            inputTokens: result.inputTokens,
+            outputTokens: result.outputTokens,
+            latencyMs: Date.now() - startTime,
+            success: true,
+          })
+          return result
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error(String(err))
+          recordModelCallAsync({
+            agentId: options.agentId,
+            endpoint,
+            taskType,
+            inputTokens: 0,
+            outputTokens: 0,
+            latencyMs: Date.now() - startTime,
+            success: false,
+            errorMessage: lastError.message,
+          })
+          const info = classifyLlmError(lastError)
+          if (options.signal?.aborted || info.category === 'aborted') throw lastError
+          // 429 限流：还有别的候选时立即切换，避免卡在单一限流通道上。
+          if (info.category === 'rate_limit' && hasNextCandidate) continue outer
+          const canRetrySame =
+            info.retryable &&
+            attempt < policy.maxAttemptsPerCandidate &&
+            !(
+              info.retryAfterMs !== undefined &&
+              info.retryAfterMs > policy.maxDelayMs &&
+              hasNextCandidate
+            )
+          if (canRetrySame) {
+            await sleep(computeRetryDelayMs(attempt, info.retryAfterMs, policy), options.signal)
+            continue
+          }
+          if (hasNextCandidate && canFailoverToNextCandidate(info)) continue outer
+          throw lastError
+        }
+      }
     }
-  }
-  throw lastError || new Error(getCustomModelConfigError(model))
+    throw lastError ?? new Error(getCustomModelConfigError(model))
   } finally {
     releaseSlot()
   }
@@ -488,7 +621,15 @@ export async function chatCompletion(
 // 最后 yield 一个 { type: 'done', usage } 事件携带 token 统计
 // ====================================================
 export interface StreamChunk {
-  type: 'token' | 'thinking' | 'done' | 'error' | 'tool_call' | 'tool_progress' | 'hitl_approval_required'
+  type:
+    | 'token'
+    | 'thinking'
+    | 'done'
+    | 'error'
+    | 'retry'
+    | 'tool_call'
+    | 'tool_progress'
+    | 'hitl_approval_required'
   content?: string
   usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
   error?: string
@@ -497,12 +638,30 @@ export interface StreamChunk {
   args?: Record<string, unknown>
   result?: unknown
   callId?: string
+  // 重试/失败元信息（供前端展示限流倒计时与路由切换状态）
+  retryable?: boolean
+  retryAfter?: number
+  attempt?: number
+  maxAttempts?: number
+  delayMs?: number
+  reason?: string
+  providerName?: string
+  modelId?: string
 }
 
 // OpenAI 兼容接口的流式实现（适用于所有 OPENAI_COMPATIBLE_PROVIDERS + ZAI + custom）
 async function* streamOpenAICompatible(
   messages: Array<ChatMessage>,
-  options: { model: string; temperature?: number; apiKey: string; baseUrl: string; provider?: string; tools?: OpenAITool[]; maxTokens?: number }
+  options: {
+    model: string
+    temperature?: number
+    apiKey: string
+    baseUrl: string
+    provider?: string
+    tools?: OpenAITool[]
+    maxTokens?: number
+    signal?: AbortSignal
+  }
 ): AsyncGenerator<StreamChunk> {
   const baseUrl = options.baseUrl.replace(/\/$/, '')
   const url = `${baseUrl}/chat/completions`
@@ -542,7 +701,9 @@ async function* streamOpenAICompatible(
         Authorization: `Bearer ${options.apiKey}`,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT.LLM_STREAM),
+      signal: options.signal
+        ? withDeadline(TIMEOUT.LLM_STREAM, options.signal)
+        : AbortSignal.timeout(TIMEOUT.LLM_STREAM),
     })
   } catch (fetchError) {
     const err = fetchError as Error
@@ -556,12 +717,19 @@ async function* streamOpenAICompatible(
     } else if (err.message.includes('ENOTFOUND')) {
       errorMsg = '域名解析失败，请检查网络 DNS 配置'
     }
-    yield { type: 'error', error: errorMsg }
-    return
+    throw new LlmRequestError(errorMsg, {
+      code: err.name === 'AbortError' ? 'ABORTED' : 'NETWORK',
+    })
   }
   if (!res.ok) {
     const txt = await res.text()
-    throw new Error(`${options.provider || options.baseUrl} 流式调用失败 (${res.status}): ${txt.slice(0, 300)}`)
+    throw new LlmRequestError(
+      `${options.provider || options.baseUrl} 流式调用失败 (${res.status}): ${txt.slice(0, 300)}`,
+      {
+        status: res.status,
+        retryAfterMs: parseRetryAfterMs(res.headers.get('retry-after')),
+      }
+    )
   }
   if (!res.body) throw new Error('响应无 body')
 
@@ -917,6 +1085,7 @@ export async function* streamChatCompletion(
     maxTokens?: number
     agentId?: string
     taskType?: TaskType
+    signal?: AbortSignal
   } = {}
 ): AsyncGenerator<StreamChunk> {
   let model = options.model
@@ -931,127 +1100,177 @@ export async function* streamChatCompletion(
   }
   const temperature = options.temperature ?? 0.7
   const taskType = options.taskType || inferTaskTypeFromMessages(messages)
-  const gatewayDecision = await checkGatewayRequest({
-    agentId: options.agentId,
-    estimatedTokens: options.maxTokens,
-  })
-  if (!gatewayDecision.allowed) {
-    yield { type: 'error', error: gatewayDecision.message || '模型网关请求已被限流' }
-    return
-  }
-  const releaseSlot = acquireGatewaySlot(options.agentId)
-  try {
-  const smartRoute = await resolveSmartRouteCandidates({
-    requestedModel: model,
-    taskType,
-  })
 
-  let candidates = smartRoute.candidates
-  if (candidates.length === 0) {
-    const cfg = await resolveCustomProviderModel(model)
-    if (!cfg) {
-      yield { type: 'error', error: getCustomModelConfigError(model) }
+  // 网关限流：短等待内自动重试，超过等待上限则把 retryAfter 透传给前端倒计时。
+  for (let gatewayAttempt = 1; ; gatewayAttempt++) {
+    const gatewayDecision = await checkGatewayRequest({
+      agentId: options.agentId,
+      estimatedTokens: options.maxTokens,
+    })
+    if (gatewayDecision.allowed) break
+    const retryAfter = gatewayDecision.retryAfter ?? 1
+    const waitMs = retryAfter * 1000
+    const canWait = gatewayAttempt < GATEWAY_MAX_ATTEMPTS && waitMs <= GATEWAY_MAX_WAIT_MS
+    if (!canWait) {
+      yield {
+        type: 'error',
+        error: gatewayDecision.message || '模型网关请求已被限流',
+        retryable: true,
+        retryAfter,
+        reason: gatewayDecision.code,
+      }
       return
     }
-    candidates = [
-      {
-        routeId: 'direct',
-        providerId: cfg.providerId,
-        providerName: cfg.providerName,
-        baseUrl: cfg.baseUrl,
-        apiKey: cfg.apiKey,
-        modelId: cfg.modelId,
-        taskType,
-        score: 100,
-        healthy: true,
-        reason: 'direct',
-        inputPricePerMillion: 0,
-        outputPricePerMillion: 0,
-      },
-    ]
+    yield {
+      type: 'retry',
+      content: `模型网关繁忙，${retryAfter} 秒后重试（${gatewayAttempt}/${GATEWAY_MAX_ATTEMPTS}）`,
+      attempt: gatewayAttempt,
+      maxAttempts: GATEWAY_MAX_ATTEMPTS,
+      delayMs: waitMs,
+      retryAfter,
+      reason: gatewayDecision.code,
+    }
+    await sleep(waitMs, options.signal)
   }
 
-  const maxAttempts = Math.min(candidates.length, 2)
-  let lastError: Error | null = null
-  let lastErrorMsg = ''
+  const candidates = await resolveExecutionCandidates(model, taskType)
+  if (candidates.length === 0) {
+    yield { type: 'error', error: getCustomModelConfigError(model), retryable: false }
+    return
+  }
 
-  for (let i = 0; i < maxAttempts; i++) {
-    const endpoint = candidates[i]
-    const startTime = Date.now()
-    let inputTokens = 0
-    let outputTokens = 0
-    let emittedContent = false
-    let hasError = false
-    let errorMsg = ''
+  const policy = getLlmRetryPolicy()
+  const releaseSlot = acquireGatewaySlot(options.agentId)
+  try {
+    const routeLimit = Math.min(candidates.length, Math.max(1, policy.maxRouteAttempts))
+    let lastError: Error | null = null
+    outer: for (let candidateIndex = 0; candidateIndex < routeLimit; candidateIndex++) {
+      const endpoint = candidates[candidateIndex]
+      const hasNextCandidate = candidateIndex < routeLimit - 1
+      const label = candidateLabel(endpoint)
+      for (let attempt = 1; attempt <= policy.maxAttemptsPerCandidate; attempt++) {
+        const startTime = Date.now()
+        let inputTokens = 0
+        let outputTokens = 0
+        let emittedContent = false
+        try {
+          for await (const chunk of streamOpenAICompatible(messages, {
+            model: endpoint.modelId,
+            temperature,
+            apiKey: endpoint.apiKey,
+            baseUrl: endpoint.baseUrl,
+            provider: endpoint.providerName || 'custom',
+            tools: options.tools,
+            maxTokens: options.maxTokens,
+            signal: options.signal,
+          })) {
+            if (chunk.type === 'token' || chunk.type === 'thinking' || chunk.type === 'tool_call') {
+              emittedContent = true
+              yield chunk
+            } else if (chunk.type === 'done') {
+              if (chunk.usage) {
+                inputTokens = chunk.usage.inputTokens
+                outputTokens = chunk.usage.outputTokens
+              }
+              yield chunk
+            } else {
+              yield chunk
+            }
+          }
+          recordModelCallAsync({
+            agentId: options.agentId,
+            endpoint,
+            taskType,
+            inputTokens,
+            outputTokens,
+            latencyMs: Date.now() - startTime,
+            success: true,
+          })
+          return
+        } catch (err) {
+          const error = err instanceof Error ? err : new Error(String(err))
+          lastError = error
+          recordModelCallAsync({
+            agentId: options.agentId,
+            endpoint,
+            taskType,
+            inputTokens,
+            outputTokens: outputTokens,
+            latencyMs: Date.now() - startTime,
+            success: false,
+            errorMessage: error.message,
+          })
+          // 用户取消：直接向上抛，由路由层保存断点。
+          if (options.signal?.aborted || error.name === 'AbortError') throw error
+          // 已向客户端输出内容后不再切换/重试，避免重复 token。
+          if (emittedContent) throw error
 
-    try {
-      for await (const chunk of streamOpenAICompatible(messages, {
-        model: endpoint.modelId,
-        temperature,
-        apiKey: endpoint.apiKey,
-        baseUrl: endpoint.baseUrl,
-        provider: endpoint.providerName || 'custom',
-        tools: options.tools,
-        maxTokens: options.maxTokens,
-      })) {
-        if (chunk.type === 'token' || chunk.type === 'thinking' || chunk.type === 'tool_call') {
-          emittedContent = true
-          yield chunk
-        } else if (chunk.type === 'done') {
-          if (chunk.usage) {
-            inputTokens = chunk.usage.inputTokens
-            outputTokens = chunk.usage.outputTokens
+          const info = classifyLlmError(error)
+          if (info.category === 'rate_limit' && hasNextCandidate) {
+            yield {
+              type: 'retry',
+              content: `模型 ${label} 触发限流，切换到下一个候选通道`,
+              attempt,
+              maxAttempts: policy.maxAttemptsPerCandidate,
+              delayMs: 0,
+              reason: info.category,
+              providerName: endpoint.providerName,
+              modelId: endpoint.modelId,
+              retryAfter: info.retryAfterMs ? Math.ceil(info.retryAfterMs / 1000) : undefined,
+            }
+            continue outer
           }
-          yield chunk
-        } else if (chunk.type === 'error') {
-          hasError = true
-          errorMsg = chunk.error || 'stream error'
-          lastErrorMsg = errorMsg
-          if (!emittedContent && i < maxAttempts - 1) {
-            break
+          if (info.retryable) {
+            const longRateLimit = info.retryAfterMs !== undefined && info.retryAfterMs > policy.maxDelayMs
+            if (attempt < policy.maxAttemptsPerCandidate && !(longRateLimit && hasNextCandidate)) {
+              const delayMs = computeRetryDelayMs(attempt, info.retryAfterMs, policy)
+              yield {
+                type: 'retry',
+                content: `模型 ${label} 暂时不可用（${info.category}），${Math.max(1, Math.ceil(delayMs / 1000))} 秒后重试`,
+                attempt,
+                maxAttempts: policy.maxAttemptsPerCandidate,
+                delayMs,
+                retryAfter: Math.ceil(delayMs / 1000),
+                reason: info.category,
+                providerName: endpoint.providerName,
+                modelId: endpoint.modelId,
+              }
+              await sleep(delayMs, options.signal)
+              continue
+            }
+            if (hasNextCandidate) {
+              yield {
+                type: 'retry',
+                content: `模型 ${label} 不可用（${info.category}），切换到下一个候选通道`,
+                attempt,
+                maxAttempts: policy.maxAttemptsPerCandidate,
+                delayMs: 0,
+                reason: info.category,
+                providerName: endpoint.providerName,
+                modelId: endpoint.modelId,
+              }
+              continue outer
+            }
+            throw error
           }
-          yield chunk
-        } else {
-          yield chunk
+          if (hasNextCandidate && canFailoverToNextCandidate(info)) {
+            yield {
+              type: 'retry',
+              content: `模型 ${label} 调用失败（${info.category}），尝试其他候选通道`,
+              attempt,
+              maxAttempts: policy.maxAttemptsPerCandidate,
+              delayMs: 0,
+              reason: info.category,
+              providerName: endpoint.providerName,
+              modelId: endpoint.modelId,
+            }
+            continue outer
+          }
+          throw error
         }
       }
-
-      recordModelCallAsync({
-        agentId: options.agentId,
-        endpoint,
-        taskType,
-        inputTokens,
-        outputTokens,
-        latencyMs: Date.now() - startTime,
-        success: !hasError,
-        errorMessage: errorMsg,
-      })
-
-      if (!hasError || emittedContent || i === maxAttempts - 1) {
-        return
-      }
-    } catch (err) {
-      const message = (err as Error).message
-      lastError = err as Error
-      lastErrorMsg = message
-      recordModelCallAsync({
-        agentId: options.agentId,
-        endpoint,
-        taskType,
-        inputTokens: 0,
-        outputTokens: 0,
-        latencyMs: Date.now() - startTime,
-        success: false,
-        errorMessage: message,
-      })
-      if (emittedContent || i === maxAttempts - 1) {
-        throw err
-      }
     }
-  }
-
-  if (lastError) throw lastError
-  if (lastErrorMsg) yield { type: 'error', error: lastErrorMsg }
+    throw lastError ?? new Error(getCustomModelConfigError(model))
   } finally {
     releaseSlot()
   }

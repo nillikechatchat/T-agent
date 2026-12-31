@@ -203,7 +203,6 @@ export function ChatInput({
             : `向 ${currentAgent?.name ?? '助手'} 发送消息…  @提及工作流  /快捷指令  (Enter 发送)`
           }
           rows={2}
-          disabled={sending}
           aria-label="消息输入框"
           className="min-h-[56px] max-h-32 resize-none pr-20 sm:pr-28 text-sm"
         />

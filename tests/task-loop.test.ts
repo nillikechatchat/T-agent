@@ -52,13 +52,13 @@ describe('task loop runtime', () => {
     hermesChat.mockResolvedValue({ reply: '已完成', totalTokens: 12 })
 
     const id = await createTaskLoop({
-      agentId: 'agent-1', initialInput: '完成任务', maxTurns: 99, createdBy: 'user-1',
+      agentId: 'agent-1', initialInput: '完成任务', maxTurns: 999, createdBy: 'user-1',
     })
     await startTaskLoop(id)
     await flushLoop()
 
     expect(db.taskLoop.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ maxTurns: 20, createdBy: 'user-1' }),
+      data: expect.objectContaining({ maxTurns: 100, createdBy: 'user-1' }),
     })
     expect(hermesChat).toHaveBeenCalledWith(
       [{ role: 'user', content: '完成任务' }],
@@ -71,7 +71,7 @@ describe('task loop runtime', () => {
 
   it('marks execution failures as failed instead of leaving the loop running', async () => {
     vi.mocked(db.taskLoop.findUnique).mockResolvedValue(loop() as never)
-    hermesChat.mockRejectedValue(new Error('model unavailable'))
+    hermesChat.mockRejectedValue(new Error('invalid api key'))
 
     await startTaskLoop('loop-1')
     await flushLoop()
@@ -79,9 +79,30 @@ describe('task loop runtime', () => {
     expect(db.taskLoop.update).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         status: 'failed',
-        result: expect.stringContaining('model unavailable'),
+        result: expect.stringContaining('invalid api key'),
       }),
     }))
+  })
+
+  it('pauses retryable model failures and preserves progress for resume', async () => {
+    vi.mocked(db.taskLoop.findUnique).mockResolvedValue(loop({ currentTurn: 1, result: '已完成第一步' }) as never)
+    hermesChat.mockRejectedValue(new Error('429 rate limit exceeded'))
+
+    await startTaskLoop('loop-1')
+    await flushLoop()
+
+    expect(db.taskLoop.update).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'paused',
+        currentTurn: 1,
+        completedAt: null,
+        result: expect.stringContaining('可恢复'),
+      }),
+    }))
+    expect(hermesChat).toHaveBeenCalledWith(
+      [{ role: 'user', content: '已完成第一步' }],
+      expect.objectContaining({ agentId: 'agent-1' }),
+    )
   })
 
   it('checks owner, administrator and linked-conversation access', async () => {
@@ -106,7 +127,7 @@ describe('task loop runtime', () => {
     await expect(recoverInterruptedTaskLoops()).resolves.toBe(2)
     expect(db.taskLoop.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
       where: { status: 'running' },
-      data: expect.objectContaining({ status: 'failed' }),
+      data: expect.objectContaining({ status: 'paused', completedAt: null }),
     }))
   })
 })

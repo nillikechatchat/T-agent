@@ -1,9 +1,13 @@
 import { db } from '@/lib/db'
 import { createNamedLogger } from '@/lib/logger'
+import { classifyLlmError } from '@/lib/llm-retry'
 
 const logger = createNamedLogger('task-loop')
 
 export type TaskLoopStatus = 'idle' | 'running' | 'paused' | 'aborted' | 'completed' | 'failed'
+
+// 任务循环单次启动的最多轮次上限（长任务可分段续跑，不再被 20 轮硬截断）
+export const MAX_TASK_LOOP_TURNS = 100
 
 type LoopRuntime = {
   abort: boolean
@@ -72,7 +76,7 @@ export async function createTaskLoop(options: {
   maxTurns?: number
   createdBy: string
 }): Promise<string> {
-  const maxTurns = Math.min(20, Math.max(1, Math.floor(options.maxTurns ?? 10)))
+  const maxTurns = Math.min(MAX_TASK_LOOP_TURNS, Math.max(1, Math.floor(options.maxTurns ?? 10)))
   const record = await db.taskLoop.create({
     data: {
       agentId: options.agentId,
@@ -114,10 +118,13 @@ async function executeLoop(id: string, runtime: LoopRuntime): Promise<void> {
   const loop = await findLoop(id)
   if (!loop) return
   const { hermesChat } = await import('@/lib/hermes')
-  const maxTurns = Math.min(20, Math.max(1, loop.maxTurns))
-  const turnOffset = runtime.resumedInput ? loop.currentTurn : 0
+  const maxTurns = Math.min(MAX_TASK_LOOP_TURNS, Math.max(1, loop.maxTurns))
+  // 续跑（重启后 paused / 手动恢复）从持久化的当前轮次继续推进。
+  const turnOffset = loop.currentTurn
   const turnLimit = turnOffset + maxTurns
-  let currentInput = runtime.resumedInput || loop.initialInput
+  let currentInput =
+    runtime.resumedInput ||
+    (loop.currentTurn > 0 && loop.result.trim() ? loop.result : loop.initialInput)
   let currentTurn = loop.currentTurn
   let finalResult = loop.result
 
@@ -135,6 +142,7 @@ async function executeLoop(id: string, runtime: LoopRuntime): Promise<void> {
           conversationId: loop.conversationId || undefined,
           userId: loop.createdBy || undefined,
           tokenScope: 'subagent',
+          throwOnError: true,
         },
       )
       currentTurn += 1
@@ -179,14 +187,23 @@ async function executeLoop(id: string, runtime: LoopRuntime): Promise<void> {
       },
     })
   } catch (error) {
-    logger.error('任务循环执行失败', { loopId: id, error: (error as Error).message })
+    const err = error as Error
+    const info = classifyLlmError(err)
+    const recoverable = info.retryable
+    const status = recoverable ? 'paused' : 'failed'
+    logger.error('任务循环执行失败', {
+      loopId: id,
+      error: err.message,
+      category: info.category,
+      recoverable,
+    })
     await db.taskLoop.update({
       where: { id },
       data: {
-        status: 'failed',
+        status,
         currentTurn,
-        result: `${finalResult}\n\n[循环执行失败] ${(error as Error).message}`.slice(-30_000),
-        completedAt: new Date(),
+        result: `${finalResult}\n\n${recoverable ? '[循环已暂停，可恢复]' : '[循环执行失败]'} ${err.message}`.slice(-30_000),
+        completedAt: recoverable ? null : new Date(),
       },
     }).catch(() => {})
   }
@@ -277,9 +294,8 @@ export async function recoverInterruptedTaskLoops(): Promise<number> {
   const result = await db.taskLoop.updateMany({
     where: { status: 'running' },
     data: {
-      status: 'failed',
-      result: '[服务重启] 任务循环执行中断，请查看已有结果后重新创建循环。',
-      completedAt: new Date(),
+      status: 'paused',
+      completedAt: null,
     },
   })
   return result.count

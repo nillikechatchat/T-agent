@@ -1251,6 +1251,19 @@ function TaskLoopsTab() {
     }
   }
 
+  const handleResume = async (loop: TaskLoop) => {
+    setActioning(loop.id)
+    try {
+      await api(`/api/task-loops/${loop.id}/resume`, { method: 'POST' })
+      toast.success('任务循环已从断点继续')
+      load()
+    } catch (e) {
+      toast.error('恢复失败', { description: (e as Error).message })
+    } finally {
+      setActioning(null)
+    }
+  }
+
   const statusBadge = (status: string) => {
     const map: Record<string, { label: string; class: string }> = {
       running: { label: '运行中', class: 'bg-cyan-500/15 text-cyan-600 dark:text-cyan-400' },
@@ -1276,7 +1289,7 @@ function TaskLoopsTab() {
               任务循环（TaskLoops）
               <Badge variant="outline" className="h-5 text-[10px] font-normal">{loops.length} 个</Badge>
             </CardTitle>
-            <CardDescription className="text-xs mt-1">管理智能体的多轮任务循环，支持 Follow Up、Steer 与终止</CardDescription>
+            <CardDescription className="text-xs mt-1">管理智能体的多轮任务循环，支持 Follow Up、Steer、断点恢复与终止</CardDescription>
           </div>
           <Button size="sm" onClick={() => setCreateOpen(true)} className="h-8 text-xs gap-1.5">
             <Plus className="h-3.5 w-3.5" />
@@ -1320,6 +1333,19 @@ function TaskLoopsTab() {
                   <TableCell className="text-center tabular-nums text-sm text-muted-foreground">{l.maxTurns ?? '—'}</TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1">
+                      {['paused', 'failed', 'idle'].includes(l.status) && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 text-[11px] gap-1 text-emerald-600 hover:text-emerald-700"
+                          onClick={() => handleResume(l)}
+                          disabled={actioning === l.id}
+                          title="从断点继续执行"
+                        >
+                          {actioning === l.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                          继续
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { consumeSse, parseSseJson } from '@/lib/sse-client'
 import { useAppStore } from '@/lib/store'
 import { getAgentTypeInfo } from '@/lib/agents'
 import { Button } from '@/components/ui/button'
@@ -77,6 +78,13 @@ interface ChatStreamEvent {
   tokens?: number
   truncated?: boolean
   message?: string
+  retryable?: boolean
+  retryAfter?: number
+  attempt?: number
+  maxAttempts?: number
+  providerName?: string
+  modelId?: string
+  reason?: string
 }
 
 function upsertToolCall(
@@ -98,6 +106,8 @@ export function ChatView() {
     setSelectedAgentId,
     selectedConversationId,
     setSelectedConversationId,
+    pendingChatPrompt,
+    setPendingChatPrompt,
     setView,
   } = useAppStore()
 
@@ -168,6 +178,7 @@ export function ChatView() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const skipNextConversationLoadRef = useRef<string | null>(null)
 
   // 当前选中的智能体（store 优先，否则取第一个）
   const currentAgent = useMemo(() => {
@@ -285,7 +296,11 @@ export function ChatView() {
     }
     setSending(false)
     if (selectedConversationId) {
-      loadConversation(selectedConversationId)
+      if (skipNextConversationLoadRef.current === selectedConversationId) {
+        skipNextConversationLoadRef.current = null
+      } else {
+        loadConversation(selectedConversationId)
+      }
     } else {
       setCurrentConv(null)
       setMessages([])
@@ -392,12 +407,10 @@ export function ChatView() {
   }
 
   // 发送消息
-  const handleSend = async (overrideContent?: string, overrideConvId?: string) => {
+  const handleSend = async (overrideContent?: string, overrideConvId?: string, attempt = 0) => {
     let content = (overrideContent ?? input).trim()
-    const conv = overrideConvId
-      ? conversations.find((c) => c.id === overrideConvId)
-      : currentConv
-    if (!content || !conv || sending) return
+    const convId = overrideConvId ?? currentConv?.id
+    if (!content || !convId || sending) return
 
     // 追加上传文件内容
     if (uploadedFile) {
@@ -432,7 +445,7 @@ export function ChatView() {
     try {
       // 使用流式接口（SSE）
       abortRef.current = new AbortController()
-      const res = await fetch(`/api/conversations/${conv.id}/messages/stream`, {
+      const res = await fetch(`/api/conversations/${convId}/messages/stream`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -442,13 +455,30 @@ export function ChatView() {
       })
 
       if (!res.ok) {
-        const errorBody = await res.json().catch(() => null) as { error?: string } | null
+        const errorBody = await res.json().catch(() => null) as {
+          error?: string
+          retryAfter?: number
+        } | null
+        const retryAfterSeconds = Number(res.headers.get('Retry-After')) || Number(errorBody?.retryAfter) || 0
+        // 429 限流：短等待内自动重试（最多 2 次），保留占位消息并展示倒计时。
+        if (res.status === 429 && attempt < 2 && retryAfterSeconds > 0 && retryAfterSeconds <= 30) {
+          setMessages((prev) => prev.map((m) =>
+            m.id === optimisticAssistant.id
+              ? { ...m, content: `⏳ 请求过于频繁，${retryAfterSeconds} 秒后自动重试…`, isStreaming: true }
+              : m
+          ))
+          toast.info('触发限流，等待后自动重试', { description: `${retryAfterSeconds} 秒后重试（第 ${attempt + 1} 次）` })
+          const retryContent = content
+          const retryConversationId = convId
+          setTimeout(() => {
+            setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id && m.id !== optimisticAssistant.id))
+            void handleSendRef.current?.(retryContent, retryConversationId, attempt + 1)
+          }, retryAfterSeconds * 1000)
+          return
+        }
         throw new Error(errorBody?.error || `HTTP ${res.status}`)
       }
 
-      const reader = res.body!.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
       const assistantId = optimisticAssistant.id
 
       const applyStreamEvent = (json: ChatStreamEvent) => {
@@ -476,6 +506,9 @@ export function ChatView() {
               ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], toolCall) }
               : m
           ))
+        } else if (json.type === 'retry') {
+          const prefix = json.attempt && json.maxAttempts ? `（${json.attempt}/${json.maxAttempts}）` : ''
+          toast.info('智能路由重试中', { description: `${json.content || json.message || '正在重试'}${prefix}` })
         } else if (json.type === 'done') {
           setMessages((prev) => prev.map((m) =>
             m.id === assistantId
@@ -489,6 +522,19 @@ export function ChatView() {
           ))
         } else if (json.type === 'error') {
           const message = json.message || '未知错误'
+          const waitSeconds = Number(json.retryAfter) || (json.retryable ? 3 : 0)
+          if (json.retryable && waitSeconds > 0 && waitSeconds <= 30 && attempt < 2) {
+            setMessages((prev) => prev.map((m) =>
+              m.id === assistantId
+                ? { ...m, content: `⏳ ${message}，${waitSeconds} 秒后自动继续…`, isStreaming: true }
+                : m
+            ))
+            toast.info('模型服务受限，等待后自动继续', { description: `${waitSeconds} 秒后恢复执行` })
+            setTimeout(() => {
+              void handleSendRef.current?.('继续', convId, attempt + 1)
+            }, waitSeconds * 1000)
+            return
+          }
           setMessages((prev) => prev.map((m) =>
             m.id === assistantId
               ? { ...m, content: `抱歉，出错了：${message}`, isStreaming: false }
@@ -498,34 +544,13 @@ export function ChatView() {
         }
       }
 
-      const processSseBlock = (block: string) => {
-        const data = block
-          .split('\n')
-          .filter((line) => line.startsWith('data:'))
-          .map((line) => line.slice(5).trim())
-          .join('\n')
-        if (!data) return
-        try {
-          applyStreamEvent(JSON.parse(data) as ChatStreamEvent)
-        } catch {
-          // 忽略不完整或非 JSON 的 SSE 片段
-        }
-      }
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const events = buffer.split('\n\n')
-        buffer = events.pop() || ''
-        for (const evt of events) processSseBlock(evt)
-      }
+      await consumeSse(res, (data) => {
+        const event = parseSseJson<ChatStreamEvent>(data)
+        if (event) applyStreamEvent(event)
+      })
 
       // 兜底：确保所有消息的 isStreaming 状态被重置
       setMessages(prev => prev.map(m => m.isStreaming ? { ...m, isStreaming: false } : m))
-
-      // while 循环结束后，flush 残留 buffer（最后未以 \n\n 结尾的事件）
-      if (buffer.trim()) processSseBlock(buffer)
 
       // 刷新会话列表
       if (currentAgent) {
@@ -559,6 +584,51 @@ export function ChatView() {
       handleSendRef.current(message.content, currentConv.id)
     }
   }, [currentConv])
+  const handleRegenerateMessage = useCallback((message: Message) => {
+    if (!currentConv?.id) return
+    // 截断消息直接续写；其余情况重发最近一条用户消息
+    if (message.truncated) {
+      void handleSendRef.current('继续', currentConv.id)
+      return
+    }
+    const index = messages.findIndex((item) => item.id === message.id)
+    for (let i = index - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        void handleSendRef.current(messages[i].content, currentConv.id)
+        return
+      }
+    }
+  }, [currentConv, messages])
+
+  // 从 Personal Agent 等视图携带一次提示词跳转过来：自动新建会话并立即执行。
+  const pendingPromptStartedRef = useRef(false)
+  useEffect(() => {
+    if (!pendingChatPrompt || pendingPromptStartedRef.current) return
+    if (!currentAgent || sending) return
+    pendingPromptStartedRef.current = true
+    const prompt = pendingChatPrompt
+    setPendingChatPrompt(null)
+    void (async () => {
+      try {
+        const res = await api<{ conversation: Conversation }>('/api/conversations', {
+          method: 'POST',
+          body: JSON.stringify({ agentId: currentAgent.id }),
+        })
+        const conv = res.conversation
+        skipNextConversationLoadRef.current = conv.id
+        setConversations((prev) => [conv, ...prev])
+        setCurrentConv(conv)
+        setMessages([])
+        setSelectedConversationId(conv.id)
+        setTimeout(() => {
+          void handleSendRef.current?.(prompt, conv.id)
+        }, 0)
+      } catch (e) {
+        pendingPromptStartedRef.current = false
+        toast.error('创建会话失败', { description: (e as Error).message })
+      }
+    })()
+  }, [pendingChatPrompt, currentAgent, sending, setPendingChatPrompt, setSelectedConversationId])
 
   const handleHITLDecision = useCallback(async (
     snapshotId: string,
@@ -936,169 +1006,106 @@ export function ChatView() {
 
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
 
-      const reader = res.body!.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      // 同步 groupMessages 到 ref 的辅助函数（每次 setGroupMessages 后调用）
-      const syncRef = () => setGroupMessages((prev) => { groupMessagesRef = prev; return prev })
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const events = buffer.split('\n\n')
-        buffer = events.pop() || ''
-        for (const evt of events) {
-          const line = evt.trim()
-          if (!line.startsWith('data:')) continue
-          const data = line.slice(5).trim()
-          try {
-            const json = JSON.parse(data)
-            if (json.type === 'agent_start') {
-              // 创建新的流式占位消息
-              currentAgentMsgId = `tmp-g-agent-${json.agentId}-${Date.now()}`
-              const placeholder: GroupMessage = {
-                id: currentAgentMsgId,
-                groupConversationId: selectedGroupConvId,
-                role: 'assistant',
-                content: '',
-                thinking: '',
-                agentId: json.agentId,
-                agentName: json.agentName,
-                tokens: 0,
-                createdAt: new Date().toISOString(),
-                isStreaming: true,
-              }
-              setGroupMessages((prev) => {
-                const next = [...prev, placeholder]
-                groupMessagesRef = next
-                return next
-              })
-            } else if (json.type === 'thinking') {
-              // 追加思考内容到当前流式消息（优先按 agentId 定位）
-              const targetId = resolveTargetMsgId(json.agentId)
-              if (targetId) {
-                setGroupMessages((prev) => {
-                  const next = prev.map((m) =>
-                    m.id === targetId ? { ...m, thinking: (m.thinking || '') + json.content } : m
-                  )
-                  groupMessagesRef = next
-                  return next
-                })
-              }
-            } else if (json.type === 'token') {
-              // 追加回复内容到当前流式消息（优先按 agentId 定位）
-              const targetId = resolveTargetMsgId(json.agentId)
-              if (targetId) {
-                setGroupMessages((prev) => {
-                  const next = prev.map((m) =>
-                    m.id === targetId ? { ...m, content: m.content + json.content } : m
-                  )
-                  groupMessagesRef = next
-                  return next
-                })
-              }
-            } else if (json.type === 'tool_call') {
-              // 工具调用：增量更新（有 callId 时关联开始/结果两个阶段）
-              const targetId = resolveTargetMsgId(json.agentId)
-              if (targetId) {
-                setGroupMessages((prev) => {
-                  const next = prev.map((m) =>
-                    m.id === targetId
-                      ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
-                      : m
-                  )
-                  groupMessagesRef = next
-                  return next
-                })
-              }
-            } else if (json.type === 'agent_done') {
-              // 单个智能体回复完成：标记为非流式，更新 tokens
-              const targetId = resolveTargetMsgId(json.agentId)
-              if (targetId) {
-                setGroupMessages((prev) => {
-                  const next = prev.map((m) =>
-                    m.id === targetId ? { ...m, isStreaming: false, tokens: json.tokens ?? 0 } : m
-                  )
-                  groupMessagesRef = next
-                  return next
-                })
-              }
-              if (currentAgentMsgId === targetId) currentAgentMsgId = null
-            } else if (json.type === 'done') {
-              // 全部完成
-              totalAgents = json.totalAgents ?? 0
-              successAgents = json.successAgents ?? 0
-            } else if (json.type === 'error') {
-              // 错误：标记当前流式消息为完成并显示错误
-              const targetId = resolveTargetMsgId(json.agentId)
-              if (targetId) {
-                setGroupMessages((prev) => {
-                  const next = prev.map((m) =>
-                    m.id === targetId
-                      ? { ...m, content: m.content || `抱歉，出错了：${json.message}`, isStreaming: false }
-                      : m
-                  )
-                  groupMessagesRef = next
-                  return next
-                })
-                if (currentAgentMsgId === targetId) currentAgentMsgId = null
-              }
-              toast.error('群聊回复失败', { description: json.message })
-            }
-          } catch {}
+      const applyGroupEvent = (json: ChatStreamEvent & { agentId?: string; agentName?: string; totalAgents?: number; successAgents?: number }) => {
+        if (json.type === 'agent_start') {
+          // 创建新的流式占位消息
+          currentAgentMsgId = `tmp-g-agent-${json.agentId}-${Date.now()}`
+          const placeholder: GroupMessage = {
+            id: currentAgentMsgId,
+            groupConversationId: selectedGroupConvId,
+            role: 'assistant',
+            content: '',
+            thinking: '',
+            agentId: json.agentId || '',
+            agentName: json.agentName || '',
+            tokens: 0,
+            createdAt: new Date().toISOString(),
+            isStreaming: true,
+          }
+          setGroupMessages((prev) => {
+            const next = [...prev, placeholder]
+            groupMessagesRef = next
+            return next
+          })
+        } else if (json.type === 'thinking') {
+          const targetId = resolveTargetMsgId(json.agentId)
+          if (targetId) {
+            setGroupMessages((prev) => {
+              const next = prev.map((m) =>
+                m.id === targetId ? { ...m, thinking: (m.thinking || '') + json.content } : m
+              )
+              groupMessagesRef = next
+              return next
+            })
+          }
+        } else if (json.type === 'token') {
+          const targetId = resolveTargetMsgId(json.agentId)
+          if (targetId) {
+            setGroupMessages((prev) => {
+              const next = prev.map((m) =>
+                m.id === targetId ? { ...m, content: m.content + json.content } : m
+              )
+              groupMessagesRef = next
+              return next
+            })
+          }
+        } else if (json.type === 'tool_call') {
+          const targetId = resolveTargetMsgId(json.agentId)
+          if (targetId) {
+            setGroupMessages((prev) => {
+              const next = prev.map((m) =>
+                m.id === targetId
+                  ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], {
+                      tool: json.tool || '',
+                      args: json.args || {},
+                      result: json.result,
+                      callId: json.callId,
+                    }) }
+                  : m
+              )
+              groupMessagesRef = next
+              return next
+            })
+          }
+        } else if (json.type === 'retry') {
+          toast.info('智能路由重试中', { description: json.content || '正在切换候选通道' })
+        } else if (json.type === 'agent_done') {
+          const targetId = resolveTargetMsgId(json.agentId)
+          if (targetId) {
+            setGroupMessages((prev) => {
+              const next = prev.map((m) =>
+                m.id === targetId ? { ...m, isStreaming: false, tokens: json.tokens ?? 0 } : m
+              )
+              groupMessagesRef = next
+              return next
+            })
+          }
+          if (currentAgentMsgId === targetId) currentAgentMsgId = null
+        } else if (json.type === 'done') {
+          totalAgents = json.totalAgents ?? 0
+          successAgents = json.successAgents ?? 0
+        } else if (json.type === 'error') {
+          const targetId = resolveTargetMsgId(json.agentId)
+          if (targetId) {
+            setGroupMessages((prev) => {
+              const next = prev.map((m) =>
+                m.id === targetId
+                  ? { ...m, content: m.content || `抱歉，出错了：${json.message}`, isStreaming: false }
+                  : m
+              )
+              groupMessagesRef = next
+              return next
+            })
+            if (currentAgentMsgId === targetId) currentAgentMsgId = null
+          }
+          toast.error('群聊回复失败', { description: json.message })
         }
       }
 
-      // while 循环结束后，flush 残留 buffer（最后未以 \n\n 结尾的事件）
-      if (buffer.trim()) {
-        for (const line of buffer.split('\n')) {
-          if (!line.startsWith('data: ')) continue
-          try {
-            const json = JSON.parse(line.slice(6))
-            if (json.type === 'thinking') {
-              const targetId = resolveTargetMsgId(json.agentId)
-              if (targetId) {
-                setGroupMessages((prev) => prev.map((m) =>
-                  m.id === targetId ? { ...m, thinking: (m.thinking || '') + json.content } : m
-                ))
-                syncRef()
-              }
-            } else if (json.type === 'token') {
-              const targetId = resolveTargetMsgId(json.agentId)
-              if (targetId) {
-                setGroupMessages((prev) => prev.map((m) =>
-                  m.id === targetId ? { ...m, content: m.content + json.content } : m
-                ))
-                syncRef()
-              }
-            } else if (json.type === 'tool_call') {
-              const targetId = resolveTargetMsgId(json.agentId)
-              if (targetId) {
-                setGroupMessages((prev) => prev.map((m) =>
-                  m.id === targetId
-                    ? { ...m, toolCalls: upsertToolCall(m.toolCalls || [], json) }
-                    : m
-                ))
-                syncRef()
-              }
-            } else if (json.type === 'agent_done') {
-              const targetId = resolveTargetMsgId(json.agentId)
-              if (targetId) {
-                setGroupMessages((prev) => prev.map((m) =>
-                  m.id === targetId ? { ...m, isStreaming: false, tokens: json.tokens ?? 0 } : m
-                ))
-                syncRef()
-                if (currentAgentMsgId === targetId) currentAgentMsgId = null
-              }
-            } else if (json.type === 'done') {
-              totalAgents = json.totalAgents ?? 0
-              successAgents = json.successAgents ?? 0
-            }
-          } catch {}
-        }
-      }
+      await consumeSse(res, (data) => {
+        const event = parseSseJson<ChatStreamEvent & { agentId?: string; agentName?: string; totalAgents?: number; successAgents?: number }>(data)
+        if (event) applyGroupEvent(event)
+      })
 
       // 刷新会话列表（最新消息预览 / 时间会变化）
       loadGroupConversations()
@@ -1551,6 +1558,7 @@ export function ChatView() {
             onLoadGroupConversation={loadGroupConversation}
             onCreateGroup={() => setShowCreateGroup(true)}
             onResendMessage={handleResendMessage}
+            onRegenerateMessage={handleRegenerateMessage}
             onHITLDecision={handleHITLDecision}
             getAgentTypeById={getAgentTypeById}
           />

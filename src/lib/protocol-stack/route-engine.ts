@@ -324,20 +324,29 @@ export async function resolveSmartRouteCandidates(options: {
       const colonIdx = rest.indexOf(':')
       const targetProviderId = colonIdx !== -1 ? rest.slice(0, colonIdx) : ''
       const targetModelId = colonIdx !== -1 ? rest.slice(colonIdx + 1) : ''
-      const exactAndFailover = pool
-        .filter(
-          (item) =>
-            (item.providerId === targetProviderId &&
-              item.modelId === targetModelId) ||
-            item.modelId === targetModelId
-        )
-        .map((item) =>
-          item.providerId === targetProviderId && item.modelId === targetModelId
-            ? { ...item, priority: 100 }
-            : { ...item, priority: Math.min(item.priority, 65) }
-        )
-      if (exactAndFailover.length > 0) {
-        filteredPool = exactAndFailover
+      const isExact = (item: RawEndpoint) =>
+        item.providerId === targetProviderId && item.modelId === targetModelId
+      const exactMatches = pool.filter(isExact)
+      const sameModelOtherProvider = pool.filter(
+        (item) => !isExact(item) && item.modelId === targetModelId
+      )
+      const used = new Set(
+        [...exactMatches, ...sameModelOtherProvider].map((item) => item.id)
+      )
+      // 同任务类型的其他模型作为最后兜底，保证限流/故障时智能路由真的有路可走。
+      const taskFallback = pool.filter(
+        (item) =>
+          !used.has(item.id) &&
+          (item.taskType === taskType || item.taskType === 'general')
+      )
+
+      const failoverPool = [
+        ...exactMatches.map((item) => ({ ...item, priority: 100 })),
+        ...sameModelOtherProvider.map((item) => ({ ...item, priority: Math.min(item.priority, 65) })),
+        ...taskFallback.map((item) => ({ ...item, priority: Math.min(item.priority, 40) })),
+      ]
+      if (failoverPool.length > 0) {
+        filteredPool = failoverPool
       } else {
         return { strategy, taskType, candidates: [] }
       }

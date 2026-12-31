@@ -103,6 +103,39 @@ describe('route-engine', () => {
       inferTaskTypeFromMessages([{ role: 'user', content: '调研一下最新的大模型论文趋势' }])
     ).toBe('research')
   })
+
+  it('should fall back to other models of the same task type when requested model is unavailable', async () => {
+    const { db } = await import('@/lib/db')
+    vi.mocked(db.customProvider.findMany).mockResolvedValueOnce([
+      {
+        id: 'prov-a',
+        name: '服务商 A',
+        baseUrl: 'https://a.example.com/v1',
+        apiKey: 'sk-1',
+        enabled: true,
+        models: JSON.stringify([{ id: 'general-chat', name: 'General Chat' }]),
+      },
+      {
+        id: 'prov-b',
+        name: '服务商 B',
+        baseUrl: 'https://b.example.com/v1',
+        apiKey: 'sk-2',
+        enabled: true,
+        models: JSON.stringify([{ id: 'code-coder', name: 'Code Coder' }]),
+      },
+    ] as never)
+    vi.mocked(db.modelRoute.findMany).mockResolvedValueOnce([] as never)
+    vi.mocked(db.modelCallLog.findMany).mockResolvedValueOnce([] as never)
+
+    const result = await resolveSmartRouteCandidates({
+      requestedModel: 'custom:prov-a:missing-model',
+      taskType: 'code',
+      strategy: 'weighted_score',
+    })
+
+    expect(result.candidates.length).toBeGreaterThan(0)
+    expect(result.candidates.map((item) => item.modelId)).toContain('code-coder')
+  })
 })
 
 describe('provider-discovery', () => {

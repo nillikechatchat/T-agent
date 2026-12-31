@@ -26,6 +26,9 @@ interface AppState {
   setSelectedAgentId: (id: string | null) => void
   selectedConversationId: string | null
   setSelectedConversationId: (id: string | null) => void
+  // Personal Agent / 其他视图跳转聊天时携带的一次性提示词
+  pendingChatPrompt: string | null
+  setPendingChatPrompt: (prompt: string | null) => void
   // Agent detail side panel
   detailAgentId: string | null
   setDetailAgentId: (id: string | null) => void
@@ -55,6 +58,8 @@ export const useAppStore = create<AppState>((set) => ({
   setSelectedAgentId: (id) => set({ selectedAgentId: id }),
   selectedConversationId: null,
   setSelectedConversationId: (id) => set({ selectedConversationId: id }),
+  pendingChatPrompt: null,
+  setPendingChatPrompt: (prompt) => set({ pendingChatPrompt: prompt }),
   detailAgentId: null,
   setDetailAgentId: (id) => set({ detailAgentId: id }),
   sidebarCollapsed: false,

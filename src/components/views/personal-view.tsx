@@ -51,6 +51,7 @@ import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { PersonalCommandBar } from '@/components/personal/personal-command-bar'
 
 interface AgentOption {
   id: string
@@ -2163,6 +2164,8 @@ export function PersonalView() {
         </div>
       </section>
 
+      <PersonalCommandBar agentId={agentId} agentName={currentAgent?.name} />
+
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
         {[
           { label: '逾期任务', value: brief?.counts.overdueTasks || 0, icon: AlertTriangle, tone: 'text-red-500' },
@@ -2680,6 +2683,25 @@ export function PersonalView() {
                           <CalendarClock className="h-3 w-3" />
                           {formatTime(item.dueAt)} · {PRIORITY_LABEL[item.priority]}
                         </div>
+                        {item.kind === 'task_loop' && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="mt-2 h-7 text-[11px]"
+                            onClick={async () => {
+                              try {
+                                await api(`/api/task-loops/${item.id}/resume`, { method: 'POST' })
+                                toast.success('任务已从断点继续执行')
+                                if (agentId) await loadData(agentId)
+                              } catch (error) {
+                                toast.error('恢复任务失败', { description: (error as Error).message })
+                              }
+                            }}
+                          >
+                            <Play className="mr-1 h-3 w-3" />
+                            从断点继续
+                          </Button>
+                        )}
                       </div>
                     </div>
                   )

@@ -28,6 +28,7 @@ import {
   type PendingToolCallItem,
 } from '@/lib/execution'
 import { streamChatCompletion, resolveModel, type StreamChunk, type ChatMessage, type OpenAITool } from '@/lib/llm'
+import { classifyLlmError, computeRetryDelayMs } from '@/lib/llm-retry'
 import { executeWithRuntime, type RuntimeType, type RuntimeOptions } from '@/lib/runtime'
 import { executeTool, getToolsForAgent, listBuiltinTools, type ToolDefinition } from '@/lib/tools'
 import { createNamedLogger } from '@/lib/logger'
@@ -91,11 +92,14 @@ export interface HermesOptions {
   evolutionOverrides?: EvolutionCandidateConfig | null
   evaluationMode?: boolean
   executionPolicy?: ChatExecutionPolicy
+  signal?: AbortSignal
+  // 任务循环等后台执行器：重试耗尽后抛出原始错误，便于持久化为可恢复的 paused 状态
+  throwOnError?: boolean
 }
 
 // 流式中断检查点快照
 export interface StreamSnapshot {
-  chatMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string; tool_calls?: unknown[]; tool_call_id?: string }>
+  chatMessages: Array<{ role: 'system' | 'user' | 'assistant' | 'tool'; content: string; tool_calls?: unknown[]; tool_call_id?: string }>
   fullReply: string
   fullThinking: string
   toolTurn: number
@@ -334,14 +338,24 @@ export async function hermesChat(
       }
       break
     } catch (e) {
-      const errMsg = (e as Error).message
-      logger.error('运行时调用失败', { runtimeType, attempt: retryCount + 1, error: errMsg })
-      // 异常重试：第 2 次起降低温度
-      if (retryCount < MAX_RETRY - 1) {
+      const error = e as Error
+      const errMsg = error.message
+      const info = classifyLlmError(error)
+      logger.error('运行时调用失败', {
+        runtimeType,
+        attempt: retryCount + 1,
+        error: errMsg,
+        category: info.category,
+        retryable: info.retryable,
+      })
+      // 可重试错误：退避后降低温度重试（尊重 Retry-After，但有等待上限）
+      if (info.retryable && retryCount < MAX_RETRY - 1) {
         retryCount++
-        reply = `（第 ${retryCount} 次重试中…）`
+        const delayMs = computeRetryDelayMs(retryCount, info.retryAfterMs)
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
         continue
       }
+      if (options.throwOnError) throw error
       // 达到重试上限：返回错误并沉淀经验
       reply = `抱歉，运行时「${runtimeType}」连续 ${MAX_RETRY} 次调用均失败：${errMsg}`
       if (agentId && conversationId && lastUserMsg) {
@@ -685,6 +699,7 @@ export async function* hermesChatStream(
   let fullThinking = options.resumeSnapshot?.fullThinking ?? ''
   const usage = options.resumeSnapshot?.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
   let hitlPaused = false
+  let activeTurnReply = ''
   if (options.resumeSnapshot?.chatMessages) {
     chatMessages = options.resumeSnapshot.chatMessages as ChatMessage[]
     toolTurn = options.resumeSnapshot.toolTurn
@@ -694,6 +709,43 @@ export async function* hermesChatStream(
       toolTurn,
       fullReplyLength: fullReply.length,
     })
+  }
+
+  const saveCheckpoint = async () => {
+    if (!options.onCheckpoint) return
+    // 纯文本生成中途中断时，把已生成内容写入上下文并提示续写，避免恢复后从头重复输出。
+    const lastMessage = chatMessages[chatMessages.length - 1]
+    const snapshotMessages: StreamSnapshot['chatMessages'] =
+      activeTurnReply && lastMessage?.role !== 'tool'
+        ? [
+            ...chatMessages.map((m) => ({
+              role: m.role,
+              content: m.content,
+              ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
+              ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
+            })),
+            { role: 'assistant', content: activeTurnReply },
+            {
+              role: 'user',
+              content: '请从上面回复中断的位置继续输出剩余内容，不要重复已输出的部分。',
+            },
+          ]
+        : (chatMessages as StreamSnapshot['chatMessages'])
+    try {
+      await options.onCheckpoint({
+        chatMessages: snapshotMessages,
+        fullReply,
+        fullThinking,
+        toolTurn,
+        usage,
+      })
+    } catch (error) {
+      logger.warn('保存流式检查点失败', {
+        agentId,
+        conversationId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 
   try {
@@ -747,6 +799,7 @@ export async function* hermesChatStream(
       toolTurn++
       let turnHasToolCall = false
       let turnReply = ''
+      activeTurnReply = ''
       const llmCallStartTime = Date.now()
       let llmSpanRecorded = false
       const pendingToolCalls: PendingToolCallItem[] = []
@@ -757,15 +810,20 @@ export async function* hermesChatStream(
         tools: openaiTools,
         maxTokens: tokenPlan.outputBudget,
         agentId,
+        signal: options.signal,
       })) {
         if (chunk.type === 'token' && chunk.content) {
           fullReply += chunk.content
           turnReply += chunk.content
+          activeTurnReply = turnReply
           yield { type: 'token', content: chunk.content }
         } else if (chunk.type === 'thinking' && chunk.content) {
           // 透传思考链内容，前端 ThinkingBlock 流式渲染
           fullThinking += chunk.content
           yield { type: 'thinking', content: chunk.content }
+        } else if (chunk.type === 'retry') {
+          // 透传限流等待/候选切换状态，前端可展示重试进度
+          yield chunk
         } else if (chunk.type === 'tool_call') {
           const constraintOutcome = await checkToolCallConstraint(
             constraintEngine,
@@ -813,7 +871,13 @@ export async function* hermesChatStream(
             ).catch(() => {})
           }
         } else if (chunk.type === 'error') {
-          yield { type: 'error', error: chunk.error }
+          await saveCheckpoint()
+          yield {
+            type: 'error',
+            error: chunk.error,
+            retryable: chunk.retryable,
+            retryAfter: chunk.retryAfter,
+          }
           yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
           return
         }
@@ -992,12 +1056,27 @@ export async function* hermesChatStream(
       runPostMessageHook: true,
     })
   } catch (e) {
+    const error = e as Error
+    const aborted = error.name === 'AbortError' || Boolean(options.signal?.aborted)
+    await saveCheckpoint()
+    if (aborted) {
+      logger.info('流式对话已取消，检查点已保存', { agentId, conversationId, toolTurn })
+      throw error
+    }
+    const info = classifyLlmError(error)
     logger.error('流式对话异常', {
       agentId,
       conversationId,
-      error: (e as Error).message,
+      error: error.message,
+      category: info.category,
+      retryable: info.retryable,
     })
-    yield { type: 'error', error: (e as Error).message }
+    yield {
+      type: 'error',
+      error: error.message,
+      retryable: info.retryable,
+      retryAfter: info.retryAfterMs ? Math.ceil(info.retryAfterMs / 1000) : undefined,
+    }
     yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
   } finally {
     tracer.endAgentTrace(otTrace, fullReply || '', hitlPaused ? 'running' : 'completed').catch(() => {})
