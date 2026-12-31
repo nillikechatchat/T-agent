@@ -34,6 +34,7 @@ interface AppState {
   setDetailAgentId: (id: string | null) => void
   sidebarCollapsed: boolean
   toggleSidebar: () => void
+  setSidebarCollapsed: (collapsed: boolean) => void
   mobileSidebarOpen: boolean
   setMobileSidebarOpen: (b: boolean) => void
   commandOpen: boolean
@@ -63,7 +64,13 @@ export const useAppStore = create<AppState>((set) => ({
   detailAgentId: null,
   setDetailAgentId: (id) => set({ detailAgentId: id }),
   sidebarCollapsed: false,
-  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  toggleSidebar: () =>
+    set((s) => {
+      const collapsed = !s.sidebarCollapsed
+      if (typeof window !== 'undefined') localStorage.setItem('sidebar-collapsed', String(collapsed))
+      return { sidebarCollapsed: collapsed }
+    }),
+  setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   mobileSidebarOpen: false,
   setMobileSidebarOpen: (b) => set({ mobileSidebarOpen: b }),
   commandOpen: false,

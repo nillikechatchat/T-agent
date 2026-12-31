@@ -247,7 +247,36 @@ const shellTool: BuiltinTool = {
     }
   },
 }
-// 6. 网页抓取工具
+// 6. 联网搜索工具（发现候选链接）
+const webSearchTool: BuiltinTool = {
+  definition: {
+    name: 'web_search',
+    description: '联网搜索最新信息，返回标题、链接和摘要。需要正文时再对结果 URL 调用 web_fetch。',
+    parameters: [
+      { name: 'query', type: 'string', description: '搜索关键词或问题', required: true },
+      { name: 'limit', type: 'number', description: '返回结果数量（默认 5，最多 10）' },
+    ],
+    category: 'search',
+  },
+  async execute(_agentId, args) {
+    const query = String(args.query || '').trim()
+    if (!query) return { success: false, output: '', error: 'query 参数必填' }
+    const requested = typeof args.limit === 'number' ? args.limit : Number(args.limit || 5)
+    const limit = Number.isFinite(requested) ? Math.min(10, Math.max(1, requested)) : 5
+    try {
+      const { searchWeb, formatWebSearchResults } = await import('@/lib/web-search')
+      const results = await searchWeb(query, { limit })
+      if (results.length === 0) {
+        return { success: true, output: '未找到相关结果。可换用更具体的关键词，或直接提供已知 URL 使用 web_fetch。' }
+      }
+      return { success: true, output: formatWebSearchResults(results) }
+    } catch (error) {
+      return { success: false, output: '', error: `联网搜索失败：${(error as Error).message}` }
+    }
+  },
+}
+
+// 7. 网页抓取工具
 const webFetchTool: BuiltinTool = {
   definition: {
     name: 'web_fetch',
@@ -276,11 +305,11 @@ const webFetchTool: BuiltinTool = {
       let currentUrl = url
       let res: Response | null = null
       for (let hop = 0; hop < 4; hop++) {
-        const isAihot = new URL(currentUrl).hostname === 'aihot.virxact.com'
+        const isAitop = ['airebao.com', 'www.airebao.com'].includes(new URL(currentUrl).hostname)
         res = await fetch(currentUrl, {
           signal: controller.signal,
           redirect: 'manual',
-          headers: { 'User-Agent': isAihot ? 'Mozilla/5.0 (T-Agent; aihot-skill/0.3.1)' : 'T-Agent/1.0 (Agent Runtime)' },
+          headers: { 'User-Agent': isAitop ? 'Mozilla/5.0 (T-Agent; aitop-skill/1.7)' : 'T-Agent/1.0 (Agent Runtime)' },
         })
         if (res.status >= 300 && res.status < 400) {
           const location = res.headers.get('location')
@@ -574,6 +603,7 @@ registerBuiltinTool(writeFileTool)
 registerBuiltinTool(listFilesTool)
 registerBuiltinTool(deleteFileTool)
 registerBuiltinTool(shellTool)
+registerBuiltinTool(webSearchTool)
 registerBuiltinTool(webFetchTool)
 registerBuiltinTool(memorySearchTool)
 registerBuiltinTool(memorySaveTool)

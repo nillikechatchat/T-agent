@@ -1144,6 +1144,9 @@ export async function* streamChatCompletion(
   try {
     const routeLimit = Math.min(candidates.length, Math.max(1, policy.maxRouteAttempts))
     let lastError: Error | null = null
+    // 部分兼容端点只接受较小的 max_tokens；首次被拒绝时自动降级并重试，避免把截断预算写死。
+    let effectiveMaxTokens = options.maxTokens
+    let maxTokensDowngraded = false
     outer: for (let candidateIndex = 0; candidateIndex < routeLimit; candidateIndex++) {
       const endpoint = candidates[candidateIndex]
       const hasNextCandidate = candidateIndex < routeLimit - 1
@@ -1161,7 +1164,7 @@ export async function* streamChatCompletion(
             baseUrl: endpoint.baseUrl,
             provider: endpoint.providerName || 'custom',
             tools: options.tools,
-            maxTokens: options.maxTokens,
+            maxTokens: effectiveMaxTokens,
             signal: options.signal,
           })) {
             if (chunk.type === 'token' || chunk.type === 'thinking' || chunk.type === 'tool_call') {
@@ -1206,6 +1209,25 @@ export async function* streamChatCompletion(
           if (emittedContent) throw error
 
           const info = classifyLlmError(error)
+          const maxTokensRejected =
+            info.category === 'bad_request' &&
+            /max[_\s-]?tokens|maximum.{0,20}tokens|too many tokens/i.test(error.message)
+          if (maxTokensRejected && !maxTokensDowngraded && (effectiveMaxTokens ?? 0) > 4096) {
+            maxTokensDowngraded = true
+            effectiveMaxTokens = 4096
+            yield {
+              type: 'retry',
+              content: `模型 ${label} 不接受较长输出预算，已自动降到 4096 tokens 后重试`,
+              attempt,
+              maxAttempts: policy.maxAttemptsPerCandidate,
+              delayMs: 0,
+              reason: 'max_tokens_downgrade',
+              providerName: endpoint.providerName,
+              modelId: endpoint.modelId,
+            }
+            attempt = 0
+            continue
+          }
           if (info.category === 'rate_limit' && hasNextCandidate) {
             yield {
               type: 'retry',
@@ -1276,9 +1298,12 @@ export async function* streamChatCompletion(
   }
 }
 
-// aihot API 客户端（AI 资讯/论文数据源）
-const AIHOT_BASE = 'https://aihot.virxact.com'
-const AIHOT_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 aihot-skill/0.2.0'
+// AITOP（原 AI HOT）公开资讯 API。
+// 2026 改版后旧 aihot.virxact.com 已归档，权威入口迁移至 airebao.com。
+const AITOP_BASE = 'https://airebao.com/api/public'
+const AITOP_CLIENT = 'aitop-skill/1.7'
+const AITOP_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+const AITOP_INSTALL_ID = process.env.AITOP_INSTALL_ID || 'tagent000001'
 
 export async function fetchAihotItems(options: {
   mode?: 'selected' | 'all'
@@ -1297,21 +1322,29 @@ export async function fetchAihotItems(options: {
   params.set('take', String(options.take || 50))
   if (options.q) params.set('q', options.q)
 
+  params.set('lang', 'zh')
+
+  const headers: Record<string, string> = {
+    'User-Agent': AITOP_UA,
+    'X-AITOP-Client': AITOP_CLIENT,
+    'X-AITOP-Install': AITOP_INSTALL_ID,
+  }
+  if (process.env.AITOP_API_KEY) headers['X-AITOP-Key'] = process.env.AITOP_API_KEY
+
   let res: Response
   try {
-    res = await fetch(`${AIHOT_BASE}/api/public/items?${params.toString()}`, {
-      headers: { 'User-Agent': AIHOT_UA },
-    })
+    res = await fetch(`${AITOP_BASE}/items?${params.toString()}`, { headers })
   } catch {
-    throw new Error(`无法连接到 AI 资讯服务（${AIHOT_BASE}），请检查网络连接`)
+    throw new Error(`无法连接到 AI 资讯服务（AITOP / airebao.com），请检查网络连接`)
   }
-  if (!res.ok) throw new Error(`aihot API ${res.status}`)
+  if (!res.ok) throw new Error(`AITOP API ${res.status}`)
   const data = await res.json()
   return (data.items || []).map((item: Record<string, unknown>) => ({
     title: String(item.title || ''),
-    url: String(item.url || ''),
+    // 新版默认使用站内详情页；sourceUrl 仅用于原文核对。
+    url: String(item.detailUrl || item.sourceUrl || item.url || ''),
     snippet: String(item.summary || item.title || ''),
-    source: String(item.source || ''),
+    source: String(item.sourceName || item.source || ''),
     category: String(item.category || 'news'),
     publishedAt: item.publishedAt ? String(item.publishedAt) : null,
   }))

@@ -275,36 +275,5 @@ pub fn evaluateLoopProgress(
       )
     }
   }
-  if count >= 5 {
-    let baseTools = rounds[count - 5].tools
-    let mut allSameTools = !baseTools.is_empty()
-    for offset in 1..<5 {
-      let currentTools = rounds[count - 5 + offset].tools
-      if currentTools.length() != baseTools.length() {
-        allSameTools = false
-      } else {
-        for index in 0..<baseTools.length() {
-          if currentTools[index] != baseTools[index] {
-            allSameTools = false
-          }
-        }
-      }
-    }
-    if allSameTools {
-      let lastLengths = rounds[count - 1].outputLengths
-      let mut allDecreasing = true
-      for index in 1..<lastLengths.length() {
-        if lastLengths[index - 1] > 0 &&
-          lastLengths[index] > lastLengths[index - 1] {
-          allDecreasing = false
-        }
-      }
-      if allDecreasing {
-        return Some(
-          "连续 5 轮使用相同工具但产出递减：任务可能陷入无效循环，建议确认目标。",
-        )
-      }
-    }
-  }
   None
 }

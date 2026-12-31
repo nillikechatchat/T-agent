@@ -1,6 +1,6 @@
 'use client'
 
-// 最新动态视图：合并 AI 资讯 + 论文，使用 aihot API
+// 最新动态视图：合并 AI 资讯 + 论文，使用 AITOP API（原 AI HOT）
 import { useEffect, useState, useMemo } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
@@ -116,7 +116,7 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
           <div className="relative space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
-                <Sparkles className="h-3 w-3 mr-1" /> v3.3.0
+                <Sparkles className="h-3 w-3 mr-1" /> AITOP
               </Badge>
               <Badge variant="outline" className="font-normal">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 mr-1.5 pulse-ring" />
@@ -125,7 +125,7 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
             </div>
             <h2 className="text-2xl font-bold tracking-tight">最新动态</h2>
             <p className="text-sm text-muted-foreground max-w-xl">
-              汇聚 AI 资讯与学术论文，实时追踪前沿动态。数据源：aihot.virxact.com
+              汇聚 AI 资讯与学术论文，实时追踪前沿动态。数据源：AITOP（airebao.com）
             </p>
             <div className="flex gap-2 pt-1">
               <Button onClick={() => fetchFeed(true)} disabled={refreshing} variant="outline" size="sm">

@@ -39,8 +39,8 @@ export async function GET(req: NextRequest) {
   }> = []
 
   try {
-    // 从 aihot 拉取研究/论文类内容
-    const items = await fetchAihotItems({ mode: 'selected', category: 'research', take: 30 })
+    // 从 AITOP 拉取研究/论文类内容（新版分类 slug: paper）
+    const items = await fetchAihotItems({ mode: 'selected', category: 'paper', take: 30 })
     // 也拉取关键词搜索的论文相关内容
     const searchItems = await fetchAihotItems({ mode: 'selected', q: 'paper arxiv 论文', take: 20 })
 
@@ -50,10 +50,8 @@ export async function GET(req: NextRequest) {
     for (const item of allItems) {
       if (seen.has(item.url)) continue
       seen.add(item.url)
-      // 只保留论文/研究相关的 URL
-      const url = item.url.toLowerCase()
-      if (!url.includes('arxiv') && !url.includes('research.') && !url.includes('github') &&
-          !url.includes('paper') && !item.category.includes('research')) continue
+      const category = item.category.toLowerCase()
+      if (category !== 'paper' && category !== 'research') continue
 
       papers.push({
         title: item.title.replace(/^\[\d+\.\d+\]\s*/, ''),
@@ -65,7 +63,7 @@ export async function GET(req: NextRequest) {
       })
     }
   } catch (e) {
-    console.error('aihot papers fetch failed:', e)
+    console.error('AITOP papers fetch failed:', e)
   }
 
   // 持久化

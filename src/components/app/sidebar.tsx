@@ -73,9 +73,13 @@ const NAV_ITEMS: NavItem[] = [
 ]
 
 function SidebarContent() {
-  const { view, setView, sidebarCollapsed, toggleSidebar, setMobileSidebarOpen } = useAppStore()
+  const { view, setView, sidebarCollapsed, toggleSidebar, setSidebarCollapsed, setMobileSidebarOpen } = useAppStore()
   // 平台配置的默认模型，挂载时从 /api/settings 读取，避免硬编码显示
   const [configuredDefaultModel, setConfiguredDefaultModel] = useState(FALLBACK_MODEL)
+
+  useEffect(() => {
+    if (localStorage.getItem('sidebar-collapsed') === 'true') setSidebarCollapsed(true)
+  }, [setSidebarCollapsed])
 
   useEffect(() => {
     fetch('/api/settings')
@@ -95,20 +99,19 @@ function SidebarContent() {
     <TooltipProvider delayDuration={0}>
       <aside
         className={cn(
-          'relative flex h-full flex-col border-r border-border bg-sidebar text-sidebar-foreground transition-all duration-300',
-          sidebarCollapsed ? 'w-[72px]' : 'w-64'
+          'relative flex h-full flex-col border-r border-border bg-sidebar text-sidebar-foreground transition-all duration-200',
+          sidebarCollapsed ? 'w-[60px]' : 'w-[196px]'
         )}
       >
         {/* Logo */}
-        <div className="flex items-center gap-3 px-4 h-16 border-b border-sidebar-border shrink-0">
-          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/20">
-            <Sparkles className="h-5 w-5" />
+        <div className={cn('flex h-14 items-center gap-2.5 border-b border-sidebar-border px-3 shrink-0', sidebarCollapsed && 'justify-center')}>
+          <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/20">
+            <Sparkles className="h-4 w-4" />
             <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 pulse-ring" />
           </div>
           {!sidebarCollapsed && (
-            <div className="flex flex-col leading-tight flex-1 min-w-0">
+            <div className="flex flex-1 flex-col leading-tight min-w-0">
               <span className="text-sm font-bold tracking-tight">T-agent</span>
-              <span className="text-[10px] text-muted-foreground">智能体管理平台</span>
             </div>
           )}
           {/* Mobile close button */}
@@ -122,8 +125,8 @@ function SidebarContent() {
         </div>
 
         {/* Nav */}
-        <nav className="flex-1 overflow-y-auto scrollbar-thin px-2 py-3">
-          <div className="space-y-1">
+        <nav className="flex-1 overflow-y-auto scrollbar-thin px-1.5 py-2">
+          <div className="space-y-0.5">
             {NAV_ITEMS.map((item, idx) => {
               const active = view === item.key
               const Icon = item.icon
@@ -133,9 +136,9 @@ function SidebarContent() {
                 <div key={item.key}>
                   {showGroupHeader && (
                     sidebarCollapsed ? (
-                      <div className="my-2 mx-3 border-t border-sidebar-border/60" />
+                      <div className="mx-2 my-1.5 border-t border-sidebar-border/60" />
                     ) : (
-                      <div className="px-3 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                      <div className="px-2.5 pb-1 pt-2.5 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground/60">
                         {item.group}
                       </div>
                     )
@@ -145,25 +148,25 @@ function SidebarContent() {
                       <button
                         onClick={() => setView(item.key)}
                         className={cn(
-                          'group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-200',
+                          'group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-all duration-200',
                           active
                             ? 'bg-sidebar-accent text-sidebar-accent-foreground shadow-sm shadow-emerald-500/10'
                             : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground hover:translate-x-0.5',
-                          sidebarCollapsed && 'justify-center'
+                          sidebarCollapsed && 'justify-center px-0'
                         )}
                       >
                         {active && (
                           <>
-                            <span className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-gradient-to-b from-emerald-500 to-teal-600 transition-all duration-300" />
+                            <span className="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-r-full bg-emerald-500 transition-all duration-200" />
                             <span className="absolute inset-0 rounded-lg bg-gradient-to-r from-emerald-500/5 to-teal-500/5 pointer-events-none" />
                           </>
                         )}
-                        <Icon className={cn('h-[18px] w-[18px] shrink-0 transition-transform duration-200', active && 'text-emerald-500 scale-110 group-hover:scale-110')} />
+                        <Icon className={cn('h-[17px] w-[17px] shrink-0 transition-transform duration-200', active && 'text-emerald-500 scale-105')} />
                         {!sidebarCollapsed && (
                           <>
                             <span className="truncate flex-1 text-left">{item.label}</span>
                             {item.isNew && (
-                              <Badge className="h-4 text-[9px] px-1 py-0 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">
+                              <Badge className="h-4 border-0 bg-emerald-500/15 px-1 py-0 text-[9px] text-emerald-600 dark:text-emerald-400">
                                 NEW
                               </Badge>
                             )}
@@ -187,41 +190,28 @@ function SidebarContent() {
           </div>
 
           {!sidebarCollapsed && (
-            <div className="mt-6 rounded-xl border border-sidebar-border bg-gradient-to-br from-emerald-500/5 to-teal-500/5 p-3">
-              <div className="flex items-center gap-2 mb-2">
-                <Zap className="h-3.5 w-3.5 text-emerald-500" />
-                <span className="text-xs font-semibold">平台状态</span>
-              </div>
-              <div className="space-y-1.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">运行中</span>
-                  <Badge variant="secondary" className="h-4 text-[10px] px-1.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">在线</Badge>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">模型</span>
-                  <span className="font-mono">{getModelDisplayName(configuredDefaultModel)}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">版本</span>
-                  <span className="font-mono">{PLATFORM_VERSION}</span>
-                </div>
-              </div>
+            <div className="mt-4 flex items-center justify-between rounded-xl border border-sidebar-border/60 px-2.5 py-2 text-[10px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1 truncate">
+                <Zap className="h-3 w-3 shrink-0 text-emerald-500" />
+                <span className="truncate font-mono">{getModelDisplayName(configuredDefaultModel)}</span>
+              </span>
+              <span className="shrink-0 font-mono">{PLATFORM_VERSION}</span>
             </div>
           )}
         </nav>
 
         {/* Footer */}
-        <div className="border-t border-sidebar-border p-2 space-y-1 shrink-0">
+        <div className="border-t border-sidebar-border p-1.5 space-y-0.5 shrink-0">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
                 size="sm"
                 asChild
-                className={cn('w-full justify-start gap-3 text-muted-foreground hover:text-foreground', sidebarCollapsed && 'justify-center px-0')}
+                className={cn('h-8 w-full justify-start gap-2.5 text-xs text-muted-foreground hover:text-foreground', sidebarCollapsed && 'justify-center px-0')}
               >
                 <a href="/api/api-docs" target="_blank" rel="noreferrer">
-                  <FileText className="h-[18px] w-[18px]" />
+                  <FileText className="h-[16px] w-[16px]" />
                   {!sidebarCollapsed && <span>API 文档</span>}
                 </a>
               </Button>
@@ -234,9 +224,9 @@ function SidebarContent() {
                 variant="ghost"
                 size="sm"
                 onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                className={cn('w-full justify-start gap-3 text-muted-foreground hover:text-foreground', sidebarCollapsed && 'justify-center px-0')}
+                className={cn('h-8 w-full justify-start gap-2.5 text-xs text-muted-foreground hover:text-foreground', sidebarCollapsed && 'justify-center px-0')}
               >
-                {theme === 'dark' ? <Sun className="h-[18px] w-[18px] icon-spin-hover" /> : <Moon className="h-[18px] w-[18px] icon-spin-hover" />}
+                {theme === 'dark' ? <Sun className="h-[16px] w-[16px] icon-spin-hover" /> : <Moon className="h-[16px] w-[16px] icon-spin-hover" />}
                 {!sidebarCollapsed && <span>切换主题</span>}
               </Button>
             </TooltipTrigger>
@@ -248,9 +238,9 @@ function SidebarContent() {
                 variant="ghost"
                 size="sm"
                 onClick={toggleSidebar}
-                className={cn('hidden lg:flex w-full justify-start gap-3 text-muted-foreground hover:text-foreground', sidebarCollapsed && 'justify-center px-0')}
+                className={cn('hidden lg:flex h-8 w-full justify-start gap-2.5 text-xs text-muted-foreground hover:text-foreground', sidebarCollapsed && 'justify-center px-0')}
               >
-                <ChevronLeft className={cn('h-[18px] w-[18px] transition-transform', sidebarCollapsed && 'rotate-180')} />
+                <ChevronLeft className={cn('h-[16px] w-[16px] transition-transform', sidebarCollapsed && 'rotate-180')} />
                 {!sidebarCollapsed && <span>收起</span>}
               </Button>
             </TooltipTrigger>

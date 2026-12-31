@@ -14,6 +14,7 @@ import {
   Hash,
   MessageSquarePlus,
   MoreHorizontal,
+  PanelLeftClose,
   Search,
   Settings,
   Sparkles,
@@ -39,6 +40,9 @@ export interface ChatSidebarProps {
   onDeleteGroupConversation: (id: string) => void
   onManageGroup: (conversation: GroupConversation) => void
   onOpenPersonal: () => void
+  width?: number
+  resizeHandle?: React.ReactNode
+  onCollapse?: () => void
 }
 
 export function ChatSidebar({
@@ -58,6 +62,9 @@ export function ChatSidebar({
   onDeleteGroupConversation,
   onManageGroup,
   onOpenPersonal,
+  width,
+  resizeHandle,
+  onCollapse,
 }: ChatSidebarProps) {
   const [query, setQuery] = useState('')
   const agentInfo = getAgentTypeInfo(currentAgent.type)
@@ -83,7 +90,11 @@ export function ChatSidebar({
   const loading = groupMode ? loadingGroupConversations : loadingConversations
 
   return (
-    <aside className="hidden w-[286px] shrink-0 flex-col border-r border-border/60 bg-background/70 lg:flex">
+    <aside
+      style={width ? { width } : undefined}
+      className="relative hidden shrink-0 flex-col border-r border-border/60 bg-background/70 lg:flex"
+    >
+      {resizeHandle}
       <div className="space-y-3 border-b border-border/60 px-4 pb-3 pt-4">
         <div className="flex items-start gap-3">
           <div
@@ -117,6 +128,18 @@ export function ChatSidebar({
           >
             <MessageSquarePlus className="h-4 w-4" />
           </Button>
+          {onCollapse && (
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={onCollapse}
+              className="h-8 w-8 shrink-0 rounded-xl text-muted-foreground hover:text-foreground"
+              aria-label="收起会话列表"
+              title="收起会话列表"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </Button>
+          )}
         </div>
 
         <div className="relative">

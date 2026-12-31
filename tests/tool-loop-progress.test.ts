@@ -40,4 +40,21 @@ describe('ToolLoopProgressTracker', () => {
       tracker.record([{ ...observation, args: { path: 'second.md' } }])
     ).toContain('上限 2 轮')
   })
+
+  it('同一工具持续探索但参数与结果不同，不因输出变短而误停', () => {
+    const tracker = new ToolLoopProgressTracker(20)
+    const outputs = ['first result with details', 'second', 'third', 'fourth', 'fifth']
+    for (let index = 0; index < outputs.length; index++) {
+      expect(
+        tracker.record([
+          {
+            tool: 'read_file',
+            args: { path: `chapter-${index}.md` },
+            success: true,
+            output: outputs[index],
+          },
+        ])
+      ).toBeNull()
+    }
+  })
 })

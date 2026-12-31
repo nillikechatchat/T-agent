@@ -109,6 +109,8 @@ const KIND_ICON = {
 export interface PersonalDockProps {
   agentId: string
   agentName: string
+  width?: number
+  resizeHandle?: React.ReactNode
   onClose: () => void
   onOpenWorkspace: () => void
   onAsk: (prompt: string) => void
@@ -117,6 +119,8 @@ export interface PersonalDockProps {
 export function PersonalDock({
   agentId,
   agentName,
+  width,
+  resizeHandle,
   onClose,
   onOpenWorkspace,
   onAsk,
@@ -199,7 +203,13 @@ export function PersonalDock({
   }
 
   return (
-    <aside className="flex h-full w-[336px] max-w-[92vw] shrink-0 flex-col border-l border-border/60 bg-background/95 shadow-2xl xl:shadow-none">
+    <aside
+      style={width ? { width } : undefined}
+      className="relative flex h-full w-[336px] max-w-[92vw] shrink-0 flex-col border-l border-border/60 bg-background/95 shadow-2xl xl:shadow-none"
+    >
+      {resizeHandle && (
+        <div className="absolute inset-y-0 -left-1.5 z-20 hidden xl:block">{resizeHandle}</div>
+      )}
       <div className="relative overflow-hidden border-b border-border/60 px-4 pb-4 pt-4">
         <div className="absolute -right-8 -top-10 h-28 w-28 rounded-full bg-cyan-500/15 blur-2xl" />
         <div className="relative flex items-start gap-3">

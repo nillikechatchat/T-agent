@@ -52,6 +52,13 @@ import {
 import { ChatAgentRail } from '@/components/chat/chat-agent-rail'
 import { ChatSidebar } from '@/components/chat/chat-sidebar'
 import { PersonalDock } from '@/components/chat/personal-dock'
+import {
+  CHAT_DOCK_MAX,
+  CHAT_DOCK_MIN,
+  CHAT_SIDEBAR_MAX,
+  CHAT_SIDEBAR_MIN,
+  usePanelResize,
+} from '@/components/chat/panel-resize'
 import { MessageList } from '@/components/chat/message-list'
 import { InputArea } from '@/components/chat/input-area'
 import { ChatDialogs } from '@/components/chat/chat-dialogs'
@@ -142,6 +149,21 @@ export function ChatView() {
   const [mobileAgentOpen, setMobileAgentOpen] = useState(false)
   const [mobileConvOpen, setMobileConvOpen] = useState(false)
   const [personalDockOpen, setPersonalDockOpen] = useState(false)
+  const [chatSidebarOpen, setChatSidebarOpen] = useState(false)
+  const sidebarResize = usePanelResize({
+    storageKey: 'chat.sidebarWidth',
+    min: CHAT_SIDEBAR_MIN,
+    max: CHAT_SIDEBAR_MAX,
+    defaultWidth: 272,
+    direction: 'left',
+  })
+  const dockResize = usePanelResize({
+    storageKey: 'chat.dockWidth',
+    min: CHAT_DOCK_MIN,
+    max: CHAT_DOCK_MAX,
+    defaultWidth: 340,
+    direction: 'right',
+  })
 
   const [input, setInput] = useState('')
   const [executionPolicy, setExecutionPolicy] = useState<ChatExecutionPreferences>({
@@ -199,13 +221,10 @@ export function ChatView() {
     return agents[0] ?? null
   }, [agents, selectedAgentId])
 
-  // Personal Agent 自动打开助手坞（桌面宽屏），用户仍可手动关闭。
   useEffect(() => {
     if (!currentAgent || currentAgent.type !== 'personal') {
       setPersonalDockOpen(false)
-      return
     }
-    if (window.innerWidth >= 1280) setPersonalDockOpen(true)
   }, [currentAgent?.id, currentAgent?.type])
 
   useEffect(() => {
@@ -1299,10 +1318,8 @@ export function ChatView() {
   if (loadingAgents) {
     return (
       <div className="flex h-[calc(100vh-7.5rem)] overflow-hidden rounded-2xl border border-border/60">
-        <Skeleton className="hidden w-[76px] shrink-0 rounded-none lg:block" />
-        <Skeleton className="hidden w-[286px] shrink-0 rounded-none border-x border-border/60 lg:block" />
+        <Skeleton className="hidden w-[64px] shrink-0 rounded-none lg:block" />
         <Skeleton className="flex-1 rounded-none" />
-        <Skeleton className="hidden w-[336px] shrink-0 rounded-none border-l border-border/60 xl:block" />
       </div>
     )
   }
@@ -1345,41 +1362,53 @@ export function ChatView() {
         onCreateAgent={() => setView('agents')}
       />
 
-      <ChatSidebar
-        currentAgent={currentAgent}
-        groupMode={groupMode}
-        conversations={conversations}
-        groupConversations={groupConversations}
-        selectedConversationId={selectedConversationId}
-        selectedGroupConvId={selectedGroupConvId}
-        loadingConversations={loadingConvs}
-        loadingGroupConversations={loadingGroupConvs}
-        onSelectConversation={(id) => {
-          setSelectedConversationId(id)
-          setMobileConvOpen(false)
-        }}
-        onSelectGroupConversation={(id) => {
-          setSelectedGroupConvId(id)
-          setMobileAgentOpen(false)
-        }}
-        onNewConversation={() => void handleNewConversation()}
-        onNewGroup={() => setShowCreateGroup(true)}
-        onDeleteConversation={setDeleteConvId}
-        onDeleteGroupConversation={setDeleteGroupConvId}
-        onManageGroup={handleOpenManageGroup}
-        onOpenPersonal={() => {
-          if (isPersonalAgent) setPersonalDockOpen(true)
-        }}
-      />
+      {chatSidebarOpen && (
+        <ChatSidebar
+          currentAgent={currentAgent}
+          groupMode={groupMode}
+          conversations={conversations}
+          groupConversations={groupConversations}
+          selectedConversationId={selectedConversationId}
+          selectedGroupConvId={selectedGroupConvId}
+          loadingConversations={loadingConvs}
+          loadingGroupConversations={loadingGroupConvs}
+          onSelectConversation={(id) => {
+            setSelectedConversationId(id)
+            setMobileConvOpen(false)
+          }}
+          onSelectGroupConversation={(id) => {
+            setSelectedGroupConvId(id)
+            setMobileAgentOpen(false)
+          }}
+          onNewConversation={() => void handleNewConversation()}
+          onNewGroup={() => setShowCreateGroup(true)}
+          onDeleteConversation={setDeleteConvId}
+          onDeleteGroupConversation={setDeleteGroupConvId}
+          onManageGroup={handleOpenManageGroup}
+          onOpenPersonal={() => {
+            if (isPersonalAgent) setPersonalDockOpen(true)
+          }}
+          width={sidebarResize.width}
+          resizeHandle={sidebarResize.resizeHandle}
+          onCollapse={() => setChatSidebarOpen(false)}
+        />
+      )}
 
       <section className="relative flex min-w-0 flex-1 flex-col bg-[radial-gradient(circle_at_50%_0%,rgba(16,185,129,0.06),transparent_36%)]">
         <header className="flex h-[68px] shrink-0 items-center gap-2 border-b border-border/60 bg-background/75 px-3 backdrop-blur-xl sm:px-4">
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 shrink-0 lg:hidden"
-            onClick={() => setMobileAgentOpen(true)}
-            aria-label="打开智能体列表"
+            className="h-8 w-8 shrink-0"
+            onClick={() => {
+              if (window.innerWidth >= 1024) {
+                setChatSidebarOpen(true)
+              } else {
+                setMobileAgentOpen(true)
+              }
+            }}
+            aria-label="展开会话列表"
+            title="展开会话列表"
           >
             <PanelLeft className="h-4 w-4" />
           </Button>
@@ -1642,6 +1671,8 @@ export function ChatView() {
             <PersonalDock
               agentId={currentAgent.id}
               agentName={currentAgent.name}
+              width={dockResize.width}
+              resizeHandle={dockResize.resizeHandle}
               onClose={() => setPersonalDockOpen(false)}
               onOpenWorkspace={() => setView('personal')}
               onAsk={handleAskPersonal}

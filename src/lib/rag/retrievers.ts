@@ -140,23 +140,40 @@ export class MemoryRetriever implements Retriever {
 }
 
 // ====================================================
-// 网页搜索检索器（预留，依赖 websearch_search MCP 工具）
+// 网页搜索检索器（Tavily / Brave / Serper / DuckDuckGo 自动回退）
 // ====================================================
 export class WebSearchRetriever implements Retriever {
   readonly type = 'web_search' as const
   private enabled = false
 
   constructor(enabled?: boolean) {
-    this.enabled = enabled || !!process.env.ENABLE_WEB_SEARCH
+    const hasProviderKey = Boolean(
+      process.env.TAVILY_API_KEY ||
+      process.env.BRAVE_API_KEY ||
+      process.env.SERPER_API_KEY ||
+      process.env.WEB_SEARCH_PROVIDER
+    )
+    this.enabled = enabled ?? (hasProviderKey || process.env.ENABLE_WEB_SEARCH === '1')
   }
 
-  async search(_agentId: string, _query: string, _limit: number): Promise<RetrievalResult[]> {
+  async search(_agentId: string, query: string, limit: number): Promise<RetrievalResult[]> {
     if (!this.enabled) return []
 
     try {
-      // 网页搜索需要外部 API 支持，当前返回空
-      // 后续可接入 DuckDuckGo / Bing / SerpAPI
-      return []
+      const { searchWeb } = await import('@/lib/web-search')
+      const results = await searchWeb(query, { limit })
+      return results.map((result, index) => ({
+        source: 'web_search' as const,
+        content: `[${result.title}]\n${result.snippet}`,
+        relevance: Math.max(0.5, 1 - index * 0.08),
+        citation: result.url,
+        metadata: {
+          title: result.title,
+          url: result.url,
+          provider: result.source,
+          rank: index + 1,
+        },
+      }))
     } catch {
       return []
     }

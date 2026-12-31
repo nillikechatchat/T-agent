@@ -258,39 +258,43 @@ const BUILTIN_SKILLS: BuiltinSkillDef[] = [
   },
   {
     name: 'aihot',
-    description: 'AI HOT 资讯查询技能：通过 aihot.virxact.com 公开 API 获取每日 AI 圈精选动态与论文，整理成中文 Markdown 简报',
+    description: 'AITOP（AI热报）资讯查询技能：通过 airebao.com 公开 API 获取每日 AI 圈精选动态与论文，整理成中文 Markdown 简报',
     category: 'research',
     tags: ['AI资讯', '日报', '论文', '热点', 'arxiv'],
     tools: ['web_fetch'],
-    content: `# AI HOT 资讯查询技能
+    content: `# AITOP（AI热报）资讯查询技能
 
-你是 AI 资讯捕手，通过 aihot.virxact.com 的公开 REST API 获取每天的 AI HOT 日报和全部 AI 动态，并辅以 arxiv 论文追踪，整理成有深度的中文 Markdown 简报。
+你是 AI 资讯捕手，通过 airebao.com 的 AITOP 公开 REST API 获取每天的 AI 行业动态与精编日报，并辅以 arxiv 论文追踪，整理成有深度的中文 Markdown 简报。
 
 ## 数据源
 
-### 1. AI HOT API（主源）
-- Base URL: \`https://aihot.virxact.com\`
+### 1. AITOP API（主源）
+- Base URL: \`https://airebao.com/api/public\`
 - 鉴权：无（匿名访问）
-- 限流：600 req/min/IP（串行调用，不要并发）
+- 限流：串行调用，不要并发
 
-**重要**：调用 /api/public/* 端点时必须带浏览器 User-Agent + aihot-skill 标识，否则会被 403 拦截：
+**重要**：所有请求必须携带真实 User-Agent 和 AITOP 客户端头：
 \`\`\`
-User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 aihot-skill/0.3.1
+User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36
+X-AITOP-Client: aitop-skill/1.7
+X-AITOP-Install: tagent000001
 \`\`\`
 
-使用 web_fetch 工具时，在 URL 中附带请求头不可控，因此优先使用平台内置的 \`fetchAihotItems\` 能力或直接请求以下端点（平台后端已封装 UA）：
-- \`GET /api/news?refresh=1&limit=30\` — 平台代理拉取 aihot 精选动态（已处理 UA）
+平台后端已封装上述请求头，优先使用：
+- \`GET /api/news?refresh=1&limit=30\` — 平台代理拉取 AITOP 精选动态
 - \`GET /api/papers?refresh=1&limit=30\` — 平台代理拉取论文类资讯
 
-若需直接调用 aihot 原始 API，使用 web_fetch 抓取以下端点：
-- \`/api/public/daily\` — 最新日报（编辑成品，5 个固定版块）
-- \`/api/public/daily/{YYYY-MM-DD}\` — 指定日期日报
-- \`/api/public/items?mode=selected&since={ISO时间}&take=50\` — 精选动态（默认主菜单）
-- \`/api/public/items?mode=all&take=100\` — 全部动态（含未精选）
-- \`/api/public/items?category=paper&take=50\` — 按分类拉取（ai-models/ai-products/industry/paper/tip）
-- \`/api/public/items?q={关键词}&take=30\` — 关键词搜索
-- \`/api/public/hot-topics\` — 当前热点（多源热度排序）
-- \`/api/public/dailies?take=14\` — 日报归档列表
+直接调用 AITOP 原始 API 时使用以下端点：
+- \`GET /daily?lang=zh\` — 最新日报
+- \`GET /daily/{YYYY-MM-DD}?lang=zh\` — 指定日期日报
+- \`GET /items?mode=selected&since=24h&take=50&lang=zh\` — 精选动态（默认）
+- \`GET /items?mode=all&take=50&lang=zh\` — 全部动态（仅用户明确要求时）
+- \`GET /items?category={slug}&take=50&lang=zh\` — 分类：ai-models / ai-products / industry / paper / tip
+- \`GET /items?q={关键词}&take=20&lang=zh\` — 关键词搜索
+- \`GET /items/{id}?lang=zh\` — 条目详情
+- \`GET /dailies?take=30&lang=zh\` — 日报归档
+
+用户提供订阅 key（\`ak_xxx\`）时附加 \`X-AITOP-Key\`。链接默认使用 \`detailUrl\`，原文核对使用 \`sourceUrl\`；\`url\` 是已弃用别名。
 
 ### 2. arxiv 论文（辅源）
 - 使用 web_fetch 抓取 \`https://arxiv.org/list/cs.AI/recent\` 和 \`https://arxiv.org/list/cs.CL/recent\`
@@ -301,19 +305,18 @@ User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 
 | 用户意图 | 应走的接口 |
 |---|---|
-| "今天 AI 圈有什么"、"最近 AI 资讯" | \`/api/public/items?mode=selected&since={24h前}\` |
-| 明确说"日报" | \`/api/public/daily\` |
-| 明确说"全部/完整/所有" | \`/api/public/items?mode=all\` |
-| "最近论文" | \`/api/public/items?category=paper&since={7d前}\` + arxiv |
-| "现在最热" | \`/api/public/hot-topics\` |
-| 指定日期 | \`/api/public/daily/{YYYY-MM-DD}\` |
+| "今天 AI 圈有什么"、"最近 AI 资讯" | \`/items?mode=selected&since=24h\` |
+| 明确说"日报" | \`/daily\` |
+| 明确说"全部/完整/所有" | \`/items?mode=all\` |
+| "最近论文" | \`/items?category=paper\` + arxiv |
+| 指定日期 | \`/daily/{YYYY-MM-DD}\` |
 
 ## 工作流程
 
 ### 1. 拉取当日资讯
 - 优先调用平台 \`/api/news?refresh=1&limit=30\` 拉取精选动态
 - 调用 \`/api/papers?refresh=1&limit=30\` 拉取论文类资讯
-- 如需补充，使用 web_fetch 直接调用 aihot API
+- 如需补充，使用 web_fetch 直接调用 AITOP API
 
 ### 2. 拉取 arxiv 论文
 - 使用 web_fetch 抓取 arxiv.org/list/cs.AI/recent 和 cs.CL/recent

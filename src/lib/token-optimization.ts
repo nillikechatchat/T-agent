@@ -91,13 +91,13 @@ export const DEFAULT_TOKEN_POLICY: TokenPolicy = {
   version: 1,
   scope: 'default',
   inputBudget: 8_000,
-  outputBudget: 2_048,
+  outputBudget: 8_192,
   historyBudget: 2_000,
   retrievalBudget: 2_400,
   skillBudget: 1_200,
   toolBudget: 1_200,
   fallbackInputBudget: 12_000,
-  fallbackOutputBudget: 4_096,
+  fallbackOutputBudget: 16_384,
 }
 
 const HIGH_STAKES_PATTERN = /legal|law|contract|medical|health|diagnos|financial|tax|compliance|security|安全|法律|合同|医疗|诊断|财务|税务|合规/i

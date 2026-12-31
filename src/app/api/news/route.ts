@@ -5,12 +5,12 @@ import { fetchAihotItems } from '@/lib/llm'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
-// aihot category → 本地 category 映射
-function mapCategory(aihotCat: string): string {
-  const c = aihotCat.toLowerCase()
-  if (c.includes('paper') || c.includes('research') || c.includes('论文')) return 'research'
-  if (c.includes('release') || c.includes('launch') || c.includes('model') || c.includes('发布')) return 'release'
-  if (c.includes('product') || c.includes('platform') || c.includes('tool') || c.includes('产品')) return 'product'
+// AITOP category → 本地 category 映射（新 slug + 旧值兼容）
+function mapCategory(aitopCategory: string): string {
+  const c = aitopCategory.toLowerCase()
+  if (c === 'paper' || c.includes('paper') || c.includes('research') || c.includes('论文')) return 'research'
+  if (c === 'ai-models' || c.includes('release') || c.includes('launch') || c.includes('model') || c.includes('发布')) return 'release'
+  if (c === 'ai-products' || c.includes('product') || c.includes('platform') || c.includes('tool') || c.includes('产品')) return 'product'
   return 'news'
 }
 
@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // 从 aihot API 拉取 AI 资讯
+  // 从 AITOP API（原 AI HOT）拉取 AI 资讯
   const articles: Array<{
     title: string; url: string; snippet: string; source: string;
     category: string; publishedAt: Date | null
@@ -49,7 +49,7 @@ export async function GET(req: NextRequest) {
       })
     }
   } catch (e) {
-    console.error('aihot fetch failed:', e)
+    console.error('AITOP news fetch failed:', e)
   }
 
   // 持久化到数据库

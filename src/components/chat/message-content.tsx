@@ -417,12 +417,14 @@ export function MessageContent({
   toolCalls,
   truncated,
   onHITLDecision,
+  onContinue,
 }: {
   content: string
   thinking?: string
   isStreaming?: boolean
   toolCalls?: Array<{ tool: string; args: Record<string, unknown>; result?: unknown }>
   truncated?: boolean
+  onContinue?: () => void
   onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
 }) {
   // 流式快速通道：流式中且 content 尚未出现 Markdown 结构标记时，
@@ -587,11 +589,20 @@ export function MessageContent({
 
       {/* 截断提示 */}
       {truncated && !isStreaming && (
-        <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5">
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5">
           <AlertTriangle className="h-3 w-3 text-amber-500 shrink-0" />
           <span className="text-[11px] text-amber-600 dark:text-amber-400">
-            回复因长度限制被截断，可发送「继续」获取后续内容
+            回复达到本次输出上限，尚未完成的部分可以继续生成
           </span>
+          {onContinue && (
+            <button
+              type="button"
+              onClick={onContinue}
+              className="ml-auto rounded-md border border-amber-500/30 bg-background px-2 py-0.5 text-[10px] font-medium text-amber-700 transition-colors hover:bg-amber-500/10 dark:text-amber-300"
+            >
+              继续生成
+            </button>
+          )}
         </div>
       )}
     </div>
