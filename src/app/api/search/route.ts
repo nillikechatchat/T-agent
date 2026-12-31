@@ -33,7 +33,9 @@ export async function GET(req: NextRequest) {
       },
       take: 6,
       orderBy: { updatedAt: 'desc' },
-      select: { id: true, name: true, description: true, type: true, status: true, model: true, successRate: true, totalRuns: true },
+      // 不下发 successRate / totalRuns：这两个字段在库里是创建时的写死值（95.0 / 0），
+      // 真实统计见 GET /api/agents 与 /api/agents/[id]/stats。
+      select: { id: true, name: true, description: true, type: true, status: true, model: true },
     }),
     db.task.findMany({
       where: {

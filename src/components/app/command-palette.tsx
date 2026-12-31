@@ -75,7 +75,7 @@ const ACTION_COMMANDS: CommandItemDef[] = [
 ]
 
 // 搜索结果类型
-interface SearchAgent { id: string; name: string; description: string; type: string; status: string; model: string; successRate: number; totalRuns: number }
+interface SearchAgent { id: string; name: string; description: string; type: string; status: string; model: string }
 interface SearchTask { id: string; title: string; status: string; priority: string; progress: number; agent: { name: string; type: string } | null }
 interface SearchPaper { id: string; title: string; authors: string; url: string; tags: string; publishedAt: string | null }
 interface SearchNews { id: string; title: string; snippet: string; source: string; url: string; category: string; publishedAt: string | null }
@@ -248,7 +248,6 @@ export function CommandPalette() {
                       <div className="text-[11px] text-muted-foreground truncate">{a.description}</div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[10px] font-mono text-muted-foreground">{a.totalRuns}次</span>
                       <ArrowRight className="h-3 w-3 text-muted-foreground" />
                     </div>
                   </CommandItem>
