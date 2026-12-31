@@ -26,26 +26,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Sheet, SheetContent } from '@/components/ui/sheet'
-import { AgentList } from '@/components/chat/agent-list'
-import { ConversationList } from '@/components/chat/conversation-list'
 import { TYPE_ICON_MAP } from '@/components/chat/constants'
 import { Bot, Plus, Loader2, Trash2, Settings } from 'lucide-react'
-import type { Agent, Conversation, GroupConversation } from '@/components/chat/types'
+import type { Agent } from '@/components/chat/types'
 
 export interface ChatDialogsProps {
-  isMobile: boolean
-  groupMode: boolean
   agents: Agent[]
-  conversations: Conversation[]
-  groupConversations: GroupConversation[]
-  currentAgent: Agent | null
-  loadingConvs: boolean
-  // Mobile sheets
-  mobileAgentOpen: boolean
-  mobileConvOpen: boolean
-  setMobileAgentOpen: (v: boolean) => void
-  setMobileConvOpen: (v: boolean) => void
   // Single chat delete
   deleteConvId: string | null
   setDeleteConvId: (id: string | null) => void
@@ -79,32 +65,10 @@ export interface ChatDialogsProps {
   updatingGroup: boolean
   handleUpdateGroup: () => void
   managingConvId: string | null
-  handleOpenManageGroup: (conv: GroupConversation) => void
-  // Navigation
-  onSetView: (view: string) => void
-  onAgentChange: (agent: Agent) => void
-  onSelectGroupConversation: (id: string) => void
-  onSelectConversation: (id: string) => void
-  onNewConversation: () => Promise<string | undefined>
-  onSelectAgent: (agent: Agent) => Promise<void>
-  selectedAgentId: string | null
-  selectedConversationId: string | null
-  selectedGroupConvId: string | null
-  loadingGroupConvs: boolean
 }
 
 export function ChatDialogs({
-  isMobile,
-  groupMode,
   agents,
-  conversations,
-  groupConversations,
-  currentAgent,
-  loadingConvs,
-  mobileAgentOpen,
-  mobileConvOpen,
-  setMobileAgentOpen,
-  setMobileConvOpen,
   deleteConvId,
   setDeleteConvId,
   deleting,
@@ -134,76 +98,9 @@ export function ChatDialogs({
   updatingGroup,
   handleUpdateGroup,
   managingConvId,
-  handleOpenManageGroup,
-  onSetView,
-  onAgentChange,
-  onSelectGroupConversation,
-  onSelectConversation,
-  onNewConversation,
-  onSelectAgent,
-  selectedAgentId,
-  selectedConversationId,
-  selectedGroupConvId,
-  loadingGroupConvs,
 }: ChatDialogsProps) {
-  const agentChangeCallback = (agent: Agent) => onAgentChange(agent)
-  const selectGroupCallback = (id: string) => onSelectGroupConversation(id)
-
   return (
     <>
-      {/* ============ 移动端抽屉：智能体/群聊列表 ============ */}
-      <Sheet open={isMobile && mobileAgentOpen} onOpenChange={setMobileAgentOpen}>
-        <SheetContent side="left" className="w-[85%] max-w-xs p-0 flex flex-col">
-          <AgentList
-            agents={agents}
-            currentAgentId={currentAgent?.id ?? ''}
-            onAgentChange={agentChangeCallback as unknown as (id: string) => void}
-            groupMode={groupMode}
-            onModeChange={() => {}}
-            groupConversations={groupConversations}
-            loadingGroupConvs={loadingGroupConvs}
-            selectedGroupConvId={selectedGroupConvId}
-            onSelectGroupConversation={(id) => {
-              selectGroupCallback(id)
-              setMobileAgentOpen(false)
-            }}
-            onDeleteGroupConversation={setDeleteGroupConvId}
-            onManageGroup={(conv) => {
-              setMobileAgentOpen(false)
-              handleOpenManageGroup(conv)
-            }}
-            onCreateGroup={() => {
-              setMobileAgentOpen(false)
-              setShowCreateGroup(true)
-            }}
-            onCreateAgent={() => {
-              setMobileAgentOpen(false)
-              onSetView('agents')
-            }}
-          />
-        </SheetContent>
-      </Sheet>
-
-      {/* ============ 移动端抽屉：会话列表（仅单聊模式） ============ */}
-      {!groupMode && (
-        <Sheet open={isMobile && mobileConvOpen} onOpenChange={setMobileConvOpen}>
-          <SheetContent side="left" className="w-[85%] max-w-xs p-0 flex flex-col">
-            <ConversationList
-              conversations={conversations}
-              selectedId={selectedConversationId}
-              onSelect={(id) => {
-                onSelectConversation(id)
-                setMobileConvOpen(false)
-              }}
-              onDelete={setDeleteConvId}
-              onNew={onNewConversation}
-              loading={loadingConvs}
-              currentAgent={currentAgent!}
-            />
-          </SheetContent>
-        </Sheet>
-      )}
-
       {/* 删除单智能体会话确认 */}
       <AlertDialog open={!!deleteConvId} onOpenChange={(o) => !o && setDeleteConvId(null)}>
         <AlertDialogContent>

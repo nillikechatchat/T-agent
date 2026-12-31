@@ -40,6 +40,9 @@ export interface ChatSidebarProps {
   onDeleteGroupConversation: (id: string) => void
   onManageGroup: (conversation: GroupConversation) => void
   onOpenPersonal: () => void
+  onModeChange?: (groupMode: boolean) => void
+  /** 覆盖式历史抽屉模式：不做侧栏边框，由 ChatView 统一处理遮罩 */
+  overlay?: boolean
   width?: number
   resizeHandle?: React.ReactNode
   onCollapse?: () => void
@@ -62,6 +65,8 @@ export function ChatSidebar({
   onDeleteGroupConversation,
   onManageGroup,
   onOpenPersonal,
+  onModeChange,
+  overlay,
   width,
   resizeHandle,
   onCollapse,
@@ -92,7 +97,12 @@ export function ChatSidebar({
   return (
     <aside
       style={width ? { width } : undefined}
-      className="relative hidden shrink-0 flex-col border-r border-border/60 bg-background/70 lg:flex"
+      className={cn(
+        'relative flex h-full shrink-0 flex-col',
+        overlay
+          ? 'bg-background shadow-2xl'
+          : 'border-r border-border/60 bg-background/70'
+      )}
     >
       {resizeHandle}
       <div className="space-y-3 border-b border-border/60 px-4 pb-3 pt-4">
@@ -153,6 +163,37 @@ export function ChatSidebar({
           />
         </div>
       </div>
+
+      {onModeChange && (
+        <div className="mx-3 mt-3 grid grid-cols-2 gap-1 rounded-xl bg-muted/60 p-1">
+          <button
+            type="button"
+            onClick={() => onModeChange(false)}
+            className={cn(
+              'flex h-8 items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium transition-colors',
+              !groupMode
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <Hash className="h-3.5 w-3.5" />
+            单聊
+          </button>
+          <button
+            type="button"
+            onClick={() => onModeChange(true)}
+            className={cn(
+              'flex h-8 items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium transition-colors',
+              groupMode
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <Users className="h-3.5 w-3.5" />
+            群聊
+          </button>
+        </div>
+      )}
 
       {isPersonal && !groupMode && (
         <button

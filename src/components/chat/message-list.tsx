@@ -33,7 +33,6 @@ export interface MessageListProps {
   loadError: string | null
   loadGroupError: string | null
   groupConversations: GroupConversation[]
-  onNewConversation: () => Promise<string | undefined>
   onSend: (text: string, convId?: string) => void
   onLoadConversation: (id: string) => void
   onLoadGroupConversation: (id: string) => void
@@ -57,7 +56,6 @@ export function MessageList({
   loadError,
   loadGroupError,
   groupConversations,
-  onNewConversation,
   onSend,
   onLoadConversation,
   onLoadGroupConversation,
@@ -197,12 +195,7 @@ export function MessageList({
       <EmptyChat
         agentName={currentAgent.name}
         agentType={currentAgent.type}
-        onPick={async (text) => {
-          const convId = await onNewConversation()
-          if (convId) {
-            onSend(text, convId)
-          }
-        }}
+        onPick={(text) => onSend(text)}
       />
     )
   }
