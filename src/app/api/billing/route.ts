@@ -33,10 +33,12 @@ export async function GET(req: NextRequest) {
   }).catch(() => null)
   const trialPlan = plans.find((plan) => (plan.trialDays ?? 0) > 0)
   const canStartTrial = Boolean(trialPlan) && !trialUsed
+  const paymentsEnabled = isPaymentsEnabled()
   return NextResponse.json({
     summary,
     subscription,
-    paymentsEnabled: isPaymentsEnabled(),
+    paymentsEnabled,
+    canManageStripeBilling: Boolean(paymentsEnabled && subscription?.stripeCustomerId),
     channels: listPaymentChannels(),
     trial: {
       used: Boolean(trialUsed),

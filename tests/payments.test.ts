@@ -27,6 +27,7 @@ vi.mock('@/lib/billing', async (importOriginal) => {
 import {
   applySubscriptionStatus,
   cancelSubscriptionAtPeriodEnd,
+  createStripeBillingPortalSession,
   createPaymentOrder,
   expireOverdueSubscriptions,
   findPlanByStripePrice,
@@ -79,6 +80,16 @@ describe('payments helpers', () => {
     expect(isPaymentsEnabled()).toBe(false)
     process.env.STRIPE_SECRET_KEY = 'sk_test'
     expect(isPaymentsEnabled()).toBe(true)
+  })
+
+  it('Stripe 客户门户需要已绑定的订阅客户', async () => {
+    process.env.STRIPE_SECRET_KEY = 'sk_test'
+    mocks.settingFindUnique.mockResolvedValue(null)
+    const result = await createStripeBillingPortalSession('u1', 'http://localhost/?view=plans')
+    expect(result).toMatchObject({
+      ok: false,
+      status: 409,
+    })
   })
 
   it('订阅存储键与读取容错', async () => {

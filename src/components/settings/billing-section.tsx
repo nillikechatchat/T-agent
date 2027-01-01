@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowUpRight, Ban, CheckCircle2, Download, FileText, RefreshCw, RotateCcw, Sparkles, Wallet } from 'lucide-react'
+import { ArrowUpRight, Ban, CheckCircle2, Download, ExternalLink, FileText, RefreshCw, RotateCcw, Sparkles, Wallet } from 'lucide-react'
 import { Receipt } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -99,6 +99,7 @@ export function BillingSection() {
   const [plans, setPlans] = useState<BillingPlan[]>([])
   const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null)
   const [paymentsEnabled, setPaymentsEnabled] = useState(false)
+  const [canManageStripeBilling, setCanManageStripeBilling] = useState(false)
   const [alipayEnabled, setAlipayEnabled] = useState(false)
   const [wechatEnabled, setWechatEnabled] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -122,6 +123,7 @@ export function BillingSection() {
   const [updatingPayment, setUpdatingPayment] = useState('')
   const [cancelingSubscription, setCancelingSubscription] = useState(false)
   const [reactivatingSubscription, setReactivatingSubscription] = useState(false)
+  const [portalBusy, setPortalBusy] = useState(false)
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([])
   const [invoicePayment, setInvoicePayment] = useState<PaymentRecord | null>(null)
   const [invoiceForm, setInvoiceForm] = useState({
@@ -141,6 +143,7 @@ export function BillingSection() {
         plans: BillingPlan[]
         subscription?: SubscriptionRecord | null
         paymentsEnabled?: boolean
+        canManageStripeBilling?: boolean
         channels?: Array<{ id: string; enabled: boolean }>
         trial?: TrialStatus
       }>('/api/billing')
@@ -148,6 +151,7 @@ export function BillingSection() {
       setPlans(data.plans || [])
       setSubscription(data.subscription ?? null)
       setPaymentsEnabled(Boolean(data.paymentsEnabled))
+      setCanManageStripeBilling(Boolean(data.canManageStripeBilling))
       setAlipayEnabled(Boolean(data.channels?.find((c) => c.id === 'alipay')?.enabled))
       setWechatEnabled(Boolean(data.channels?.find((c) => c.id === 'wechat')?.enabled))
       setTrial(data.trial ?? null)
@@ -392,6 +396,20 @@ export function BillingSection() {
       setError((e as Error).message || '恢复订阅失败')
     } finally {
       setReactivatingSubscription(false)
+    }
+  }
+
+  const openStripePortal = async () => {
+    setPortalBusy(true)
+    setError('')
+    try {
+      const data = await api<{ url?: string }>('/api/billing/portal', { method: 'POST' })
+      if (!data.url) throw new Error('Stripe 未返回客户门户地址')
+      window.location.assign(data.url)
+    } catch (e) {
+      setError((e as Error).message || '打开 Stripe 客户门户失败')
+    } finally {
+      setPortalBusy(false)
     }
   }
 
@@ -644,6 +662,17 @@ export function BillingSection() {
                     : ''}
                   {subscription.cancelAtPeriodEnd ? ' · 已设置周期末取消，不再自动续费' : ''}
                 </span>
+                {canManageStripeBilling && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={portalBusy}
+                    onClick={() => void openStripePortal()}
+                  >
+                    {portalBusy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <ExternalLink className="h-3.5 w-3.5" />}
+                    管理支付方式
+                  </Button>
+                )}
                 {(subscription.status === 'active' || subscription.status === 'trialing') && !subscription.cancelAtPeriodEnd && (
                   <Button
                     size="sm"

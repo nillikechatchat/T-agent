@@ -47,6 +47,44 @@ export async function getStripeClient() {
   }
 }
 
+export async function createStripeBillingPortalSession(
+  userId: string,
+  returnUrl: string
+): Promise<{ ok: true; url: string } | { ok: false; reason: string; status: number }> {
+  if (!isPaymentsEnabled()) {
+    return { ok: false, reason: '未配置 Stripe 支付渠道', status: 503 }
+  }
+  const subscription = await getSubscription(userId)
+  if (!subscription?.stripeCustomerId) {
+    return { ok: false, reason: '当前账号没有可管理的 Stripe 订阅', status: 409 }
+  }
+  const stripe = await getStripeClient()
+  if (!stripe) {
+    return { ok: false, reason: 'Stripe 初始化失败', status: 503 }
+  }
+  try {
+    const session = await stripe.billingPortal.sessions.create({
+      customer: subscription.stripeCustomerId,
+      return_url: returnUrl,
+    })
+    if (!session.url) {
+      return { ok: false, reason: 'Stripe 未返回客户门户地址', status: 502 }
+    }
+    return { ok: true, url: session.url }
+  } catch (error) {
+    logger.warn('Stripe 客户门户创建失败', {
+      userId,
+      customerId: subscription.stripeCustomerId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return {
+      ok: false,
+      reason: `打开 Stripe 客户门户失败: ${error instanceof Error ? error.message : '未知错误'}`,
+      status: 502,
+    }
+  }
+}
+
 export function subscriptionKey(userId: string): string {
   return `${SUBSCRIPTION_KEY_PREFIX}${userId}`
 }

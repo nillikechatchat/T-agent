@@ -81,6 +81,7 @@ describe('GET /api/billing', () => {
     const body = await res.json()
     expect(body.summary.totalTokens).toBe(15)
     expect(body.plans).toHaveLength(1)
+    expect(body.canManageStripeBilling).toBe(false)
     expect(body.trial).toEqual({ used: false, eligible: false, planId: null, days: 0 })
     expect(mocks.getBillingSummary).toHaveBeenCalledWith('u1', '2027-01')
   })
