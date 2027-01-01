@@ -17,7 +17,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   })
   if (!conversation) return NextResponse.json({ error: '未找到' }, { status: 404 })
 
-  // admin 可查任何会话，普通用户只能查自己创建的或系统默认的（createdBy 为空字符串）
+  // admin 可查任何会话；普通用户可查自己创建的或系统预置示例（createdBy 为空，只读、不能发消息）
   if (session.role !== 'admin' && conversation.createdBy !== session.userId && conversation.createdBy !== '') {
     return NextResponse.json({ error: '无权查看' }, { status: 403 })
   }
