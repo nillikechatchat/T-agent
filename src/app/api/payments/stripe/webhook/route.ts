@@ -148,7 +148,7 @@ export async function POST(req: NextRequest) {
           current_period_end?: number
           cancel_at_period_end?: boolean
           canceled_at?: number | null
-          items?: { data?: Array<{ price?: { id?: string } }> }
+          items?: { data?: Array<{ price?: { id?: string }; current_period_end?: number }> }
         }
         const userId = sub.metadata?.userId || ''
         const planId = sub.metadata?.planId
@@ -162,7 +162,7 @@ export async function POST(req: NextRequest) {
             status,
             stripeCustomerId: sub.customer || '',
             stripeSubscriptionId: sub.id || '',
-            currentPeriodEnd: toIsoDate(sub.current_period_end),
+            currentPeriodEnd: toIsoDate(sub.current_period_end ?? sub.items?.data?.[0]?.current_period_end),
             cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
             canceledAt: toIsoDate(sub.canceled_at),
           })

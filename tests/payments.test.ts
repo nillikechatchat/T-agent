@@ -194,6 +194,25 @@ describe('payments helpers', () => {
     expect(mocks.setUserPlan).toHaveBeenCalledWith('u1', 'pro')
   })
 
+  it('past_due 宽限期内保留付费套餐而不是立即降级', async () => {
+    mocks.settingFindUnique.mockResolvedValue(null)
+    mocks.settingUpsert.mockResolvedValue({})
+    const result = await applySubscriptionStatus({
+      userId: 'u1',
+      planId: 'pro',
+      status: 'past_due',
+      stripeCustomerId: 'cus_1',
+      stripeSubscriptionId: 'sub_1',
+      currentPeriodEnd: '2027-02-01T00:00:00.000Z',
+    })
+    expect(result).toEqual({ planId: 'pro', active: true })
+    expect(mocks.setUserPlan).toHaveBeenCalledWith('u1', 'pro')
+    expect(mocks.settingUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { key: 'subscription:u1' },
+      update: { value: expect.stringContaining('"status":"past_due"') },
+    }))
+  })
+
   it('取消订阅回退默认套餐', async () => {
     mocks.settingUpsert.mockResolvedValue({})
     const result = await applySubscriptionStatus({ userId: 'u1', planId: 'pro', status: 'canceled' })
@@ -324,6 +343,39 @@ describe('payments helpers', () => {
     const count = await expireOverdueSubscriptions(new Date('2027-01-10T00:00:00.000Z'), 3)
     expect(count).toBe(0)
     expect(mocks.setUserPlan).not.toHaveBeenCalled()
+  })
+
+  it('欠费订阅在周期结束并超过宽限期后才降级', async () => {
+    mocks.settingFindMany.mockResolvedValue([
+      {
+        key: 'subscription:u1',
+        value: JSON.stringify({
+          userId: 'u1',
+          planId: 'pro',
+          status: 'past_due',
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+          updatedAt: '2026-12-30T00:00:00.000Z',
+        }),
+      },
+      {
+        key: 'subscription:u2',
+        value: JSON.stringify({
+          userId: 'u2',
+          planId: 'pro',
+          status: 'unpaid',
+          currentPeriodEnd: '2027-01-05T00:00:00.000Z',
+          updatedAt: '2026-12-30T00:00:00.000Z',
+        }),
+      },
+    ])
+    mocks.settingUpsert.mockResolvedValue({})
+
+    await expect(expireOverdueSubscriptions(new Date('2027-01-03T00:00:00.000Z'), 3)).resolves.toBe(0)
+    expect(mocks.setUserPlan).not.toHaveBeenCalled()
+
+    await expect(expireOverdueSubscriptions(new Date('2027-01-05T00:00:00.000Z'), 3)).resolves.toBe(1)
+    expect(mocks.setUserPlan).toHaveBeenCalledWith('u1', 'free')
+    expect(mocks.setUserPlan).not.toHaveBeenCalledWith('u2', 'free')
   })
 
   it('订阅与试用到期前 7 天内生成提醒，过期或超出窗口不提醒', async () => {

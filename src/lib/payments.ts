@@ -125,8 +125,13 @@ export function resolvePlanForSubscription(planId: string | undefined, priceId?:
   return null
 }
 
+const ENTITLED_SUBSCRIPTION_STATUSES = new Set(['active', 'trialing'])
+const GRACE_SUBSCRIPTION_STATUSES = new Set(['past_due', 'unpaid'])
+
 /**
- * 根据 Stripe 订阅状态应用套餐：active/trialing 生效，其余状态回退默认套餐。
+ * 根据 Stripe 订阅状态应用套餐：active/trialing 立即生效；
+ * past_due/unpaid 在宽限期内保留当前套餐，避免一次扣款失败就中断服务；
+ * 其余状态回退默认套餐。
  */
 export async function applySubscriptionStatus(options: {
   userId: string
@@ -139,10 +144,19 @@ export async function applySubscriptionStatus(options: {
   cancelAtPeriodEnd?: boolean
   canceledAt?: string | null
 }): Promise<{ planId: string; active: boolean } | null> {
-  const active = options.status === 'active' || options.status === 'trialing'
-  const plan = resolvePlanForSubscription(options.planId, options.priceId)
-  const targetPlanId = active && plan ? plan.id : (process.env.BILLING_DEFAULT_PLAN || getBillingPlans()[0]?.id || '')
-  if (active && !plan) {
+  const entitledStatus = ENTITLED_SUBSCRIPTION_STATUSES.has(options.status)
+  const graceStatus = GRACE_SUBSCRIPTION_STATUSES.has(options.status)
+  const existing = graceStatus ? await getSubscription(options.userId) : null
+  const plan =
+    resolvePlanForSubscription(options.planId, options.priceId) ||
+    (graceStatus && existing
+      ? getBillingPlans().find((item) => item.id === existing.planId) ?? null
+      : null)
+  const entitled = entitledStatus || (graceStatus && Boolean(plan))
+  const targetPlanId = entitled && plan
+    ? plan.id
+    : (process.env.BILLING_DEFAULT_PLAN || getBillingPlans()[0]?.id || '')
+  if (entitledStatus && !plan) {
     logger.warn('订阅对应的套餐不存在，跳过套餐变更', { userId: options.userId, planId: options.planId, priceId: options.priceId })
     return null
   }
@@ -153,12 +167,12 @@ export async function applySubscriptionStatus(options: {
     stripeCustomerId: options.stripeCustomerId || '',
     stripeSubscriptionId: options.stripeSubscriptionId || '',
     status: options.status,
-    currentPeriodEnd: options.currentPeriodEnd ?? null,
+    currentPeriodEnd: options.currentPeriodEnd ?? existing?.currentPeriodEnd ?? null,
     cancelAtPeriodEnd: options.cancelAtPeriodEnd ?? false,
     canceledAt: options.canceledAt ?? null,
     updatedAt: new Date().toISOString(),
   })
-  return { planId: targetPlanId, active }
+  return { planId: targetPlanId, active: entitled }
 }
 
 /** 周期末取消订阅（Stripe 同步设置 cancel_at_period_end；本地订阅仅记录不再续费） */
@@ -168,7 +182,12 @@ export async function cancelSubscriptionAtPeriodEnd(
 ): Promise<{ ok: true; currentPeriodEnd: string | null; stripeSynced: boolean } | { ok: false; reason: string }> {
   const record = await getSubscription(userId)
   if (!record) return { ok: false, reason: '当前没有可取消的订阅' }
-  if (record.status !== 'active' && record.status !== 'trialing') {
+  if (
+    record.status !== 'active' &&
+    record.status !== 'trialing' &&
+    record.status !== 'past_due' &&
+    record.status !== 'unpaid'
+  ) {
     return { ok: false, reason: `订阅状态为 ${record.status}，无需取消` }
   }
   if (record.cancelAtPeriodEnd) {
@@ -244,8 +263,8 @@ export async function reactivateSubscription(
 }
 
 /**
- * 订阅到期巡检：status=active/trialing 但 currentPeriodEnd 已过期超过宽限期，
- * 则回退默认套餐并标记为 expired。返回被处理的用户数。
+ * 订阅到期巡检：active/trialing/past_due/unpaid 的订阅在周期结束并超过宽限期后，
+ * 回退默认套餐并标记为 expired。返回被处理的用户数。
  */
 export async function expireOverdueSubscriptions(
   now: Date = new Date(),
@@ -263,9 +282,13 @@ export async function expireOverdueSubscriptions(
     } catch {
       continue
     }
-    if (!record?.userId || !record.currentPeriodEnd) continue
-    if (record.status !== 'active' && record.status !== 'trialing') continue
-    const end = new Date(record.currentPeriodEnd).getTime()
+    if (!record?.userId) continue
+    const entitled = ENTITLED_SUBSCRIPTION_STATUSES.has(record.status)
+    const graceStatus = GRACE_SUBSCRIPTION_STATUSES.has(record.status)
+    if (!entitled && !graceStatus) continue
+    const periodEnd = record.currentPeriodEnd || (graceStatus ? record.updatedAt : null)
+    if (!periodEnd) continue
+    const end = new Date(periodEnd).getTime()
     if (!Number.isFinite(end) || now.getTime() <= end + graceMs) continue
     const defaultPlanId = process.env.BILLING_DEFAULT_PLAN || getBillingPlans()[0]?.id || ''
     if (defaultPlanId) await setUserPlan(record.userId, defaultPlanId)
