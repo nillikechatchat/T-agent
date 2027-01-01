@@ -35,6 +35,9 @@ export async function POST(req: NextRequest) {
   if (!userId || !recoveryCode) {
     return NextResponse.json({ error: 'userId 和 recoveryCode 必填' }, { status: 400 })
   }
+  if (typeof userId !== 'string' || typeof recoveryCode !== 'string') {
+    return NextResponse.json({ error: '请求参数格式错误' }, { status: 400 })
+  }
 
   // 限流：恢复码是恢复账号的最后一道门，必须防爆破
   const clientIp = resolveClientIp(req)

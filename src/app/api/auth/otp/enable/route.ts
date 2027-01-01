@@ -32,6 +32,17 @@ export async function POST(req: NextRequest) {
   if (!secret || !token) {
     return NextResponse.json({ error: 'secret 和 token 必填' }, { status: 400 })
   }
+  if (typeof secret !== 'string' || typeof token !== 'string') {
+    return NextResponse.json({ error: 'secret 和 token 格式错误' }, { status: 400 })
+  }
+  // 只接受本服务生成的 base32 密钥，避免把任意字符串写入用户 OTP 字段
+  const normalizedSecret = secret.trim().toUpperCase().replace(/\s+/g, '')
+  if (!/^[A-Z2-7]{32,64}$/.test(normalizedSecret)) {
+    return NextResponse.json({ error: 'secret 格式错误，请重新扫码设置' }, { status: 400 })
+  }
+  if (!/^\d{6}$/.test(token.trim())) {
+    return NextResponse.json({ error: '验证码必须为 6 位数字' }, { status: 400 })
+  }
 
   // 3. 取出用户
   const user = await db.user.findUnique({ where: { id: sessionCheck.userId } })
@@ -43,7 +54,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 4. 验证 token（用户扫码后输入的 6 位数字）
-  if (!verifyOTP(token, secret)) {
+  if (!verifyOTP(token.trim(), normalizedSecret)) {
     return NextResponse.json({ error: '验证码错误或已过期' }, { status: 401 })
   }
 
@@ -56,7 +67,7 @@ export async function POST(req: NextRequest) {
     await db.user.update({
       where: { id: user.id },
       data: {
-        otpSecret: secret,
+        otpSecret: normalizedSecret,
         otpEnabled: true,
         otpEnabledAt: new Date(),
         otpRecoveryCodes: hashedCodesJson,

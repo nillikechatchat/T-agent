@@ -4,12 +4,15 @@ import { NextRequest } from 'next/server'
 const authMocks = vi.hoisted(() => ({
   verifyPassword: vi.fn(),
   createSession: vi.fn(),
+  getSession: vi.fn(),
   ensureDefaultAdmin: vi.fn(),
   checkRateLimit: vi.fn(),
   recordLoginAttempt: vi.fn(),
   verifyOTP: vi.fn(),
   verifyRecoveryCode: vi.fn(),
   removeRecoveryCodeByIndex: vi.fn(),
+  generateRecoveryCodes: vi.fn(() => ['ABCDEFGH']),
+  hashRecoveryCodes: vi.fn(async () => '["hashed"]'),
 }))
 
 const dbMocks = vi.hoisted(() => ({
@@ -21,12 +24,15 @@ const dbMocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   verifyPassword: authMocks.verifyPassword,
   createSession: authMocks.createSession,
+  getSession: authMocks.getSession,
   ensureDefaultAdmin: authMocks.ensureDefaultAdmin,
   checkRateLimit: authMocks.checkRateLimit,
   recordLoginAttempt: authMocks.recordLoginAttempt,
   verifyOTP: authMocks.verifyOTP,
   verifyRecoveryCode: authMocks.verifyRecoveryCode,
   removeRecoveryCodeByIndex: authMocks.removeRecoveryCodeByIndex,
+  generateRecoveryCodes: authMocks.generateRecoveryCodes,
+  hashRecoveryCodes: authMocks.hashRecoveryCodes,
   DUMMY_PASSWORD_HASH: 'dummy-hash',
 }))
 
@@ -39,6 +45,7 @@ vi.mock('@/lib/db', () => ({
 
 import { POST as loginPost } from '@/app/api/auth/login/route'
 import { POST as otpPost } from '@/app/api/auth/otp/route'
+import { POST as otpEnablePost } from '@/app/api/auth/otp/enable/route'
 import { POST as recoverPost } from '@/app/api/auth/otp/recover/route'
 import {
   consumeLoginChallenge,
@@ -181,6 +188,36 @@ describe('登录安全：禁用账号与 OTP 绑定密码环节', () => {
     expect(body.code).toBe('CHALLENGE_INVALID')
     expect(authMocks.verifyOTP).not.toHaveBeenCalled()
     expect(authMocks.createSession).not.toHaveBeenCalled()
+  })
+
+  it('拒绝非 6 位数字的 OTP 验证码', async () => {
+    const res = await otpPost(request('/api/auth/otp', {
+      userId: 'user-1', otpToken: 'not-a-code', challengeToken: 'whatever',
+    }))
+    expect(res.status).toBe(400)
+    expect(authMocks.verifyOTP).not.toHaveBeenCalled()
+  })
+
+  it('启用 OTP 时拒绝非法密钥并规范化合法密钥', async () => {
+    authMocks.getSession.mockResolvedValue({ userId: 'user-1', username: 'alice', role: 'admin', expiresAt: Date.now() + 60_000 })
+    dbMocks.userFindUnique.mockResolvedValue({ ...activeUser, otpEnabled: false })
+    authMocks.verifyOTP.mockReturnValue(true)
+
+    const bad = await otpEnablePost(request('/api/auth/otp/enable', {
+      secret: 'not-base32!', token: '123456',
+    }))
+    expect(bad.status).toBe(400)
+    expect(authMocks.verifyOTP).not.toHaveBeenCalled()
+
+    const validSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
+    const ok = await otpEnablePost(request('/api/auth/otp/enable', {
+      secret: `  ${validSecret.toLowerCase()} `, token: ' 123456 ',
+    }))
+    expect(ok.status).toBe(200)
+    expect(authMocks.verifyOTP).toHaveBeenCalledWith('123456', validSecret)
+    expect(dbMocks.userUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ otpSecret: validSecret }),
+    }))
   })
 
   it('持有有效挑战令牌且验证码正确时登录成功并消费令牌', async () => {

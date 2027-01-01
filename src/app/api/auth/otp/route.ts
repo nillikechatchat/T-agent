@@ -29,6 +29,12 @@ export async function POST(req: NextRequest) {
   if (!userId || !otpToken) {
     return NextResponse.json({ error: 'userId 和 otpToken 必填' }, { status: 400 })
   }
+  if (typeof userId !== 'string' || typeof otpToken !== 'string') {
+    return NextResponse.json({ error: '请求参数格式错误' }, { status: 400 })
+  }
+  if (!/^\d{6}$/.test(otpToken.trim())) {
+    return NextResponse.json({ error: '验证码必须为 6 位数字' }, { status: 400 })
+  }
 
   // 速率限制：每用户每分钟 5 次 + 每 IP 每分钟 15 次（防暴力破解与分布式撞库）
   const clientIp = resolveClientIp(req)

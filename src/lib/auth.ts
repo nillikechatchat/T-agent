@@ -12,6 +12,16 @@ const logger = createNamedLogger('auth')
 // 每条恢复码：8 位 base32（去除易混淆字符 0/O/1/I/L）
 const RECOVERY_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' // 28 chars (no 0,1,I,L,O)
 const RECOVERY_CODE_LENGTH = 8
+const RECOVERY_CODE_PATTERN = new RegExp(`^[${RECOVERY_CODE_ALPHABET}]{${RECOVERY_CODE_LENGTH}}$`)
+
+/** 规范化恢复码：去空白、转大写、把易混淆字符映射到合法字母表（与生成时一致） */
+export function normalizeRecoveryCode(code: string): string {
+  return code.trim().toUpperCase().replace(/[\s-]/g, '')
+}
+
+export function isValidRecoveryCodeFormat(code: string): boolean {
+  return RECOVERY_CODE_PATTERN.test(normalizeRecoveryCode(code))
+}
 
 /**
  * 生成 N 条恢复码（明文，仅返回给用户一次）
@@ -52,6 +62,8 @@ export async function verifyRecoveryCode(
   code: string,
   hashedCodesJson: string
 ): Promise<number> {
+  const normalized = normalizeRecoveryCode(code)
+  if (!isValidRecoveryCodeFormat(normalized)) return -1
   let hashedCodes: string[] = []
   try {
     hashedCodes = JSON.parse(hashedCodesJson || '[]')
@@ -61,7 +73,7 @@ export async function verifyRecoveryCode(
   if (!Array.isArray(hashedCodes) || hashedCodes.length === 0) return -1
   for (let i = 0; i < hashedCodes.length; i++) {
     try {
-      if (await bcrypt.compare(code, hashedCodes[i])) {
+      if (await bcrypt.compare(normalized, hashedCodes[i])) {
         return i
       }
     } catch {
