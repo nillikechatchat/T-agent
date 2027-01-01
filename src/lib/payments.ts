@@ -476,9 +476,15 @@ export function resolveAlipayAmount(plan: BillingPlan): number | null {
 
 /** 按渠道判断套餐是否可购买 */
 export function isPlanPurchasable(plan: BillingPlan, channel: PaymentProviderId): boolean {
-  if (channel === 'stripe') return Boolean(plan.stripePriceId) && isPaymentsEnabled()
-  if (channel === 'alipay') return isAlipayEnabled() && resolveAlipayAmount(plan) !== null
-  if (channel === 'wechat') return isWechatPayEnabled() && resolveWechatAmount(plan) !== null
+  if (channel === 'stripe') {
+    return plan.stripePurchasable !== false && Boolean(plan.stripePriceId) && isPaymentsEnabled()
+  }
+  if (channel === 'alipay') {
+    return plan.alipayPurchasable !== false && isAlipayEnabled() && resolveAlipayAmount(plan) !== null
+  }
+  if (channel === 'wechat') {
+    return plan.wechatPurchasable !== false && isWechatPayEnabled() && resolveWechatAmount(plan) !== null
+  }
   return false
 }
 

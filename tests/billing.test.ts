@@ -42,6 +42,17 @@ describe('billing plans', () => {
     const plans = getBillingPlans(PLANS_ENV)
     expect(plans).toHaveLength(2)
     expect(plans[0]).toMatchObject({ id: 'free', name: '免费版', dailyTokenLimit: 1000 })
+    const purchaseEnv = {
+      BILLING_PLANS: JSON.stringify([
+        { id: 'pro', name: '专业版', priceCny: 99, stripePurchasable: false, alipayPurchasable: true, wechatPurchasable: true },
+      ]),
+    } as unknown as NodeJS.ProcessEnv
+    expect(getBillingPlans(purchaseEnv)[0]).toMatchObject({
+      priceCny: 99,
+      stripePurchasable: false,
+      alipayPurchasable: true,
+      wechatPurchasable: true,
+    })
     expect(getBillingPlans({ BILLING_PLANS: 'not-json' } as unknown as NodeJS.ProcessEnv)).toEqual([])
     expect(getBillingPlans({ BILLING_PLANS: '[{"name":"x"}]' } as unknown as NodeJS.ProcessEnv)).toEqual([])
   })

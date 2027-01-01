@@ -24,6 +24,9 @@ export interface BillingPlan {
   monthlyTokenLimit: number
   priceCny?: number
   stripePriceId?: string
+  stripePurchasable?: boolean
+  alipayPurchasable?: boolean
+  wechatPurchasable?: boolean
   alipayAmount?: number
   trialDays?: number
 }
@@ -60,6 +63,9 @@ function normalizePlan(raw: unknown): BillingPlan | null {
     monthlyTokenLimit: toNumber(record.monthlyTokenLimit),
     priceCny: toNumber(record.priceCny),
     stripePriceId: typeof record.stripePriceId === 'string' ? record.stripePriceId : undefined,
+    stripePurchasable: typeof record.stripePurchasable === 'boolean' ? record.stripePurchasable : undefined,
+    alipayPurchasable: typeof record.alipayPurchasable === 'boolean' ? record.alipayPurchasable : undefined,
+    wechatPurchasable: typeof record.wechatPurchasable === 'boolean' ? record.wechatPurchasable : undefined,
     alipayAmount: toNumber(record.alipayAmount),
     trialDays: toNumber(record.trialDays),
   }

@@ -443,9 +443,13 @@ export function BillingView() {
                           </div>
                         </TableCell>
                         <TableCell>
-                          <div className="max-w-[150px] truncate font-mono text-[11px]" title={payment.userId}>
+                          <a
+                            href={`/?view=users&userId=${encodeURIComponent(payment.userId)}`}
+                            className="block max-w-[150px] truncate font-mono text-[11px] text-sky-600 hover:underline dark:text-sky-400"
+                            title={`查看用户 ${payment.userId} 并调整套餐`}
+                          >
                             {payment.userId}
-                          </div>
+                          </a>
                           <div className="mt-0.5 text-[10px] text-muted-foreground">{payment.planId || '未指定套餐'}</div>
                         </TableCell>
                         <TableCell className="text-right text-xs font-semibold tabular-nums">

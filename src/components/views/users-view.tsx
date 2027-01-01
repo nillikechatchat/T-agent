@@ -3,6 +3,7 @@
 // 用户管理视图：账号 CRUD + 角色与状态管理
 // 仅管理员可访问（API 层已做鉴权，前端根据 /api/auth/me 判断是否显示）
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -55,7 +56,14 @@ import {
   Loader2,
   KeyRound,
   CircleAlert,
+  CreditCard,
 } from 'lucide-react'
+
+interface PlanOption {
+  id: string
+  name: string
+  priceCny?: number
+}
 
 // ----------------------------------------------------
 // 类型定义
@@ -140,6 +148,12 @@ export function UsersView() {
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null)
   const [loading, setLoading] = useState(true)
   const [keyword, setKeyword] = useState('')
+  const [planOptions, setPlanOptions] = useState<PlanOption[]>([])
+  const [userPlans, setUserPlans] = useState<Record<string, string>>({})
+  const [planDialogUser, setPlanDialogUser] = useState<UserItem | null>(null)
+  const [selectedPlan, setSelectedPlan] = useState('')
+  const [savingPlan, setSavingPlan] = useState(false)
+  const searchParams = useSearchParams()
 
   // 新建用户对话框
   const [createOpen, setCreateOpen] = useState(false)
@@ -189,10 +203,25 @@ export function UsersView() {
     }
   }, [])
 
+  const loadPlanCatalog = useCallback(async () => {
+    try {
+      const data = await api<{ plans: PlanOption[] }>('/api/billing')
+      setPlanOptions(data.plans || [])
+    } catch {
+      setPlanOptions([])
+    }
+  }, [])
+
   useEffect(() => {
     loadCurrentUser()
     loadUsers()
-  }, [loadCurrentUser, loadUsers])
+    loadPlanCatalog()
+  }, [loadCurrentUser, loadUsers, loadPlanCatalog])
+
+  useEffect(() => {
+    const focusUser = searchParams.get('userId')
+    if (focusUser) setKeyword(focusUser)
+  }, [searchParams])
 
   // 搜索过滤
   const filteredUsers = useMemo(() => {
@@ -209,10 +238,47 @@ export function UsersView() {
 
   const isAdmin = currentUser?.role === 'admin'
 
+  const loadUserPlans = useCallback(async () => {
+    if (!isAdmin) return
+    try {
+      const data = await api<{ plans: Record<string, string> }>('/api/admin/user-plans')
+      setUserPlans(data.plans || {})
+    } catch {
+      setUserPlans({})
+    }
+  }, [isAdmin])
+
+  useEffect(() => {
+    void loadUserPlans()
+  }, [loadUserPlans])
+
   // 打开新建对话框
   const openCreate = () => {
     setCreateForm({ username: '', password: '', email: '', role: 'user' })
     setCreateOpen(true)
+  }
+
+  const openPlanDialog = (user: UserItem) => {
+    setPlanDialogUser(user)
+    setSelectedPlan(userPlans[user.id] || planOptions[0]?.id || '')
+  }
+
+  const submitPlan = async () => {
+    if (!planDialogUser || !selectedPlan) return
+    setSavingPlan(true)
+    try {
+      await api('/api/billing', {
+        method: 'POST',
+        body: JSON.stringify({ userId: planDialogUser.id, planId: selectedPlan }),
+      })
+      toast.success('用户套餐已更新')
+      setPlanDialogUser(null)
+      await loadUserPlans()
+    } catch (e) {
+      toast.error('调整套餐失败', { description: (e as Error).message })
+    } finally {
+      setSavingPlan(false)
+    }
   }
 
   // 提交新建用户
@@ -373,6 +439,7 @@ export function UsersView() {
                 <TableHead>邮箱</TableHead>
                 <TableHead>角色</TableHead>
                 <TableHead>状态</TableHead>
+                <TableHead>套餐</TableHead>
                 <TableHead>最后登录</TableHead>
                 <TableHead>创建时间</TableHead>
                 <TableHead className="text-right pr-4">操作</TableHead>
@@ -410,6 +477,11 @@ export function UsersView() {
                         {STATUS_LABEL[u.status] || u.status}
                       </Badge>
                     </TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className="text-[10px] border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                        {planOptions.find((plan) => plan.id === userPlans[u.id])?.name || userPlans[u.id] || '默认'}
+                      </Badge>
+                    </TableCell>
                     <TableCell className="text-muted-foreground text-xs">
                       {formatDate(u.lastLoginAt)}
                     </TableCell>
@@ -427,6 +499,17 @@ export function UsersView() {
                         >
                           <Edit className="h-4 w-4" />
                         </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8 text-emerald-600 hover:text-emerald-500"
+                                  onClick={() => openPlanDialog(u)}
+                                  disabled={planOptions.length === 0}
+                                  aria-label="调整套餐"
+                                  title={planOptions.length === 0 ? '未配置 BILLING_PLANS' : '调整套餐'}
+                                >
+                                  <CreditCard className="h-4 w-4" />
+                                </Button>
                         <Button
                           variant="ghost"
                           size="icon"
@@ -599,6 +682,47 @@ export function UsersView() {
             <Button onClick={submitEdit} disabled={saving} className="gap-1.5">
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Edit className="h-4 w-4" />}
               保存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 删除确认对话框 */}
+      <Dialog open={!!planDialogUser} onOpenChange={(open) => !open && setPlanDialogUser(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <CreditCard className="h-5 w-5 text-emerald-500" />
+              调整用户套餐
+              {planDialogUser && (
+                <span className="text-sm font-normal text-muted-foreground">— {planDialogUser.username}</span>
+              )}
+            </DialogTitle>
+            <DialogDescription>为指定用户设置订阅套餐，变更写入审计日志并立即影响用量配额</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label>目标套餐</Label>
+            <Select value={selectedPlan} onValueChange={setSelectedPlan}>
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="选择套餐" />
+              </SelectTrigger>
+              <SelectContent>
+                {planOptions.map((plan) => (
+                  <SelectItem key={plan.id} value={plan.id}>
+                    {plan.name}
+                    {plan.priceCny && plan.priceCny > 0 ? ` · ¥${plan.priceCny}/月` : ' · 免费'}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPlanDialogUser(null)} disabled={savingPlan}>
+              取消
+            </Button>
+            <Button onClick={() => void submitPlan()} disabled={savingPlan || !selectedPlan} className="gap-1.5">
+              {savingPlan ? <Loader2 className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />}
+              保存套餐
             </Button>
           </DialogFooter>
         </DialogContent>

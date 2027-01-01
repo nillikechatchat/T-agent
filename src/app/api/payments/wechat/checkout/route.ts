@@ -21,6 +21,7 @@ export async function POST(req: NextRequest) {
 
   const plan = getBillingPlans().find((item) => item.id === planId)
   if (!plan) return NextResponse.json({ error: `未知套餐: ${planId}` }, { status: 400 })
+  if (plan.wechatPurchasable === false) return NextResponse.json({ error: '该套餐不支持微信支付购买' }, { status: 400 })
   const amount = resolveWechatAmount(plan)
   if (amount === null) {
     return NextResponse.json({ error: '该套餐未配置微信支付价格（alipayAmount / priceCny）' }, { status: 400 })

@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
 
   const plan = getBillingPlans().find((item) => item.id === planId)
   if (!plan) return NextResponse.json({ error: `未知套餐: ${planId}` }, { status: 400 })
-  if (!plan.stripePriceId) {
+  if (plan.stripePurchasable === false || !plan.stripePriceId) {
     return NextResponse.json({ error: '该套餐未配置 Stripe Price ID' }, { status: 400 })
   }
 
