@@ -117,7 +117,7 @@ function safeFrom(value: string | string[] | undefined): string | null {
 export default async function WelcomePage({
   searchParams,
 }: {
-  searchParams?: Promise<{ from?: string | string[] }>
+  searchParams?: Promise<{ from?: string | string[]; invite?: string | string[] }>
 }) {
   return <WelcomeContent searchParams={searchParams} />
 }
@@ -125,7 +125,7 @@ export default async function WelcomePage({
 async function WelcomeContent({
   searchParams,
 }: {
-  searchParams?: Promise<{ from?: string | string[] }>
+  searchParams?: Promise<{ from?: string | string[]; invite?: string | string[] }>
 }) {
   const params = (await searchParams) ?? {}
   const from = safeFrom(params.from)
@@ -136,6 +136,9 @@ async function WelcomeContent({
   const loginHref = loginQuery.toString() ? `/login?${loginQuery.toString()}` : '/login'
   const registerQuery = new URLSearchParams(loginQuery)
   registerQuery.set('mode', 'register')
+  const sharedInviteRaw = Array.isArray(params.invite) ? params.invite[0] : params.invite
+  const sharedInvite = (sharedInviteRaw || '').trim().toUpperCase()
+  if (/^[A-Z0-9]{4,16}$/.test(sharedInvite)) registerQuery.set('invite', sharedInvite)
   const registerHref = `/login?${registerQuery.toString()}`
   const primaryCtaHref = registrationEnabled ? registerHref : loginHref
   const primaryCtaLabel = registration.requiresInvite && registrationEnabled

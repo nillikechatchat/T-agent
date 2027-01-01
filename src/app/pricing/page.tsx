@@ -72,7 +72,7 @@ function safeNextTarget(value: string | string[] | undefined): string | null {
 export default async function PricingPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ from?: string | string[] }>
+  searchParams?: Promise<{ from?: string | string[]; invite?: string | string[] }>
 }) {
   const plans = getBillingPlans()
   const defaultPlan = getDefaultBillingPlan()
@@ -85,6 +85,11 @@ export default async function PricingPage({
   const loginParams = new URLSearchParams()
   if (registrationEnabled) loginParams.set('mode', 'register')
   if (nextTarget) loginParams.set('next', nextTarget)
+  const sharedInviteRaw = Array.isArray(params.invite) ? params.invite[0] : params.invite
+  const sharedInvite = (sharedInviteRaw || '').trim().toUpperCase()
+  if (registrationEnabled && /^[A-Z0-9]{4,16}$/.test(sharedInvite)) {
+    loginParams.set('invite', sharedInvite)
+  }
   const query = loginParams.toString()
   const ctaHref = query ? `/login?${query}` : '/login'
   const plainLoginHref = nextTarget

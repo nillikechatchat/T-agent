@@ -9,6 +9,7 @@ import { Sparkles, Lock, User, ShieldCheck, Loader2, KeyRound, UserPlus } from '
 import { useTheme } from 'next-themes'
 import { PLATFORM_VERSION } from '@/lib/version'
 import { OtpCode } from '@/components/mova/otp-code'
+import { cn } from '@/lib/utils'
 
 export default function LoginPage() {
   const { resolvedTheme } = useTheme()
@@ -25,6 +26,7 @@ export default function LoginPage() {
   const [registrationInviteRequired, setRegistrationInviteRequired] = useState(true)
   const [registerEmail, setRegisterEmail] = useState('')
   const [inviteCode, setInviteCode] = useState('')
+  const [inviteStatus, setInviteStatus] = useState<string | null>(null)
 
   const nextTarget = (): string => {
     if (typeof window === 'undefined') return '/'
@@ -40,20 +42,55 @@ export default function LoginPage() {
 
   useEffect(() => {
     let active = true
+    const params = typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search)
+      : new URLSearchParams()
     const wantsRegister =
       typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('mode') === 'register'
+      params.get('mode') === 'register'
+    const sharedInvite = (params.get('invite') || '').trim().toUpperCase()
+    if (/^[A-Z0-9]{4,16}$/.test(sharedInvite)) {
+      setInviteCode(sharedInvite)
+      setStep('register')
+    }
     fetch('/api/auth/register', { credentials: 'same-origin', cache: 'no-store' })
       .then((res) => res.json())
       .then((data: { enabled?: boolean; requiresInvite?: boolean }) => {
         if (!active) return
         setRegistrationEnabled(Boolean(data.enabled))
         setRegistrationInviteRequired(data.requiresInvite !== false)
-        if (wantsRegister && data.enabled) setStep('register')
+        if (data.enabled && (wantsRegister || sharedInvite)) setStep('register')
       })
       .catch(() => {})
     return () => { active = false }
   }, [])
+
+  useEffect(() => {
+    if (step !== 'register' || !registrationInviteRequired || inviteCode.length < 4) {
+      setInviteStatus(null)
+      return
+    }
+    let active = true
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      fetch(`/api/auth/invite?code=${encodeURIComponent(inviteCode)}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+      .then((res) => res.json())
+      .then((data: { valid?: boolean; reason?: string }) => {
+        if (!active) return
+        setInviteStatus(data.valid === true ? 'valid' : data.reason || '邀请码不可用')
+      })
+      .catch(() => {})
+    }, 250)
+    return () => {
+      active = false
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [step, registrationInviteRequired, inviteCode])
 
   const handleRegister = async () => {
     setLoading(true)
@@ -261,11 +298,19 @@ export default function LoginPage() {
                     <Label className="text-xs flex items-center gap-1"><KeyRound className="h-3 w-3" /> 邀请码</Label>
                     <Input
                       value={inviteCode}
-                      onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                      onChange={(e) => setInviteCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16))}
                       placeholder="XXXXXXXX"
                       className="h-10 font-mono tracking-widest"
                       maxLength={16}
                     />
+                    {inviteStatus && (
+                      <p className={cn(
+                        'text-[10px]',
+                        inviteStatus === 'valid' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                      )}>
+                        {inviteStatus === 'valid' ? '邀请码有效，可以完成注册' : inviteStatus}
+                      </p>
+                    )}
                   </div>
                 )}
               </>

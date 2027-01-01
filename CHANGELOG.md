@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **邀请码注册链接闭环**：新增 `GET /api/auth/invite?code=` 只读校验（限流、格式校验、不暴露创建者与备注），`/welcome` 与 `/pricing` 的注册 CTA 支持透传 `invite` 参数；登录页读取 `?invite=` 自动进入注册并预填、输入时防抖在线校验并显示「有效 / 已过期 / 已用完」；邀请码管理面板对有效邀请码一键复制完整注册链接（基于 `getSiteUrl`，拒绝危险 `next`）。新增邀请校验与链接构建测试，全量 200 个测试文件 / 1382 项通过。
 - **公开落地页与定价页邀请制 CTA 对齐**：抽出 `getRegistrationPolicy` / `getRegistrationCtaLabel` 统一注册策略，`/welcome`、`/pricing` 与 `/api/auth/register` 共用同一判断；开启注册但要求邀请码时 CTA 显示「使用邀请码开始」而非「免费开始」，关闭注册时仍只显示「登录使用」，避免把访客引导到填不了邀请码的注册表单。新增 3 项策略测试并更新公开 CTA 契约，全量 199 个测试文件 / 1378 项通过。
 - **支付上线向导对齐自助转化闭环**：`GET /api/admin/payment-setup` 的「访客可自助转化」不再误依赖付费套餐，改为按自助注册开关、免费/体验版存在性与邀请码可用性判断，并新增「可完成付费转化」`canConvertToPaid`、`activeInvites`、`requiresInvite` 字段；开启邀请码却无有效邀请码时，检查清单与设置页明确提示前往「用户管理 → 邀请码管理」生成，避免公开页引导注册后卡在邀请码。更新支付向导路由测试，全量 198 个测试文件 / 1375 项通过。
 - **体验版贯通注册与配额**：内置「体验版」从公开定价展示下沉到真实计费层：`getBillingPlans()` 未配置 `BILLING_PLANS` 时回退体验版，新用户注册即自动落该套餐（200K tokens/日，若已设置 `USAGE_DAILY_TOKEN_LIMIT` / `USAGE_DAILY_COST_LIMIT` 则按管理员环境变量派生），`/api/public/plans`、`/pricing` 与 `checkUsageQuota` 口径一致。消除「免费开始」注册后无套餐、首次对话触发无上限或配额异常的问题。更新计费、注册与配额回归测试，全量 198 个测试文件 / 1374 项通过。

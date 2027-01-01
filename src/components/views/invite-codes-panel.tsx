@@ -5,6 +5,7 @@ import {
   Ban,
   CheckCircle2,
   Copy,
+  Link2,
   KeyRound,
   Plus,
   RefreshCw,
@@ -13,6 +14,8 @@ import {
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import { buildInviteRegistrationHref } from '@/lib/registration-policy'
+import { getSiteUrl } from '@/lib/site-url'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -115,6 +118,17 @@ export function InviteCodesPanel() {
       toast.success(`已复制 ${code}`)
     } catch {
       toast.error('复制失败，请手动选择复制')
+    }
+  }
+
+  const copyInviteLink = async (code: string) => {
+    const href = buildInviteRegistrationHref(getSiteUrl(), code)
+    if (!href) return
+    try {
+      await navigator.clipboard.writeText(href)
+      toast.success('已复制邀请注册链接', { description: href })
+    } catch {
+      toast.error('复制失败，请手动复制链接')
     }
   }
 
@@ -236,6 +250,17 @@ export function InviteCodesPanel() {
                       <Copy className="h-3.5 w-3.5" />
                       复制
                     </Button>
+            {active && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 px-2 text-[11px] text-emerald-600 hover:text-emerald-500"
+                onClick={() => void copyInviteLink(invite.code)}
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                复制链接
+              </Button>
+            )}
                     {invite.disabled ? (
                       <Button
                         size="sm"
