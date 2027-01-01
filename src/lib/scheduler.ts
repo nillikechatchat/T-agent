@@ -482,6 +482,9 @@ async function tick() {
         const { expireOverdueSubscriptions } = await import('@/lib/payments')
         const count = await expireOverdueSubscriptions(now)
         if (count > 0) logger.info('订阅到期巡检完成', { expired: count })
+        const { listSubscriptionReminders } = await import('@/lib/payments')
+        const reminders = await listSubscriptionReminders(now)
+        if (reminders.length > 0) logger.info('订阅到期提醒巡检完成', { users: reminders.length })
       } catch (error) {
         logger.warn('订阅到期巡检失败', { error: (error as Error).message })
       }
