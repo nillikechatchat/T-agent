@@ -25,6 +25,7 @@ import {
   Newspaper,
   FileText,
   UserRound,
+  CreditCard,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -70,6 +71,7 @@ const NAV_ITEMS: NavItem[] = [
   // 系统
   { key: 'settings', label: '设置', icon: Settings, desc: '平台与系统配置', group: '系统' },
   { key: 'users', label: '用户管理', icon: Users, desc: '用户账号与权限管理', group: '系统' },
+  { key: 'billing', label: '计费流水', icon: CreditCard, desc: '支付订单与对账导出', group: '系统' },
 ]
 
 function SidebarContent() {

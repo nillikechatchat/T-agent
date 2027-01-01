@@ -16,6 +16,7 @@ export type ViewKey =
   | 'feed'        // 最新动态（AI 资讯与论文追踪，从 analytics 拆出）
   | 'settings'    // 合并原 platform（系统设置 + 平台配置）
   | 'users'       // 用户管理（账号与权限管理）
+  | 'billing'     // 计费与支付流水管理
 
 export type CollabMode = ChatAuthorizationMode
 
@@ -34,6 +35,7 @@ const VIEW_KEYS: ViewKey[] = [
   'feed',
   'settings',
   'users',
+  'billing',
 ]
 
 /** 支持 ?view=settings 这类深链（旧路由重定向后落到正确视图） */

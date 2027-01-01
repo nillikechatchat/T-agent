@@ -95,6 +95,7 @@ const WorkspaceView = dyn(() => import('@/components/views/workspace-view'), 'Wo
 const MemoryView = dyn(() => import('@/components/views/memory-view'), 'MemoryView')
 const FeedView = dyn(() => import('@/components/views/feed-view'), 'FeedView')
 const UsersView = dyn(() => import('@/components/views/users-view'), 'UsersView')
+const BillingView = dyn(() => import('@/components/views/billing-view'), 'BillingView')
 
 export default function Home() {
   const { view } = useAppStore()
@@ -138,6 +139,7 @@ export default function Home() {
                 {view === 'feed' && <FeedView />}
                 {view === 'settings' && <SettingsView />}
                 {view === 'users' && <UsersView />}
+                {view === 'billing' && <BillingView />}
               </ViewErrorBoundary>
               </div>
             )}

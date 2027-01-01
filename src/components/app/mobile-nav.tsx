@@ -38,6 +38,7 @@ export function MobileNav() {
     { key: 'feed', label: '最新动态' },
     { key: 'settings', label: '设置' },
     { key: 'users', label: '用户管理' },
+    { key: 'billing', label: '计费流水' },
   ]
 
   return (
