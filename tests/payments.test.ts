@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   settingFindUnique: vi.fn(),
   settingUpsert: vi.fn(),
   settingFindMany: vi.fn(),
+  settingUpdate: vi.fn(),
   setUserPlan: vi.fn(),
 }))
 
@@ -13,6 +14,7 @@ vi.mock('@/lib/db', () => ({
       findUnique: mocks.settingFindUnique,
       upsert: mocks.settingUpsert,
       findMany: mocks.settingFindMany,
+      update: mocks.settingUpdate,
     },
   },
 }))
@@ -38,6 +40,7 @@ import {
   verifyWechatSignature,
   signWechatRequest,
   startPlanTrial,
+  updatePaymentRecordStatus,
   resolvePlanForSubscription,
   saveSubscription,
   subscriptionKey,
@@ -319,5 +322,25 @@ describe('payments helpers', () => {
     } finally {
       process.env = original
     }
+  })
+
+  it('人工对账可更新支付流水状态并保留备注', async () => {
+    mocks.settingFindUnique.mockResolvedValue({
+      key: 'stripe:paid:1',
+      value: JSON.stringify({
+        id: 'stripe:paid:1', provider: 'stripe', userId: 'u1', planId: 'pro',
+        amount: 39, tradeNo: '1', status: 'paid', createdAt: '2026-12-30T00:00:00.000Z',
+      }),
+    })
+    mocks.settingUpdate.mockResolvedValue({})
+    const updated = await updatePaymentRecordStatus('stripe:paid:1', 'refunded', '客服退款')
+    expect(updated).toMatchObject({ status: 'refunded', note: '客服退款', tradeNo: '1' })
+    expect(mocks.settingUpdate).toHaveBeenCalledWith({
+      where: { key: 'stripe:paid:1' },
+      data: { value: expect.stringContaining('"status":"refunded"') },
+    })
+
+    mocks.settingFindUnique.mockResolvedValue({ key: 'bad', value: 'not-json' })
+    await expect(updatePaymentRecordStatus('bad', 'closed')).resolves.toBeNull()
   })
 })

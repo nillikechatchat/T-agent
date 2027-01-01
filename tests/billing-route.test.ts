@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   setUserPlan: vi.fn(),
   readJsonBody: vi.fn(),
   userFindUnique: vi.fn(),
+  recordAudit: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
@@ -23,6 +24,8 @@ vi.mock('@/lib/billing', async (importOriginal) => {
   }
 })
 vi.mock('@/lib/json-body', () => ({ readJsonBody: mocks.readJsonBody }))
+vi.mock('@/lib/protocol-stack/audit-log', () => ({ recordAudit: mocks.recordAudit }))
+vi.mock('@/lib/client-ip', () => ({ resolveClientIp: () => '127.0.0.1' }))
 vi.mock('@/lib/db', () => ({
   db: {
     user: { findUnique: mocks.userFindUnique },
@@ -50,6 +53,7 @@ function postRequest(body: unknown) {
 describe('GET /api/billing', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.recordAudit.mockResolvedValue(undefined)
   })
 
   it('返回当月账单与可选套餐', async () => {
@@ -89,6 +93,7 @@ describe('GET /api/billing', () => {
 describe('POST /api/billing', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.recordAudit.mockResolvedValue(undefined)
   })
 
   it('普通用户不能改套餐', async () => {
@@ -111,6 +116,10 @@ describe('POST /api/billing', () => {
     const body = await res.json()
     expect(body.plan.id).toBe('pro')
     expect(mocks.setUserPlan).toHaveBeenCalledWith('u1', 'pro')
+    expect(mocks.recordAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'billing.plan_changed',
+      resource: 'user:u1',
+    }))
   })
 
   it('未知套餐返回 400', async () => {

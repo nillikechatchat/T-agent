@@ -10,6 +10,8 @@ import {
 import { readJsonBody } from '@/lib/json-body'
 import { db } from '@/lib/db'
 import { getSubscription, isPaymentsEnabled, isPlanPurchasable, listPaymentChannels } from '@/lib/payments'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -69,7 +71,16 @@ export async function POST(req: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: '用户不存在' }, { status: 404 })
   }
+  const previous = await getUserPlan(userId)
   await setUserPlan(userId, planId)
   const plan = await getUserPlan(userId)
+  await recordAudit({
+    action: 'billing.plan_changed',
+    userId: session.userId,
+    resource: `user:${userId}`,
+    details: { targetUserId: userId, fromPlanId: previous?.id ?? null, toPlanId: planId },
+    ipAddress: resolveClientIp(req),
+    userAgent: req.headers.get('user-agent') || '',
+  })
   return NextResponse.json({ ok: true, userId, plan })
 }

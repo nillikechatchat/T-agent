@@ -207,6 +207,8 @@ export interface PaymentRecord {
   tradeNo: string
   status: string
   createdAt: string
+  updatedAt?: string
+  note?: string
 }
 
 /** 管理员查询支付流水（按时间倒序） */
@@ -231,12 +233,41 @@ export async function listPaymentRecords(limit = 50): Promise<PaymentRecord[]> {
         tradeNo: parsed.tradeNo,
         status: parsed.status || 'paid',
         createdAt: parsed.createdAt || row.updatedAt?.toISOString?.() || new Date().toISOString(),
+        updatedAt: parsed.updatedAt || row.updatedAt?.toISOString?.() || undefined,
+        note: typeof parsed.note === 'string' ? parsed.note : undefined,
       })
     } catch {
       // 忽略损坏的流水记录
     }
   }
   return records
+}
+
+export type PaymentRecordStatus = 'paid' | 'refunded' | 'closed'
+
+/** 人工对账：更新本地支付流水状态（不调用支付渠道退款接口） */
+export async function updatePaymentRecordStatus(
+  id: string,
+  status: PaymentRecordStatus,
+  note?: string
+): Promise<PaymentRecord | null> {
+  const row = await db.setting.findUnique({ where: { key: id } })
+  if (!row) return null
+  let parsed: PaymentRecord
+  try {
+    parsed = JSON.parse(row.value) as PaymentRecord
+  } catch {
+    return null
+  }
+  if (!parsed?.tradeNo || !parsed?.userId) return null
+  const updated: PaymentRecord = {
+    ...parsed,
+    status,
+    note: note || parsed.note,
+    updatedAt: new Date().toISOString(),
+  }
+  await db.setting.update({ where: { key: id }, data: { value: JSON.stringify(updated) } })
+  return updated
 }
 
 /** 记录 Stripe 支付成功流水（按订阅号幂等） */

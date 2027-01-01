@@ -81,6 +81,8 @@ export const AUDIT_ACTIONS = [
   'auth.recovery.used', 'auth.password.changed',
   // 用户与权限管理
   'user.create', 'user.update', 'user.delete',
+  // 计费与支付
+  'billing.plan_changed', 'billing.trial_started', 'payment.status_changed',
   // 数据保护
   'backup.create', 'backup.restore', 'backup.delete', 'backup.download',
   // 系统

@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Download, RefreshCw, Wallet } from 'lucide-react'
+import { Ban, Download, RefreshCw, RotateCcw, Wallet } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -40,6 +40,7 @@ interface PaymentRecord {
   tradeNo: string
   status: string
   createdAt: string
+  note?: string
 }
 
 interface BillingSummary {
@@ -73,6 +74,7 @@ export function BillingSection() {
   const currentUser = useCurrentUser()
   const isAdmin = currentUser?.role === 'admin'
   const [payments, setPayments] = useState<PaymentRecord[]>([])
+  const [updatingPayment, setUpdatingPayment] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -192,6 +194,23 @@ export function BillingSection() {
       setError((e as Error).message || '开启试用失败')
     } finally {
       setBusyPlan('')
+    }
+  }
+
+  const markPayment = async (payment: PaymentRecord, status: 'paid' | 'refunded' | 'closed') => {
+    setUpdatingPayment(payment.id)
+    setError('')
+    try {
+      await api('/api/admin/payments', {
+        method: 'PATCH',
+        body: JSON.stringify({ id: payment.id, status }),
+      })
+      toast.success(status === 'refunded' ? '已标记退款' : status === 'closed' ? '已关闭订单' : '已标记已支付')
+      await loadPayments()
+    } catch (e) {
+      setError((e as Error).message || '更新订单状态失败')
+    } finally {
+      setUpdatingPayment('')
     }
   }
 
@@ -395,7 +414,7 @@ export function BillingSection() {
                     >
                       <div className="min-w-0">
                         <div className="truncate font-medium">
-                          {payment.provider === 'alipay' ? '支付宝' : payment.provider === 'stripe' ? 'Stripe' : payment.provider} · {payment.planId || '未指定套餐'}
+                          {payment.provider === 'alipay' ? '支付宝' : payment.provider === 'stripe' ? 'Stripe' : payment.provider === 'wechat' ? '微信支付' : payment.provider} · {payment.planId || '未指定套餐'}
                         </div>
                         <div className="truncate text-muted-foreground">
                           {payment.userId} · {payment.tradeNo}
@@ -403,7 +422,34 @@ export function BillingSection() {
                       </div>
                       <div className="shrink-0 text-right">
                         <div className="font-semibold">¥{payment.amount.toFixed(2)}</div>
-                        <div className="text-muted-foreground">{new Date(payment.createdAt).toLocaleDateString()}</div>
+                        <div className="text-muted-foreground">
+                          {payment.status === 'paid' ? '已支付' : payment.status === 'refunded' ? '已退款' : payment.status === 'closed' ? '已关闭' : payment.status}
+                          {' · '}{new Date(payment.createdAt).toLocaleDateString()}
+                        </div>
+                        {payment.status === 'paid' && (
+                          <div className="mt-1 flex justify-end gap-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-1.5 text-[10px]"
+                              title="标记退款（仅本地对账）"
+                              disabled={updatingPayment === payment.id}
+                              onClick={() => void markPayment(payment, 'refunded')}
+                            >
+                              <RotateCcw className="h-3 w-3" /> 退款
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-1.5 text-[10px]"
+                              title="关闭订单（仅本地对账）"
+                              disabled={updatingPayment === payment.id}
+                              onClick={() => void markPayment(payment, 'closed')}
+                            >
+                              <Ban className="h-3 w-3" /> 关闭
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}

@@ -4,12 +4,28 @@ import { NextRequest } from 'next/server'
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   listPaymentRecords: vi.fn(),
+  updatePaymentRecordStatus: vi.fn(),
+  readJsonBody: vi.fn(),
+  recordAudit: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
-vi.mock('@/lib/payments', () => ({ listPaymentRecords: mocks.listPaymentRecords }))
+vi.mock('@/lib/payments', () => ({
+  listPaymentRecords: mocks.listPaymentRecords,
+  updatePaymentRecordStatus: mocks.updatePaymentRecordStatus,
+}))
+vi.mock('@/lib/json-body', () => ({ readJsonBody: mocks.readJsonBody }))
+vi.mock('@/lib/protocol-stack/audit-log', () => ({ recordAudit: mocks.recordAudit }))
+vi.mock('@/lib/client-ip', () => ({ resolveClientIp: () => '127.0.0.1' }))
 
-import { GET } from '@/app/api/admin/payments/route'
+import { GET, PATCH } from '@/app/api/admin/payments/route'
+
+function patchRequest() {
+  return new NextRequest('http://localhost/api/admin/payments', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
 
 describe('admin payments route', () => {
   beforeEach(() => {
@@ -19,6 +35,9 @@ describe('admin payments route', () => {
       { id: 'stripe:paid:1', provider: 'stripe', userId: 'u1', planId: 'pro', amount: 39, tradeNo: '1', status: 'paid', createdAt: '2026-12-30T00:00:00.000Z' },
       { id: 'alipay:paid:2', provider: 'alipay', userId: 'u2', planId: 'pro', amount: 49, tradeNo: '2', status: 'refunded', createdAt: '2026-12-29T00:00:00.000Z' },
     ])
+    mocks.updatePaymentRecordStatus.mockResolvedValue(null)
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: {} })
+    mocks.recordAudit.mockResolvedValue(undefined)
   })
 
   it('普通用户返回 403', async () => {
@@ -35,5 +54,28 @@ describe('admin payments route', () => {
     const data = await res.json()
     expect(data.summary).toEqual({ count: 2, totalAmount: 39 })
     expect(data.payments).toHaveLength(2)
+  })
+
+  it('PATCH 校验状态并写审计', async () => {
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { id: 'stripe:paid:1', status: 'refunded', note: '客服处理' } })
+    mocks.updatePaymentRecordStatus.mockResolvedValue({
+      id: 'stripe:paid:1', provider: 'stripe', userId: 'u1', planId: 'pro', amount: 39, tradeNo: '1', status: 'refunded', createdAt: '2026-12-30T00:00:00.000Z',
+    })
+    const res = await PATCH(patchRequest())
+    expect(res.status).toBe(200)
+    expect(mocks.updatePaymentRecordStatus).toHaveBeenCalledWith('stripe:paid:1', 'refunded', '客服处理')
+    expect(mocks.recordAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'payment.status_changed',
+      resource: 'payment:1',
+    }))
+  })
+
+  it('PATCH 拒绝非法状态与不存在的流水', async () => {
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { id: 'x', status: 'unknown' } })
+    expect((await PATCH(patchRequest())).status).toBe(400)
+
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { id: 'x', status: 'closed' } })
+    expect((await PATCH(patchRequest())).status).toBe(404)
+    expect(mocks.recordAudit).not.toHaveBeenCalled()
   })
 })

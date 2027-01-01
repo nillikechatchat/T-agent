@@ -3,6 +3,8 @@ import { requireSession } from '@/lib/session-guard'
 import { getBillingPlans } from '@/lib/billing'
 import { startPlanTrial } from '@/lib/payments'
 import { readJsonBody } from '@/lib/json-body'
+import { recordAudit } from '@/lib/protocol-stack/audit-log'
+import { resolveClientIp } from '@/lib/client-ip'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,5 +25,13 @@ export async function POST(req: NextRequest) {
   if (!result.ok) {
     return NextResponse.json({ error: result.reason }, { status: result.reason === '套餐不存在' ? 404 : 409 })
   }
+  await recordAudit({
+    action: 'billing.trial_started',
+    userId: session.userId,
+    resource: `billing:trial:${planId}`,
+    details: { planId, trialEndsAt: result.trialEndsAt },
+    ipAddress: resolveClientIp(req),
+    userAgent: req.headers.get('user-agent') || '',
+  })
   return NextResponse.json({ ok: true, planId, trialEndsAt: result.trialEndsAt })
 }
