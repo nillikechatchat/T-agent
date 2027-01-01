@@ -4,6 +4,7 @@ import { verifyPassword, revokeUserSessions } from '@/lib/auth'
 import { requireSession } from '@/lib/session-guard'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
+import { rateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,6 +16,9 @@ export async function POST(req: NextRequest) {
   // 1. 验证登录
   const sessionCheck = await requireSession(req)
   if (!sessionCheck.ok) return sessionCheck.response
+
+  const limited = await rateLimit(`auth-otp-disable:${sessionCheck.userId}`, { max: 5, windowMs: 60_000 })
+  if (limited) return limited
 
   // 2. 解析请求体
   let body: { password?: string }

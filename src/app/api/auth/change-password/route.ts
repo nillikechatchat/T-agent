@@ -9,6 +9,7 @@ import { requireSession } from '@/lib/session-guard'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
 import { validatePasswordStrength } from '@/lib/password-policy'
+import { rateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,6 +21,9 @@ export async function POST(req: NextRequest) {
   // 1. 验证登录
   const sessionCheck = await requireSession(req)
   if (!sessionCheck.ok) return sessionCheck.response
+
+  const limited = await rateLimit(`auth-change-password:${sessionCheck.userId}`, { max: 5, windowMs: 60_000 })
+  if (limited) return limited
 
   // 2. 解析请求体
   let body: { currentPassword?: string; newPassword?: string }
