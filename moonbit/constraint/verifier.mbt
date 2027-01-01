@@ -252,6 +252,23 @@ pub fn verifyReply(
 }
 
 ///|
+fn primaryTool(round : LoopRoundSummary) -> String {
+  if round.tools.length() == 0 {
+    return ""
+  }
+  return round.tools[0]
+}
+
+///|
+fn totalOutputLength(round : LoopRoundSummary) -> Int32 {
+  let mut total : Int32 = 0
+  for length in round.outputLengths {
+    total += length
+  }
+  return total
+}
+
+///|
 pub fn evaluateLoopProgress(
   rounds : Array[LoopRoundSummary],
   maxRounds : Int32,
@@ -273,6 +290,35 @@ pub fn evaluateLoopProgress(
       return Some(
         "连续 3 次工具调用未产生新进展：工具、参数和结果完全相同。",
       )
+    }
+  }
+  if count >= 5 {
+    let tool = primaryTool(rounds[count - 1])
+    if !tool.is_empty() {
+      let mut sameTool = true
+      let mut diminishing = true
+      let mut previousLength = totalOutputLength(rounds[count - 5])
+      if previousLength <= 0 {
+        diminishing = false
+      }
+      for index in (count - 4)..<count {
+        let round = rounds[index]
+        if primaryTool(round) != tool {
+          sameTool = false
+          break
+        }
+        let currentLength = totalOutputLength(round)
+        if currentLength <= 0 || currentLength >= previousLength {
+          diminishing = false
+          break
+        }
+        previousLength = currentLength
+      }
+      if sameTool && diminishing {
+        return Some(
+          "工具循环已停止：连续 5 轮使用相同工具但产出递减，任务可能陷入无效循环，建议确认目标或缩小范围。",
+        )
+      }
     }
   }
   None

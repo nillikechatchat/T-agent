@@ -228,6 +228,41 @@ test "reply verifier and loop progress evaluator" {
 }
 
 ///|
+test "loop progress stops on five rounds of same tool with diminishing output" {
+  let diminishingRounds : Array[@constraint.LoopRoundSummary] = [
+    { signature: "s1", tools: ["search"], outputLengths: [100], },
+    { signature: "s2", tools: ["search"], outputLengths: [80], },
+    { signature: "s3", tools: ["search"], outputLengths: [60], },
+    { signature: "s4", tools: ["search"], outputLengths: [40], },
+    { signature: "s5", tools: ["search"], outputLengths: [20], },
+  ]
+  match @constraint.evaluateLoopProgress(diminishingRounds, 10, 5) {
+    Some(reason) => assert_true(reason.contains("产出递减"))
+    None => assert_true(false)
+  }
+
+  // 输出没有严格递减时不应误报
+  let flatRounds : Array[@constraint.LoopRoundSummary] = [
+    { signature: "s1", tools: ["search"], outputLengths: [100], },
+    { signature: "s2", tools: ["search"], outputLengths: [100], },
+    { signature: "s3", tools: ["search"], outputLengths: [100], },
+    { signature: "s4", tools: ["search"], outputLengths: [100], },
+    { signature: "s5", tools: ["search"], outputLengths: [100], },
+  ]
+  assert_true(@constraint.evaluateLoopProgress(flatRounds, 10, 5) is None)
+
+  // 工具切换时不应误报
+  let mixedRounds : Array[@constraint.LoopRoundSummary] = [
+    { signature: "s1", tools: ["search"], outputLengths: [100], },
+    { signature: "s2", tools: ["read_file"], outputLengths: [80], },
+    { signature: "s3", tools: ["search"], outputLengths: [60], },
+    { signature: "s4", tools: ["search"], outputLengths: [40], },
+    { signature: "s5", tools: ["search"], outputLengths: [20], },
+  ]
+  assert_true(@constraint.evaluateLoopProgress(mixedRounds, 10, 5) is None)
+}
+
+///|
 test "tool call risk identifies paths secrets and destructive commands" {
   let safe = @constraint.analyzeToolCall(
     "read_file",

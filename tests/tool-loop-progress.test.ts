@@ -57,4 +57,22 @@ describe('ToolLoopProgressTracker', () => {
       ).toBeNull()
     }
   })
+
+  it('连续 5 轮相同工具且产出严格递减时停止并给出建议', () => {
+    const tracker = new ToolLoopProgressTracker(20)
+    const outputs = ['abcdefghij', 'abcdefgh', 'abcdefg', 'abcdef', 'abcde']
+    let reason: string | null = null
+    for (let index = 0; index < outputs.length; index++) {
+      reason = tracker.record([
+        {
+          tool: 'search',
+          args: { query: `q-${index}` },
+          success: true,
+          output: outputs[index],
+        },
+      ])
+    }
+    expect(reason).toContain('产出递减')
+    expect(reason).toContain('确认目标')
+  })
 })
