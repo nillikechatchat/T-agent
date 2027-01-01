@@ -1062,6 +1062,35 @@ async function applyPaidPlan(options: {
   }
   const plan = getBillingPlans().find((item) => item.id === options.planId)
   if (!plan) return { planId: options.planId, applied: false }
+
+  const markerValue = JSON.stringify({
+    id: markerKey,
+    provider: options.provider,
+    userId: options.userId,
+    planId: plan.id,
+    amount: options.amount,
+    tradeNo: options.tradeNo,
+    outTradeNo: options.outTradeNo,
+    status: 'paid',
+    createdAt: new Date().toISOString(),
+  })
+  // 条件写入作为幂等闸门：并发重复回调时只允许一个请求真正开通套餐
+  try {
+    await db.setting.create({
+      data: { key: markerKey, value: markerValue, category: 'payment' },
+    })
+  } catch (error) {
+    const alreadyExists = error instanceof Error && /Unique/i.test(error.message)
+    if (!alreadyExists) throw error
+    await markPaymentOrderPaid({
+      outTradeNo: options.outTradeNo,
+      tradeNo: options.tradeNo,
+      paidAt: options.paidAt,
+      userId: options.userId,
+    })
+    return { planId: options.planId, applied: false }
+  }
+
   await setUserPlan(options.userId, plan.id)
   const months = Math.max(1, Math.trunc(options.months ?? 1))
   const start = options.paidAt ? new Date(options.paidAt) : new Date()
@@ -1075,37 +1104,6 @@ async function applyPaidPlan(options: {
     status: 'active',
     currentPeriodEnd: end.toISOString(),
     updatedAt: new Date().toISOString(),
-  })
-  await db.setting.upsert({
-    where: { key: markerKey },
-    create: {
-      key: markerKey,
-      value: JSON.stringify({
-        id: markerKey,
-        provider: options.provider,
-        userId: options.userId,
-        planId: plan.id,
-        amount: options.amount,
-        tradeNo: options.tradeNo,
-        outTradeNo: options.outTradeNo,
-        status: 'paid',
-        createdAt: new Date().toISOString(),
-      }),
-      category: 'payment',
-    },
-    update: {
-      value: JSON.stringify({
-        id: markerKey,
-        provider: options.provider,
-        userId: options.userId,
-        planId: plan.id,
-        amount: options.amount,
-        tradeNo: options.tradeNo,
-        outTradeNo: options.outTradeNo,
-        status: 'paid',
-        createdAt: new Date().toISOString(),
-      }),
-    },
   })
   await markPaymentOrderPaid({
     outTradeNo: options.outTradeNo,
