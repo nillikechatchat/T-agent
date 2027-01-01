@@ -5,14 +5,15 @@ import { isProviderConfigured } from '@/lib/llm'
 import { getBillingPlans } from '@/lib/billing'
 import { getSubscription, listTrialConversionAlerts } from '@/lib/payments'
 import { resolveUpgradeHint } from '@/lib/upgrade-hints'
+import { checkUsageQuota } from '@/lib/usage-quota'
 
 export const dynamic = 'force-dynamic'
 
 const ACTIVATION_KEY = 'onboarding.activation'
 const ACTIVATION_STEPS_KEY = 'onboarding.activationSteps'
 
-async function readActivationState(userId: string) {
-  const [pref, conversation, personalAgent, providerConfigured, plans, subscription, trialAlerts, quotaPref] = await Promise.all([
+async function readActivationState(userId: string, role: string) {
+  const [pref, conversation, personalAgent, providerConfigured, plans, subscription, trialAlerts, quotaPref, quotaCheck] = await Promise.all([
     db.userPreference.findUnique({
       where: { userId_key: { userId, key: ACTIVATION_KEY } },
     }),
@@ -31,6 +32,7 @@ async function readActivationState(userId: string) {
     db.userPreference.findUnique({
       where: { userId_key: { userId, key: 'billing.plan' } },
     }).catch(() => null),
+    checkUsageQuota(userId, role).catch(() => null),
   ])
   const dismissed = pref?.value === 'dismissed'
   const completed = pref?.value === 'completed'
@@ -47,11 +49,19 @@ async function readActivationState(userId: string) {
   const hasPaidPlan = plans.some((plan) =>
     (plan.priceCny ?? 0) > 0 && plan.id === currentPlanId
   )
+  const quota = quotaCheck?.status ?? null
+  const hasModelActivity = Boolean(
+    quota && (
+      quota.tokensUsed > 0 ||
+      quota.costUsed > 0 ||
+      (quota.monthlyTokensUsed ?? 0) > 0
+    )
+  )
 
   const steps = {
     conversation: Boolean(conversation),
     personal: Boolean(personalAgent),
-    provider: providerConfigured || Boolean(hint) || hasPaidPlan,
+    provider: providerConfigured || Boolean(hint) || hasPaidPlan || hasModelActivity,
   }
   return {
     completed,
@@ -66,7 +76,7 @@ async function readActivationState(userId: string) {
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
-  const activation = await readActivationState(session.userId)
+  const activation = await readActivationState(session.userId, session.role)
   return NextResponse.json({ activation })
 }
 
@@ -84,7 +94,7 @@ export async function POST(req: NextRequest) {
       create: { userId: session.userId, key: ACTIVATION_KEY, value: 'dismissed' },
       update: { value: 'dismissed' },
     })
-    const activation = await readActivationState(session.userId)
+    const activation = await readActivationState(session.userId, session.role)
     return NextResponse.json({ activation })
   }
 
@@ -99,7 +109,7 @@ export async function POST(req: NextRequest) {
     update: {},
   })
 
-  const activation = await readActivationState(session.userId)
+  const activation = await readActivationState(session.userId, session.role)
   const allDone = Object.values(activation.steps).every(Boolean)
   if (allDone) {
     await db.userPreference.upsert({

@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **激活判定与登录回流修正**：新手激活进度中的「配置模型服务商」步骤在用户已有实际模型调用（token 或费用消耗）时自动判定完成，不再只依赖配置记录或付费状态；登录页同时接受 `next` 与 `from` 回流参数并过滤公开页前缀，落地页进入登录后可回到目标页；注册入口按是否强制邀请码动态显示文案，登录页移除暴露管理员初始化细节的提示。
 - **API 令牌接入文档**：OpenAPI 规范新增 `bearerAuth` 认证方案与「API 令牌」接口（`GET/POST /api/account/api-tokens`、`DELETE /api/account/api-tokens/{id}`），认证说明改为「cookie 会话 / Bearer 令牌」双轨，并标注 Bearer 请求无需 CSRF、只读令牌不能写；会话保护的读取接口在文档中同时列出 Bearer。`GET /api` 索引返回 `apiTokens` 端点与鉴权提示，设置页令牌区新增「查看 API 文档与接入示例」入口，外部集成可自助完成从创建令牌到调用的闭环。
 - **支付上线向导商业化就绪度**：`GET /api/admin/payment-setup` 修正「可收款」判定（人工转账渠道不再误报未就绪），新增 `salesReadiness` 三项结论（可发布定价页 / 可在线收款 / 访客可自助转化）与「配置套餐试用天数」检查项；上线向导顶部展示就绪度徽标，帮助运营快速判断定价页、收款与自助注册是否真正闭环。套餐卡片在试用已使用 / 试用中时不再重复显示「试用 N 天」按钮。
 - **个人 API 访问令牌（Bearer 鉴权）**：设置 → 账号安全新增「API 访问令牌」，支持只读 / 读写权限与 30/90/365 天或长期有效期，最多 10 个；令牌明文仅创建时返回一次，服务端仅保存 SHA-256 摘要（`Setting(category='api-token')`，无 schema 变更），创建与吊销写审计 `account.api_token_created` / `account.api_token_revoked`。`requireSession` / `trySession` 支持 `Authorization: Bearer <token>`，携带 Bearer 时只按令牌鉴权、绝不回落到 cookie（避免绕过 CSRF），`viewer` 角色仍保持只读；`proxy` 对 Bearer 请求跳过 session cookie 与 CSRF 校验。新增 `GET/POST /api/account/api-tokens` 与 `DELETE /api/account/api-tokens/[id]`，外部脚本与自动化可直接调用平台 API。

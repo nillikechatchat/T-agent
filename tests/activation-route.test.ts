@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   getSubscription: vi.fn(),
   listTrialConversionAlerts: vi.fn(),
   resolveUpgradeHint: vi.fn(),
+  checkUsageQuota: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({
@@ -28,6 +29,7 @@ vi.mock('@/lib/payments', () => ({
   listTrialConversionAlerts: mocks.listTrialConversionAlerts,
 }))
 vi.mock('@/lib/upgrade-hints', () => ({ resolveUpgradeHint: mocks.resolveUpgradeHint }))
+vi.mock('@/lib/usage-quota', () => ({ checkUsageQuota: mocks.checkUsageQuota }))
 
 vi.mock('@/lib/db', () => ({
   db: {
@@ -62,6 +64,7 @@ describe('/api/onboarding/activation', () => {
     mocks.getSubscription.mockReset().mockResolvedValue(null)
     mocks.listTrialConversionAlerts.mockReset().mockResolvedValue([])
     mocks.resolveUpgradeHint.mockReset().mockReturnValue(null)
+    mocks.checkUsageQuota.mockReset().mockResolvedValue(null)
   })
 
   it('新用户返回未完成的三步状态', async () => {
@@ -136,5 +139,30 @@ describe('/api/onboarding/activation', () => {
     const res = await GET(request())
     const body = await res.json()
     expect(body.activation.steps.provider).toBe(true)
+  })
+
+  it('已有模型调用用量时模型接入步骤视为完成', async () => {
+    mocks.checkUsageQuota.mockResolvedValue({
+      ok: true,
+      status: {
+        tokensUsed: 1200,
+        costUsed: 0.02,
+        monthlyTokensUsed: 1200,
+      },
+    })
+    const res = await GET(request())
+    const body = await res.json()
+    expect(mocks.checkUsageQuota).toHaveBeenCalledWith('u1', 'user')
+    expect(body.activation.steps.provider).toBe(true)
+  })
+
+  it('仅有用量查询但没有消耗时不算完成模型接入', async () => {
+    mocks.checkUsageQuota.mockResolvedValue({
+      ok: true,
+      status: { tokensUsed: 0, costUsed: 0, monthlyTokensUsed: 0 },
+    })
+    const res = await GET(request())
+    const body = await res.json()
+    expect(body.activation.steps.provider).toBe(false)
   })
 })

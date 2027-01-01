@@ -28,9 +28,14 @@ export default function LoginPage() {
 
   const nextTarget = (): string => {
     if (typeof window === 'undefined') return '/'
-    const raw = new URLSearchParams(window.location.search).get('next')
-    if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return '/'
-    return raw
+    const params = new URLSearchParams(window.location.search)
+    const candidates = [params.get('next'), params.get('from')]
+    for (const raw of candidates) {
+      if (!raw || !raw.startsWith('/') || raw.startsWith('//')) continue
+      if (raw.startsWith('/welcome') || raw.startsWith('/pricing') || raw.startsWith('/login')) continue
+      return raw
+    }
+    return '/'
   }
 
   useEffect(() => {
@@ -324,7 +329,7 @@ export default function LoginPage() {
 
             {step === 'login' && (
               <p className="text-center text-[10px] text-muted-foreground">
-                首次启动会创建管理员 admin，密码从 ADMIN_PASSWORD 环境变量读取（不设则随机生成）
+                登录即表示同意遵守平台使用规范；账号问题请联系管理员
               </p>
             )}
             {step === 'login' && registrationEnabled && (
@@ -332,7 +337,7 @@ export default function LoginPage() {
                 onClick={() => { setStep('register'); setError('') }}
                 className="w-full text-center text-[11px] text-emerald-600 hover:underline dark:text-emerald-400"
               >
-                没有账号？使用邀请码注册
+                {registrationInviteRequired ? '没有账号？使用邀请码注册' : '没有账号？立即注册'}
               </button>
             )}
             {(step === 'otp' || step === 'recover') && (
