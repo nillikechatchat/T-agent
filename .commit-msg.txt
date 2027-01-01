@@ -1,5 +1,0 @@
-fix: return 400 for malformed JSON bodies on core write routes
-
-- Add readJsonBody helper that maps malformed/empty/non-object bodies to 400
-- Adopt it across agents, tasks, conversations, settings, workflows, group chat,
-  knowledge, mcp servers, custom providers, subagents, chat tools and HITL
