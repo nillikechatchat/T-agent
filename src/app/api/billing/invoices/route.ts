@@ -31,6 +31,12 @@ export async function POST(req: NextRequest) {
   const { paymentId, titleType, title, taxNo, email } = parsed.body
 
   if (!paymentId) return NextResponse.json({ error: '请选择要开票的支付订单' }, { status: 400 })
+  if (typeof paymentId !== 'string') {
+    return NextResponse.json({ error: '支付订单编号格式错误' }, { status: 400 })
+  }
+  if (taxNo !== undefined && typeof taxNo !== 'string') {
+    return NextResponse.json({ error: '税号格式错误' }, { status: 400 })
+  }
   if (titleType !== 'personal' && titleType !== 'company') {
     return NextResponse.json({ error: '发票抬头类型必须为 personal 或 company' }, { status: 400 })
   }

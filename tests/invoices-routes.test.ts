@@ -136,4 +136,17 @@ describe('invoice routes', () => {
     expect((await USER_POST(request('http://localhost/api/billing/invoices', 'POST'))).status).toBe(400)
     expect(mocks.createInvoiceRequest).not.toHaveBeenCalled()
   })
+
+  it('拒绝非字符串订单编号与管理员备注', async () => {
+    mocks.requireSession.mockResolvedValue({ ok: true, userId: 'admin-1', role: 'admin' })
+    mocks.readJsonBody.mockResolvedValue({
+      ok: true,
+      body: { paymentId: 42, titleType: 'personal', title: '张三', email: 'a@b.com' },
+    })
+    expect((await USER_POST(request('http://localhost/api/billing/invoices', 'POST'))).status).toBe(400)
+
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { id: 'inv-1', status: 'issued', note: 123 } })
+    expect((await ADMIN_PATCH(request('http://localhost/api/admin/invoices', 'PATCH'))).status).toBe(400)
+    expect(mocks.updateInvoiceRequestStatus).not.toHaveBeenCalled()
+  })
 })

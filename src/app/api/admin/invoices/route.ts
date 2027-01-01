@@ -38,6 +38,15 @@ export async function PATCH(req: NextRequest) {
   const parsed = await readJsonBody<{ id?: string; status?: string; note?: string }>(req)
   if (!parsed.ok) return parsed.response
   const { id, status, note } = parsed.body
+  if (typeof id !== 'string' || !id.trim()) {
+    return NextResponse.json({ error: '发票申请编号格式错误' }, { status: 400 })
+  }
+  if (typeof status !== 'string') {
+    return NextResponse.json({ error: 'id 与 status（pending/issued/rejected）必填' }, { status: 400 })
+  }
+  if (note !== undefined && typeof note !== 'string') {
+    return NextResponse.json({ error: '备注必须是字符串' }, { status: 400 })
+  }
   const allowed: InvoiceStatus[] = ['pending', 'issued', 'rejected']
   if (!id || !status || !allowed.includes(status as InvoiceStatus)) {
     return NextResponse.json({ error: 'id 与 status（pending/issued/rejected）必填' }, { status: 400 })
