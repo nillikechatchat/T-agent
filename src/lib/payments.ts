@@ -258,12 +258,14 @@ export interface PaymentRecord {
   note?: string
 }
 
-/** 管理员查询支付流水（按时间倒序） */
-export async function listPaymentRecords(limit = 50): Promise<PaymentRecord[]> {
+async function fetchPaymentRecords(limit: number, userId?: string): Promise<PaymentRecord[]> {
+  const take = userId
+    ? Math.min(2000, Math.max(200, Math.trunc(limit) * 20))
+    : Math.min(200, Math.max(1, Math.trunc(limit)))
   const rows = await db.setting.findMany({
     where: { category: 'payment' },
     orderBy: { updatedAt: 'desc' },
-    take: Math.min(200, Math.max(1, Math.trunc(limit))),
+    take,
   })
   if (!Array.isArray(rows)) return []
   const records: PaymentRecord[] = []
@@ -271,6 +273,7 @@ export async function listPaymentRecords(limit = 50): Promise<PaymentRecord[]> {
     try {
       const parsed = JSON.parse(row.value) as Partial<PaymentRecord>
       if (!parsed || !parsed.tradeNo || !parsed.userId) continue
+      if (userId && parsed.userId !== userId) continue
       records.push({
         id: parsed.id || row.key,
         provider: parsed.provider || (row.key.startsWith('alipay:') ? 'alipay' : 'stripe'),
@@ -286,8 +289,42 @@ export async function listPaymentRecords(limit = 50): Promise<PaymentRecord[]> {
     } catch {
       // 忽略损坏的流水记录
     }
+    if (records.length >= Math.max(1, Math.trunc(limit))) break
   }
   return records
+}
+
+/** 管理员查询全站支付流水（按时间倒序） */
+export async function listPaymentRecords(limit = 50): Promise<PaymentRecord[]> {
+  return fetchPaymentRecords(limit)
+}
+
+/** 用户查询自己的支付流水（按时间倒序） */
+export async function listUserPaymentRecords(userId: string, limit = 50): Promise<PaymentRecord[]> {
+  return fetchPaymentRecords(limit, userId)
+}
+
+/** 支付流水 CSV（供用户对账 / 财务导出） */
+export function paymentRecordsToCsv(records: PaymentRecord[]): string {
+  const cell = (value: unknown) => {
+    const text = String(value ?? '')
+    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  }
+  const lines = [
+    ['id', 'provider', 'trade_no', 'plan_id', 'amount_cny', 'status', 'created_at', 'updated_at', 'note'].join(','),
+    ...records.map((record) => [
+      record.id,
+      record.provider,
+      record.tradeNo,
+      record.planId,
+      record.amount.toFixed(2),
+      record.status,
+      record.createdAt,
+      record.updatedAt || '',
+      record.note || '',
+    ].map(cell).join(',')),
+  ]
+  return `\uFEFF${lines.join('\n')}`
 }
 
 export type PaymentRecordStatus = 'paid' | 'refunded' | 'closed'

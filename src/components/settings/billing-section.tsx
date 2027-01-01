@@ -76,6 +76,8 @@ export function BillingSection() {
   const currentUser = useCurrentUser()
   const isAdmin = currentUser?.role === 'admin'
   const [payments, setPayments] = useState<PaymentRecord[]>([])
+  const [myPayments, setMyPayments] = useState<PaymentRecord[]>([])
+  const [myTotalPaid, setMyTotalPaid] = useState(0)
   const [updatingPayment, setUpdatingPayment] = useState('')
   const [cancelingSubscription, setCancelingSubscription] = useState(false)
 
@@ -113,6 +115,19 @@ export function BillingSection() {
     }
   }, [isAdmin])
 
+  const loadMyPayments = useCallback(async () => {
+    try {
+      const data = await api<{
+        payments: PaymentRecord[]
+        summary?: { totalPaid?: number }
+      }>('/api/billing/payments?limit=20')
+      setMyPayments(data.payments || [])
+      setMyTotalPaid(Number(data.summary?.totalPaid ?? 0))
+    } catch {
+      setMyPayments([])
+    }
+  }, [])
+
   useEffect(() => {
     void load()
   }, [load])
@@ -120,6 +135,10 @@ export function BillingSection() {
   useEffect(() => {
     void loadPayments()
   }, [loadPayments])
+
+  useEffect(() => {
+    void loadMyPayments()
+  }, [loadMyPayments])
 
   useEffect(() => {
     const status = new URLSearchParams(window.location.search).get('billing')
@@ -193,6 +212,7 @@ export function BillingSection() {
       await api('/api/billing/trial', { method: 'POST', body: JSON.stringify({ planId: plan.id }) })
       toast.success(`已开启 ${plan.name} 试用`)
       await load()
+      await loadMyPayments()
     } catch (e) {
       setError((e as Error).message || '开启试用失败')
     } finally {
@@ -224,6 +244,7 @@ export function BillingSection() {
       await api('/api/billing/cancel', { method: 'POST' })
       toast.success('已设置周期末取消，当前周期内仍可使用')
       await load()
+      await loadMyPayments()
     } catch (e) {
       setError((e as Error).message || '取消订阅失败')
     } finally {
@@ -426,6 +447,48 @@ export function BillingSection() {
                     {cancelingSubscription ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '周期末取消'}
                   </Button>
                 )}
+              </div>
+            )}
+
+            {myPayments.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-medium">我的支付订单</div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-muted-foreground">累计支付 ¥{myTotalPaid.toFixed(2)}</span>
+                    <Button size="sm" variant="outline" asChild>
+                      <a href="/api/billing/payments/export" download>
+                        <Download className="h-3.5 w-3.5" /> 导出订单
+                      </a>
+                    </Button>
+                  </div>
+                </div>
+                <div className="overflow-hidden rounded-lg border border-border/60">
+                  {myPayments.map((payment, index) => (
+                    <div
+                      key={payment.id}
+                      className={
+                        index === 0
+                          ? 'flex items-center justify-between gap-2 px-3 py-2 text-[11px]'
+                          : 'flex items-center justify-between gap-2 border-t border-border/60 px-3 py-2 text-[11px]'
+                      }
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">
+                          {payment.provider === 'alipay' ? '支付宝' : payment.provider === 'stripe' ? 'Stripe' : payment.provider === 'wechat' ? '微信支付' : payment.provider} · {payment.planId || '未指定套餐'}
+                        </div>
+                        <div className="truncate text-muted-foreground">{payment.tradeNo}</div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="font-semibold">¥{payment.amount.toFixed(2)}</div>
+                        <div className="text-muted-foreground">
+                          {payment.status === 'paid' ? '已支付' : payment.status === 'refunded' ? '已退款' : payment.status === 'closed' ? '已关闭' : payment.status}
+                          {' · '}{new Date(payment.createdAt).toLocaleDateString()}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 

@@ -34,6 +34,8 @@ import {
   isAlipayEnabled,
   isPlanPurchasable,
   listSubscriptionReminders,
+  listUserPaymentRecords,
+  paymentRecordsToCsv,
   resolveAlipayAmount,
   resolveWechatAmount,
   signAlipayParams,
@@ -382,5 +384,32 @@ describe('payments helpers', () => {
 
     mocks.settingFindUnique.mockResolvedValue({ key: 'bad', value: 'not-json' })
     await expect(updatePaymentRecordStatus('bad', 'closed')).resolves.toBeNull()
+  })
+
+  it('用户支付流水按 userId 过滤并可导出 CSV', async () => {
+    mocks.settingFindMany.mockResolvedValue([
+      {
+        key: 'stripe:paid:1',
+        value: JSON.stringify({
+          id: 'stripe:paid:1', provider: 'stripe', userId: 'u1', planId: 'pro',
+          amount: 39, tradeNo: '1', status: 'paid', createdAt: '2026-12-30T00:00:00.000Z', note: 'a,b',
+        }),
+        updatedAt: new Date('2026-12-30T00:00:00.000Z'),
+      },
+      {
+        key: 'alipay:paid:2',
+        value: JSON.stringify({
+          id: 'alipay:paid:2', provider: 'alipay', userId: 'u2', planId: 'pro',
+          amount: 49, tradeNo: '2', status: 'paid', createdAt: '2026-12-29T00:00:00.000Z',
+        }),
+        updatedAt: new Date('2026-12-29T00:00:00.000Z'),
+      },
+    ])
+    const records = await listUserPaymentRecords('u1', 10)
+    expect(records).toHaveLength(1)
+    expect(records[0].tradeNo).toBe('1')
+    const csv = paymentRecordsToCsv(records)
+    expect(csv.startsWith('\uFEFF')).toBe(true)
+    expect(csv).toContain('"a,b"')
   })
 })
