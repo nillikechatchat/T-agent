@@ -1,18 +1,18 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { Sparkles, Lock, User, ShieldCheck, Loader2, KeyRound } from 'lucide-react'
+import { Sparkles, Lock, User, ShieldCheck, Loader2, KeyRound, UserPlus } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { PLATFORM_VERSION } from '@/lib/version'
 import { OtpCode } from '@/components/mova/otp-code'
 
 export default function LoginPage() {
   const { resolvedTheme } = useTheme()
-  const [step, setStep] = useState<'login' | 'otp' | 'recover'>('login')
+  const [step, setStep] = useState<'login' | 'otp' | 'recover' | 'register'>('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [otpToken, setOtpToken] = useState('')
@@ -21,6 +21,50 @@ export default function LoginPage() {
   const [challengeToken, setChallengeToken] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [registrationEnabled, setRegistrationEnabled] = useState(false)
+  const [registrationInviteRequired, setRegistrationInviteRequired] = useState(true)
+  const [registerEmail, setRegisterEmail] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/auth/register', { credentials: 'same-origin', cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data: { enabled?: boolean; requiresInvite?: boolean }) => {
+        if (!active) return
+        setRegistrationEnabled(Boolean(data.enabled))
+        setRegistrationInviteRequired(data.requiresInvite !== false)
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
+
+  const handleRegister = async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username,
+          password,
+          email: registerEmail,
+          inviteCode,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || '注册失败')
+        return
+      }
+      window.location.href = '/'
+    } catch {
+      setError('网络错误')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   const handleLogin = async () => {
     setLoading(true)
@@ -127,11 +171,13 @@ export default function LoginPage() {
               {step === 'login' && <><Lock className="h-4 w-4" /> 登录</>}
               {step === 'otp' && <><ShieldCheck className="h-4 w-4" /> 二次验证</>}
               {step === 'recover' && <><KeyRound className="h-4 w-4" /> 恢复码登录</>}
+              {step === 'register' && <><UserPlus className="h-4 w-4" /> 注册账号</>}
             </CardTitle>
             <CardDescription className="text-xs">
               {step === 'login' && '请输入用户名和密码'}
               {step === 'otp' && '请输入验证器 App 中的 6 位验证码'}
               {step === 'recover' && '请输入开通二次验证时保存的恢复码'}
+              {step === 'register' && '创建新账号（需管理员开启自助注册）'}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -159,6 +205,53 @@ export default function LoginPage() {
                     className="h-10"
                   />
                 </div>
+              </>
+            )}
+
+            {step === 'register' && (
+              <>
+                <div className="space-y-1.5">
+                  <Label className="text-xs flex items-center gap-1"><User className="h-3 w-3" /> 用户名</Label>
+                  <Input
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="至少 2 个字符"
+                    className="h-10"
+                    autoFocus
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs flex items-center gap-1"><Lock className="h-3 w-3" /> 密码</Label>
+                  <Input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="至少 8 位，包含字母和数字"
+                    className="h-10"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs flex items-center gap-1">邮箱（可选）</Label>
+                  <Input
+                    type="email"
+                    value={registerEmail}
+                    onChange={(e) => setRegisterEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="h-10"
+                  />
+                </div>
+                {registrationInviteRequired && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs flex items-center gap-1"><KeyRound className="h-3 w-3" /> 邀请码</Label>
+                    <Input
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                      placeholder="XXXXXXXX"
+                      className="h-10 font-mono tracking-widest"
+                      maxLength={16}
+                    />
+                  </div>
+                )}
               </>
             )}
 
@@ -211,11 +304,11 @@ export default function LoginPage() {
             )}
 
             <Button
-              onClick={step === 'login' ? handleLogin : step === 'otp' ? () => { void handleOTP() } : handleRecover}
-              disabled={loading || (step === 'login' ? (!username || !password) : step === 'otp' ? otpToken.length !== 6 : recoveryCode.length < 4)}
+              onClick={step === 'login' ? handleLogin : step === 'register' ? handleRegister : step === 'otp' ? () => { void handleOTP() } : handleRecover}
+              disabled={loading || (step === 'login' || step === 'register' ? (!username || !password) : step === 'otp' ? otpToken.length !== 6 : recoveryCode.length < 4)}
               className="w-full h-10 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
             >
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : step === 'login' ? '登录' : step === 'otp' ? '验证' : '恢复登录'}
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : step === 'login' ? '登录' : step === 'register' ? '注册并登录' : step === 'otp' ? '验证' : '恢复登录'}
             </Button>
 
             {step === 'login' && (
@@ -223,9 +316,25 @@ export default function LoginPage() {
                 首次启动会创建管理员 admin，密码从 ADMIN_PASSWORD 环境变量读取（不设则随机生成）
               </p>
             )}
+            {step === 'login' && registrationEnabled && (
+              <button
+                onClick={() => { setStep('register'); setError('') }}
+                className="w-full text-center text-[11px] text-emerald-600 hover:underline dark:text-emerald-400"
+              >
+                没有账号？使用邀请码注册
+              </button>
+            )}
             {(step === 'otp' || step === 'recover') && (
               <button
                 onClick={() => { setStep('login'); setOtpToken(''); setRecoveryCode(''); setChallengeToken(''); setError('') }}
+                className="w-full text-center text-[10px] text-muted-foreground hover:text-foreground"
+              >
+                ← 返回登录
+              </button>
+            )}
+            {step === 'register' && (
+              <button
+                onClick={() => { setStep('login'); setError('') }}
                 className="w-full text-center text-[10px] text-muted-foreground hover:text-foreground"
               >
                 ← 返回登录
