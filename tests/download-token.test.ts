@@ -10,13 +10,20 @@ describe('download token', () => {
 
   it('signs and verifies a token for the expected purpose', () => {
     const now = 1_800_000_000_000
-    const token = signDownloadToken('account-export', 'u1', now)
-    expect(verifyDownloadToken('account-export', token, now + 1000)).toBe('u1')
+    const token = signDownloadToken('account-export', 'u1-verify', now)
+    expect(verifyDownloadToken('account-export', token, now + 1000)).toBe('u1-verify')
+  })
+
+  it('allows a download token to be used only once', () => {
+    const now = 1_800_000_000_000
+    const token = signDownloadToken('account-export', 'u1-once', now)
+    expect(verifyDownloadToken('account-export', token, now + 1000)).toBe('u1-once')
+    expect(verifyDownloadToken('account-export', token, now + 1001)).toBeNull()
   })
 
   it('rejects expired tokens, wrong purpose and tampering', () => {
     const now = 1_800_000_000_000
-    const token = signDownloadToken('account-export', 'u1', now)
+    const token = signDownloadToken('account-export', 'u1-tamper', now)
     expect(verifyDownloadToken('account-export', token, now + 300_001)).toBeNull()
     expect(verifyDownloadToken('other-purpose', token, now)).toBeNull()
     expect(verifyDownloadToken('account-export', 'garbage', now)).toBeNull()

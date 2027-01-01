@@ -1,5 +1,5 @@
 // ====================================================
-// 一次性下载令牌（HMAC-SHA256 + 过期时间）
+// 一次性下载令牌（HMAC-SHA256 + 过期时间 + 消费记录）
 // 用于签发的账号数据导出下载，不暴露 session cookie 给下载链接。
 // ====================================================
 
@@ -7,6 +7,20 @@ import { createHmac, timingSafeEqual } from 'crypto'
 import { isEncryptionKeySafe } from '@/lib/crypto'
 
 export const DOWNLOAD_TOKEN_TTL_MS = 5 * 60 * 1000
+
+const globalForDownloadTokens = globalThis as unknown as {
+  __tagentConsumedDownloadTokens?: Map<string, number>
+}
+const consumedTokens = globalForDownloadTokens.__tagentConsumedDownloadTokens ?? new Map<string, number>()
+if (process.env.NODE_ENV !== 'production') {
+  globalForDownloadTokens.__tagentConsumedDownloadTokens = consumedTokens
+}
+
+function pruneConsumedTokens(now: number) {
+  for (const [token, expiresAt] of consumedTokens) {
+    if (expiresAt <= now) consumedTokens.delete(token)
+  }
+}
 
 function getDownloadSecret(): string {
   const secret = process.env.ENCRYPTION_KEY || ''
@@ -30,6 +44,8 @@ export function verifyDownloadToken(
   now = Date.now()
 ): string | null {
   try {
+    pruneConsumedTokens(now)
+    if (consumedTokens.has(token)) return null
     const raw = Buffer.from(token, 'base64url').toString('utf8')
     const parts = raw.split(':')
     if (parts.length !== 4) return null
@@ -43,6 +59,7 @@ export function verifyDownloadToken(
     const left = Buffer.from(signature, 'hex')
     const right = Buffer.from(expected, 'hex')
     if (left.length !== right.length || !timingSafeEqual(left, right)) return null
+    consumedTokens.set(token, expiresAt)
     return subject
   } catch {
     return null
