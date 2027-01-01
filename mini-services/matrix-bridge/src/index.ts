@@ -18,6 +18,25 @@ import {
 
 const PORT = parseInt(process.env.MATRIX_BRIDGE_PORT || '3004', 10)
 
+function isSafeHomeserver(value: unknown): boolean {
+  if (typeof value !== 'string' || !value || value.length > 1000) return false
+  try {
+    const parsed = new URL(value)
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false
+    const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    if (hostname === 'metadata.google.internal' || hostname === '100.100.100.200') return false
+    const ipv4 = hostname.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
+    if (ipv4) {
+      const octets = [1, 2, 3, 4].map((index) => Number(ipv4[index]))
+      if (octets[0] === 169 && octets[1] === 254) return false
+      if (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 const app = express()
 
 // 中间件
@@ -49,6 +68,9 @@ app.post(
 
     if (!homeserver || typeof homeserver !== 'string') {
       return res.status(400).json({ error: 'homeserver 不能为空' })
+    }
+    if (!isSafeHomeserver(homeserver)) {
+      return res.status(400).json({ error: 'homeserver 必须是合法的 HTTP(S) 地址' })
     }
 
     try {
@@ -129,6 +151,9 @@ app.post(
       return res.status(400).json({
         error: 'homeserver 不能为空（请在请求体中提供或先登录）',
       })
+    }
+    if (!isSafeHomeserver(hs)) {
+      return res.status(400).json({ error: 'homeserver 必须是合法的 HTTP(S) 地址' })
     }
 
     try {

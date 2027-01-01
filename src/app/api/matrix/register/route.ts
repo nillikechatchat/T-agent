@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { callBridge } from '@/lib/matrix-proxy'
+import { readJsonBody } from '@/lib/json-body'
+import { validateMatrixRegisterInput } from '@/lib/matrix-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,24 +14,11 @@ export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
-  let body: {
-    username?: string
-    password?: string
-    homeserver?: string
-    displayName?: string
-  }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-  }
-
-  if (!body.username) {
-    return NextResponse.json({ error: 'username 不能为空' }, { status: 400 })
-  }
-  if (!body.password) {
-    return NextResponse.json({ error: 'password 不能为空' }, { status: 400 })
-  }
+  const parsed = await readJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const validated = validateMatrixRegisterInput(parsed.body)
+  if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 })
+  const body = validated.value
 
   try {
     const result = await callBridge<{
