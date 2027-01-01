@@ -30,7 +30,8 @@ docker compose up -d
 ```
 
 - 应用监听宿主机的 `3000` 端口
-- 默认 SQLite 数据库为 `/app/data/prod.db`，并持久化到宿主机 `./data`；如在 `.env` 中覆盖 `DATABASE_URL`，请同步调整持久化配置。
+- 默认 SQLite 数据库为 `/app/data/prod.db`，并持久化到宿主机 `./data`；即使用户从 `.env.example` 复制了本地默认值 `file:./db/custom.db`，compose 启动时也会自动改用 `/app/data/prod.db`，避免数据落到容器内临时目录。如显式覆盖为其它数据库地址（如 PostgreSQL），请同步调整持久化配置。
+- 容器日志已启用 `json-file` 轮转（单文件最大 10MB、最多保留 3 份），避免长期运行撑爆磁盘。
 - 容器启动时自动执行 `prisma db push --skip-generate` 同步表结构；PostgreSQL 也可通过覆盖 `DATABASE_URL` 使用。
 - 容器内置 `/api/health` 健康检查
 - 容器内置 `/api/health` 健康检查；默认仅返回聚合状态、版本、运行时间与内存占用，不暴露数据库原始错误。

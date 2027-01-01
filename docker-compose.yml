@@ -13,8 +13,16 @@ services:
       # SQLite 文件持久化到宿主机 ./data
       - ./data:/app/data
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     command: >
       sh -c '
+        case "$DATABASE_URL" in
+          ""|"file:./db/custom.db") export DATABASE_URL="file:/app/data/prod.db" ;;
+        esac
         if [ -z "$ENCRYPTION_KEY" ] || ! node -e "const k=process.env.ENCRYPTION_KEY||''; process.exit(k.length>=32 && !k.includes('change-this') && !k.includes('replace-with') ? 0 : 1)"; then
           if [ ! -f /app/data/encryption.key ]; then
             head -c 48 /dev/urandom | od -An -tx1 | tr -d " \n" > /app/data/encryption.key
