@@ -1,7 +1,7 @@
 // 聊天输入区域：已上传文件展示、快捷指令栏、@ 提及选择器、Textarea、文件上传/联网/发送按钮
 
 import type React from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -83,6 +83,7 @@ export function ChatInput({
   onExecutionPolicyChange,
 }: ChatInputProps) {
   const [mobileFullscreen, setMobileFullscreen] = useState(false)
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
 
   // 自适应输入框高度：内容越多越高，达到上限后内部滚动。
   useEffect(() => {
@@ -246,6 +247,26 @@ export function ChatInput({
               value={input}
               onChange={onInputChange}
               onKeyDown={onKeyDown}
+              onTouchStart={(event) => {
+                const touch = event.touches[0]
+                touchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null
+              }}
+              onTouchEnd={(event) => {
+                const start = touchStartRef.current
+                touchStartRef.current = null
+                const touch = event.changedTouches[0]
+                if (!start || !touch) return
+                const dx = Math.abs(touch.clientX - start.x)
+                const dy = Math.abs(touch.clientY - start.y)
+                if (dx < 16 && dy < 16) return
+                const element = event.currentTarget
+                const nearBottom =
+                  element.scrollHeight - element.scrollTop - element.clientHeight < 24
+                const editingExistingText = input.trim().length > 0
+                if (!editingExistingText && dy > 28 && Math.abs(dy) >= dx && nearBottom) {
+                  setMobileFullscreen(true)
+                }
+              }}
               onFocus={() => {
                 if (window.innerWidth < 768) setMobileFullscreen(true)
               }}
