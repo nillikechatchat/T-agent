@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/session-guard'
 import { getDismissedNotifications, notificationDismissedKey } from '@/lib/notifications'
 
 export const dynamic = 'force-dynamic'
+const MAX_NOTIFICATION_ID_LENGTH = 200
 
 // 标记通知为已删除（持久化到 Setting 表，按用户隔离）
 // POST { id } - 添加到 dismissed 列表
@@ -23,16 +24,25 @@ export async function POST(req: NextRequest) {
     const session = await requireSession(req)
     if (!session.ok) return session.response
 
-    const { id } = await req.json()
-    if (!id) return NextResponse.json({ error: 'id 必填' }, { status: 400 })
+    let body: { id?: unknown }
+    try {
+      body = await req.json()
+    } catch {
+      return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        typeof body.id !== 'string' || !body.id.trim() || body.id.length > MAX_NOTIFICATION_ID_LENGTH) {
+      return NextResponse.json({ error: 'id 必填且不超过 200 字符' }, { status: 400 })
+    }
+    const id = body.id
     const dismissed = await getDismissedNotifications(session.userId)
     if (!dismissed.includes(id)) {
       dismissed.push(id)
       await saveDismissed(session.userId, dismissed)
     }
     return NextResponse.json({ ok: true, dismissed: id })
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  } catch {
+    return NextResponse.json({ error: '操作失败' }, { status: 500 })
   }
 }
 
@@ -43,12 +53,14 @@ export async function DELETE(req: NextRequest) {
 
     const url = new URL(req.url)
     const id = url.searchParams.get('id')
-    if (!id) return NextResponse.json({ error: 'id 必填' }, { status: 400 })
+    if (!id || id.length > MAX_NOTIFICATION_ID_LENGTH) {
+      return NextResponse.json({ error: 'id 必填且不超过 200 字符' }, { status: 400 })
+    }
     const dismissed = await getDismissedNotifications(session.userId)
     const next = dismissed.filter((d) => d !== id)
     await saveDismissed(session.userId, next)
     return NextResponse.json({ ok: true, restored: id })
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  } catch {
+    return NextResponse.json({ error: '操作失败' }, { status: 500 })
   }
 }
