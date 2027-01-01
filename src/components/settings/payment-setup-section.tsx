@@ -33,6 +33,11 @@ interface SetupStatus {
   appUrlConfigured: boolean
   channels: ChannelStatus[]
   checklist: Array<{ key: string; label: string; done: boolean }>
+  salesReadiness?: {
+    canPublishPricing: boolean
+    canCollectOnline: boolean
+    canConvertVisitors: boolean
+  }
 }
 
 export function PaymentSetupSection() {
@@ -72,6 +77,7 @@ export function PaymentSetupSection() {
   if (!status) return null
 
   const doneCount = status.checklist.filter((item) => item.done).length
+  const readiness = status.salesReadiness
 
   return (
     <Card>
@@ -100,6 +106,20 @@ export function PaymentSetupSection() {
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {readiness && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2.5 text-xs">
+            <span className="font-semibold text-emerald-800 dark:text-emerald-300">商业化就绪度</span>
+            <Badge variant="outline" className={cn('text-[10px]', readiness.canPublishPricing ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>
+              {readiness.canPublishPricing ? '可发布定价页' : '套餐不可售卖'}
+            </Badge>
+            <Badge variant="outline" className={cn('text-[10px]', readiness.canCollectOnline ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>
+              {readiness.canCollectOnline ? '可在线收款' : '仅人工开通'}
+            </Badge>
+            <Badge variant="outline" className={cn('text-[10px]', readiness.canConvertVisitors ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>
+              {readiness.canConvertVisitors ? '访客可自助转化' : '访客转化未打通'}
+            </Badge>
+          </div>
+        )}
         <div className="grid gap-2 sm:grid-cols-2">
           {status.checklist.map((item) => (
             <div

@@ -22,6 +22,14 @@ export async function GET(req: NextRequest) {
   }
 
   const plans = getBillingPlans()
+  const hasPaidPlan = plans.some((plan) => (plan.priceCny ?? 0) > 0)
+  const hasTrialPlan = plans.some((plan) => (plan.trialDays ?? 0) > 0)
+  const hasPurchasablePlan = plans.some(
+    (plan) =>
+      (plan.priceCny ?? 0) > 0 &&
+      (plan.stripePurchasable || plan.alipayPurchasable || plan.wechatPurchasable ||
+        Boolean(plan.stripePriceId) || Number(plan.alipayAmount ?? 0) > 0)
+  )
   const channels = listPaymentChannels().map((channel) => {
     if (channel.id === 'stripe') {
       const missing = envMissing('STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET')
@@ -78,15 +86,21 @@ export async function GET(req: NextRequest) {
   })
 
   return NextResponse.json({
-    plansConfigured: plans.length > 0,
+    plansConfigured: hasPaidPlan,
     planCount: plans.length,
     appUrlConfigured: envConfigured('APP_URL'),
     channels,
     checklist: [
-      { key: 'plans', label: '配置 BILLING_PLANS 套餐', done: plans.length > 0 },
-      { key: 'channel', label: '至少启用一个支付渠道', done: channels.some((c) => c.id !== 'manual' && c.readyForSales) },
+      { key: 'plans', label: '配置 BILLING_PLANS 付费套餐', done: hasPurchasablePlan },
+      { key: 'channel', label: '至少启用一个支付渠道（或人工转账开通）', done: channels.some((c) => c.readyForSales) },
       { key: 'notify', label: '支付回调地址公网可达', done: envConfigured('ALIPAY_NOTIFY_URL') || envConfigured('WECHAT_PAY_NOTIFY_URL') || envConfigured('APP_URL') },
       { key: 'registration', label: '开启自助注册 / 邀请码', done: process.env.ALLOW_SELF_REGISTRATION === 'true' },
+      { key: 'trial', label: '配置套餐试用天数（可选，提升转化）', done: hasTrialPlan },
     ],
+    salesReadiness: {
+      canPublishPricing: hasPurchasablePlan,
+      canCollectOnline: channels.some((c) => c.id !== 'manual' && c.readyForSales),
+      canConvertVisitors: hasPurchasablePlan && process.env.ALLOW_SELF_REGISTRATION === 'true',
+    },
   })
 }

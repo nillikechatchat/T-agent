@@ -786,7 +786,7 @@ export function BillingSection() {
                       </span>
                       {plan.id !== currentPlan?.id && (
                         <div className="flex items-center gap-1.5">
-                          {(plan.trialDays ?? 0) > 0 && (
+                          {(plan.trialDays ?? 0) > 0 && (trial?.eligible ?? true) && !trial?.used && !isTrialing && (
                             <Button
                               size="sm"
                               variant="outline"

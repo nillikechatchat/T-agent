@@ -62,5 +62,34 @@ describe('admin payment setup route', () => {
     ])
     expect(JSON.stringify(data)).not.toContain('sk_test_secret')
     expect(data.checklist.find((item: { key: string }) => item.key === 'plans').done).toBe(true)
+    expect(data.checklist.find((item: { key: string }) => item.key === 'channel').done).toBe(true)
+    expect(data.salesReadiness).toMatchObject({
+      canPublishPricing: true,
+      canCollectOnline: false,
+      canConvertVisitors: false,
+    })
+  })
+
+  it('区分人工转账与在线收款、注册开关和试用配置', async () => {
+    process.env.ALLOW_SELF_REGISTRATION = 'true'
+    mocks.getBillingPlans.mockReturnValue([
+      { id: 'pro', name: '专业版', stripePriceId: 'price_pro', priceCny: 99, trialDays: 7 },
+    ])
+    const res = await GET(new NextRequest('http://localhost/api/admin/payment-setup'))
+    expect(res.status).toBe(200)
+    const data = await res.json()
+    expect(data.salesReadiness).toMatchObject({
+      canPublishPricing: true,
+      canCollectOnline: false,
+      canConvertVisitors: true,
+    })
+    expect(data.checklist.find((item: { key: string }) => item.key === 'trial').done).toBe(true)
+
+    mocks.getBillingPlans.mockReturnValue([{ id: 'free', name: '免费版', priceCny: 0 }])
+    const noPaid = await GET(new NextRequest('http://localhost/api/admin/payment-setup'))
+    const noPaidData = await noPaid.json()
+    expect(noPaidData.plansConfigured).toBe(false)
+    expect(noPaidData.salesReadiness.canPublishPricing).toBe(false)
+    expect(noPaidData.checklist.find((item: { key: string }) => item.key === 'plans').done).toBe(false)
   })
 })
