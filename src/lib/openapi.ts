@@ -34,6 +34,10 @@ export const openapiSpec = {
     { name: 'Skills', description: '技能系统管理' },
     { name: 'MCP', description: 'MCP 服务器管理' },
     { name: '工具安全', description: 'ToolGuard 规则管理' },
+    { name: '用量与计费', description: '配额查询、账单与升级提示' },
+    { name: '通知', description: '站内通知与已读状态' },
+    { name: 'Personal', description: 'Personal Agent 偏好导入导出' },
+    { name: '审计', description: '管理员审计日志查询与导出' },
     { name: '系统', description: '健康检查/指标/设置' },
   ],
   components: {
@@ -155,6 +159,58 @@ export const openapiSpec = {
               hasPrev: { type: 'boolean' },
             },
           },
+        },
+      },
+      Workflow: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          description: { type: 'string' },
+          nodeCount: { type: 'integer' },
+          edgeCount: { type: 'integer' },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      Skill: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          description: { type: 'string' },
+          category: { type: 'string' },
+          tags: { type: 'array', items: { type: 'string' } },
+          tools: { type: 'array', items: { type: 'string' } },
+          enabled: { type: 'boolean' },
+          isBuiltin: { type: 'boolean' },
+        },
+      },
+      McpServer: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          description: { type: 'string' },
+          transport: { type: 'string', enum: ['stdio', 'sse', 'http'] },
+          enabled: { type: 'boolean' },
+          autoConnect: { type: 'boolean' },
+        },
+      },
+      UsageQuota: {
+        type: 'object',
+        properties: {
+          enabled: { type: 'boolean' },
+          unlimited: { type: 'boolean' },
+          tokensUsed: { type: 'integer' },
+          tokensLimit: { type: 'integer' },
+          costUsed: { type: 'number' },
+          costLimit: { type: 'number' },
+          monthlyTokensUsed: { type: 'integer' },
+          monthlyTokenLimit: { type: 'integer' },
+          resetAt: { type: 'string', format: 'date-time' },
+          planId: { type: 'string', nullable: true },
+          planName: { type: 'string', nullable: true },
         },
       },
     },
@@ -499,6 +555,694 @@ export const openapiSpec = {
         security: [{ sessionAuth: [], csrfAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: { '200': { description: '吊销成功' }, '404': { description: '令牌不存在' } },
+      },
+    },
+    // ====================================================
+    // 工作流
+    // ====================================================
+    '/workflows': {
+      get: {
+        tags: ['工作流'],
+        summary: '获取工作流列表',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: '工作流列表',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { workflows: { type: 'array', items: { $ref: '#/components/schemas/Workflow' } } },
+                },
+              },
+            },
+          },
+        },
+      },
+      post: {
+        tags: ['工作流'],
+        summary: '创建工作流',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name'],
+                properties: {
+                  name: { type: 'string' },
+                  description: { type: 'string' },
+                  nodes: { type: 'array', items: { type: 'object' } },
+                  edges: { type: 'array', items: { type: 'object' } },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: '创建成功' }, '400': { description: '参数错误' }, '403': { description: '包含不可访问的智能体' } },
+      },
+    },
+    '/workflows/{id}': {
+      get: {
+        tags: ['工作流'],
+        summary: '获取工作流详情',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: '工作流详情' }, '404': { description: '不存在' } },
+      },
+      patch: {
+        tags: ['工作流'],
+        summary: '更新工作流',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object' } } } },
+        responses: { '200': { description: '更新成功' }, '404': { description: '不存在' } },
+      },
+      delete: {
+        tags: ['工作流'],
+        summary: '删除工作流',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: '删除成功' }, '404': { description: '不存在' } },
+      },
+    },
+    '/workflows/run': {
+      post: {
+        tags: ['工作流'],
+        summary: '执行工作流',
+        description: '按拓扑顺序链式调用节点智能体，受用量配额与每分钟 10 次限流保护。',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['nodes'],
+                properties: {
+                  workflowId: { type: 'string', description: '已保存的工作流 ID；执行临时工作流时可省略' },
+                  workflowName: { type: 'string', description: '执行记录显示名称，默认“未命名工作流”' },
+                  nodes: {
+                    type: 'array',
+                    minItems: 1,
+                    items: {
+                      type: 'object',
+                      required: ['id', 'agentId'],
+                      properties: {
+                        id: { type: 'string' },
+                        agentId: { type: 'string' },
+                        agentName: { type: 'string' },
+                        agentType: { type: 'string' },
+                        config: {
+                          type: 'object',
+                          properties: {
+                            temperature: { type: 'number' },
+                            maxTokens: { type: 'integer' },
+                          },
+                        },
+                      },
+                    },
+                  },
+                  edges: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      required: ['from', 'to'],
+                      properties: {
+                        from: { type: 'string', description: '上游节点 ID' },
+                        to: { type: 'string', description: '下游节点 ID' },
+                      },
+                    },
+                  },
+                  input: { type: 'string', description: '起始节点输入' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: '执行结果' },
+          '400': { description: '工作流没有节点或请求体无效' },
+          '403': { description: '无权执行该工作流' },
+          '404': { description: '工作流引用了不可访问的智能体' },
+          '429': { description: '限流或用量配额超限（code=USAGE_QUOTA_EXCEEDED）' },
+        },
+      },
+    },
+    '/workflows/runs': {
+      get: {
+        tags: ['工作流'],
+        summary: '查询工作流执行历史',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [
+          { name: 'workflowId', in: 'query', schema: { type: 'string' } },
+          { name: 'success', in: 'query', schema: { type: 'string', enum: ['true', 'false'] } },
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'range', in: 'query', schema: { type: 'string', enum: ['today', '7d', '30d', 'all'] } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50 } },
+        ],
+        responses: { '200': { description: '执行历史列表' } },
+      },
+      delete: {
+        tags: ['工作流'],
+        summary: '批量删除工作流执行历史（管理员）',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['ids'],
+                properties: {
+                  ids: { type: 'array', minItems: 1, items: { type: 'string' } },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: '删除成功，返回 deleted 数量' },
+          '400': { description: 'ids 不能为空' },
+          '403': { description: '需要管理员权限' },
+        },
+      },
+    },
+    '/workflows/runs/{id}': {
+      get: {
+        tags: ['工作流'],
+        summary: '获取单次工作流执行详情',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          '200': { description: '执行详情（含已解析的 steps）' },
+          '403': { description: '无权查看该执行记录' },
+          '404': { description: '执行记录不存在' },
+        },
+      },
+      delete: {
+        tags: ['工作流'],
+        summary: '删除单次工作流执行记录（管理员）',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          '200': { description: '删除成功' },
+          '403': { description: '需要管理员权限' },
+        },
+      },
+    },
+    '/workflows/runs/{id}/resume': {
+      post: {
+        tags: ['工作流'],
+        summary: '恢复被中断的工作流执行',
+        description: '从最近一次检查点续跑；仅可恢复本人或管理员可访问、且尚未完成的运行。',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          '200': { description: '恢复执行结果' },
+          '400': { description: '该运行已完成或不可恢复' },
+          '403': { description: '无权恢复该工作流' },
+          '404': { description: '执行记录不存在' },
+        },
+      },
+    },
+    // ====================================================
+    // Skills
+    // ====================================================
+    '/skills': {
+      get: {
+        tags: ['Skills'],
+        summary: '获取技能列表',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [
+          { name: 'enabled', in: 'query', schema: { type: 'string', enum: ['true', 'false'] } },
+        ],
+        responses: {
+          '200': {
+            description: '技能列表',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { skills: { type: 'array', items: { $ref: '#/components/schemas/Skill' } } },
+                },
+              },
+            },
+          },
+        },
+      },
+      post: {
+        tags: ['Skills'],
+        summary: '创建技能',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name'],
+                properties: {
+                  name: { type: 'string' },
+                  description: { type: 'string' },
+                  prompt: { type: 'string' },
+                  category: { type: 'string' },
+                  tags: { type: 'array', items: { type: 'string' } },
+                  tools: { type: 'array', items: { type: 'string' } },
+                },
+              },
+            },
+          },
+        },
+        responses: { '201': { description: '创建成功' }, '409': { description: '技能名已存在' } },
+      },
+    },
+    '/skills/{id}': {
+      get: {
+        tags: ['Skills'],
+        summary: '获取技能详情',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: '技能详情' }, '404': { description: '不存在' } },
+      },
+      patch: {
+        tags: ['Skills'],
+        summary: '更新技能',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object' } } } },
+        responses: { '200': { description: '更新成功' }, '404': { description: '不存在' } },
+      },
+      delete: {
+        tags: ['Skills'],
+        summary: '删除技能',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: '删除成功' }, '404': { description: '不存在' } },
+      },
+    },
+    // ====================================================
+    // MCP
+    // ====================================================
+    '/mcp/servers': {
+      get: {
+        tags: ['MCP'],
+        summary: '获取 MCP 服务器列表',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'MCP 服务器列表',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { servers: { type: 'array', items: { $ref: '#/components/schemas/McpServer' } } },
+                },
+              },
+            },
+          },
+        },
+      },
+      post: {
+        tags: ['MCP'],
+        summary: '添加 MCP 服务器',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name', 'transport'],
+                properties: {
+                  name: { type: 'string' },
+                  description: { type: 'string' },
+                  transport: { type: 'string', enum: ['stdio', 'sse', 'http'] },
+                  command: { type: 'string' },
+                  args: { type: 'array', items: { type: 'string' } },
+                  url: { type: 'string' },
+                  env: { type: 'object' },
+                  enabled: { type: 'boolean' },
+                  autoConnect: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': { description: '创建成功' },
+          '400': { description: '参数错误' },
+          '403': { description: '需要管理员权限' },
+          '409': { description: '服务器名已存在' },
+        },
+      },
+    },
+    '/mcp/servers/{id}': {
+      patch: {
+        tags: ['MCP'],
+        summary: '更新 MCP 服务器（管理员）',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  description: { type: 'string' },
+                  transport: { type: 'string', enum: ['stdio', 'sse', 'http'] },
+                  command: { type: 'string' },
+                  args: { type: 'array', items: { type: 'string' } },
+                  url: { type: 'string' },
+                  env: { type: 'object' },
+                  enabled: { type: 'boolean' },
+                  autoConnect: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: '更新成功' },
+          '403': { description: '需要管理员权限' },
+          '404': { description: 'MCP 服务器不存在' },
+        },
+      },
+      delete: {
+        tags: ['MCP'],
+        summary: '删除 MCP 服务器（管理员）',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          '200': { description: '删除成功' },
+          '403': { description: '需要管理员权限' },
+          '404': { description: 'MCP 服务器不存在' },
+        },
+      },
+    },
+    '/mcp/call': {
+      post: {
+        tags: ['MCP'],
+        summary: '调用 MCP 工具',
+        description: '按用户限流（每分钟 20 次）。',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['serverId', 'toolName'],
+                properties: {
+                  serverId: { type: 'string' },
+                  toolName: { type: 'string' },
+                  args: { type: 'object' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: '调用结果 { result }' },
+          '429': { description: '请求过于频繁' },
+        },
+      },
+    },
+    // ====================================================
+    // 工具安全
+    // ====================================================
+    '/tool-guard/rules': {
+      get: {
+        tags: ['工具安全'],
+        summary: '获取工具安全规则',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        responses: { '200': { description: '规则列表 { rules }' } },
+      },
+      post: {
+        tags: ['工具安全'],
+        summary: '添加工具安全规则（管理员）',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name', 'toolName', 'pattern', 'action'],
+                properties: {
+                  name: { type: 'string' },
+                  toolName: { type: 'string' },
+                  pattern: { type: 'string' },
+                  action: { type: 'string', enum: ['allow', 'deny', 'approve', 'log'] },
+                  reason: { type: 'string' },
+                  enabled: { type: 'boolean' },
+                  priority: { type: 'integer' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '201': { description: '创建成功，返回更新后的 rules' },
+          '400': { description: '必填字段缺失或 action 不合法' },
+          '403': { description: '需要管理员权限' },
+        },
+      },
+    },
+    '/tool-guard/rules/{id}': {
+      patch: {
+        tags: ['工具安全'],
+        summary: '更新工具安全规则（管理员）',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  description: { type: 'string' },
+                  toolName: { type: 'string' },
+                  pattern: { type: 'string' },
+                  action: { type: 'string', enum: ['allow', 'deny', 'approve', 'log'] },
+                  reason: { type: 'string' },
+                  enabled: { type: 'boolean' },
+                  priority: { type: 'integer' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: '更新成功' },
+          '403': { description: '需要管理员权限' },
+          '404': { description: '规则不存在' },
+        },
+      },
+      delete: {
+        tags: ['工具安全'],
+        summary: '删除工具安全规则（管理员）',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          '200': { description: '删除成功' },
+          '403': { description: '需要管理员权限' },
+        },
+      },
+    },
+    '/tool-guard/check': {
+      post: {
+        tags: ['工具安全'],
+        summary: '预检工具调用是否被允许',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['toolName'],
+                properties: {
+                  toolName: { type: 'string' },
+                  args: { type: 'object' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: '检查结果 { result }' } },
+      },
+    },
+    // ====================================================
+    // 用量与计费
+    // ====================================================
+    '/usage/quota': {
+      get: {
+        tags: ['用量与计费'],
+        summary: '查询当前用量与配额',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: '配额状态',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    quota: { $ref: '#/components/schemas/UsageQuota' },
+                    exceeded: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+          '429': { description: '配额已用尽（code=USAGE_QUOTA_EXCEEDED）' },
+        },
+      },
+    },
+    '/billing': {
+      get: {
+        tags: ['用量与计费'],
+        summary: '获取账单摘要、套餐与试用资格',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [
+          { name: 'month', in: 'query', schema: { type: 'string', pattern: '^\\d{4}-\\d{2}$' }, description: 'YYYY-MM，默认当前月' },
+        ],
+        responses: { '200': { description: '账单摘要与可选套餐' }, '400': { description: 'month 格式错误' } },
+      },
+      post: {
+        tags: ['用量与计费'],
+        summary: '管理员调整用户套餐',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['userId', 'planId'],
+                properties: { userId: { type: 'string' }, planId: { type: 'string' } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: '调整成功' },
+          '400': { description: '参数错误或未知套餐' },
+          '403': { description: '需要管理员权限' },
+          '404': { description: '用户不存在' },
+        },
+      },
+    },
+    '/billing/upgrade-hint': {
+      get: {
+        tags: ['用量与计费'],
+        summary: '获取升级提示与实时额度',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        responses: { '200': { description: '升级提示与额度明细' } },
+      },
+    },
+    // ====================================================
+    // 通知
+    // ====================================================
+    '/notifications': {
+      get: {
+        tags: ['通知'],
+        summary: '获取通知中心列表',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        responses: { '200': { description: '聚合通知、告警与配额预警' } },
+      },
+    },
+    '/notifications/dismiss': {
+      post: {
+        tags: ['通知'],
+        summary: '标记通知已忽略',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } } },
+        },
+        responses: { '200': { description: '已忽略' } },
+      },
+      delete: {
+        tags: ['通知'],
+        summary: '恢复已忽略的通知',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'query', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: '已恢复' } },
+      },
+    },
+    // ====================================================
+    // Personal
+    // ====================================================
+    '/personal/preferences': {
+      get: {
+        tags: ['Personal'],
+        summary: '导出 Personal 偏好',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        responses: { '200': { description: 'Personal 偏好 JSON' } },
+      },
+      put: {
+        tags: ['Personal'],
+        summary: '导入 Personal 偏好',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object' } } },
+        },
+        responses: { '200': { description: '导入结果' }, '400': { description: '偏好载荷无效' } },
+      },
+    },
+    // ====================================================
+    // 审计（管理员）
+    // ====================================================
+    '/audit-logs': {
+      get: {
+        tags: ['审计'],
+        summary: '查询审计日志（管理员）',
+        description: '支持按动作前缀、失败事件与时间范围筛选；最多返回 1000 条。',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [
+          { name: 'agentId', in: 'query', schema: { type: 'string' } },
+          { name: 'userId', in: 'query', schema: { type: 'string' } },
+          { name: 'action', in: 'query', schema: { type: 'string' } },
+          { name: 'actionPrefix', in: 'query', schema: { type: 'string' }, description: '如 auth. / billing.' },
+          { name: 'failures', in: 'query', schema: { type: 'string', enum: ['1'] }, description: '仅返回登录/OTP 失败类事件' },
+          { name: 'since', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'until', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 1000 } },
+        ],
+        responses: { '200': { description: '审计日志 { logs }' }, '403': { description: '需要管理员权限' } },
+      },
+    },
+    '/audit-logs/export': {
+      get: {
+        tags: ['审计'],
+        summary: '导出审计日志 CSV（管理员）',
+        description: '筛选参数同 /audit-logs，最多 5000 条，输出带 UTF-8 BOM 的 CSV。',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [
+          { name: 'agentId', in: 'query', schema: { type: 'string' } },
+          { name: 'userId', in: 'query', schema: { type: 'string' } },
+          { name: 'action', in: 'query', schema: { type: 'string' } },
+          { name: 'actionPrefix', in: 'query', schema: { type: 'string' } },
+          { name: 'failures', in: 'query', schema: { type: 'string', enum: ['1'] } },
+          { name: 'since', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'until', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 5000 } },
+        ],
+        responses: {
+          '200': {
+            description: 'CSV 文件',
+            content: { 'text/csv': { schema: { type: 'string' } } },
+          },
+          '403': { description: '需要管理员权限' },
+        },
       },
     },
   },
