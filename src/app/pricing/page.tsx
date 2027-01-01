@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { cookies } from 'next/headers'
 import {
   ArrowRight,
   Bot,
@@ -13,6 +14,7 @@ import {
 import { getBillingPlans, getDefaultBillingPlan } from '@/lib/billing'
 import { formatTokenQuota, toPublicPlans } from '@/lib/public-pricing'
 import { getRegistrationCtaLabel, getRegistrationPolicy } from '@/lib/registration-policy'
+import { getSession } from '@/lib/auth'
 import { PLATFORM_VERSION } from '@/lib/version'
 import { cn } from '@/lib/utils'
 
@@ -82,6 +84,9 @@ export default async function PricingPage({
   const registrationEnabled = registration.enabled
   const params = (await searchParams) ?? {}
   const nextTarget = safeNextTarget(params.from)
+  const cookieStore = await cookies()
+  const session = await getSession(cookieStore.get('t-agent-session')?.value)
+  const authenticated = Boolean(session)
   const loginParams = new URLSearchParams()
   if (registrationEnabled) loginParams.set('mode', 'register')
   if (nextTarget) loginParams.set('next', nextTarget)
@@ -92,6 +97,7 @@ export default async function PricingPage({
   }
   const query = loginParams.toString()
   const ctaHref = query ? `/login?${query}` : '/login'
+  const workspaceHref = nextTarget ? `/?view=plans&next=${encodeURIComponent(nextTarget)}` : '/?view=plans'
   const plainLoginParams = new URLSearchParams()
   if (nextTarget) plainLoginParams.set('next', nextTarget)
   if (registrationEnabled && /^[A-Z0-9]{4,16}$/.test(sharedInvite)) {
@@ -99,7 +105,8 @@ export default async function PricingPage({
   }
   const plainLoginQuery = plainLoginParams.toString()
   const plainLoginHref = plainLoginQuery ? `/login?${plainLoginQuery}` : '/login'
-  const ctaLabel = getRegistrationCtaLabel(registration)
+  const ctaLabel = authenticated ? '进入套餐中心' : getRegistrationCtaLabel(registration)
+  const planActionHref = authenticated ? workspaceHref : ctaHref
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-background via-background to-emerald-500/5">
@@ -217,7 +224,7 @@ export default async function PricingPage({
                   </li>
                 </ul>
                 <Link
-                  href={ctaHref}
+            href={planActionHref}
                   className={cn(
                     'mt-5 inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium transition-opacity hover:opacity-90',
                     plan.isDefault
@@ -225,7 +232,17 @@ export default async function PricingPage({
                       : 'border border-border bg-background text-foreground hover:bg-muted'
                   )}
                 >
-                  {plan.isFree ? ctaLabel : plan.purchasable ? '登录后订阅' : '登录咨询'}
+            {authenticated
+              ? plan.isFree
+                ? '进入工作台'
+                : plan.purchasable
+                  ? '立即订阅'
+                  : '联系管理员'
+              : plan.isFree
+                ? ctaLabel
+                : plan.purchasable
+                  ? '登录后订阅'
+                  : '登录咨询'}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
@@ -329,7 +346,7 @@ export default async function PricingPage({
             登录后即可配置模型服务商，创建你的 Personal Agent，开始第一个可执行的任务。
           </p>
           <Link
-            href={ctaHref}
+            href={planActionHref}
             className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-5 py-2.5 text-xs font-medium text-white shadow-lg shadow-emerald-500/20 transition-opacity hover:opacity-90"
           >
             {ctaLabel}
