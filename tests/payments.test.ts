@@ -36,6 +36,7 @@ import {
   listSubscriptionReminders,
   listUserPaymentRecords,
   paymentRecordsToCsv,
+  reactivateSubscription,
   resolveAlipayAmount,
   resolveWechatAmount,
   signAlipayParams,
@@ -162,6 +163,35 @@ describe('payments helpers', () => {
     const result = await cancelSubscriptionAtPeriodEnd('u1')
     expect(result.ok).toBe(false)
     expect(mocks.settingUpsert).not.toHaveBeenCalled()
+  })
+
+  it('恢复续费清除取消标记', async () => {
+    delete process.env.STRIPE_SECRET_KEY
+    mocks.settingFindUnique.mockResolvedValue({
+      value: JSON.stringify({
+        userId: 'u1',
+        planId: 'pro',
+        stripeCustomerId: '',
+        stripeSubscriptionId: '',
+        status: 'active',
+        currentPeriodEnd: '2027-02-01T00:00:00.000Z',
+        cancelAtPeriodEnd: true,
+        canceledAt: '2026-12-30T00:00:00.000Z',
+        updatedAt: '2026-12-30T00:00:00.000Z',
+      }),
+    })
+    mocks.settingUpsert.mockResolvedValue({})
+    const result = await reactivateSubscription('u1', new Date('2026-12-31T00:00:00.000Z'))
+    expect(result).toMatchObject({ ok: true, stripeSynced: false })
+    expect(mocks.settingUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { key: 'subscription:u1' },
+      update: { value: expect.stringContaining('"cancelAtPeriodEnd":false') },
+    }))
+
+    mocks.settingFindUnique.mockResolvedValue({
+      value: JSON.stringify({ userId: 'u1', planId: 'pro', status: 'expired', currentPeriodEnd: null }),
+    })
+    expect((await reactivateSubscription('u1')).ok).toBe(false)
   })
 
   it('active 但套餐不存在时跳过', async () => {

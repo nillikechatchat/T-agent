@@ -164,6 +164,47 @@ export async function cancelSubscriptionAtPeriodEnd(
   return { ok: true, currentPeriodEnd: record.currentPeriodEnd, stripeSynced }
 }
 
+/** 恢复自动续费（周期结束前撤销 cancel_at_period_end） */
+export async function reactivateSubscription(
+  userId: string,
+  now: Date = new Date()
+): Promise<{ ok: true; currentPeriodEnd: string | null; stripeSynced: boolean } | { ok: false; reason: string }> {
+  const record = await getSubscription(userId)
+  if (!record) return { ok: false, reason: '当前没有可恢复的订阅' }
+  if (record.status !== 'active' && record.status !== 'trialing') {
+    return { ok: false, reason: `订阅状态为 ${record.status}，无法恢复` }
+  }
+  if (!record.cancelAtPeriodEnd) {
+    return { ok: true, currentPeriodEnd: record.currentPeriodEnd, stripeSynced: false }
+  }
+
+  let stripeSynced = false
+  if (record.stripeSubscriptionId && isPaymentsEnabled()) {
+    const stripe = await getStripeClient()
+    if (stripe) {
+      try {
+        await stripe.subscriptions.update(record.stripeSubscriptionId, { cancel_at_period_end: false })
+        stripeSynced = true
+      } catch (error) {
+        logger.warn('Stripe 订阅恢复失败', {
+          userId,
+          subscriptionId: record.stripeSubscriptionId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return { ok: false, reason: '支付渠道恢复失败，请稍后重试或联系客服' }
+      }
+    }
+  }
+
+  await saveSubscription({
+    ...record,
+    cancelAtPeriodEnd: false,
+    canceledAt: null,
+    updatedAt: now.toISOString(),
+  })
+  return { ok: true, currentPeriodEnd: record.currentPeriodEnd, stripeSynced }
+}
+
 /**
  * 订阅到期巡检：status=active/trialing 但 currentPeriodEnd 已过期超过宽限期，
  * 则回退默认套餐并标记为 expired。返回被处理的用户数。

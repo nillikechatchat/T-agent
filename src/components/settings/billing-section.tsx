@@ -80,6 +80,7 @@ export function BillingSection() {
   const [myTotalPaid, setMyTotalPaid] = useState(0)
   const [updatingPayment, setUpdatingPayment] = useState('')
   const [cancelingSubscription, setCancelingSubscription] = useState(false)
+  const [reactivatingSubscription, setReactivatingSubscription] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -249,6 +250,20 @@ export function BillingSection() {
       setError((e as Error).message || '取消订阅失败')
     } finally {
       setCancelingSubscription(false)
+    }
+  }
+
+  const reactivateSubscription = async () => {
+    setReactivatingSubscription(true)
+    setError('')
+    try {
+      await api('/api/billing/reactivate', { method: 'POST' })
+      toast.success('已恢复自动续费')
+      await load()
+    } catch (e) {
+      setError((e as Error).message || '恢复订阅失败')
+    } finally {
+      setReactivatingSubscription(false)
     }
   }
 
@@ -445,6 +460,16 @@ export function BillingSection() {
                     onClick={() => void cancelSubscription()}
                   >
                     {cancelingSubscription ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '周期末取消'}
+                  </Button>
+                )}
+                {(subscription.status === 'active' || subscription.status === 'trialing') && subscription.cancelAtPeriodEnd && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={reactivatingSubscription}
+                    onClick={() => void reactivateSubscription()}
+                  >
+                    {reactivatingSubscription ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '恢复续费'}
                   </Button>
                 )}
               </div>
