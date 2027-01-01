@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getKnowledge, updateKnowledge, deleteKnowledge } from '@/lib/knowledge'
 import { requireAgentAccess } from '@/lib/agent-access'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,9 +14,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   // 鉴权
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  const { id } = await params
 
   try {
-    const { id } = await params
     const item = await getKnowledge(id)
     if (!item) {
       return NextResponse.json({ error: '未找到该知识库条目' }, { status: 404 })
@@ -28,10 +29,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     return NextResponse.json({ item })
   } catch (e) {
-    return NextResponse.json(
-      { error: '获取详情失败', detail: (e as Error).message },
-      { status: 500 }
-    )
+    logger.error('获取知识库详情失败', { userId: session.userId, knowledgeId: id, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '获取详情失败' }, { status: 500 })
   }
 }
 
@@ -43,9 +42,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // 鉴权
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  const { id } = await params
 
   try {
-    const { id } = await params
     const body = await req.json()
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
@@ -103,10 +102,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const item = await updateKnowledge(id, updateInput)
     return NextResponse.json({ item })
   } catch (e) {
-    return NextResponse.json(
-      { error: '更新失败', detail: (e as Error).message },
-      { status: 500 }
-    )
+    logger.error('更新知识库条目失败', { userId: session.userId, knowledgeId: id, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '更新失败' }, { status: 500 })
   }
 }
 
@@ -118,9 +115,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   // 鉴权
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  const { id } = await params
 
   try {
-    const { id } = await params
     // 检查条目是否存在
     const existing = await getKnowledge(id)
     if (!existing) {
@@ -135,9 +132,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     await deleteKnowledge(id)
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json(
-      { error: '删除失败', detail: (e as Error).message },
-      { status: 500 }
-    )
+    logger.error('删除知识库条目失败', { userId: session.userId, knowledgeId: id, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '删除失败' }, { status: 500 })
   }
 }

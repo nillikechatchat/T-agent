@@ -4,6 +4,7 @@ import { readJsonBody } from '@/lib/json-body'
 import { listKnowledge, createKnowledge } from '@/lib/knowledge'
 import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
 import { requireAgentAccess } from '@/lib/agent-access'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,10 +33,8 @@ export async function GET(req: NextRequest) {
     const { items, total, page: currentPage, pageSize: ps } = await listKnowledge({ category, search, status, page, pageSize, createdByFilter })
     return NextResponse.json({ items, total, page: currentPage, pageSize: ps })
   } catch (e) {
-    return NextResponse.json(
-      { error: '获取知识库列表失败', detail: (e as Error).message },
-      { status: 500 }
-    )
+    logger.error('获取知识库列表失败', { userId: session.userId, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '获取知识库列表失败' }, { status: 500 })
   }
 }
 
@@ -67,10 +66,26 @@ export async function POST(req: NextRequest) {
     if (!title || typeof title !== 'string' || !title.trim()) {
       return NextResponse.json({ error: 'title 必填' }, { status: 400 })
     }
+    if (title.length > 200) {
+      return NextResponse.json({ error: 'title 不能超过 200 字' }, { status: 400 })
+    }
     if (content === undefined || content === null || typeof content !== 'string') {
       return NextResponse.json({ error: 'content 必填' }, { status: 400 })
     }
-    if (agentId && !await requireAgentAccess(String(agentId), session)) {
+    if (content.length > 200_000) {
+      return NextResponse.json({ error: 'content 不能超过 200000 字' }, { status: 400 })
+    }
+    for (const field of ['description', 'category', 'tags', 'source', 'sourceUrl'] as const) {
+      const value = body[field]
+      if (value !== undefined && value !== null && typeof value !== 'string') {
+        return NextResponse.json({ error: `${field} 必须是字符串` }, { status: 400 })
+      }
+      if (typeof value === 'string' && value.length > 2000) {
+        return NextResponse.json({ error: `${field} 过长` }, { status: 400 })
+      }
+    }
+    if (agentId !== undefined && agentId !== null && agentId !== '' &&
+      (typeof agentId !== 'string' || !await requireAgentAccess(agentId, session))) {
       return NextResponse.json({ error: '无权绑定该智能体' }, { status: 403 })
     }
 
@@ -87,9 +102,7 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json({ item }, { status: 201 })
   } catch (e) {
-    return NextResponse.json(
-      { error: '创建知识库条目失败', detail: (e as Error).message },
-      { status: 500 }
-    )
+    logger.error('创建知识库条目失败', { userId: session.userId, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '创建知识库条目失败' }, { status: 500 })
   }
 }
