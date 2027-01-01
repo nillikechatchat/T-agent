@@ -163,6 +163,41 @@ export interface SubscriptionReminder {
   currentPeriodEnd: string
 }
 
+/**
+ * 开启套餐试用：每个用户仅可试用一次（Setting('trial:used:<userId>')）。
+ * 成功后写入 trialing 订阅，到期由 expireOverdueSubscriptions 自动降级。
+ */
+export async function startPlanTrial(
+  userId: string,
+  planId: string,
+  now: Date = new Date()
+): Promise<{ ok: true; trialEndsAt: string } | { ok: false; reason: string }> {
+  const plan = getBillingPlans().find((item) => item.id === planId)
+  if (!plan) return { ok: false, reason: '套餐不存在' }
+  const trialDays = Math.max(1, Math.trunc(plan.trialDays ?? 0))
+  if (!plan.trialDays || trialDays <= 0) return { ok: false, reason: '该套餐不支持试用' }
+  const usedKey = `trial:used:${userId}`
+  const used = await db.setting.findUnique({ where: { key: usedKey } })
+  if (used) return { ok: false, reason: '每个账号仅可试用一次' }
+  const end = new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000)
+  await setUserPlan(userId, plan.id)
+  await saveSubscription({
+    userId,
+    planId: plan.id,
+    stripeCustomerId: '',
+    stripeSubscriptionId: '',
+    status: 'trialing',
+    currentPeriodEnd: end.toISOString(),
+    updatedAt: new Date().toISOString(),
+  })
+  await db.setting.upsert({
+    where: { key: usedKey },
+    create: { key: usedKey, value: JSON.stringify({ userId, planId: plan.id, usedAt: now.toISOString() }), category: 'trial' },
+    update: { value: JSON.stringify({ userId, planId: plan.id, usedAt: now.toISOString() }) },
+  })
+  return { ok: true, trialEndsAt: end.toISOString() }
+}
+
 export interface PaymentRecord {
   id: string
   provider: PaymentProviderId

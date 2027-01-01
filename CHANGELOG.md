@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **套餐试用期**：套餐可配置 `trialDays`，新增 `POST /api/billing/trial`（每个账号仅可试用一次，写入 `Setting('trial:used:<userId>')` 与 `trialing` 订阅，到期由巡检自动降级），设置页套餐卡片显示「试用 N 天」按钮。
 - **微信支付 Native 渠道**：新增 `POST /api/payments/wechat/checkout`（微信支付 v3 Native 下单，返回 `codeUrl`，RSA-SHA256 请求签名）与 `POST /api/payments/wechat/notify`（回调验签 + AES-256-GCM 解密 + 交易号幂等开通）；`GET /api/billing` 增加 `wechatPurchasable`，设置页套餐卡片在配置后显示「微信」扫码按钮，支付流水写入 `Setting(category='payment')`。
 - **订阅提醒巡检**：调度器每小时在到期降级巡检的同时统计即将到期的订阅数量并记录日志，便于运营提前触达。
 - **支付流水与管理视图**：新增 `GET /api/admin/payments`（仅管理员，返回最近支付流水与已支付总额），Stripe Webhook 与支付宝通知均写入 `Setting(category='payment')` 流水（按交易号幂等）；设置页「套餐账单」对管理员展示最近支付流水。

@@ -37,6 +37,7 @@ import {
   verifyAlipaySign,
   verifyWechatSignature,
   signWechatRequest,
+  startPlanTrial,
   resolvePlanForSubscription,
   saveSubscription,
   subscriptionKey,
@@ -287,6 +288,36 @@ describe('payments helpers', () => {
       expect(signWechatRequest({ method: 'POST', url: '/v3/pay/transactions/native', timestamp: '1', nonce: 'n', body: '{}' }).length).toBeGreaterThan(20)
     } finally {
       process.env = originalEnv
+    }
+  })
+
+  it('套餐试用仅可开启一次并写入 trialing 订阅', async () => {
+    const original = process.env
+    process.env = {
+      ...original,
+      BILLING_PLANS: JSON.stringify([
+        { id: 'pro', name: '专业版', priceCny: 39, trialDays: 7 },
+        { id: 'free', name: '免费版' },
+      ]),
+    } as NodeJS.ProcessEnv
+    try {
+      mocks.settingFindUnique.mockResolvedValue(null)
+      mocks.settingUpsert.mockResolvedValue({})
+      const first = await startPlanTrial('u1', 'pro', new Date('2026-12-30T00:00:00.000Z'))
+      expect(first.ok).toBe(true)
+      expect(mocks.setUserPlan).toHaveBeenCalledWith('u1', 'pro')
+      expect(mocks.settingUpsert).toHaveBeenCalledWith(expect.objectContaining({
+        where: { key: 'trial:used:u1' },
+      }))
+
+      mocks.settingFindUnique.mockResolvedValue({ value: '{}' })
+      const second = await startPlanTrial('u1', 'pro')
+      expect(second).toEqual({ ok: false, reason: '每个账号仅可试用一次' })
+
+      const unsupported = await startPlanTrial('u2', 'free')
+      expect(unsupported.ok).toBe(false)
+    } finally {
+      process.env = original
     }
   })
 })

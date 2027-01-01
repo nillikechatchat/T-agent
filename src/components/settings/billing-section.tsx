@@ -21,6 +21,7 @@ interface BillingPlan {
   alipayPurchasable?: boolean
   wechatPurchasable?: boolean
   alipayAmount?: number
+  trialDays?: number
 }
 
 interface SubscriptionRecord {
@@ -180,6 +181,20 @@ export function BillingSection() {
     }
   }
 
+  const startTrial = async (plan: BillingPlan) => {
+    setBusyPlan(plan.id)
+    setError('')
+    try {
+      await api('/api/billing/trial', { method: 'POST', body: JSON.stringify({ planId: plan.id }) })
+      toast.success(`已开启 ${plan.name} 试用`)
+      await load()
+    } catch (e) {
+      setError((e as Error).message || '开启试用失败')
+    } finally {
+      setBusyPlan('')
+    }
+  }
+
   return (
     <Card>
       <CardHeader className="pb-3">
@@ -308,6 +323,16 @@ export function BillingSection() {
                       </span>
                       {plan.id !== currentPlan?.id && (
                         <div className="flex items-center gap-1.5">
+                          {(plan.trialDays ?? 0) > 0 && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busyPlan === plan.id}
+                              onClick={() => void startTrial(plan)}
+                            >
+                              试用 {plan.trialDays} 天
+                            </Button>
+                          )}
                           {paymentsEnabled && plan.stripePurchasable !== false && plan.purchasable && (
                             <Button
                               size="sm"

@@ -25,6 +25,7 @@ export interface BillingPlan {
   priceCny?: number
   stripePriceId?: string
   alipayAmount?: number
+  trialDays?: number
 }
 
 export interface BillingSummary {
@@ -60,6 +61,7 @@ function normalizePlan(raw: unknown): BillingPlan | null {
     priceCny: toNumber(record.priceCny),
     stripePriceId: typeof record.stripePriceId === 'string' ? record.stripePriceId : undefined,
     alipayAmount: toNumber(record.alipayAmount),
+    trialDays: toNumber(record.trialDays),
   }
 }
 

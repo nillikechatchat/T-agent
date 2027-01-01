@@ -42,6 +42,7 @@ export async function GET(req: NextRequest) {
       alipayPurchasable: isPlanPurchasable(plan, 'alipay'),
       wechatPurchasable: isPlanPurchasable(plan, 'wechat'),
       alipayAmount: plan.alipayAmount ?? plan.priceCny ?? 0,
+      trialDays: plan.trialDays ?? 0,
     })),
   })
 }
