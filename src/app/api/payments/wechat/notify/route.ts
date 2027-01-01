@@ -72,6 +72,7 @@ export async function POST(req: NextRequest) {
       userId: context.userId,
       planId: context.planId,
       tradeNo,
+      outTradeNo: resource.out_trade_no,
       paidAt: resource.success_time,
       months: Number(context.months ?? 1),
       amount: (resource.amount?.total ?? resource.amount?.payer_total ?? 0) / 100,

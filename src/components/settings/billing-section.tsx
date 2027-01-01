@@ -105,7 +105,15 @@ export function BillingSection() {
   const [error, setError] = useState('')
   const [trial, setTrial] = useState<TrialStatus | null>(null)
   const [busyPlan, setBusyPlan] = useState('')
-  const [qrDialog, setQrDialog] = useState<{ planName: string; amount: number; qrImage: string; outTradeNo: string } | null>(null)
+  const [qrDialog, setQrDialog] = useState<{
+    planName: string
+    amount: number
+    qrImage: string
+    outTradeNo: string
+    provider: 'alipay' | 'wechat'
+  } | null>(null)
+  const [qrPaymentStatus, setQrPaymentStatus] = useState<'pending' | 'paid' | 'expired' | 'closed'>('pending')
+  const [qrRefreshing, setQrRefreshing] = useState(false)
   const currentUser = useCurrentUser()
   const isAdmin = currentUser?.role === 'admin'
   const [payments, setPayments] = useState<PaymentRecord[]>([])
@@ -238,7 +246,14 @@ export function BillingSection() {
       if (!data.qrCode) throw new Error('未返回支付二维码')
       const QRCode = (await import('qrcode')).default
       const qrImage = await QRCode.toDataURL(data.qrCode, { width: 240, margin: 1 })
-      setQrDialog({ planName: plan.name, amount: data.amount ?? 0, qrImage, outTradeNo: data.outTradeNo ?? '' })
+      setQrPaymentStatus('pending')
+      setQrDialog({
+        planName: plan.name,
+        amount: data.amount ?? 0,
+        qrImage,
+        outTradeNo: data.outTradeNo ?? '',
+        provider: 'alipay',
+      })
     } catch (e) {
       setError((e as Error).message || '创建支付宝订单失败')
     } finally {
@@ -257,7 +272,14 @@ export function BillingSection() {
       if (!data.codeUrl) throw new Error('未返回支付二维码')
       const QRCode = (await import('qrcode')).default
       const qrImage = await QRCode.toDataURL(data.codeUrl, { width: 240, margin: 1 })
-      setQrDialog({ planName: plan.name, amount: data.amount ?? 0, qrImage, outTradeNo: data.outTradeNo ?? '' })
+      setQrPaymentStatus('pending')
+      setQrDialog({
+        planName: plan.name,
+        amount: data.amount ?? 0,
+        qrImage,
+        outTradeNo: data.outTradeNo ?? '',
+        provider: 'wechat',
+      })
     } catch (e) {
       setError((e as Error).message || '创建微信订单失败')
     } finally {
@@ -279,6 +301,49 @@ export function BillingSection() {
       setBusyPlan('')
     }
   }
+
+  const checkQrPayment = useCallback(async (outTradeNo: string, manual = false) => {
+    if (manual) setQrRefreshing(true)
+    try {
+      const data = await api<{ order?: { status?: string } }>(
+        `/api/billing/payments/status?outTradeNo=${encodeURIComponent(outTradeNo)}`
+      )
+      const status = data.order?.status
+      if (status === 'paid') {
+        setQrPaymentStatus('paid')
+        setQrDialog(null)
+        toast.success('支付成功，套餐已开通')
+        await Promise.all([load(), loadMyPayments(), loadMyInvoices()])
+        return
+      }
+      if (status === 'expired' || status === 'closed') {
+        setQrPaymentStatus(status)
+        return
+      }
+      setQrPaymentStatus('pending')
+    } catch (e) {
+      if (manual) {
+        toast.error('查询支付状态失败', { description: (e as Error).message })
+      }
+    } finally {
+      if (manual) setQrRefreshing(false)
+    }
+  }, [load, loadMyPayments, loadMyInvoices])
+
+  useEffect(() => {
+    if (!qrDialog || qrPaymentStatus !== 'pending') return
+    let cancelled = false
+    const poll = async () => {
+      if (cancelled) return
+      await checkQrPayment(qrDialog.outTradeNo)
+    }
+    void poll()
+    const timer = setInterval(() => void poll(), 3000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [qrDialog, qrPaymentStatus, checkQrPayment])
 
   const markPayment = async (payment: PaymentRecord, status: 'paid' | 'refunded' | 'closed') => {
     setUpdatingPayment(payment.id)
@@ -766,18 +831,60 @@ export function BillingSection() {
           <div className="h-24 animate-pulse rounded-xl bg-muted/40" />
         )}
       </CardContent>
-      <Dialog open={Boolean(qrDialog)} onOpenChange={(open) => { if (!open) setQrDialog(null) }}>
+      <Dialog
+        open={Boolean(qrDialog)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setQrDialog(null)
+            setQrPaymentStatus('pending')
+          }
+        }}
+      >
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>扫码支付 · {qrDialog?.planName}</DialogTitle>
             <DialogDescription>
-              应付 ¥{qrDialog?.amount.toFixed(2)}，请扫码完成支付，支付成功后自动开通。
+              应付 ¥{qrDialog?.amount.toFixed(2)}，请使用{qrDialog?.provider === 'wechat' ? '微信' : '支付宝'}扫码，页面会自动确认到账并开通。
             </DialogDescription>
           </DialogHeader>
           {qrDialog && (
             <div className="flex flex-col items-center gap-3 py-2">
               <img src={qrDialog.qrImage} alt="支付二维码" className="h-56 w-56 rounded-lg border border-border" />
               <p className="text-[11px] text-muted-foreground">订单号：{qrDialog.outTradeNo}</p>
+              {qrPaymentStatus === 'pending' && (
+                <div className="flex items-center gap-2 rounded-full bg-emerald-500/10 px-3 py-1 text-[11px] text-emerald-700 dark:text-emerald-300">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  等待支付，正在自动确认到账
+                </div>
+              )}
+              {qrPaymentStatus === 'expired' && (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-center text-[11px] text-amber-700 dark:text-amber-300">
+                  订单已超时，请关闭后重新下单。
+                </div>
+              )}
+              {qrPaymentStatus === 'closed' && (
+                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-center text-[11px] text-rose-700 dark:text-rose-300">
+                  订单已关闭，请关闭后重新下单。
+                </div>
+              )}
+              {qrPaymentStatus === 'paid' && (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-center text-[11px] text-emerald-700 dark:text-emerald-300">
+                  支付成功，正在刷新套餐信息...
+                </div>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={qrRefreshing || qrPaymentStatus !== 'pending'}
+                onClick={() => void checkQrPayment(qrDialog.outTradeNo, true)}
+              >
+                <RefreshCw className={qrRefreshing ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
+                {qrPaymentStatus === 'pending'
+                  ? '我已完成支付，立即确认'
+                  : qrPaymentStatus === 'paid'
+                    ? '支付成功'
+                    : '订单已失效'}
+              </Button>
             </div>
           )}
         </DialogContent>

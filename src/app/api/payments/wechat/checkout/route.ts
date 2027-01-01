@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getBillingPlans } from '@/lib/billing'
-import { isWechatPayEnabled, resolveWechatAmount, signWechatRequest } from '@/lib/payments'
+import { createPaymentOrder, isWechatPayEnabled, resolveWechatAmount, signWechatRequest } from '@/lib/payments'
 import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
@@ -70,6 +70,14 @@ export async function POST(req: NextRequest) {
     if (!data.code_url) {
       return NextResponse.json({ error: data.message || '创建微信订单失败' }, { status: 502 })
     }
+    await createPaymentOrder({
+      outTradeNo,
+      provider: 'wechat',
+      userId: session.userId,
+      planId: plan.id,
+      amount: totalAmount,
+      months,
+    })
     return NextResponse.json({ codeUrl: data.code_url, outTradeNo, amount: totalAmount, months })
   } catch (error) {
     return NextResponse.json(

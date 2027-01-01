@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getBillingPlans } from '@/lib/billing'
-import { alipayGateway, isAlipayEnabled, resolveAlipayAmount, signAlipayParams } from '@/lib/payments'
+import { alipayGateway, createPaymentOrder, isAlipayEnabled, resolveAlipayAmount, signAlipayParams } from '@/lib/payments'
 import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
@@ -84,6 +84,14 @@ export async function POST(req: NextRequest) {
         { status: 502 }
       )
     }
+    await createPaymentOrder({
+      outTradeNo,
+      provider: 'alipay',
+      userId: session.userId,
+      planId: plan.id,
+      amount: totalAmount,
+      months,
+    })
     return NextResponse.json({ qrCode: result.qr_code, outTradeNo, amount: totalAmount, months })
   } catch (error) {
     return NextResponse.json(

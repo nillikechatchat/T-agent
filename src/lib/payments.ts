@@ -295,6 +295,7 @@ export interface PaymentRecord {
   planId: string
   amount: number
   tradeNo: string
+  outTradeNo?: string
   status: string
   createdAt: string
   updatedAt?: string
@@ -307,6 +308,127 @@ export interface PaymentRecordFilter {
   userId?: string
   status?: string
   provider?: string
+}
+
+export const PAYMENT_ORDER_KEY_PREFIX = 'payment-order:'
+
+export type PaymentOrderStatus = 'pending' | 'paid' | 'closed' | 'expired'
+
+export interface PaymentOrder {
+  id: string
+  outTradeNo: string
+  provider: 'alipay' | 'wechat'
+  userId: string
+  planId: string
+  amount: number
+  months: number
+  status: 'pending' | 'paid' | 'closed'
+  createdAt: string
+  updatedAt: string
+  expiresAt: string
+  paidAt?: string
+  tradeNo?: string
+}
+
+export function paymentOrderKey(outTradeNo: string): string {
+  return `${PAYMENT_ORDER_KEY_PREFIX}${outTradeNo}`
+}
+
+export async function createPaymentOrder(options: {
+  outTradeNo: string
+  provider: 'alipay' | 'wechat'
+  userId: string
+  planId: string
+  amount: number
+  months: number
+  ttlMinutes?: number
+  now?: Date
+}): Promise<PaymentOrder> {
+  const now = options.now ?? new Date()
+  const ttlMinutes = Math.min(120, Math.max(5, Math.trunc(options.ttlMinutes ?? 30)))
+  const order: PaymentOrder = {
+    id: paymentOrderKey(options.outTradeNo),
+    outTradeNo: options.outTradeNo,
+    provider: options.provider,
+    userId: options.userId,
+    planId: options.planId,
+    amount: Number(options.amount.toFixed(2)),
+    months: Math.max(1, Math.trunc(options.months)),
+    status: 'pending',
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + ttlMinutes * 60_000).toISOString(),
+  }
+  await db.setting.upsert({
+    where: { key: order.id },
+    create: { key: order.id, value: JSON.stringify(order), category: 'payment-order' },
+    update: { value: JSON.stringify(order) },
+  })
+  return order
+}
+
+export async function getPaymentOrder(outTradeNo: string): Promise<PaymentOrder | null> {
+  const row = await db.setting.findUnique({ where: { key: paymentOrderKey(outTradeNo) } })
+  if (!row?.value) return null
+  try {
+    const parsed = JSON.parse(row.value) as PaymentOrder
+    return parsed?.outTradeNo ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+export async function getPaymentOrderForUser(
+  outTradeNo: string,
+  userId: string
+): Promise<PaymentOrder | null> {
+  const order = await getPaymentOrder(outTradeNo)
+  return order && order.userId === userId ? order : null
+}
+
+export function resolvePaymentOrderStatus(
+  order: PaymentOrder,
+  now: Date = new Date()
+): PaymentOrderStatus {
+  if (order.status !== 'pending') return order.status
+  const expiresAt = new Date(order.expiresAt).getTime()
+  if (Number.isFinite(expiresAt) && now.getTime() > expiresAt) return 'expired'
+  return 'pending'
+}
+
+export async function markPaymentOrderPaid(options: {
+  outTradeNo?: string
+  tradeNo: string
+  paidAt?: string
+  userId?: string
+  now?: Date
+}): Promise<PaymentOrder | null> {
+  if (!options.outTradeNo) return null
+  const order = await getPaymentOrder(options.outTradeNo)
+  if (!order) return null
+  if (options.userId && order.userId !== options.userId) {
+    logger.warn('支付订单用户不匹配，跳过订单状态更新', {
+      outTradeNo: options.outTradeNo,
+      orderUserId: order.userId,
+      callbackUserId: options.userId,
+    })
+    return null
+  }
+  if (order.status === 'paid') return order
+  const now = options.now ?? new Date()
+  const paidAt = options.paidAt ? new Date(options.paidAt) : now
+  const updated: PaymentOrder = {
+    ...order,
+    status: 'paid',
+    tradeNo: options.tradeNo,
+    paidAt: Number.isFinite(paidAt.getTime()) ? paidAt.toISOString() : now.toISOString(),
+    updatedAt: now.toISOString(),
+  }
+  await db.setting.update({
+    where: { key: updated.id },
+    data: { value: JSON.stringify(updated) },
+  })
+  return updated
 }
 
 async function fetchPaymentRecords(limit: number, filter: PaymentRecordFilter = {}): Promise<PaymentRecord[]> {
@@ -335,6 +457,7 @@ async function fetchPaymentRecords(limit: number, filter: PaymentRecordFilter = 
         planId: parsed.planId || '',
         amount: Number(parsed.amount ?? 0),
         tradeNo: parsed.tradeNo,
+        outTradeNo: typeof parsed.outTradeNo === 'string' ? parsed.outTradeNo : undefined,
         status: parsed.status || 'paid',
         createdAt: parsed.createdAt || row.updatedAt?.toISOString?.() || new Date().toISOString(),
         updatedAt: parsed.updatedAt || row.updatedAt?.toISOString?.() || undefined,
@@ -370,11 +493,12 @@ export function paymentRecordsToCsv(records: PaymentRecord[]): string {
     return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
   }
   const lines = [
-    ['id', 'provider', 'trade_no', 'plan_id', 'amount_cny', 'status', 'created_at', 'updated_at', 'note'].join(','),
+    ['id', 'provider', 'trade_no', 'out_trade_no', 'plan_id', 'amount_cny', 'status', 'created_at', 'updated_at', 'note'].join(','),
     ...records.map((record) => [
       record.id,
       record.provider,
       record.tradeNo,
+      record.outTradeNo || '',
       record.planId,
       record.amount.toFixed(2),
       record.status,
@@ -395,6 +519,7 @@ function csvCell(value: unknown): string {
 export function paymentReceiptToCsv(record: PaymentRecord): string {
   const fields: Array<[string, unknown]> = [
     ['receipt_no', record.tradeNo],
+    ['merchant_order_no', record.outTradeNo || ''],
     ['order_id', record.id],
     ['transaction_time', record.createdAt],
     ['provider', record.provider],
@@ -611,6 +736,7 @@ export async function applyAlipayPayment(options: {
   userId: string
   planId: string
   tradeNo: string
+  outTradeNo?: string
   paidAt?: string
   months?: number
   amount?: number
@@ -619,6 +745,7 @@ export async function applyAlipayPayment(options: {
     userId: options.userId,
     planId: options.planId,
     tradeNo: options.tradeNo,
+    outTradeNo: options.outTradeNo,
     months: options.months,
     amount: options.amount ?? 0,
     provider: 'alipay',
@@ -632,6 +759,7 @@ export async function applyWechatPayment(options: {
   userId: string
   planId: string
   tradeNo: string
+  outTradeNo?: string
   paidAt?: string
   months?: number
   amount?: number
@@ -640,6 +768,7 @@ export async function applyWechatPayment(options: {
     userId: options.userId,
     planId: options.planId,
     tradeNo: options.tradeNo,
+    outTradeNo: options.outTradeNo,
     months: options.months,
     amount: options.amount ?? 0,
     provider: 'wechat',
@@ -652,6 +781,7 @@ async function applyPaidPlan(options: {
   userId: string
   planId: string
   tradeNo: string
+  outTradeNo?: string
   months?: number
   amount: number
   provider: PaymentProviderId
@@ -662,6 +792,12 @@ async function applyPaidPlan(options: {
   const existing = await db.setting.findUnique({ where: { key: markerKey } })
   if (existing) {
     logger.info('支付宝交易已处理，跳过重复应用', { tradeNo: options.tradeNo })
+    await markPaymentOrderPaid({
+      outTradeNo: options.outTradeNo,
+      tradeNo: options.tradeNo,
+      paidAt: options.paidAt,
+      userId: options.userId,
+    })
     return { planId: options.planId, applied: false }
   }
   const plan = getBillingPlans().find((item) => item.id === options.planId)
@@ -691,6 +827,7 @@ async function applyPaidPlan(options: {
         planId: plan.id,
         amount: options.amount,
         tradeNo: options.tradeNo,
+        outTradeNo: options.outTradeNo,
         status: 'paid',
         createdAt: new Date().toISOString(),
       }),
@@ -704,10 +841,17 @@ async function applyPaidPlan(options: {
         planId: plan.id,
         amount: options.amount,
         tradeNo: options.tradeNo,
+        outTradeNo: options.outTradeNo,
         status: 'paid',
         createdAt: new Date().toISOString(),
       }),
     },
+  })
+  await markPaymentOrderPaid({
+    outTradeNo: options.outTradeNo,
+    tradeNo: options.tradeNo,
+    paidAt: options.paidAt,
+    userId: options.userId,
   })
   return { planId: plan.id, applied: true }
 }

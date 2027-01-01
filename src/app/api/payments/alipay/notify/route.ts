@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest } from 'next/server'
 import { applyAlipayPayment, isAlipayEnabled, verifyAlipaySign } from '@/lib/payments'
 import { createNamedLogger } from '@/lib/logger'
 
@@ -49,6 +49,7 @@ export async function POST(req: NextRequest) {
       userId,
       planId,
       tradeNo,
+      outTradeNo: params.out_trade_no,
       paidAt: params.gmt_payment,
       months: Number(context.months ?? 1),
       amount: Number(params.total_amount ?? 0),

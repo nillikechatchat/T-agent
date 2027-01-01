@@ -27,18 +27,24 @@ vi.mock('@/lib/billing', async (importOriginal) => {
 import {
   applySubscriptionStatus,
   cancelSubscriptionAtPeriodEnd,
+  createPaymentOrder,
   expireOverdueSubscriptions,
   findPlanByStripePrice,
   getSubscription,
+  getPaymentOrder,
+  getPaymentOrderForUser,
   isPaymentsEnabled,
   isAlipayEnabled,
   isPlanPurchasable,
   listSubscriptionReminders,
+  markPaymentOrderPaid,
+  paymentOrderKey,
   listPaymentRecords,
   listUserPaymentRecords,
   paymentRecordsToCsv,
   reactivateSubscription,
   resolveAlipayAmount,
+  resolvePaymentOrderStatus,
   resolveWechatAmount,
   signAlipayParams,
   verifyAlipaySign,
@@ -97,6 +103,57 @@ describe('payments helpers', () => {
       where: { key: 'subscription:u1' },
       create: expect.objectContaining({ category: 'subscription' }),
     }))
+  })
+
+  it('扫码支付订单可创建、查询并回写支付成功状态', async () => {
+    mocks.settingUpsert.mockResolvedValue({})
+    const created = await createPaymentOrder({
+      outTradeNo: 'TG1',
+      provider: 'alipay',
+      userId: 'u1',
+      planId: 'pro',
+      amount: 39,
+      months: 1,
+      now: new Date('2027-01-01T00:00:00.000Z'),
+    })
+    expect(paymentOrderKey('TG1')).toBe('payment-order:TG1')
+    expect(created).toMatchObject({
+      outTradeNo: 'TG1',
+      provider: 'alipay',
+      status: 'pending',
+      amount: 39,
+      months: 1,
+      expiresAt: '2027-01-01T00:30:00.000Z',
+    })
+    expect(mocks.settingUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { key: 'payment-order:TG1' },
+      create: expect.objectContaining({ category: 'payment-order' }),
+    }))
+    expect(resolvePaymentOrderStatus(created, new Date('2027-01-01T00:29:00.000Z'))).toBe('pending')
+    expect(resolvePaymentOrderStatus(created, new Date('2027-01-01T00:31:00.000Z'))).toBe('expired')
+
+    mocks.settingFindUnique.mockResolvedValue({ value: JSON.stringify(created) })
+    await expect(getPaymentOrder('TG1')).resolves.toMatchObject({ outTradeNo: 'TG1' })
+    await expect(getPaymentOrderForUser('TG1', 'u1')).resolves.toMatchObject({ userId: 'u1' })
+    await expect(getPaymentOrderForUser('TG1', 'u2')).resolves.toBeNull()
+
+    mocks.settingUpdate.mockResolvedValue({})
+    const paid = await markPaymentOrderPaid({
+      outTradeNo: 'TG1',
+      tradeNo: 'alipay-trade-1',
+      paidAt: '2027-01-01T00:05:00.000Z',
+      userId: 'u1',
+      now: new Date('2027-01-01T00:06:00.000Z'),
+    })
+    expect(paid).toMatchObject({
+      status: 'paid',
+      tradeNo: 'alipay-trade-1',
+      paidAt: '2027-01-01T00:05:00.000Z',
+    })
+    expect(mocks.settingUpdate).toHaveBeenCalledWith({
+      where: { key: 'payment-order:TG1' },
+      data: { value: expect.stringContaining('"status":"paid"') },
+    })
   })
 
   it('按 Stripe Price ID 或 planId 解析套餐', () => {

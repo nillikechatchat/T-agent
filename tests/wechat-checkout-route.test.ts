@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   isWechatPayEnabled: vi.fn(),
   resolveWechatAmount: vi.fn(),
   signWechatRequest: vi.fn(),
+  createPaymentOrder: vi.fn(),
   fetch: vi.fn(),
 }))
 
@@ -16,6 +17,7 @@ vi.mock('@/lib/payments', () => ({
   isWechatPayEnabled: mocks.isWechatPayEnabled,
   resolveWechatAmount: mocks.resolveWechatAmount,
   signWechatRequest: mocks.signWechatRequest,
+  createPaymentOrder: mocks.createPaymentOrder,
 }))
 
 import { POST } from '@/app/api/payments/wechat/checkout/route'
@@ -29,6 +31,7 @@ describe('WeChat Native checkout', () => {
     mocks.isWechatPayEnabled.mockReturnValue(true)
     mocks.resolveWechatAmount.mockReturnValue(99)
     mocks.signWechatRequest.mockReturnValue('signature')
+    mocks.createPaymentOrder.mockResolvedValue({})
     process.env.BILLING_PLANS = JSON.stringify([{ id: 'pro', name: '专业版', priceCny: 99 }])
     process.env.WECHAT_PAY_NOTIFY_URL = 'https://shop.example.com/api/payments/wechat/notify'
     mocks.fetch.mockResolvedValue({ json: async () => ({ code_url: 'weixin://pay/x' }) })
@@ -51,5 +54,12 @@ describe('WeChat Native checkout', () => {
     const body = JSON.parse(init.body as string)
     expect(body.notify_url).toBe('https://shop.example.com/api/payments/wechat/notify')
     expect(body.amount.total).toBe(9900)
+    expect(mocks.createPaymentOrder).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'wechat',
+      userId: 'u1',
+      planId: 'pro',
+      amount: 99,
+      months: 1,
+    }))
   })
 })
