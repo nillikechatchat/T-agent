@@ -90,7 +90,7 @@ describe('admin payment setup route', () => {
       canPublishPricing: true,
       canCollectOnline: false,
       canConvertVisitors: true,
-      canConvertToPaid: true,
+      canConvertToPaid: false,
     })
     expect(data.checklist.find((item: { key: string }) => item.key === 'trial').done).toBe(true)
 

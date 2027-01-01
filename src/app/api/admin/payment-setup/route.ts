@@ -81,7 +81,7 @@ export async function GET(req: NextRequest) {
       ...channel,
       missing: [] as string[],
       webhookPath: '',
-      readyForSales: plans.length > 0,
+        readyForSales: false,
       hint: plans.length > 0 ? '收到转账后由管理员调整用户套餐' : '先配置 BILLING_PLANS',
     }
   })
@@ -96,6 +96,7 @@ export async function GET(req: NextRequest) {
       ).length
     : 0
   const canRegisterVisitors = registrationEnabled && (!requiresInvite || activeInvites > 0)
+  const canCollectOnline = channels.some((c) => c.id !== 'manual' && c.readyForSales)
 
   return NextResponse.json({
     plansConfigured: hasPaidPlan,
@@ -104,7 +105,7 @@ export async function GET(req: NextRequest) {
     channels,
     checklist: [
       { key: 'plans', label: '配置 BILLING_PLANS 付费套餐', done: hasPurchasablePlan },
-      { key: 'channel', label: '至少启用一个支付渠道（或人工转账开通）', done: channels.some((c) => c.readyForSales) },
+      { key: 'channel', label: '至少启用一个支付渠道（或人工转账开通）', done: channels.some((c) => c.readyForSales) || plans.length > 0 },
       { key: 'notify', label: '支付回调地址公网可达', done: envConfigured('ALIPAY_NOTIFY_URL') || envConfigured('WECHAT_PAY_NOTIFY_URL') || envConfigured('APP_URL') },
       {
         key: 'registration',
@@ -117,9 +118,9 @@ export async function GET(req: NextRequest) {
     ],
     salesReadiness: {
       canPublishPricing: hasPurchasablePlan,
-      canCollectOnline: channels.some((c) => c.id !== 'manual' && c.readyForSales),
+      canCollectOnline,
       canConvertVisitors: canRegisterVisitors,
-      canConvertToPaid: canRegisterVisitors && hasPurchasablePlan && channels.some((c) => c.readyForSales),
+      canConvertToPaid: canRegisterVisitors && hasPurchasablePlan && canCollectOnline,
       activeInvites,
       requiresInvite,
     },

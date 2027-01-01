@@ -131,6 +131,11 @@ export function PaymentSetupSection() {
                 当前自助注册要求邀请码，但暂无可用邀请码；请在「用户管理 → 邀请码管理」生成后，访客才能完成注册与转化。
               </p>
             )}
+            {readiness.canPublishPricing && !readiness.canCollectOnline && (
+              <p className="text-[11px] text-muted-foreground">
+                已配置可售套餐，但尚未启用在线支付；访客可注册体验并申请试用，正式升级需人工转账开通。
+              </p>
+            )}
           </div>
         )}
         <div className="grid gap-2 sm:grid-cols-2">
