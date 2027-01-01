@@ -9,6 +9,7 @@ import {
 } from '@/lib/billing'
 import { readJsonBody } from '@/lib/json-body'
 import { db } from '@/lib/db'
+import { getSubscription, isPaymentsEnabled } from '@/lib/payments'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,14 +24,19 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'month 格式应为 YYYY-MM' }, { status: 400 })
   }
   const plans = getBillingPlans()
+  const subscription = await getSubscription(session.userId)
   return NextResponse.json({
     summary,
+    subscription,
+    paymentsEnabled: isPaymentsEnabled(),
     plans: plans.map((plan) => ({
       id: plan.id,
       name: plan.name,
       dailyTokenLimit: plan.dailyTokenLimit,
       dailyCostLimit: plan.dailyCostLimit,
       monthlyTokenLimit: plan.monthlyTokenLimit,
+      priceCny: plan.priceCny ?? 0,
+      purchasable: Boolean(plan.stripePriceId),
     })),
   })
 }

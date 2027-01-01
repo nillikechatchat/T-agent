@@ -12,6 +12,15 @@ interface BillingPlan {
   dailyTokenLimit: number
   dailyCostLimit: number
   monthlyTokenLimit: number
+  priceCny?: number
+  purchasable?: boolean
+}
+
+interface SubscriptionRecord {
+  planId: string
+  status: string
+  currentPeriodEnd: string | null
+  updatedAt: string
 }
 
 interface BillingSummary {
@@ -34,16 +43,26 @@ function formatLimit(value: number): string {
 export function BillingSection() {
   const [summary, setSummary] = useState<BillingSummary | null>(null)
   const [plans, setPlans] = useState<BillingPlan[]>([])
+  const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null)
+  const [paymentsEnabled, setPaymentsEnabled] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [busyPlan, setBusyPlan] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const data = await api<{ summary: BillingSummary; plans: BillingPlan[] }>('/api/billing')
+      const data = await api<{
+        summary: BillingSummary
+        plans: BillingPlan[]
+        subscription?: SubscriptionRecord | null
+        paymentsEnabled?: boolean
+      }>('/api/billing')
       setSummary(data.summary)
       setPlans(data.plans || [])
+      setSubscription(data.subscription ?? null)
+      setPaymentsEnabled(Boolean(data.paymentsEnabled))
     } catch (e) {
       setError((e as Error).message || '加载账单失败')
     } finally {
@@ -56,6 +75,22 @@ export function BillingSection() {
   }, [load])
 
   const currentPlan = summary?.plan
+
+  const subscribe = async (planId: string) => {
+    setBusyPlan(planId)
+    setError('')
+    try {
+      const data = await api<{ url?: string }>('/api/payments/stripe/checkout', {
+        method: 'POST',
+        body: JSON.stringify({ planId }),
+      })
+      if (data.url) window.location.assign(data.url)
+    } catch (e) {
+      setError((e as Error).message || '创建支付会话失败')
+    } finally {
+      setBusyPlan('')
+    }
+  }
 
   return (
     <Card>
@@ -158,19 +193,53 @@ export function BillingSection() {
             )}
 
             {plans.length > 0 && (
-              <div className="flex flex-wrap gap-2">
+              <div className="grid gap-3 sm:grid-cols-2">
                 {plans.map((plan) => (
-                  <span
+                  <div
                     key={plan.id}
                     className={
                       plan.id === currentPlan?.id
-                        ? 'rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300'
-                        : 'rounded-full border border-border px-2.5 py-1 text-[11px] text-muted-foreground'
+                        ? 'rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3'
+                        : 'rounded-xl border border-border p-3'
                     }
                   >
-                    {plan.name}
-                  </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold">{plan.name}</span>
+                      {plan.id === currentPlan?.id && (
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
+                          当前套餐
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-[11px] text-muted-foreground">
+                      每日 {formatLimit(plan.dailyTokenLimit)} token · 每日费用 {plan.dailyCostLimit > 0 ? `¥${plan.dailyCostLimit}` : '不限'} · 每月 {formatLimit(plan.monthlyTokenLimit)} token
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold">
+                        {plan.priceCny && plan.priceCny > 0 ? `¥${plan.priceCny}/月` : '免费'}
+                      </span>
+                      {paymentsEnabled && plan.purchasable && plan.id !== currentPlan?.id && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyPlan === plan.id}
+                          onClick={() => void subscribe(plan.id)}
+                        >
+                          {busyPlan === plan.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '订阅'}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
                 ))}
+              </div>
+            )}
+
+            {subscription && (
+              <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
+                Stripe 订阅状态：{subscription.status}
+                {subscription.currentPeriodEnd
+                  ? ` · 当前周期至 ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
+                  : ''}
               </div>
             )}
           </>

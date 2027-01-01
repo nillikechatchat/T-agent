@@ -24,7 +24,10 @@ vi.mock('@/lib/billing', async (importOriginal) => {
 })
 vi.mock('@/lib/json-body', () => ({ readJsonBody: mocks.readJsonBody }))
 vi.mock('@/lib/db', () => ({
-  db: { user: { findUnique: mocks.userFindUnique } },
+  db: {
+    user: { findUnique: mocks.userFindUnique },
+    setting: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn() },
+  },
 }))
 
 import { GET, POST } from '@/app/api/billing/route'

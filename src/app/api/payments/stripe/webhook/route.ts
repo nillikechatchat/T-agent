@@ -1,0 +1,117 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { getStripeClient, applySubscriptionStatus, isPaymentsEnabled } from '@/lib/payments'
+import { createNamedLogger } from '@/lib/logger'
+
+export const dynamic = 'force-dynamic'
+
+const logger = createNamedLogger('stripe-webhook')
+
+function objectId(value: unknown): string | undefined {
+  if (!value) return undefined
+  if (typeof value === 'string') return value
+  if (typeof value === 'object' && 'id' in value && typeof (value as { id?: unknown }).id === 'string') {
+    return (value as { id: string }).id
+  }
+  return undefined
+}
+
+function toIsoDate(seconds: unknown): string | null {
+  return typeof seconds === 'number' && Number.isFinite(seconds)
+    ? new Date(seconds * 1000).toISOString()
+    : null
+}
+
+// POST /api/payments/stripe/webhook — Stripe 订阅事件回调（验签）
+export async function POST(req: NextRequest) {
+  if (!isPaymentsEnabled()) {
+    return NextResponse.json({ error: '支付渠道未启用' }, { status: 503 })
+  }
+  const stripe = await getStripeClient()
+  const secret = process.env.STRIPE_WEBHOOK_SECRET
+  const signature = req.headers.get('stripe-signature')
+  if (!stripe || !secret || !signature) {
+    return NextResponse.json({ error: '缺少 Webhook 配置或签名' }, { status: 400 })
+  }
+
+  const payload = await req.text()
+  let event
+  try {
+    event = stripe.webhooks.constructEvent(payload, signature, secret)
+  } catch (error) {
+    logger.warn('Stripe Webhook 验签失败', { error: error instanceof Error ? error.message : String(error) })
+    return NextResponse.json({ error: '签名校验失败' }, { status: 400 })
+  }
+
+  try {
+    switch (event.type) {
+      case 'checkout.session.completed': {
+        const session = event.data.object as {
+          client_reference_id?: string | null
+          customer?: string | null
+          subscription?: string | null
+          metadata?: Record<string, string> | null
+        }
+        const userId = session.metadata?.userId || session.client_reference_id || ''
+        const planId = session.metadata?.planId
+        if (userId) {
+          await applySubscriptionStatus({
+            userId,
+            planId,
+            status: 'active',
+            stripeCustomerId: session.customer || '',
+            stripeSubscriptionId: session.subscription || '',
+          })
+        }
+        break
+      }
+      case 'customer.subscription.updated':
+      case 'customer.subscription.deleted': {
+        const sub = event.data.object as {
+          id?: string
+          customer?: string
+          status?: string
+          metadata?: Record<string, string> | null
+          current_period_end?: number
+          items?: { data?: Array<{ price?: { id?: string } }> }
+        }
+        const userId = sub.metadata?.userId || ''
+        const planId = sub.metadata?.planId
+        const priceId = sub.items?.data?.[0]?.price?.id
+        const status = event.type === 'customer.subscription.deleted' ? 'canceled' : (sub.status || 'canceled')
+        if (userId) {
+          await applySubscriptionStatus({
+            userId,
+            planId,
+            priceId,
+            status,
+            stripeCustomerId: sub.customer || '',
+            stripeSubscriptionId: sub.id || '',
+            currentPeriodEnd: toIsoDate(sub.current_period_end),
+          })
+        } else {
+          logger.warn('订阅事件缺少 userId 元数据，跳过处理', { eventType: event.type, subscriptionId: sub.id })
+        }
+        break
+      }
+      case 'invoice.payment_failed': {
+        const invoice = event.data.object as {
+          customer?: string
+          subscription?: string
+          lines?: { data?: Array<{ price?: { id?: string }; metadata?: Record<string, string> | null }> }
+        }
+        logger.warn('Stripe 发票支付失败', {
+          customer: objectId(invoice.customer),
+          subscription: objectId(invoice.subscription),
+        })
+        break
+      }
+      default:
+        break
+    }
+  } catch (error) {
+    logger.error('Stripe Webhook 处理失败', { eventType: event.type, error: error instanceof Error ? error.message : String(error) })
+    return NextResponse.json({ error: '事件处理失败' }, { status: 500 })
+  }
+
+  return NextResponse.json({ received: true })
+}

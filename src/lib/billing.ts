@@ -22,6 +22,8 @@ export interface BillingPlan {
   dailyTokenLimit: number
   dailyCostLimit: number
   monthlyTokenLimit: number
+  priceCny?: number
+  stripePriceId?: string
 }
 
 export interface BillingSummary {
@@ -54,6 +56,8 @@ function normalizePlan(raw: unknown): BillingPlan | null {
     dailyTokenLimit: toNumber(record.dailyTokenLimit),
     dailyCostLimit: toNumber(record.dailyCostLimit),
     monthlyTokenLimit: toNumber(record.monthlyTokenLimit),
+    priceCny: toNumber(record.priceCny),
+    stripePriceId: typeof record.stripePriceId === 'string' ? record.stripePriceId : undefined,
   }
 }
 

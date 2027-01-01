@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **Stripe 订阅支付**：新增 `POST /api/payments/stripe/checkout`（创建订阅 Checkout 会话）与 `POST /api/payments/stripe/webhook`（验签处理 `checkout.session.completed` / `customer.subscription.updated` / `deleted` / `invoice.payment_failed`）；支付成功后自动写入套餐（`UserPreference('billing.plan')`），取消/过期回退默认套餐；订阅状态存 `Setting('subscription:<userId>')`。`GET /api/billing` 返回 `paymentsEnabled` / `subscription` / 套餐 `priceCny` 与 `purchasable`，设置页「套餐账单」提供订阅按钮与订阅状态展示。
 - **多实例共享状态（可选 Redis）**：新增 `REDIS_URL` 支持——API 限流（`rateLimit`）、登录 IP 限流（`checkRateLimit`/`recordLoginAttempt`）、OTP 挑战令牌写入 Redis 共享；未配置或连接失败时自动回退进程内存，单实例行为不变。新增 `tests/redis-store.test.ts`。
 - **自助注册与邀请码**：新增 `GET/POST /api/auth/register`（受 `ALLOW_SELF_REGISTRATION` 控制，默认关闭；默认需邀请码，`REGISTRATION_REQUIRE_INVITE=false` 可关闭校验）与 `GET/POST /api/admin/invites`（管理员生成/查看邀请码，支持 `maxUses` / `expiresInDays` / `note`）；登录页在开启后显示注册入口。邀请码存 `Setting` 表（`category='invite'`），注册成功即创建会话并写审计。
 - **套餐与月度账单**：新增 `BILLING_PLANS` / `BILLING_DEFAULT_PLAN` 套餐配置，套餐限制优先于 `USAGE_DAILY_*`；用户套餐存于 `UserPreference('billing.plan')`，管理员可通过 `POST /api/billing` 或 `PATCH /api/users/[id]`（`planId`）调整。新增 `GET /api/billing`（套餐 + 当月用量）、`GET /api/billing/export`（CSV 对账），设置页新增「套餐账单」标签页，聊天输入区显示当前套餐名称。
