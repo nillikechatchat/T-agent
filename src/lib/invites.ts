@@ -20,6 +20,8 @@ export interface InviteCodeRecord {
   expiresAt: string | null
   note: string
   createdAt: string
+  disabled?: boolean
+  lastUsedAt?: string
 }
 
 export function generateInviteCode(length = 8): string {
@@ -50,6 +52,8 @@ export function parseInviteValue(code: string, raw: string): InviteCodeRecord | 
       expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : null,
       note: typeof parsed.note === 'string' ? parsed.note : '',
       createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : '',
+      disabled: parsed.disabled === true,
+      lastUsedAt: typeof parsed.lastUsedAt === 'string' ? parsed.lastUsedAt : undefined,
     }
   } catch {
     return null
@@ -57,6 +61,7 @@ export function parseInviteValue(code: string, raw: string): InviteCodeRecord | 
 }
 
 export function isInviteUsable(record: InviteCodeRecord, now: Date = new Date()): { ok: boolean; reason?: string } {
+  if (record.disabled) return { ok: false, reason: '邀请码已停用' }
   if (record.usedCount >= record.maxUses) return { ok: false, reason: '邀请码已用完' }
   if (record.expiresAt) {
     const expires = new Date(record.expiresAt).getTime()
@@ -124,10 +129,28 @@ export async function consumeInviteCode(
   if (!record) return { ok: false, reason: '邀请码数据无效' }
   const usable = isInviteUsable(record, now)
   if (!usable.ok) return { ok: false, reason: usable.reason || '邀请码不可用' }
-  const next: InviteCodeRecord = { ...record, usedCount: record.usedCount + 1 }
+  const next: InviteCodeRecord = {
+    ...record,
+    usedCount: record.usedCount + 1,
+    lastUsedAt: now.toISOString(),
+  }
   await db.setting.update({
     where: { key },
     data: { value: JSON.stringify(next) },
   })
   return { ok: true, record: next }
+}
+
+export async function setInviteCodeDisabled(
+  code: string,
+  disabled: boolean
+): Promise<InviteCodeRecord | null> {
+  const key = invitePrefKey(code)
+  const row = await db.setting.findUnique({ where: { key } })
+  if (!row) return null
+  const record = parseInviteValue(code, row.value)
+  if (!record) return null
+  const next: InviteCodeRecord = { ...record, disabled }
+  await db.setting.update({ where: { key }, data: { value: JSON.stringify(next) } })
+  return next
 }

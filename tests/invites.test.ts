@@ -27,6 +27,7 @@ import {
   listInviteCodes,
   normalizeInviteCode,
   parseInviteValue,
+  setInviteCodeDisabled,
 } from '@/lib/invites'
 
 const record = {
@@ -98,7 +99,9 @@ describe('invite persistence', () => {
     if (result.ok) expect(result.record.usedCount).toBe(1)
     expect(mocks.update).toHaveBeenCalledWith({
       where: { key: 'invite:ABCD2345' },
-      data: { value: JSON.stringify({ ...record, usedCount: 1 }) },
+      data: {
+        value: expect.stringContaining('"usedCount":1'),
+      },
     })
   })
 
@@ -112,5 +115,18 @@ describe('invite persistence', () => {
     mocks.findUnique.mockResolvedValue({ value: JSON.stringify({ ...record, usedCount: 2 }) })
     const result = await consumeInviteCode('ABCD2345')
     expect(result).toEqual({ ok: false, reason: '邀请码已用完' })
+  })
+
+  it('停用的邀请码被拒绝，恢复后可消费', async () => {
+    mocks.findUnique.mockResolvedValue({ value: JSON.stringify({ ...record, disabled: true }) })
+    expect(await consumeInviteCode('ABCD2345')).toEqual({ ok: false, reason: '邀请码已停用' })
+
+    mocks.update.mockClear()
+    const restored = await setInviteCodeDisabled('ABCD2345', false)
+    expect(restored?.disabled).toBe(false)
+    expect(mocks.update).toHaveBeenCalledTimes(1)
+
+    mocks.findUnique.mockResolvedValue({ value: JSON.stringify({ ...record, disabled: false }) })
+    expect((await consumeInviteCode('ABCD2345')).ok).toBe(true)
   })
 })
