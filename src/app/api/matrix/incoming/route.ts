@@ -6,6 +6,8 @@ import { callBridge } from '@/lib/matrix-proxy'
 import { resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
 import { upsertInboxItem } from '@/lib/personal-inbox'
+import { readJsonBody } from '@/lib/json-body'
+import { validateMatrixIncomingInput } from '@/lib/matrix-incoming-input'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -81,24 +83,11 @@ export async function POST(req: NextRequest) {
   }
 
   // 2. 解析请求体
-  let body: {
-    bridgeEventId?: string
-    eventId?: string
-    roomId?: string
-    roomAlias?: string | null
-    sender?: string
-    senderDisplayName?: string | null
-    senderAvatarUrl?: string | null
-    body?: string
-    msgtype?: string
-    originServerTs?: number
-    fromExternal?: boolean
-  }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-  }
+  const parsed = await readJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const validated = validateMatrixIncomingInput(parsed.body)
+  if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 })
+  const body = validated.value
 
   // 3. 记录日志
   console.log('[matrix/incoming] 收到外部 Matrix 消息:', {
@@ -116,16 +105,8 @@ export async function POST(req: NextRequest) {
   })
 
   // 4. 实际处理：关联 agent → hermesChat → 回复到 Matrix
-  const roomId = body.roomId
-  const messageText = body.body
-
-  if (!roomId || typeof roomId !== 'string' || !messageText) {
-    // 缺少关键字段，仅记录日志后返回
-    return NextResponse.json({ ok: true, skipped: 'missing roomId or body' })
-  }
-
   try {
-    await processIncomingMessage({ ...body, roomId, body: messageText })
+    await processIncomingMessage(body)
   } catch (e) {
     console.error('[matrix/incoming] 处理消息失败:', (e as Error).message)
     // 处理失败不影响 200 响应（bridge 不重试）
@@ -250,7 +231,7 @@ async function processIncomingMessage(msg: {
     )
   } catch (e) {
     console.error('[matrix/incoming] hermesChat 调用失败:', (e as Error).message)
-    reply = `⚠️ 抱歉，处理消息时出错：${(e as Error).message}`
+    reply = '⚠️ 抱歉，处理消息时暂时出错，请稍后重试。'
   }
 
   // 4.5 通过 bridge 发回 Matrix 房间
