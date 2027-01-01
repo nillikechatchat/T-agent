@@ -20,6 +20,10 @@ export async function GET(req: NextRequest) {
   const agentId = req.nextUrl.searchParams.get('agentId')
   const status = req.nextUrl.searchParams.get('status')
 
+  if (agentId && !await requireAgentAccess(agentId, session)) {
+    return NextResponse.json({ error: '智能体不存在或无权访问' }, { status: 404 })
+  }
+
   // admin 可见所有，普通用户只能看自己的 + 系统默认的（createdBy 为空字符串）
   const createdByFilter = session.role === 'admin'
     ? {}
@@ -71,7 +75,22 @@ export async function POST(req: NextRequest) {
   if (!parsed.ok) return parsed.response
   const body = parsed.body
   const { agentId, title, description, priority, dueDate } = body
-  if (!agentId || !title) return NextResponse.json({ error: 'agentId 和 title 必填' }, { status: 400 })
+  if (typeof agentId !== 'string' || !agentId || typeof title !== 'string' || !title.trim() || title.length > 200) {
+    return NextResponse.json({ error: 'agentId 和 title（不超过 200 字）必填' }, { status: 400 })
+  }
+  if (description !== undefined && (typeof description !== 'string' || description.length > 4000)) {
+    return NextResponse.json({ error: 'description 必须是长度不超过 4000 的字符串' }, { status: 400 })
+  }
+  if (priority !== undefined && !['low', 'medium', 'high', 'urgent'].includes(priority)) {
+    return NextResponse.json({ error: 'priority 不合法' }, { status: 400 })
+  }
+  let parsedDueDate: Date | null = null
+  if (dueDate !== undefined && dueDate !== null && dueDate !== '') {
+    if (typeof dueDate !== 'string' || !Number.isFinite(Date.parse(dueDate))) {
+      return NextResponse.json({ error: 'dueDate 不是有效日期' }, { status: 400 })
+    }
+    parsedDueDate = new Date(dueDate)
+  }
   if (!await requireAgentAccess(agentId, session)) {
     return NextResponse.json({ error: '无权使用该智能体' }, { status: 404 })
   }
@@ -83,6 +102,9 @@ export async function POST(req: NextRequest) {
   const scheduleEnabled = !!body.scheduleEnabled
   const prompt = (body.prompt as string) || ''
   const autoExecute = body.autoExecute === true && !scheduleEnabled
+  if (!['none', 'cron', 'interval'].includes(scheduleType) || typeof cronExpression !== 'string' || cronExpression.length > 200 || typeof prompt !== 'string' || prompt.length > 8000) {
+    return NextResponse.json({ error: '调度参数不合法' }, { status: 400 })
+  }
 
   if (autoExecute) {
     const quotaGate = await enforceUsageQuota(session)
@@ -106,12 +128,12 @@ export async function POST(req: NextRequest) {
   const task = await db.task.create({
     data: {
       agentId,
-      title,
+      title: title.trim(),
       description: description || '',
       priority: priority || 'medium',
       status: 'pending',
       progress: 0,
-      dueDate: dueDate ? new Date(dueDate) : null,
+      dueDate: parsedDueDate,
       scheduleType,
       cronExpression,
       intervalMinutes,

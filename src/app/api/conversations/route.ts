@@ -14,6 +14,10 @@ export async function GET(req: NextRequest) {
   const agentId = req.nextUrl.searchParams.get('agentId')
   const query = (req.nextUrl.searchParams.get('q') || '').trim().slice(0, 100)
 
+  if (agentId && !await requireAgentAccess(agentId, session)) {
+    return NextResponse.json({ error: '智能体不存在或无权访问' }, { status: 404 })
+  }
+
   // admin 可见所有，普通用户只能看自己的 + 系统默认的（createdBy 为空字符串）
   const createdByFilter = session.role === 'admin'
     ? {}
@@ -61,8 +65,11 @@ export async function POST(req: NextRequest) {
   const body = parsed.body
   const { agentId, title } = body
   if (!agentId) return NextResponse.json({ error: 'agentId 必填' }, { status: 400 })
-  if (!await requireAgentAccess(agentId, session)) {
+  if (typeof agentId !== 'string' || !await requireAgentAccess(agentId, session)) {
     return NextResponse.json({ error: '智能体不存在或无权访问' }, { status: 404 })
+  }
+  if (title !== undefined && (typeof title !== 'string' || title.length > 200)) {
+    return NextResponse.json({ error: 'title 必须是长度不超过 200 的字符串' }, { status: 400 })
   }
   const agent = await db.agent.findUnique({ where: { id: agentId }, select: { name: true } })
   if (!agent) return NextResponse.json({ error: '智能体不存在' }, { status: 404 })
@@ -70,7 +77,7 @@ export async function POST(req: NextRequest) {
   const conversation = await db.conversation.create({
     data: {
       agentId,
-      title: title || `与 ${agent.name} 的新对话`,
+      title: title?.trim() || `与 ${agent.name} 的新对话`,
       createdBy: session.userId,
     },
   })

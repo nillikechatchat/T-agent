@@ -33,6 +33,14 @@ describe('GET /api/conversations search', () => {
   beforeEach(() => {
     mocks.requireSession.mockReset().mockResolvedValue({ ok: true, userId: 'u1', role: 'user' })
     mocks.findMany.mockReset().mockResolvedValue([])
+    mocks.requireAgentAccess.mockReset().mockResolvedValue({ id: 'agent-1', createdBy: '' })
+  })
+
+  it('rejects unauthorized agentId before querying conversations', async () => {
+    mocks.requireAgentAccess.mockResolvedValue(null)
+    const res = await GET(request('?agentId=agent-1'))
+    expect(res.status).toBe(404)
+    expect(mocks.findMany).not.toHaveBeenCalled()
   })
 
   it('returns conversations without a content filter when q is empty', async () => {
