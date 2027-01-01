@@ -834,6 +834,21 @@ export function BillingSection() {
                               {busyPlan === plan.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '微信'}
                             </Button>
                           )}
+                          {!hasPaymentChannel && plan.purchasable && (plan.priceCny ?? 0) > 0 && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                toast.info('联系管理员开通', {
+                                  description: isAdmin
+                                    ? '可在「设置 → 支付上线向导」配置 Stripe / 支付宝 / 微信支付，或手动为用户开通套餐。'
+                                    : '当前部署尚未启用在线支付，请联系管理员为你手动开通该套餐。',
+                                })
+                              }
+                            >
+                              联系开通
+                            </Button>
+                          )}
                         </div>
                       )}
                     </div>
