@@ -128,7 +128,7 @@ export function InviteCodesPanel() {
       await navigator.clipboard.writeText(href)
       toast.success('已复制邀请注册链接', { description: href })
     } catch {
-      toast.error('复制失败，请手动复制链接')
+      window.prompt('请手动复制邀请注册链接', href)
     }
   }
 
