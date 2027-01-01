@@ -1,9 +1,0 @@
-User-agent: *
-Allow: /welcome
-Allow: /pricing
-Allow: /login
-Disallow: /api/
-Disallow: /settings
-Disallow: /users
-Disallow: /billing
-Sitemap: /sitemap.xml
