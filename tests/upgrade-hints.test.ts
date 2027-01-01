@@ -4,14 +4,26 @@ import { NextRequest } from 'next/server'
 const mocks = vi.hoisted(() => ({
   getUpgradeHint: vi.fn(),
   requireSession: vi.fn(),
+  getSubscription: vi.fn(),
+  checkUsageQuota: vi.fn(),
+  getBillingSummary: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
 vi.mock('@/lib/db', () => ({ db: { agentRun: { aggregate: vi.fn() } } }))
 vi.mock('@/lib/payments', () => ({
-  getSubscription: vi.fn(),
+  getSubscription: mocks.getSubscription,
   listTrialConversionAlerts: vi.fn(),
+  isPaymentsEnabled: vi.fn(() => false),
+  isPlanPurchasable: vi.fn(() => false),
 }))
+vi.mock('@/lib/usage-quota', () => ({
+  checkUsageQuota: mocks.checkUsageQuota,
+}))
+vi.mock('@/lib/billing', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/billing')>()
+  return { ...actual, getBillingSummary: mocks.getBillingSummary }
+})
 vi.mock('@/lib/upgrade-hints', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/upgrade-hints')>()
   return { ...actual, getUpgradeHint: mocks.getUpgradeHint }
@@ -160,13 +172,56 @@ describe('GET /api/billing/upgrade-hint', () => {
     vi.clearAllMocks()
     mocks.requireSession.mockResolvedValue({ ok: true, userId: 'u1', role: 'user' })
     mocks.getUpgradeHint.mockResolvedValue({ id: 'quota-near:1', tone: 'warning' })
+    mocks.getSubscription.mockResolvedValue(null)
+    mocks.checkUsageQuota.mockResolvedValue(null)
+    mocks.getBillingSummary.mockResolvedValue(null)
   })
 
   it('returns the hint for the current user', async () => {
     const res = await GET(new NextRequest('http://localhost/api/billing/upgrade-hint'))
     expect(res.status).toBe(200)
     expect((await res.json()).hint).toMatchObject({ tone: 'warning' })
-    expect(mocks.getUpgradeHint).toHaveBeenCalledWith('u1', 'user')
+    expect(mocks.getUpgradeHint).toHaveBeenCalledWith('u1', 'user', expect.any(Date))
+  })
+
+  it('returns usage and upgrade context even without an active hint', async () => {
+    mocks.getUpgradeHint.mockResolvedValue(null)
+    mocks.getSubscription.mockResolvedValue({ planId: 'pro', status: 'active' })
+    mocks.checkUsageQuota.mockResolvedValue({
+      status: {
+        planId: 'pro',
+        tokensUsed: 400,
+        tokensLimit: 1000,
+        costUsed: 2,
+        costLimit: 10,
+        monthlyTokensUsed: 900,
+        monthlyTokenLimit: 10000,
+        resetAt: '2027-02-11T00:00:00.000Z',
+      },
+    })
+    mocks.getBillingSummary.mockResolvedValue({
+      month: '2027-02',
+      runs: 12,
+      totalTokens: 900,
+      cost: 4.5,
+    })
+
+    const res = await GET(new NextRequest('http://localhost/api/billing/upgrade-hint'))
+    const data = await res.json()
+
+    expect(data.hint).toBeNull()
+    expect(data.usage).toMatchObject({
+      month: '2027-02',
+      totalTokens: 900,
+      totalCost: 4.5,
+      runs: 12,
+      dailyTokens: 400,
+      dailyTokensLimit: 1000,
+      monthlyTokensUsed: 900,
+      monthlyTokensLimit: 10000,
+      planId: 'pro',
+    })
+    expect(data.paymentsEnabled).toBe(false)
   })
 
   it('passes through unauthenticated responses', async () => {

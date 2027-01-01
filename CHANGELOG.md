@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **聊天内额度与升级上下文**：`GET /api/billing/upgrade-hint` 除升级提示外返回当前套餐、本月 token/费用用量、日/月额度上限与剩余重置时间；聊天输入区升级卡片可展开查看额度明细，额度将尽时无需跳转设置页即可感知用量，升级入口更透明。
 - **订阅生命周期外部触达**：推送通道新增 `billing_reminder` 事件（Personal 工作台可勾选“订阅提醒”），调度器每小时把「套餐即将到期（7 天内）」「试用即将结束 / 已结束（3 天内）」「续费扣款失败」通过用户已配置的 Webhook 通道主动推送；按 `event+dedupeKey` 幂等去重，失败进入通道重试队列，与站内通知中心互补，避免用户错过续费窗口。新增 `dispatchUserPush()` 支持平台级推送（无需绑定智能体、不受智能体免打扰时段限制），`listAllOpenBillingAlerts()` 汇总全站未恢复告警。
 - **经营指标导出与欠费风险名单**：经营指标新增 `atRiskSubscriptions`（`past_due` / `unpaid` 订阅的用户、套餐、状态、MRR 与周期结束时间），经营概览新增「欠费风险订阅」列表与「导出 CSV」按钮；新增管理员接口 `GET /api/admin/business-metrics/export?days=7|30|90`，导出含 BOM 的 CSV（概览、套餐结构、每日收入、欠费风险订阅），便于财务与运营直接对账跟进。
 - **账号数据导出与自助注销**：新增 `POST /api/account/export` 签发 5 分钟有效的 HMAC 下载令牌与 `GET /api/account/export/file` 下载账号业务数据 JSON（偏好、智能体、会话与消息、任务、Personal 目标/收件箱；剔除密码哈希、OTP 密钥/恢复码、Matrix token、服务商 API Key）；新增 `DELETE /api/account` 自助永久删除账号（保护最后一个管理员、清理会话与偏好、写审计 `user.delete` 并清除登录 cookie）。设置页「账号安全」新增「导出我的数据」与「删除账号」（输入 `DELETE` 二次确认）。
