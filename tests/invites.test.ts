@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   db: {
-    userPreference: {
+    setting: {
       findUnique: mocks.findUnique,
       findMany: mocks.findMany,
       create: mocks.create,
@@ -97,7 +97,7 @@ describe('invite persistence', () => {
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.record.usedCount).toBe(1)
     expect(mocks.update).toHaveBeenCalledWith({
-      where: { userId_key: { userId: '__invite__', key: 'invite:ABCD2345' } },
+      where: { key: 'invite:ABCD2345' },
       data: { value: JSON.stringify({ ...record, usedCount: 1 }) },
     })
   })

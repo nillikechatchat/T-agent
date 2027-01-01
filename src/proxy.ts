@@ -49,6 +49,7 @@ const EXTERNAL_AUTH_PREFIXES = ['/api/a2a/tasks']
 // 登录前流程（尚未建立 session，只能靠自身凭据校验）
 const PRE_AUTH_PATHS = [
   '/api/auth/login',
+  '/api/auth/register',
   '/api/auth/otp',
   '/api/auth/otp/recover',
   '/api/auth/status',
