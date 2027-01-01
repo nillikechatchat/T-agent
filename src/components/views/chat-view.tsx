@@ -57,6 +57,7 @@ import {
   FolderOpen,
   MessageSquare,
   Download,
+  Copy,
   Settings,
   MoreHorizontal,
   Sparkles,
@@ -1234,6 +1235,25 @@ export function ChatView() {
     }
   }, [currentConv, downloadConversationExport])
 
+  const handleCopyCurrentConversation = useCallback(async () => {
+    if (!currentConv) {
+      toast.info('请先选择一个会话')
+      return
+    }
+    try {
+      const res = await apiFetch(`/api/conversations/${currentConv.id}/export`)
+      if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: string } | null
+        throw new Error(body?.error || `复制失败 (${res.status})`)
+      }
+      const markdown = await res.text()
+      await navigator.clipboard.writeText(markdown)
+      toast.success('已复制会话 Markdown')
+    } catch (e) {
+      toast.error('复制失败', { description: (e as Error).message })
+    }
+  }, [currentConv])
+
   const handleExportGroupConversation = useCallback(async () => {
     if (!currentGroupConv) {
       toast.info('请先选择一个群聊')
@@ -1924,6 +1944,13 @@ export function ChatView() {
                       >
                         <Download className="mr-2 h-3.5 w-3.5" />
                         导出会话 Markdown
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={!currentConv}
+                        onClick={() => void handleCopyCurrentConversation()}
+                      >
+                        <Copy className="mr-2 h-3.5 w-3.5" />
+                        复制会话 Markdown
                       </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => setView('workspace')}>
                         <FolderOpen className="mr-2 h-3.5 w-3.5" />
