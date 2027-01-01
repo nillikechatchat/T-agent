@@ -161,7 +161,7 @@ export function NotificationsPopover() {
   const handleClick = useCallback((n: Notification) => {
     setReadIds((prev) => new Set(prev).add(n.id))
     setOpen(false)
-    if (n.actionView === 'chat' && n.type === 'chat' && n.actionId) {
+    if (n.actionView === 'chat' && n.actionId) {
       if (n.agentId) setSelectedAgentId(n.agentId)
       setSelectedConversationId(n.actionId)
       setView('chat')

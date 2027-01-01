@@ -34,6 +34,7 @@ export const openapiSpec = {
     { name: 'Skills', description: '技能系统管理' },
     { name: 'MCP', description: 'MCP 服务器管理' },
     { name: '工具安全', description: 'ToolGuard 规则管理' },
+    { name: '审批', description: '高风险工具调用的人工审批与断点恢复' },
     { name: '用量与计费', description: '配额查询、账单与升级提示' },
     { name: '通知', description: '站内通知与已读状态' },
     { name: 'Personal', description: 'Personal Agent 偏好导入导出' },
@@ -211,6 +212,28 @@ export const openapiSpec = {
           resetAt: { type: 'string', format: 'date-time' },
           planId: { type: 'string', nullable: true },
           planName: { type: 'string', nullable: true },
+        },
+      },
+      PendingApproval: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          agentId: { type: 'string' },
+          conversationId: { type: 'string' },
+          agentName: { type: 'string' },
+          pendingToolCall: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              args: { type: 'object' },
+              callId: { type: 'string' },
+            },
+          },
+          approvalLevel: { type: 'string', enum: ['medium', 'high', 'critical'] },
+          status: { type: 'string' },
+          toolTurn: { type: 'integer' },
+          createdAt: { type: 'string', format: 'date-time' },
+          expiresAt: { type: 'string', format: 'date-time' },
         },
       },
     },
@@ -1076,6 +1099,70 @@ export const openapiSpec = {
           },
         },
         responses: { '200': { description: '检查结果 { result }' } },
+      },
+    },
+    // ====================================================
+    // 人工审批（HITL）
+    // ====================================================
+    '/hitl/pending': {
+      get: {
+        tags: ['审批'],
+        summary: '查询待审批工具调用',
+        description: '普通用户仅能看到自己会话中的审批；刷新页面后可据此恢复处理，支持按会话精确筛选。',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [
+          { name: 'agentId', in: 'query', schema: { type: 'string' } },
+          { name: 'conversationId', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': {
+            description: '待审批快照列表',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    snapshots: {
+                      type: 'array',
+                      items: { $ref: '#/components/schemas/PendingApproval' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/hitl/decide': {
+      post: {
+        tags: ['审批'],
+        summary: '批准或拒绝工具调用',
+        description: '批准后客户端应发送“继续”恢复执行；allowAllForSession 仅对当前会话生效。',
+        security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['snapshotId', 'decision'],
+                properties: {
+                  snapshotId: { type: 'string' },
+                  decision: { type: 'string', enum: ['approved', 'rejected'] },
+                  modifiedArgs: { type: 'object' },
+                  allowAllForSession: { type: 'boolean' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: '审批结果与 resumeRequired 标志' },
+          '400': { description: '参数错误' },
+          '403': { description: '无权审批该工具调用' },
+          '404': { description: '审批快照不存在' },
+        },
       },
     },
     // ====================================================

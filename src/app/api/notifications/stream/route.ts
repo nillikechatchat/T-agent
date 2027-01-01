@@ -5,6 +5,7 @@ import { getDismissedNotifications, getNotificationPreferences, notificationAgen
 import { listOpenBillingAlerts, listSubscriptionReminders, listTrialConversionAlerts } from '@/lib/payments'
 import { getBillingPlans } from '@/lib/billing'
 import { buildQuotaWarnings, checkUsageQuota } from '@/lib/usage-quota'
+import { buildPendingApprovalNotification, listPendingHitlApprovals } from '@/lib/hitl-pending'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -45,7 +46,7 @@ export async function GET(req: NextRequest) {
           const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
           const fiveMinAgo = new Date(now.getTime() - 5 * 60 * 1000)
 
-          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount, preferences, reminders, trialAlerts, billingAlerts, quotaCheck, quotaPausedLoop] = await Promise.all([
+          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount, preferences, reminders, trialAlerts, billingAlerts, quotaCheck, quotaPausedLoop, pendingApprovals] = await Promise.all([
             db.task.findMany({
               where: { updatedAt: { gte: dayAgo }, ...agentFilter },
               orderBy: { updatedAt: 'desc' },
@@ -82,6 +83,11 @@ export async function GET(req: NextRequest) {
               orderBy: { updatedAt: 'desc' },
               select: { id: true, initialInput: true, updatedAt: true },
             }).catch(() => null),
+            listPendingHitlApprovals({
+              userId: session.userId,
+              role: session.role,
+              limit: 5,
+            }).catch(() => []),
           ])
 
           // await 完成后再次检查 closed（流可能在查询期间被关闭）
@@ -251,6 +257,10 @@ export async function GET(req: NextRequest) {
               actionView: 'plans',
               actionId: quotaPausedLoop.id,
             })
+          }
+
+          for (const approval of pendingApprovals) {
+            notifications.push(buildPendingApprovalNotification(approval))
           }
 
           notifications.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())

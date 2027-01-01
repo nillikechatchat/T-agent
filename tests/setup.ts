@@ -192,6 +192,14 @@ vi.mock('@/lib/db', () => ({
       upsert: vi.fn(),
       deleteMany: vi.fn(),
     },
+    approvalSnapshot: {
+      findMany: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+      count: vi.fn(),
+    },
     taskLoop: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),

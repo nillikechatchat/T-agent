@@ -5,6 +5,7 @@ import { getDismissedNotifications, getNotificationPreferences, notificationAgen
 import { listOpenBillingAlerts, listSubscriptionReminders, listTrialConversionAlerts } from '@/lib/payments'
 import { getBillingPlans } from '@/lib/billing'
 import { buildQuotaWarnings, checkUsageQuota } from '@/lib/usage-quota'
+import { buildPendingApprovalNotification, listPendingHitlApprovals } from '@/lib/hitl-pending'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
   const agentFilter = notificationAgentFilter(session.role, session.userId)
 
-  const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, preferences, reminders, trialAlerts, billingAlerts, quotaCheck, quotaPausedLoop] = await Promise.all([
+  const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, preferences, reminders, trialAlerts, billingAlerts, quotaCheck, quotaPausedLoop, pendingApprovals] = await Promise.all([
     db.task.findMany({
       where: { updatedAt: { gte: dayAgo }, ...agentFilter },
       orderBy: { updatedAt: 'desc' },
@@ -52,6 +53,11 @@ export async function GET(req: NextRequest) {
       orderBy: { updatedAt: 'desc' },
       select: { id: true, initialInput: true, updatedAt: true },
     }).catch(() => null),
+    listPendingHitlApprovals({
+      userId: session.userId,
+      role: session.role,
+      limit: 5,
+    }).catch(() => []),
   ])
 
   // 组装统一通知列表
@@ -214,6 +220,10 @@ export async function GET(req: NextRequest) {
       actionView: 'plans',
       actionId: quotaPausedLoop.id,
     })
+  }
+
+  for (const approval of pendingApprovals) {
+    notifications.push(buildPendingApprovalNotification(approval))
   }
 
   // 按时间倒序

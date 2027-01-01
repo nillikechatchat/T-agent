@@ -89,6 +89,8 @@ describe('openapi spec', () => {
       '/tool-guard/rules',
       '/tool-guard/rules/{id}',
       '/tool-guard/check',
+      '/hitl/pending',
+      '/hitl/decide',
       '/usage/quota',
       '/billing',
       '/billing/upgrade-hint',
@@ -123,7 +125,7 @@ describe('openapi spec', () => {
     for (const tag of used) {
       expect(declared.has(tag), `标签 ${tag} 未在顶层声明`).toBe(true)
     }
-    for (const tag of ['工作流', 'Skills', 'MCP', '工具安全', '用量与计费', '通知', 'Personal', '审计']) {
+    for (const tag of ['工作流', 'Skills', 'MCP', '工具安全', '审批', '用量与计费', '通知', 'Personal', '审计']) {
       expect(used.has(tag), `标签 ${tag} 没有对应端点`).toBe(true)
     }
   })

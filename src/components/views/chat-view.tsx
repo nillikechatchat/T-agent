@@ -43,6 +43,7 @@ import {
 import { ChatSidebar } from '@/components/chat/chat-sidebar'
 import { PersonalDock } from '@/components/chat/personal-dock'
 import { ChatComposerHeader } from '@/components/chat/chat-composer-header'
+import { PendingApprovalPanel } from '@/components/chat/pending-approval-panel'
 import {
   CHAT_DOCK_MAX,
   CHAT_DOCK_MIN,
@@ -70,6 +71,7 @@ import type {
   MentionCandidate,
   UploadedFile,
 } from '@/components/chat/types'
+import type { PendingApprovalView } from '@/lib/hitl-pending'
 
 // ====================================================
 // 工具调用增量更新：有 callId 且已存在时更新 result（工具结果阶段），否则追加（工具开始阶段）
@@ -123,6 +125,7 @@ export function ChatView() {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [currentConv, setCurrentConv] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [pendingApprovals, setPendingApprovals] = useState<PendingApprovalView[]>([])
 
   const [loadingAgents, setLoadingAgents] = useState(true)
   const [loadingConvs, setLoadingConvs] = useState(false)
@@ -319,6 +322,7 @@ export function ChatView() {
     setSelectedConversationId(null)
     setCurrentConv(null)
     setMessages([])
+    setPendingApprovals([])
     setInput('')
     setHistoryOpen(false)
     return () => {
@@ -328,6 +332,7 @@ export function ChatView() {
 
   // 加载会话详情
   const loadConversation = useCallback(async (convId: string) => {
+    setPendingApprovals([])
     setLoadingMsgs(true)
     setLoadError(null)
     try {
@@ -342,6 +347,17 @@ export function ChatView() {
       toast.error('加载会话失败', { description: msg })
     } finally {
       setLoadingMsgs(false)
+    }
+  }, [])
+
+  const refreshPendingApprovals = useCallback(async (conversationId: string) => {
+    try {
+      const res = await api<{ snapshots: PendingApprovalView[] }>(
+        `/api/hitl/pending?conversationId=${encodeURIComponent(conversationId)}`
+      )
+      setPendingApprovals(res.snapshots || [])
+    } catch {
+      // 审批恢复是增强能力，加载失败不阻断聊天
     }
   }, [])
 
@@ -364,6 +380,11 @@ export function ChatView() {
       setMessages([])
     }
   }, [selectedConversationId, loadConversation])
+
+  useEffect(() => {
+    if (groupMode || !currentConv?.id || sending) return
+    void refreshPendingApprovals(currentConv.id)
+  }, [currentConv?.id, groupMode, sending, refreshPendingApprovals])
 
   // 恢复当前会话的执行策略；没有保存记录时继承智能体的默认授权级别。
   useEffect(() => {
@@ -414,6 +435,7 @@ export function ChatView() {
     setSelectedConversationId(null)
     setCurrentConv(null)
     setMessages([])
+    setPendingApprovals([])
     setInput('')
     setUploadedFile(null)
     setHistoryOpen(false)
@@ -783,11 +805,15 @@ export function ChatView() {
           : toolCall
       )),
     })))
+    setPendingApprovals((previous) => previous.filter((approval) => approval.id !== snapshotId))
     if (result.resumeRequired && currentConv?.id) {
       await handleSendRef.current('继续', currentConv.id)
     }
+    if (currentConv?.id) {
+      void refreshPendingApprovals(currentConv.id)
+    }
     toast.success(decision === 'approved' ? (allowAllForSession ? '已允许当前会话的后续工具调用' : '工具调用已批准') : '工具调用已拒绝')
-  }, [currentConv])
+  }, [currentConv, refreshPendingApprovals])
 
   // 计算 @ 提及候选列表
   // 单聊模式：工作流 + 全部智能体
@@ -906,6 +932,7 @@ export function ChatView() {
         setSelectedConversationId(remaining[0]?.id ?? null)
         setCurrentConv(null)
         setMessages([])
+        setPendingApprovals([])
       }
       toast.success('会话已删除')
       setDeleteConvId(null)
@@ -1632,6 +1659,13 @@ export function ChatView() {
             getAgentTypeById={getAgentTypeById}
           />
         </div>
+
+        {!groupMode && pendingApprovals.length > 0 && (
+          <PendingApprovalPanel
+            approvals={pendingApprovals}
+            onDecision={handleHITLDecision}
+          />
+        )}
 
         {/* 底部输入区 */}
         <InputArea

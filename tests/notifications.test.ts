@@ -22,6 +22,7 @@ describe('notification isolation', () => {
     vi.mocked(db.agentRun.count).mockResolvedValue(0)
     vi.mocked(db.taskLoop.findFirst).mockResolvedValue(null)
     vi.mocked(db.setting.findMany).mockResolvedValue([])
+    vi.mocked(db.approvalSnapshot.findMany).mockResolvedValue([])
   })
 
   it('requires a session and scopes every aggregate to the user agents', async () => {
@@ -173,6 +174,43 @@ describe('notification isolation', () => {
       severity: 'error',
       actionView: 'plans',
       desc: expect.stringContaining('请尽快更新支付方式'),
+    }))
+  })
+
+  it('surfaces pending tool approvals as actionable chat notifications', async () => {
+    vi.mocked(db.conversation.findMany).mockImplementation((args: unknown) => {
+      const select = (args as { select?: { id?: boolean } })?.select
+      return Promise.resolve(select?.id ? [{ id: 'conv-1' }] : []) as never
+    })
+    vi.mocked(db.approvalSnapshot.findMany).mockResolvedValue([
+      {
+        id: 'snap-1',
+        agentId: 'agent-1',
+        conversationId: 'conv-1',
+        pendingToolCall: JSON.stringify({ name: 'run_shell', args: { command: 'rm -rf /tmp/demo' } }),
+        approvalLevel: 'high',
+        status: 'pending',
+        toolTurn: 1,
+        createdAt: new Date('2027-01-01T00:00:00.000Z'),
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    ] as never)
+    vi.mocked(db.agent.findMany).mockResolvedValue([
+      { id: 'agent-1', name: '代码助手' },
+    ] as never)
+
+    const response = await GET(new NextRequest('http://localhost/api/notifications'))
+    expect(response.status).toBe(200)
+    const body = await response.json()
+
+    expect(body.notifications).toContainEqual(expect.objectContaining({
+      id: 'hitl-snap-1',
+      type: 'alert',
+      title: '工具调用待审批 · run_shell',
+      severity: 'warning',
+      actionView: 'chat',
+      actionId: 'conv-1',
+      agentId: 'agent-1',
     }))
   })
 })

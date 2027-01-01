@@ -22,6 +22,8 @@ export async function GET(req: NextRequest) {
       tasks: '/api/tasks',
       skills: '/api/skills',
       settings: '/api/settings',
+      hitlPending: '/api/hitl/pending',
+      hitlDecide: '/api/hitl/decide',
     },
     apiTokens: {
       list: '/api/account/api-tokens',
