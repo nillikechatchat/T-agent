@@ -2,6 +2,7 @@ import { db } from '@/lib/db'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { readJsonBody } from '@/lib/json-body'
+import { validateWorkflowInput } from '@/lib/workflow-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,9 +54,10 @@ export async function POST(req: NextRequest) {
   try {
     const parsed = await readJsonBody<any>(req)
     if (!parsed.ok) return parsed.response
-    const body = parsed.body
-    const { name, description, nodes = [], edges = [] } = body
-    const agentIds: string[] = Array.from(new Set<string>(nodes.map((node: { agentId: string }) => node.agentId)))
+    const validated = validateWorkflowInput(parsed.body)
+    if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 })
+    const { name, description, nodes = [], edges = [] } = validated.value
+    const agentIds: string[] = Array.from(new Set(nodes.map((node) => node.agentId)))
     if (agentIds.length > 0 && session.role !== 'admin') {
       const accessibleAgents = await db.agent.count({
         where: {
@@ -75,27 +77,23 @@ export async function POST(req: NextRequest) {
         createdBy: session.userId,
         nodes: {
           createMany: {
-            data: nodes.map(
-              (n: { id: string; agentId: string; agentName: string; agentType: string; x?: number; y?: number; config?: string }) => ({
-                id: n.id,
-                agentId: n.agentId,
-                agentName: n.agentName,
-                agentType: n.agentType,
-                x: n.x ?? 0,
-                y: n.y ?? 0,
-                config: n.config ?? '{}',
-              })
-            ),
+            data: nodes.map((n) => ({
+              id: n.id,
+              agentId: n.agentId,
+              agentName: n.agentName,
+              agentType: n.agentType,
+              x: n.x,
+              y: n.y,
+              config: n.config,
+            })),
           },
         },
         edges: {
           createMany: {
-            data: edges.map(
-              (e: { fromNodeId: string; toNodeId: string }) => ({
-                fromNodeId: e.fromNodeId,
-                toNodeId: e.toNodeId,
-              })
-            ),
+            data: edges.map((e) => ({
+              fromNodeId: e.fromNodeId,
+              toNodeId: e.toNodeId,
+            })),
           },
         },
       },
