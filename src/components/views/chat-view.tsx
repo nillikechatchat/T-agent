@@ -34,6 +34,8 @@ import {
   cacheChatTask,
   clearCachedChatTask,
   readCachedChatTask,
+  restoreChatMessages,
+  shouldShowResumableTask,
 } from '@/lib/chat-task-cache'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -298,7 +300,15 @@ export function ChatView() {
   }, [draftKey, input])
 
   useEffect(() => {
+    activeConversationIdRef.current = currentConv?.id ?? null
+    activeAgentIdRef.current = currentAgent?.id ?? null
+    currentAgentIdRef.current = currentAgent?.id ?? null
     messagesRef.current = messages
+    inputRef.current = input
+    sendingRef.current = sending
+  })
+
+  useEffect(() => {
     const conversationId = activeConversationIdRef.current
     const agentId = activeAgentIdRef.current
     if (conversationId && agentId) {
@@ -306,34 +316,10 @@ export function ChatView() {
         conversationId,
         agentId,
         messages,
-        input: inputRef.current,
-      })
-    }
-  }, [messages])
-
-  useEffect(() => {
-    inputRef.current = input
-    const conversationId = activeConversationIdRef.current
-    const agentId = activeAgentIdRef.current
-    if (conversationId && agentId) {
-      cacheChatTask({
-        conversationId,
-        agentId,
-        messages: messagesRef.current,
         input,
       })
     }
-  }, [input])
-
-  useEffect(() => {
-    sendingRef.current = sending
-  }, [sending])
-
-  useEffect(() => {
-    activeConversationIdRef.current = currentConv?.id ?? null
-    activeAgentIdRef.current = currentAgent?.id ?? null
-    currentAgentIdRef.current = currentAgent?.id ?? null
-  }, [currentConv?.id, currentAgent?.id])
+  }, [messages, input])
 
   useEffect(() => {
     return () => {
@@ -504,31 +490,20 @@ export function ChatView() {
       setCurrentConv(res.conversation)
       const history = res.conversation.messages ?? []
       const cached = readCachedChatTask(convId)
-      const useCached =
-        cached &&
-        cached.agentId === currentAgentIdRef.current &&
-        cached.messages.length > 0 &&
-        cached.messages[cached.messages.length - 1]?.isStreaming
-      if (useCached) {
-        setMessages(
-          cached.messages.map((message) => ({
-            ...message,
-            isStreaming: message.isStreaming ?? true,
-          }))
-        )
+      const restored = restoreChatMessages({
+        history,
+        cached: cached?.agentId === currentAgentIdRef.current ? cached : null,
+      })
+      setMessages(restored.messages)
+      if (shouldShowResumableTask(restored)) {
         setResumableTask({
           conversationId: convId,
-          preview:
-            cached.messages
-              .filter((message) => message.role === 'user')
-              .slice(-1)[0]
-              ?.content.slice(0, 40) || '上一轮任务',
+          preview: restored.preview || '上一轮任务',
         })
       } else {
-        setMessages(history)
         setResumableTask(null)
       }
-      if (cached?.input) {
+      if (cached?.input && !inputRef.current) {
         setInput(cached.input)
       }
     } catch (e) {
@@ -937,6 +912,12 @@ export function ChatView() {
       if (e instanceof Error && e.name === 'AbortError') {
         // 用户主动终止，保留已生成的部分内容，仅重置流式状态
         setMessages(prev => prev.map(m => m.isStreaming ? { ...m, isStreaming: false } : m))
+        cacheChatTask({
+          conversationId: convId,
+          agentId: currentAgent?.id ?? '',
+          messages: messagesRef.current.map((m) => ({ ...m, isStreaming: false })),
+          input: inputRef.current,
+        })
         setResumableTask({
           conversationId: convId,
           preview: content.slice(0, 40) || '上一轮任务',

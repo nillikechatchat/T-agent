@@ -3,6 +3,38 @@ const activeNewDraftAgents = new Set<string>()
 let chatGroupMode = false
 let selectedGroupConversationId: string | null = null
 
+const ACTIVE_NEW_DRAFT_KEY = 'tagent:chat:active-new-draft-agents'
+
+function loadActiveNewDraftAgents(): void {
+  if (typeof window === 'undefined') return
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_NEW_DRAFT_KEY)
+    if (!raw) return
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return
+    activeNewDraftAgents.clear()
+    for (const item of parsed) {
+      if (typeof item === 'string') activeNewDraftAgents.add(item)
+    }
+  } catch {
+    // 忽略本地存储读取失败
+  }
+}
+
+function persistActiveNewDraftAgents(): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(
+      ACTIVE_NEW_DRAFT_KEY,
+      JSON.stringify(Array.from(activeNewDraftAgents)),
+    )
+  } catch {
+    // 忽略本地存储写入失败
+  }
+}
+
+loadActiveNewDraftAgents()
+
 export function conversationDraftKey(conversationId: string): string {
   return `conversation:${conversationId}`
 }
@@ -59,6 +91,7 @@ export function setNewConversationDraftActive(
   } else {
     activeNewDraftAgents.delete(agentId)
   }
+  persistActiveNewDraftAgents()
 }
 
 export function isNewConversationDraftActive(agentId: string | null): boolean {
@@ -86,4 +119,11 @@ export function resetChatDraftCache(): void {
   activeNewDraftAgents.clear()
   chatGroupMode = false
   selectedGroupConversationId = null
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(ACTIVE_NEW_DRAFT_KEY)
+    } catch {
+      // 忽略本地存储清理失败
+    }
+  }
 }
