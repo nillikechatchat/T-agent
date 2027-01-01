@@ -13,6 +13,22 @@ import {
   resolveRestoredConversationId,
   shouldResetChatForAgent,
 } from '@/lib/chat-conversation-restore'
+import {
+  agentNewDraftKey,
+  clearChatDraft,
+  conversationDraftKey,
+  groupConversationDraftKey,
+  groupNewDraftKey,
+  isNewConversationDraftActive,
+  makeChatDraftKey,
+  readChatDraft,
+  readChatGroupMode,
+  readSelectedGroupConversationId,
+  setNewConversationDraftActive,
+  writeChatGroupMode,
+  writeChatDraft,
+  writeSelectedGroupConversationId,
+} from '@/lib/chat-draft-cache'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/feedback'
@@ -182,9 +198,11 @@ export function ChatView() {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const [uploadedFile, setUploadedFile] = useState<UploadedFile | null>(null)
   // 群聊模式（持久化）
-  const [groupMode, setGroupMode] = useState(false)
+  const [groupMode, setGroupMode] = useState(() => readChatGroupMode())
   const [groupConversations, setGroupConversations] = useState<GroupConversation[]>([])
-  const [selectedGroupConvId, setSelectedGroupConvId] = useState<string | null>(null)
+  const [selectedGroupConvId, setSelectedGroupConvId] = useState<string | null>(() =>
+    readSelectedGroupConversationId()
+  )
   const [currentGroupConv, setCurrentGroupConv] = useState<GroupConversation | null>(null)
   const [groupMessages, setGroupMessages] = useState<GroupMessage[]>([])
   const [loadingGroupConvs, setLoadingGroupConvs] = useState(false)
@@ -218,6 +236,52 @@ export function ChatView() {
     }
     return agents[0] ?? null
   }, [agents, selectedAgentId])
+
+  const draftKey = useMemo(
+    () => {
+      if (!currentAgent) return null
+      if (groupMode) {
+        return selectedGroupConvId
+          ? groupConversationDraftKey(selectedGroupConvId)
+          : groupNewDraftKey(currentAgent.id)
+      }
+      return makeChatDraftKey(
+        currentAgent.id,
+        selectedConversationId,
+        newConversationDraft
+      )
+    },
+    [
+      currentAgent,
+      groupMode,
+      newConversationDraft,
+      selectedConversationId,
+      selectedGroupConvId,
+    ]
+  )
+  const hydratedDraftKeyRef = useRef<string | null>(null)
+  const skipNextDraftSaveRef = useRef(false)
+
+  useEffect(() => {
+    if (!draftKey) {
+      hydratedDraftKeyRef.current = null
+      return
+    }
+    const saved = readChatDraft(draftKey)
+    hydratedDraftKeyRef.current = draftKey
+    skipNextDraftSaveRef.current = true
+    setInput(saved)
+    setMentionQuery(null)
+  }, [draftKey])
+
+  useEffect(() => {
+    if (!draftKey || hydratedDraftKeyRef.current !== draftKey) return
+    if (skipNextDraftSaveRef.current) {
+      skipNextDraftSaveRef.current = false
+      return
+    }
+    writeChatDraft(draftKey, input)
+  }, [draftKey, input])
 
   useEffect(() => {
     if (!currentAgent || currentAgent.type !== 'personal') {
@@ -295,6 +359,12 @@ export function ChatView() {
     const previousAgentId = previousAgentIdRef.current
     const nextAgentId = currentAgent?.id ?? null
     const agentChanged = shouldResetChatForAgent(previousAgentId, nextAgentId)
+    const draftActive = nextAgentId
+      ? isNewConversationDraftActive(nextAgentId)
+      : false
+    if (agentChanged && previousAgentId) {
+      setNewConversationDraftActive(previousAgentId, false)
+    }
     if (nextAgentId) {
       previousAgentIdRef.current = nextAgentId
     }
@@ -339,6 +409,13 @@ export function ChatView() {
       setPendingApprovals([])
       setInput('')
       setUploadedFile(null)
+    }
+    if (nextAgentId) {
+      newConversationDraftRef.current = draftActive
+      setNewConversationDraft(draftActive)
+      if (draftActive) {
+        setSelectedConversationId(null)
+      }
     }
     setHistoryOpen(false)
     return () => {
@@ -446,16 +523,18 @@ export function ChatView() {
 
   // 新对话先进入草稿，首条消息发送时再创建会话，避免产生空会话。
   const handleNewConversation = useCallback(() => {
+    const agentId = currentAgent?.id ?? null
+    setNewConversationDraftActive(agentId, true)
     newConversationDraftRef.current = true
     setNewConversationDraft(true)
     setSelectedConversationId(null)
     setCurrentConv(null)
     setMessages([])
     setPendingApprovals([])
-    setInput('')
+    setInput(readChatDraft(agentId ? agentNewDraftKey(agentId) : null))
     setUploadedFile(null)
     setHistoryOpen(false)
-  }, [setSelectedConversationId])
+  }, [currentAgent?.id, setSelectedConversationId])
 
   // 新对话快捷键：与主流 Agent 的 Cmd/Ctrl+Shift+O 一致
   useEffect(() => {
@@ -510,6 +589,7 @@ export function ChatView() {
     const originalContent = content
 
     if (!overrideConvId && /^\/new$/i.test(content)) {
+      clearChatDraft(draftKey)
       setInput('')
       handleNewConversation()
       return
@@ -564,6 +644,8 @@ export function ChatView() {
         skipNextConversationLoadRef.current = convId
         newConversationDraftRef.current = false
         setNewConversationDraft(false)
+        setNewConversationDraftActive(currentAgent.id, false)
+        clearChatDraft(agentNewDraftKey(currentAgent.id))
         setConversations((prev) => [res.conversation, ...prev])
         setCurrentConv(res.conversation)
         setSelectedConversationId(convId)
@@ -799,6 +881,7 @@ export function ChatView() {
     setPendingChatPrompt(null)
     newConversationDraftRef.current = false
     setNewConversationDraft(false)
+    setNewConversationDraftActive(currentAgent.id, false)
     setTimeout(() => {
       void handleSendRef.current?.(prompt)
     }, 0)
@@ -942,6 +1025,7 @@ export function ChatView() {
       await api(`/api/conversations/${deleteConvId}`, { method: 'DELETE' })
       const remaining = conversations.filter((c) => c.id !== deleteConvId)
       setConversations(remaining)
+      clearChatDraft(conversationDraftKey(deleteConvId))
       if (selectedConversationId === deleteConvId) {
         newConversationDraftRef.current = false
         setNewConversationDraft(false)
@@ -1088,6 +1172,7 @@ export function ChatView() {
       loadGroupConversations()
     } else {
       setSelectedGroupConvId(null)
+      writeSelectedGroupConversationId(null)
       setCurrentGroupConv(null)
       setGroupMessages([])
     }
@@ -1131,6 +1216,7 @@ export function ChatView() {
       })
       setGroupConversations((prev) => [res.conversation, ...prev])
       setSelectedGroupConvId(res.conversation.id)
+      writeSelectedGroupConversationId(res.conversation.id)
       setShowCreateGroup(false)
       setCreateGroupTitle('')
       setCreateGroupDesc('')
@@ -1390,8 +1476,10 @@ export function ChatView() {
     try {
       await api(`/api/group-chat/${deleteGroupConvId}`, { method: 'DELETE' })
       setGroupConversations((prev) => prev.filter((c) => c.id !== deleteGroupConvId))
+      clearChatDraft(groupConversationDraftKey(deleteGroupConvId))
       if (selectedGroupConvId === deleteGroupConvId) {
         setSelectedGroupConvId(null)
+        writeSelectedGroupConversationId(null)
         setCurrentGroupConv(null)
         setGroupMessages([])
       }
@@ -1499,6 +1587,7 @@ export function ChatView() {
       : currentAgent.description || '随时可以开始新的任务'
 
   const selectConversation = (id: string) => {
+    setNewConversationDraftActive(currentAgent.id, false)
     newConversationDraftRef.current = false
     setNewConversationDraft(false)
     setSelectedConversationId(id)
@@ -1507,10 +1596,12 @@ export function ChatView() {
 
   const selectGroupConversation = (id: string) => {
     setSelectedGroupConvId(id)
+    writeSelectedGroupConversationId(id)
     setHistoryOpen(false)
   }
 
   const changeMode = (nextGroupMode: boolean) => {
+    writeChatGroupMode(nextGroupMode)
     setGroupMode(nextGroupMode)
   }
 
