@@ -1400,10 +1400,10 @@ function parseAihotPublishedAt(metaLine: string | undefined): string | null {
   return `${year}-${short[1].padStart(2, '0')}-${short[2].padStart(2, '0')}T${short[3].padStart(2, '0')}:${short[4]}:00+08:00`
 }
 
-// AIHOT Agent Skill 是匿名、只读、无需 API Key 的公开能力（个人非商业 / 组织内部免费），
-// 因此默认始终作为可用资讯源；如需关闭设 AIHOT_SKILL_COMPLEMENT=false。
+// AIHOT Agent Skill / 开放 API 面向外部商业用途须先取得书面授权，
+// 因此默认不启用，仅在已取得授权或显式声明为内部/个人使用时开启。
 function isAihotSkillEnabled(): boolean {
-  return process.env.AIHOT_SKILL_COMPLEMENT !== 'false'
+  return process.env.AIHOT_SKILL_COMPLEMENT === 'true' || isAuthorizedAihotCommercialUse()
 }
 
 async function fetchAihotSkillItems(options: { take?: number } = {}): Promise<FeedItem[]> {

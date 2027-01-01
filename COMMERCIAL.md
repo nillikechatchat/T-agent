@@ -72,8 +72,8 @@ BILLING_PLANS=[{"id":"free","name":"体验版","dailyTokenLimit":200000,"dailyCo
 ## 5. 数据源合规提示
 
 - AI 资讯主源为 AITOP（airebao.com）JSON 接口。
-- `aihot.news` 2.0 开放 JSON API（`/api/v1/items`）已接入作为 AITOP 不可用或结果稀疏时的兜底补源，默认仅内部/个人非商业场景启用。
-- AIHOT 的 Agent Skill 补充源与开放 JSON API 面向外部商业产品/收费服务使用前，必须先取得 AIHOT 书面授权（https://aihot.news/terms ，agent@virxact.com），再设置：
+- `aihot.news` 2.0 开放 JSON API（`/api/v1/items`）与 Agent Skill 补充源已接入作为 AITOP 不可用或结果稀疏时的兜底补源，默认全部关闭，商业部署不会在未经授权时请求 `aihot.news`。
+- AIHOT 的 Agent Skill 补充源与开放 JSON API 面向外部商业产品/收费服务使用前，必须先取得 AIHOT 书面授权（https://aihot.news/terms ，agent@virxact.com），再设置以下变量（仅内部/个人非商业场景可只开启 `AIHOT_SKILL_COMPLEMENT=true`）：
 
 ```bash
 AIHOT_COMMERCIAL_LICENSE=true

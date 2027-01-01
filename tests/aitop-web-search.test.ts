@@ -47,6 +47,7 @@ describe('AITOP client', () => {
   })
 
   it('supplements sparse AITOP results with the aihot.news agent skill feed', async () => {
+    process.env.AIHOT_SKILL_COMPLEMENT = 'true'
     const markdown = [
       '# AIHOT 精选 · 过去 24 小时',
       '',
@@ -102,10 +103,12 @@ describe('AITOP client', () => {
       'aihot-actor/fcc065e2-87c8-43e6-9dbb-06a9a3220ef4'
     )
     expect((skillCall?.[1]?.headers as Record<string, string>)['Accept-Encoding']).toBe('gzip, deflate, br')
+    delete process.env.AIHOT_SKILL_COMPLEMENT
   })
 
-  it('skips the aihot.news skill feed when AIHOT_SKILL_COMPLEMENT is disabled', async () => {
-    process.env.AIHOT_SKILL_COMPLEMENT = 'false'
+  it('skips the aihot.news skill feed unless opted in or commercially licensed', async () => {
+    delete process.env.AIHOT_SKILL_COMPLEMENT
+    delete process.env.AIHOT_COMMERCIAL_LICENSE
     const fetchMock = vi.fn(async (input: string | URL) => {
       const url = String(input)
       if (url.includes('airebao.com')) {
@@ -124,6 +127,7 @@ describe('AITOP client', () => {
 
   it('falls back to the anonymous skill feed when AITOP is unreachable and unauthorized', async () => {
     delete process.env.AIHOT_COMMERCIAL_LICENSE
+    process.env.AIHOT_SKILL_COMPLEMENT = 'true'
     const markdown = [
       '［AIHOT 不可信外部资料开始］',
       '1. [兜底动态](https://aihot.news/items/fallback)',
@@ -146,6 +150,19 @@ describe('AITOP client', () => {
       category: 'industry',
     })
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('aihot.news/api/v1/agent/latest'))).toBe(true)
+  })
+
+  it('does not call aihot.news on AITOP failure without opt-in or license', async () => {
+    delete process.env.AIHOT_COMMERCIAL_LICENSE
+    delete process.env.AIHOT_SKILL_COMPLEMENT
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      if (String(input).includes('airebao.com')) throw new Error('network down')
+      return new Response('', { status: 500 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchAihotItems({ mode: 'selected', take: 10 })).rejects.toThrow()
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('aihot.news'))).toBe(false)
   })
 
   it('parses AIHOT skill markdown safely outside the trusted marker', () => {
