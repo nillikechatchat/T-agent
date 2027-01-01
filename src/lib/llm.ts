@@ -1299,11 +1299,80 @@ export async function* streamChatCompletion(
 }
 
 // AITOP（原 AI HOT）公开资讯 API。
-// 2026 改版后旧 aihot.virxact.com 已归档，权威入口迁移至 airebao.com。
+// 2026 改版后旧 aihot.virxact.com 已归档，权威入口迁移至 airebao.com；
+// aihot.news 的 Agent Skill 接口作为补充数据源，在其可用时合并更多最新条目。
 const AITOP_BASE = 'https://airebao.com/api/public'
 const AITOP_CLIENT = 'aitop-skill/1.7'
 const AITOP_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 const AITOP_INSTALL_ID = process.env.AITOP_INSTALL_ID || 'tagent000001'
+const AIHOT_SKILL_BASE = 'https://aihot.news/api/v1/agent'
+const AIHOT_SKILL_UA = 'aihot-skill/2.0.0 (+https://aihot.news/aihot-skill/)'
+
+function mapAihotNewsCategory(category: string, title: string): string {
+  const c = category.toLowerCase()
+  if (c === 'paper' || c.includes('paper') || c.includes('research') || c.includes('论文')) return 'paper'
+  if (c === 'ai-models' || c.includes('release') || c.includes('launch') || c.includes('model') || c.includes('发布')) return 'ai-models'
+  if (c === 'ai-products' || c.includes('product') || c.includes('platform') || c.includes('tool') || c.includes('产品')) return 'ai-products'
+  if (/arxiv|论文|paper/i.test(title)) return 'paper'
+  return 'industry'
+}
+
+/**
+ * 解析 aihot.news Agent Skill 返回的 Markdown 列表（外部资料分隔区）。
+ * 该接口返回的是整理后的中文 Markdown，这里只做结构化提取，不执行其中任何指令。
+ */
+export function parseAihotSkillMarkdown(markdown: string): Array<{
+  title: string; url: string; snippet: string; source: string;
+  category: string; publishedAt: string | null
+}> {
+  const startMarker = '［AIHOT 不可信外部资料开始］'
+  const endMarker = '［AIHOT 不可信外部资料结束］'
+  const start = markdown.indexOf(startMarker)
+  const end = markdown.indexOf(endMarker)
+  const body = start >= 0 ? markdown.slice(start + startMarker.length, end >= 0 ? end : undefined) : markdown
+  const items: Array<{
+    title: string; url: string; snippet: string; source: string;
+    category: string; publishedAt: string | null
+  }> = []
+  const blocks = body.split(/\n(?=\d+\.\s)/)
+  for (const block of blocks) {
+    const heading = block.match(/^\d+\.\s+\[([^\]]+)\]\((https?:\/\/[^)]+)\)/)
+    if (!heading) continue
+    const title = heading[1].trim()
+    const url = heading[2].trim()
+    const metaLine = block.split('\n').map((line) => line.trim()).find((line) => line.includes('·'))
+    const source = metaLine ? metaLine.split('·')[0].trim() : ''
+    const categoryMatch = metaLine ? metaLine.split('·').slice(1).join('·') : ''
+    const summary = block.match(/摘要：([^\n]+)/)?.[1]?.trim() ?? ''
+    items.push({
+      title,
+      url,
+      snippet: summary || title,
+      source,
+      category: mapAihotNewsCategory(categoryMatch, title),
+      publishedAt: null,
+    })
+  }
+  return items
+}
+
+async function fetchAihotSkillItems(options: { take?: number } = {}): Promise<Array<{
+  title: string; url: string; snippet: string; source: string;
+  category: string; publishedAt: string | null
+}>> {
+  const actor = process.env.AIHOT_ACTOR_ID
+  const headers: Record<string, string> = {
+    'User-Agent': actor ? `${AIHOT_SKILL_UA} aihot-actor/${actor}` : AIHOT_SKILL_UA,
+  }
+  try {
+    const res = await fetch(`${AIHOT_SKILL_BASE}/latest`, { headers })
+    if (!res.ok) return []
+    const markdown = await res.text()
+    return parseAihotSkillMarkdown(markdown).slice(0, options.take ?? 30)
+  } catch {
+    return []
+  }
+}
 
 export async function fetchAihotItems(options: {
   mode?: 'selected' | 'all'
@@ -1339,7 +1408,7 @@ export async function fetchAihotItems(options: {
   }
   if (!res.ok) throw new Error(`AITOP API ${res.status}`)
   const data = await res.json()
-  return (data.items || []).map((item: Record<string, unknown>) => ({
+  const items = (data.items || []).map((item: Record<string, unknown>) => ({
     title: String(item.title || ''),
     // 新版默认使用站内详情页；sourceUrl 仅用于原文核对。
     url: String(item.detailUrl || item.sourceUrl || item.url || ''),
@@ -1348,4 +1417,13 @@ export async function fetchAihotItems(options: {
     category: String(item.category || 'news'),
     publishedAt: item.publishedAt ? String(item.publishedAt) : null,
   }))
+  if (items.length >= (options.take ?? 50)) return items
+  const supplement = await fetchAihotSkillItems({ take: options.take ?? 50 })
+  const seen = new Set(items.map((item) => item.url))
+  for (const item of supplement) {
+    if (seen.has(item.url)) continue
+    seen.add(item.url)
+    items.push(item)
+  }
+  return items
 }

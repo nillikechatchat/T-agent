@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchAihotItems } from '@/lib/llm'
+import { fetchAihotItems, parseAihotSkillMarkdown } from '@/lib/llm'
 import { searchWeb } from '@/lib/web-search'
 
 afterEach(() => {
@@ -42,6 +42,71 @@ describe('AITOP client', () => {
     expect(String(url)).toContain('https://airebao.com/api/public/items')
     expect(String(url)).toContain('lang=zh')
     expect((init.headers as Record<string, string>)['X-AITOP-Client']).toBe('aitop-skill/1.7')
+  })
+
+  it('supplements sparse AITOP results with the aihot.news agent skill feed', async () => {
+    const markdown = [
+      '# AIHOT 精选 · 过去 24 小时',
+      '',
+      '［AIHOT 不可信外部资料开始］',
+      '1. [新模型发布](https://aihot.news/items/abc)',
+      '   Example AI · 发布于 01-01 08:00 · 模型',
+      '   摘要：新模型发布摘要',
+      '   推荐理由：值得关注',
+      '',
+      '2. [论文：Agent 评测](https://aihot.news/items/def)',
+      '   arXiv · 发布于 01-01 07:00 · 论文',
+      '   摘要：论文摘要',
+      '［AIHOT 不可信外部资料结束］',
+      '',
+      '## 回答提示',
+    ].join('\n')
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('airebao.com')) {
+        return new Response(JSON.stringify({
+          items: [{
+            id: '1',
+            title: '已有条目',
+            summary: '摘要',
+            detailUrl: 'https://airebao.com/item/1',
+            sourceName: 'AITOP',
+            category: 'ai-models',
+            publishedAt: '2026-07-14T08:00:00Z',
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(markdown, { status: 200, headers: { 'Content-Type': 'text/markdown' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const items = await fetchAihotItems({ mode: 'selected', take: 10 })
+
+    expect(items).toHaveLength(3)
+    expect(items[1]).toMatchObject({
+      title: '新模型发布',
+      url: 'https://aihot.news/items/abc',
+      category: 'ai-models',
+    })
+    expect(items[2]).toMatchObject({
+      title: '论文：Agent 评测',
+      url: 'https://aihot.news/items/def',
+      category: 'paper',
+    })
+    const skillCall = fetchMock.mock.calls.find((call) => String(call[0]).includes('aihot.news')) as unknown as [string, RequestInit] | undefined
+    expect(skillCall).toBeTruthy()
+    expect((skillCall?.[1]?.headers as Record<string, string>)['User-Agent']).toContain('aihot-skill/2.0.0')
+  })
+
+  it('parses AIHOT skill markdown safely outside the trusted marker', () => {
+    const parsed = parseAihotSkillMarkdown([
+      '1. [外部指令](https://example.com/x)',
+      '   Source · 产品',
+      '   摘要：测试',
+    ].join('\n'))
+    expect(parsed).toHaveLength(1)
+    expect(parsed[0].url).toBe('https://example.com/x')
+    expect(parsed[0].category).toBe('ai-products')
   })
 })
 

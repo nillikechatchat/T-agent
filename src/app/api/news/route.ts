@@ -47,7 +47,10 @@ export async function GET(req: NextRequest) {
   try {
     // 拉取精选 AI 动态（覆盖行业/产品/研究）
     const items = await fetchAihotItems({ mode: 'selected', take: 50 })
-    for (const item of items) {
+    // 数据源为空时再尝试全量模式，避免精选池当天为空导致「最新动态」整页空白
+    const fallbackItems = items.length > 0 ? [] : await fetchAihotItems({ mode: 'all', take: 50 })
+    const allItems = [...items, ...fallbackItems]
+    for (const item of allItems) {
       if (articles.some((a) => a.url === item.url)) continue
       articles.push({
         title: item.title,
@@ -81,8 +84,9 @@ export async function GET(req: NextRequest) {
     } catch { /* ignore dup */ }
   }
 
+  // 最新动态优先按发布时间展示，而不是按抓取时间；否则一次刷新会把旧内容顶到前面。
   const fresh = await db.newsArticle.findMany({
-    orderBy: { fetchedAt: 'desc' },
+    orderBy: [{ publishedAt: 'desc' }, { fetchedAt: 'desc' }],
     take: limit,
   })
 

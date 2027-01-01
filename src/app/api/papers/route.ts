@@ -53,15 +53,21 @@ export async function GET(req: NextRequest) {
     const items = await fetchAihotItems({ mode: 'selected', category: 'paper', take: 30 })
     // 也拉取关键词搜索的论文相关内容
     const searchItems = await fetchAihotItems({ mode: 'selected', q: 'paper arxiv 论文', take: 20 })
+    // 精选/搜索都为空时退回全量模式，避免论文页无数据
+    const fallbackItems =
+      items.length === 0 && searchItems.length === 0
+        ? await fetchAihotItems({ mode: 'all', take: 50 })
+        : []
 
-    const allItems = [...items, ...searchItems]
+    const allItems = [...items, ...searchItems, ...fallbackItems]
     const seen = new Set<string>()
 
     for (const item of allItems) {
       if (seen.has(item.url)) continue
       seen.add(item.url)
       const category = item.category.toLowerCase()
-      if (category !== 'paper' && category !== 'research') continue
+      const looksLikePaper = /arxiv|论文|paper|research/i.test(`${item.title} ${item.snippet}`)
+      if (category !== 'paper' && category !== 'research' && !looksLikePaper) continue
 
       papers.push({
         title: item.title.replace(/^\[\d+\.\d+\]\s*/, ''),
@@ -90,7 +96,7 @@ export async function GET(req: NextRequest) {
   }
 
   const fresh = await db.paper.findMany({
-    orderBy: { fetchedAt: 'desc' },
+    orderBy: [{ publishedAt: 'desc' }, { fetchedAt: 'desc' }],
     take: limit,
   })
 
