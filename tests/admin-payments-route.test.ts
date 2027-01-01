@@ -4,6 +4,7 @@ import { NextRequest } from 'next/server'
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   listPaymentRecords: vi.fn(),
+  listPaymentChannels: vi.fn(),
   paymentRecordsToCsv: vi.fn(),
   updatePaymentRecordStatus: vi.fn(),
   readJsonBody: vi.fn(),
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
 vi.mock('@/lib/payments', () => ({
   listPaymentRecords: mocks.listPaymentRecords,
+  listPaymentChannels: mocks.listPaymentChannels,
   paymentRecordsToCsv: mocks.paymentRecordsToCsv,
   updatePaymentRecordStatus: mocks.updatePaymentRecordStatus,
 }))
@@ -38,6 +40,10 @@ describe('admin payments route', () => {
       { id: 'stripe:paid:1', provider: 'stripe', userId: 'u1', planId: 'pro', amount: 39, tradeNo: '1', status: 'paid', createdAt: '2026-12-30T00:00:00.000Z' },
       { id: 'alipay:paid:2', provider: 'alipay', userId: 'u2', planId: 'pro', amount: 49, tradeNo: '2', status: 'refunded', createdAt: '2026-12-29T00:00:00.000Z' },
     ])
+    mocks.listPaymentChannels.mockReturnValue([
+      { id: 'stripe', label: 'Stripe 订阅', enabled: true },
+      { id: 'alipay', label: '支付宝当面付', enabled: false },
+    ])
     mocks.updatePaymentRecordStatus.mockResolvedValue(null)
     mocks.readJsonBody.mockResolvedValue({ ok: true, body: {} })
     mocks.recordAudit.mockResolvedValue(undefined)
@@ -58,6 +64,10 @@ describe('admin payments route', () => {
     const data = await res.json()
     expect(data.summary).toEqual({ count: 2, totalAmount: 39 })
     expect(data.payments).toHaveLength(2)
+    expect(data.channels).toEqual([
+      { id: 'stripe', label: 'Stripe 订阅', enabled: true },
+      { id: 'alipay', label: '支付宝当面付', enabled: false },
+    ])
   })
 
   it('管理员按条件导出流水 CSV', async () => {

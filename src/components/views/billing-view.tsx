@@ -50,6 +50,12 @@ interface PaymentRecord {
   note?: string
 }
 
+interface PaymentChannel {
+  id: string
+  label: string
+  enabled: boolean
+}
+
 type PaymentStatus = 'paid' | 'refunded' | 'closed'
 
 const PROVIDER_LABEL: Record<string, string> = {
@@ -107,6 +113,7 @@ export function BillingView() {
   const isAdmin = currentUser?.role === 'admin'
   const [payments, setPayments] = useState<PaymentRecord[]>([])
   const [summary, setSummary] = useState({ count: 0, totalAmount: 0 })
+  const [channels, setChannels] = useState<PaymentChannel[]>([])
   const [draftFilters, setDraftFilters] = useState({ userId: '', status: 'all', provider: 'all' })
   const [filters, setFilters] = useState({ userId: '', status: 'all', provider: 'all' })
   const [loading, setLoading] = useState(true)
@@ -124,8 +131,10 @@ export function BillingView() {
       const data = await api<{
         payments: PaymentRecord[]
         summary?: { count?: number; totalAmount?: number }
+        channels?: PaymentChannel[]
       }>(`/api/admin/payments${buildQuery(filters, true)}`)
       setPayments(data.payments || [])
+      setChannels(data.channels || [])
       setSummary({
         count: Number(data.summary?.count ?? data.payments?.length ?? 0),
         totalAmount: Number(data.summary?.totalAmount ?? 0),
@@ -284,6 +293,33 @@ export function BillingView() {
           </CardContent>
         </Card>
       </div>
+
+      {channels.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/20 px-3 py-2.5">
+          <span className="mr-1 text-[11px] font-medium text-muted-foreground">支付渠道</span>
+          {channels.map((channel) => (
+            <Badge
+              key={channel.id}
+              variant="outline"
+              className={cn(
+                'gap-1.5 text-[10px]',
+                channel.enabled
+                  ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-zinc-500/20 bg-zinc-500/5 text-muted-foreground'
+              )}
+            >
+              <span
+                className={cn(
+                  'h-1.5 w-1.5 rounded-full',
+                  channel.enabled ? 'bg-emerald-500' : 'bg-zinc-400'
+                )}
+              />
+              {channel.label}
+              <span className="opacity-70">{channel.enabled ? '已启用' : '未配置'}</span>
+            </Badge>
+          ))}
+        </div>
+      )}
 
       <Card className="border-border/60">
         <CardHeader className="gap-3 border-b border-border/60 pb-4">

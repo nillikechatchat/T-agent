@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
-import { listPaymentRecords, updatePaymentRecordStatus, type PaymentRecordStatus } from '@/lib/payments'
+import {
+  listPaymentChannels,
+  listPaymentRecords,
+  updatePaymentRecordStatus,
+  type PaymentRecordStatus,
+} from '@/lib/payments'
 import { readJsonBody } from '@/lib/json-body'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
@@ -22,7 +27,11 @@ export async function GET(req: NextRequest) {
   }
   const payments = await listPaymentRecords(Number.isFinite(limit) ? limit : 50, filter)
   const total = payments.reduce((sum, record) => sum + (record.status === 'paid' ? record.amount : 0), 0)
-  return NextResponse.json({ payments, summary: { count: payments.length, totalAmount: Number(total.toFixed(2)) } })
+  return NextResponse.json({
+    payments,
+    summary: { count: payments.length, totalAmount: Number(total.toFixed(2)) },
+    channels: listPaymentChannels(),
+  })
 }
 
 // PATCH /api/admin/payments — 人工对账：标记订单为已支付/已退款/已关闭
