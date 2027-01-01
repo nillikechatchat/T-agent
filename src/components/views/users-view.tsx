@@ -59,6 +59,7 @@ import {
   CreditCard,
 } from 'lucide-react'
 import { InviteCodesPanel } from '@/components/views/invite-codes-panel'
+import { PromoCodesPanel } from '@/components/views/promo-codes-panel'
 
 interface PlanOption {
   id: string
@@ -384,6 +385,7 @@ export function UsersView() {
   return (
     <div className="space-y-4">
       {isAdmin && <InviteCodesPanel />}
+      {isAdmin && <PromoCodesPanel />}
 
       {/* 顶部工具栏 */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">

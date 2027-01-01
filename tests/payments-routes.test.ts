@@ -11,10 +11,12 @@ const mocks = vi.hoisted(() => ({
   recordStripePaymentFailure: vi.fn(),
   clearBillingAlerts: vi.fn(),
   findSubscriptionByStripeReference: vi.fn(),
+  applyPromoUsage: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
 vi.mock('@/lib/json-body', () => ({ readJsonBody: mocks.readJsonBody }))
+vi.mock('@/lib/promo-codes', () => ({ applyPromoUsage: mocks.applyPromoUsage }))
 vi.mock('@/lib/payments', () => ({
   getStripeClient: mocks.getStripeClient,
   isPaymentsEnabled: mocks.isPaymentsEnabled,
@@ -77,6 +79,7 @@ describe('Stripe webhook', () => {
     mocks.clearBillingAlerts.mockResolvedValue(0)
     mocks.findSubscriptionByStripeReference.mockResolvedValue(null)
     mocks.recordStripePaymentFailure.mockResolvedValue({})
+    mocks.applyPromoUsage.mockResolvedValue({ applied: true })
   })
 
   it('缺少签名返回 400', async () => {
@@ -149,6 +152,36 @@ describe('Stripe webhook', () => {
       userId: 'u1',
       status: 'canceled',
     }))
+  })
+
+  it('checkout.session.completed 核销优惠码但不阻断支付处理', async () => {
+    process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test'
+    mocks.getStripeClient.mockResolvedValue({
+      webhooks: {
+        constructEvent: vi.fn().mockReturnValue({
+          type: 'checkout.session.completed',
+          data: { object: {
+            client_reference_id: 'u1',
+            customer: 'cus_1',
+            subscription: 'sub_1',
+            metadata: { planId: 'pro', promoCode: 'launch20' },
+          } },
+        }),
+      },
+    })
+    mocks.applySubscriptionStatus.mockResolvedValue({ planId: 'pro', active: true })
+    mocks.recordStripePayment.mockResolvedValue(undefined)
+    const res = await webhookPost(postRequest('http://localhost/api/payments/stripe/webhook', { 'stripe-signature': 'sig' }))
+    expect(res.status).toBe(200)
+    expect(mocks.applyPromoUsage).toHaveBeenCalledWith({
+      code: 'launch20',
+      userId: 'u1',
+      planId: 'pro',
+    })
+
+    mocks.applyPromoUsage.mockRejectedValueOnce(new Error('db down'))
+    const stillOk = await webhookPost(postRequest('http://localhost/api/payments/stripe/webhook', { 'stripe-signature': 'sig' }))
+    expect(stillOk.status).toBe(200)
   })
 
   it('invoice.payment_failed 通过订阅引用定位用户并写入账单告警', async () => {

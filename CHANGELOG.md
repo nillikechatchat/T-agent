@@ -8,6 +8,8 @@
 
 ### 商业化与生产健壮性
 
+- **优惠码 / 促销折扣**：新增 `GET/POST/PATCH /api/admin/promos` 管理优惠码（百分比或固定金额、可选绑定套餐、次数上限、有效天数、备注、停用/恢复），用户可通过 `POST /api/billing/promo` 校验或兑换，`GET /api/billing/promo` 查看本人兑换记录；用户不可兑换自己创建的优惠码。百分比优惠码在 Stripe Checkout 中通过 `percent_off`、固定金额通过 `amount_off`（CNY）一次性 Coupon 原生生效，支付完成后由 Webhook 按 [用户, 优惠码] 幂等核销使用次数。
+- **优惠码运营入口**：用户管理页新增「优惠码管理」面板，支持发码、复制、停用/恢复与状态汇总；设置 → 套餐账单新增优惠码校验/兑换入口，Stripe 结算自动携带有效优惠码。
 - **Stripe 扣款失败恢复闭环**：`invoice.payment_failed` 自动写入账单告警，通知中心与 SSE 实时提示用户更新支付方式，套餐页展示失败金额与 Stripe 客户门户入口；续费成功、Checkout 完成或订阅恢复 active/trialing 后自动清理告警。Webhook 优先读取事件元数据，缺失时可按 Stripe 客户或订阅引用反查用户。
 - **欠费宽限期保护**：`past_due` / `unpaid` 订阅在周期结束及 `SUBSCRIPTION_GRACE_DAYS` 宽限期内保留付费套餐，不再因一次续费扣款失败立即降级；超期后由巡检统一回退默认套餐并标记 `expired`。
 - **管理员流水筛选与导出**：`GET /api/admin/payments` 支持 `userId` / `status` / `provider` 筛选；新增 `GET /api/admin/payments/export` 导出全站流水 CSV（同样支持筛选），设置页管理员流水区提供导出按钮。

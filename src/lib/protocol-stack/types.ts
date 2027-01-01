@@ -82,7 +82,7 @@ export const AUDIT_ACTIONS = [
   // 用户与权限管理
   'user.create', 'user.update', 'user.delete',
   // 计费与支付
-  'billing.plan_changed', 'billing.trial_started', 'billing.subscription_canceled', 'billing.subscription_reactivated', 'billing.portal_opened', 'payment.status_changed', 'invoice.requested', 'invoice.status_changed',
+  'billing.plan_changed', 'billing.trial_started', 'billing.subscription_canceled', 'billing.subscription_reactivated', 'billing.portal_opened', 'billing.promo_created', 'billing.promo_updated', 'billing.promo_redeemed', 'payment.status_changed', 'invoice.requested', 'invoice.status_changed',
   // 数据保护
   'backup.create', 'backup.restore', 'backup.delete', 'backup.download',
   // 系统

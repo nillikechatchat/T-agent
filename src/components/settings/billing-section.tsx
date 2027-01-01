@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, ArrowUpRight, Ban, CheckCircle2, Download, ExternalLink, FileText, RefreshCw, RotateCcw, Sparkles, Wallet } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, Ban, CheckCircle2, Download, ExternalLink, FileText, RefreshCw, RotateCcw, Sparkles, Tag, Wallet } from 'lucide-react'
 import { Receipt } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -104,6 +104,23 @@ interface BillingAlert {
   resolvedAt?: string
 }
 
+interface PromoRedemption {
+  code: string
+  userId: string
+  planId?: string
+  redeemedAt: string
+}
+
+interface PromoPreview {
+  promo: {
+    code: string
+    type: 'percent' | 'fixed'
+    value: number
+    planId?: string
+  }
+  discount: { discountCny: number; finalCny: number }
+}
+
 function formatLimit(value: number): string {
   if (value <= 0) return '不限'
   return value.toLocaleString()
@@ -114,6 +131,10 @@ export function BillingSection() {
   const [plans, setPlans] = useState<BillingPlan[]>([])
   const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null)
   const [billingAlerts, setBillingAlerts] = useState<BillingAlert[]>([])
+  const [promoCode, setPromoCode] = useState('')
+  const [promoPreview, setPromoPreview] = useState<PromoPreview | null>(null)
+  const [promoRedemptions, setPromoRedemptions] = useState<PromoRedemption[]>([])
+  const [promoBusy, setPromoBusy] = useState(false)
   const [paymentsEnabled, setPaymentsEnabled] = useState(false)
   const [canManageStripeBilling, setCanManageStripeBilling] = useState(false)
   const [alipayEnabled, setAlipayEnabled] = useState(false)
@@ -212,6 +233,15 @@ export function BillingSection() {
     }
   }, [])
 
+  const loadPromoRedemptions = useCallback(async () => {
+    try {
+      const data = await api<{ redemptions: PromoRedemption[] }>('/api/billing/promo')
+      setPromoRedemptions(data.redemptions || [])
+    } catch {
+      setPromoRedemptions([])
+    }
+  }, [])
+
   useEffect(() => {
     void load()
   }, [load])
@@ -227,6 +257,10 @@ export function BillingSection() {
   useEffect(() => {
     void loadMyInvoices()
   }, [loadMyInvoices])
+
+  useEffect(() => {
+    void loadPromoRedemptions()
+  }, [loadPromoRedemptions])
 
   useEffect(() => {
     const status = new URLSearchParams(window.location.search).get('billing')
@@ -251,7 +285,7 @@ export function BillingSection() {
     try {
       const data = await api<{ url?: string }>('/api/payments/stripe/checkout', {
         method: 'POST',
-        body: JSON.stringify({ planId }),
+        body: JSON.stringify({ planId, promoCode: promoPreview?.promo.code || undefined }),
       })
       if (data.url) window.location.assign(data.url)
     } catch (e) {
@@ -431,6 +465,47 @@ export function BillingSection() {
     }
   }
 
+  const checkPromo = async () => {
+    const code = promoCode.trim()
+    if (!code) return
+    setPromoBusy(true)
+    setError('')
+    try {
+      const data = await api<PromoPreview>('/api/billing/promo', {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      })
+      setPromoPreview(data)
+      toast.success(`优惠码 ${data.promo.code} 可用`)
+    } catch (e) {
+      setPromoPreview(null)
+      setError((e as Error).message || '优惠码校验失败')
+    } finally {
+      setPromoBusy(false)
+    }
+  }
+
+  const redeemPromo = async () => {
+    const code = promoCode.trim()
+    if (!code) return
+    setPromoBusy(true)
+    setError('')
+    try {
+      await api('/api/billing/promo', {
+        method: 'POST',
+        body: JSON.stringify({ code, redeem: true }),
+      })
+      toast.success(`优惠码 ${code.toUpperCase()} 已兑换`)
+      setPromoCode('')
+      setPromoPreview(null)
+      await loadPromoRedemptions()
+    } catch (e) {
+      setError((e as Error).message || '兑换优惠码失败')
+    } finally {
+      setPromoBusy(false)
+    }
+  }
+
   const openInvoiceDialog = (payment: PaymentRecord) => {
     setInvoicePayment(payment)
     setInvoiceForm({ titleType: 'personal', title: '', taxNo: '', email: '' })
@@ -531,6 +606,52 @@ export function BillingSection() {
             ))}
           </div>
         )}
+
+        <div className="rounded-xl border border-border/60 bg-muted/20 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-medium">
+              <Tag className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+              优惠码
+              {promoPreview && (
+                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  {promoPreview.promo.type === 'percent'
+                    ? `${promoPreview.promo.value}% OFF`
+                    : `¥${promoPreview.discount.discountCny.toFixed(2)} OFF`}
+                  {promoPreview.discount.finalCny > 0 ? ` · 实付 ¥${promoPreview.discount.finalCny.toFixed(2)}` : ''}
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] text-muted-foreground">
+              百分比与固定金额折扣均可在 Stripe 结算直接生效，每码限兑一次
+            </span>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Input
+              className="h-8 w-44 text-xs uppercase"
+              value={promoCode}
+              onChange={(event) => {
+                setPromoCode(event.target.value.toUpperCase())
+                setPromoPreview(null)
+              }}
+              placeholder="输入优惠码"
+            />
+            <Button size="sm" variant="outline" disabled={promoBusy || !promoCode.trim()} onClick={() => void checkPromo()}>
+              校验
+            </Button>
+            <Button size="sm" variant="outline" disabled={promoBusy || !promoCode.trim()} onClick={() => void redeemPromo()}>
+              兑换
+            </Button>
+          </div>
+          {promoRedemptions.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {promoRedemptions.slice(0, 6).map((item) => (
+                <span key={item.code} className="rounded bg-background px-2 py-0.5 text-[10px] text-muted-foreground">
+                  已兑换 {item.code}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
 
         {!error && summary && (
           <>

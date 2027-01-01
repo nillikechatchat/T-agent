@@ -8,6 +8,7 @@ import {
   recordStripePayment,
   recordStripePaymentFailure,
 } from '@/lib/payments'
+import { applyPromoUsage } from '@/lib/promo-codes'
 import { getBillingPlans } from '@/lib/billing'
 import { createNamedLogger } from '@/lib/logger'
 
@@ -135,6 +136,18 @@ export async function POST(req: NextRequest) {
             paymentIntentId: objectId(session.payment_intent),
           })
           await clearBillingAlerts(userId, session.subscription || undefined)
+          const promoCode = session.metadata?.promoCode
+          if (promoCode) {
+            try {
+              await applyPromoUsage({ code: promoCode, userId, planId })
+            } catch (error) {
+              logger.warn('优惠码核销失败', {
+                promoCode,
+                userId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+            }
+          }
         }
         break
       }
