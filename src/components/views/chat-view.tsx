@@ -42,6 +42,11 @@ import {
   restoreChatMessages,
   shouldShowResumableTask,
 } from '@/lib/chat-task-cache'
+import {
+  matchSlashCommands,
+  parseSlashCommand,
+  type SlashCommand,
+} from '@/lib/chat-slash-commands'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/feedback'
@@ -207,6 +212,12 @@ export function ChatView() {
   const [mentionable, setMentionable] = useState<Mentionable>({ workflows: [], agents: [] })
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
   const [mentionIndex, setMentionIndex] = useState(0)
+  const [slashCommandIndex, setSlashCommandIndex] = useState(0)
+  const [slashMenuDismissed, setSlashMenuDismissed] = useState(false)
+  const quickCommandRef = useRef<
+    ((cmd: string, overrideText?: string) => Promise<void>) | null
+  >(null)
+  const handleCreateTaskRef = useRef<((titleOverride?: string) => Promise<void>) | null>(null)
   const [deleting, setDeleting] = useState(false)
 
   // 文件上传 + 联网检索 + 快捷指令
@@ -710,6 +721,30 @@ export function ChatView() {
       return
     }
 
+    const slashCommand = parseSlashCommand(content)
+    if (!overrideConvId && slashCommand?.command.id === 'help') {
+      setInput('')
+      toast.info('可用斜杠指令', {
+        description: '输入 / 后可用方向键选择：搜索、总结、翻译、代码、分析、头脑风暴、建任务、做梦',
+      })
+      return
+    }
+    if (!overrideConvId && slashCommand?.command.id === 'new') {
+      clearChatDraft(draftKey)
+      setInput('')
+      handleNewConversation()
+      return
+    }
+    if (!overrideConvId && slashCommand?.command.kind === 'quick' && slashCommand.command.quickCommand) {
+      if (!slashCommand.args && slashCommand.command.id !== 'summarize' && slashCommand.command.id !== 'dream') {
+        toast.info(`请在 ${slashCommand.command.command} 后补充内容`)
+        return
+      }
+      setInput('')
+      await quickCommandRef.current?.(slashCommand.command.quickCommand, slashCommand.args)
+      return
+    }
+
     // 新对话首条消息惰性创建会话，避免进入聊天页就产生空会话
     let convId = overrideConvId ?? currentConv?.id ?? selectedConversationId
     if (!convId && !currentAgent) return
@@ -1074,10 +1109,19 @@ export function ChatView() {
     return [...wfs, ...ags]
   }, [mentionQuery, mentionable, groupMode, currentGroupConv])
 
+  const slashCommands = useMemo(() => {
+    if (groupMode || slashMenuDismissed) return []
+    return matchSlashCommands(input)
+  }, [groupMode, input, slashMenuDismissed])
+  const activeSlashIndex =
+    slashCommands.length === 0 ? 0 : slashCommandIndex % slashCommands.length
+
   // 处理输入变化，检测 @ 提及
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value
     setInput(val)
+    setSlashCommandIndex(0)
+    setSlashMenuDismissed(false)
     // 检测光标位置的 @ 引用
     const cursorPos = e.target.selectionStart
     const beforeCursor = val.slice(0, cursorPos)
@@ -1087,6 +1131,29 @@ export function ChatView() {
       setMentionIndex(0)
     } else {
       setMentionQuery(null)
+    }
+  }
+
+  const selectSlashCommand = (command: SlashCommand) => {
+    setSlashMenuDismissed(true)
+    setSlashCommandIndex(0)
+    if (command.kind === 'action') {
+      if (command.id === 'new') {
+        clearChatDraft(draftKey)
+        setInput('')
+        handleNewConversation()
+      } else if (command.id === 'help') {
+        toast.info('可用斜杠指令', {
+          description: '输入 / 后可用方向键选择：搜索、总结、翻译、代码、分析、头脑风暴、建任务、做梦',
+        })
+      }
+      return
+    }
+    if (command.quickCommand) {
+      const args = parseSlashCommand(input)?.args ?? ''
+      const text = command.id === 'summarize' || command.id === 'dream' ? args : input.replace(/^\/[^\s]*\s*/, '')
+      setInput('')
+      void quickCommandRef.current?.(command.quickCommand, text)
     }
   }
 
@@ -1111,6 +1178,31 @@ export function ChatView() {
 
   // 键盘事件
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashCommands.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setSlashCommandIndex((index) => (index + 1) % slashCommands.length)
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setSlashCommandIndex(
+          (index) => (index - 1 + slashCommands.length) % slashCommands.length
+        )
+        return
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault()
+        const selected = slashCommands[activeSlashIndex]
+        if (selected) selectSlashCommand(selected)
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setSlashMenuDismissed(true)
+        return
+      }
+    }
     // @ 提及导航
     if (mentionQuery && mentionCandidates.length > 0) {
       if (e.key === 'ArrowDown') {
@@ -1350,15 +1442,15 @@ export function ChatView() {
   }
 
   // 快捷指令
-  const handleQuickCommand = async (cmd: string) => {
-    const text = input.trim()
+  const handleQuickCommand = async (cmd: string, overrideText?: string) => {
+    const text = (overrideText ?? input).trim()
     // /建任务 直接创建任务
     if (cmd === 'task') {
       if (!text) { toast.info('请先输入任务标题'); return }
-      await handleCreateTask()
+      await handleCreateTaskRef.current?.(text)
       return
     }
-    if (!text && cmd !== 'summarize') {
+    if (!text && cmd !== 'summarize' && cmd !== 'dream') {
       toast.info('请先输入内容再使用快捷指令')
       return
     }
@@ -1397,6 +1489,9 @@ export function ChatView() {
       toast.error('指令执行失败', { description: (e as Error).message })
     }
   }
+  useEffect(() => {
+    quickCommandRef.current = handleQuickCommand
+  })
 
   // 加载群聊会话列表
   const loadGroupConversations = useCallback(async () => {
@@ -1780,7 +1875,7 @@ export function ChatView() {
   }
 
   // 从对话创建任务
-  const handleCreateTask = async () => {
+  const handleCreateTask = async (titleOverride?: string) => {
     if (!currentAgent || !currentConv) return
     // 取最后几条消息作为上下文
     const recentMsgs = messages.slice(-4).map(m => `${m.role}: ${m.content.slice(0, 200)}`).join('\n')
@@ -1789,7 +1884,7 @@ export function ChatView() {
         method: 'POST',
         body: JSON.stringify({
           agentId: currentAgent.id,
-          title: input.trim() || `基于对话：${currentConv.title}`,
+          title: (titleOverride ?? input).trim() || `基于对话：${currentConv.title}`,
           description: `从对话「${currentConv.title}」创建\n\n对话上下文：\n${recentMsgs}`,
           priority: 'medium',
         }),
@@ -1800,6 +1895,9 @@ export function ChatView() {
       toast.error('创建任务失败', { description: (e as Error).message })
     }
   }
+  useEffect(() => {
+    handleCreateTaskRef.current = handleCreateTask
+  })
 
   // ---------- 加载中 ----------
   if (loadingAgents) {
@@ -2108,6 +2206,9 @@ export function ChatView() {
           mentionCandidates={mentionCandidates}
           mentionIndex={mentionIndex}
           onInsertMention={insertMention}
+          slashCommands={slashCommands}
+          slashCommandIndex={activeSlashIndex}
+          onSelectSlashCommand={selectSlashCommand}
           uploadedFile={uploadedFile}
           onFileUpload={handleFileUpload}
           onClearUploadedFile={() => setUploadedFile(null)}

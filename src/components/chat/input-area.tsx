@@ -3,6 +3,7 @@
 import { ChatInput } from '@/components/chat/chat-input'
 import type { Agent, GroupConversation, MentionCandidate, UploadedFile } from '@/components/chat/types'
 import type { ChatExecutionPreferences } from '@/lib/chat-execution-policy'
+import type { SlashCommand } from '@/lib/chat-slash-commands'
 
 export interface InputAreaProps {
   groupMode: boolean
@@ -25,6 +26,9 @@ export interface InputAreaProps {
   onFileUpload: (e: React.ChangeEvent<HTMLInputElement>) => void
   onClearUploadedFile: () => void
   onQuickCommand: (prompt: string) => void
+  slashCommands: SlashCommand[]
+  slashCommandIndex: number
+  onSelectSlashCommand: (command: SlashCommand) => void
   currentAgent: Agent | null
   currentGroupConv: GroupConversation | null
   executionPolicy: ChatExecutionPreferences
@@ -52,6 +56,9 @@ export function InputArea({
   onFileUpload,
   onClearUploadedFile,
   onQuickCommand,
+  slashCommands,
+  slashCommandIndex,
+  onSelectSlashCommand,
   currentAgent,
   currentGroupConv,
   executionPolicy,
@@ -79,6 +86,9 @@ export function InputArea({
       onFileUpload={onFileUpload}
       onClearUploadedFile={onClearUploadedFile}
       onQuickCommand={onQuickCommand}
+      slashCommands={slashCommands}
+      slashCommandIndex={slashCommandIndex}
+      onSelectSlashCommand={onSelectSlashCommand}
       currentAgent={currentAgent}
       currentGroupConv={currentGroupConv}
       executionPolicy={executionPolicy}

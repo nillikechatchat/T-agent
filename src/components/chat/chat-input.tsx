@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ChatExecutionSettings } from '@/components/chat/execution-settings'
 import { UpgradeHintBanner } from '@/components/chat/upgrade-hint-banner'
 import type { ChatExecutionPreferences } from '@/lib/chat-execution-policy'
+import type { SlashCommand } from '@/lib/chat-slash-commands'
 import {
   Search,
   Hash,
@@ -50,6 +51,9 @@ export interface ChatInputProps {
   onClearUploadedFile: () => void
   // 快捷指令（仅单聊）
   onQuickCommand: (cmd: string) => void
+  slashCommands: SlashCommand[]
+  slashCommandIndex: number
+  onSelectSlashCommand: (command: SlashCommand) => void
   // 上下文（用于 placeholder / 发送按钮 disabled 判断）
   currentAgent: Agent | null
   currentGroupConv: GroupConversation | null
@@ -77,6 +81,9 @@ export function ChatInput({
   onFileUpload,
   onClearUploadedFile,
   onQuickCommand,
+  slashCommands,
+  slashCommandIndex,
+  onSelectSlashCommand,
   currentAgent,
   currentGroupConv,
   executionPolicy,
@@ -176,6 +183,48 @@ export function ChatInput({
         )}
 
         <div className="relative">
+          {slashCommands.length > 0 && (
+            <div
+              id="chat-slash-command-menu"
+              role="listbox"
+              aria-label="斜杠指令"
+              className="absolute bottom-full left-0 right-0 z-30 mb-2 max-h-72 overflow-y-auto rounded-2xl border border-border bg-popover py-1 shadow-xl scrollbar-thin"
+            >
+              <div className="flex items-center justify-between border-b border-border bg-muted/30 px-3 py-1.5 text-[10px] text-muted-foreground">
+                <span>斜杠指令 · ↑↓ 选择 · Enter 确认 · Esc 关闭</span>
+                <span>{slashCommands.length} 项</span>
+              </div>
+              {slashCommands.map((command, index) => (
+                <button
+                  key={command.id}
+                  type="button"
+                  role="option"
+                  aria-selected={index === slashCommandIndex}
+                  onMouseDown={(event) => {
+                    event.preventDefault()
+                    onSelectSlashCommand(command)
+                  }}
+                  className={cn(
+                    'flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors',
+                    index === slashCommandIndex ? 'bg-emerald-500/10' : 'hover:bg-muted/60'
+                  )}
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500/15 to-cyan-500/10 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    /
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="font-mono text-xs font-medium">{command.command}</span>
+                      <span className="text-[10px] text-muted-foreground">{command.label}</span>
+                    </span>
+                    <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+                      {command.description}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div className="absolute bottom-full left-0 right-0 z-20 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-border bg-popover py-1 shadow-xl scrollbar-thin">
               <div className="border-b border-border bg-muted/30 px-3 py-1.5 text-[10px] text-muted-foreground">
@@ -281,6 +330,8 @@ export function ChatInput({
                 'min-h-[52px] resize-none border-0 bg-transparent px-4 pb-1 pt-3 text-sm shadow-none focus-visible:ring-0',
                 mobileFullscreen ? 'max-h-none flex-1' : 'max-h-44'
               )}
+              aria-expanded={slashCommands.length > 0}
+              aria-controls={slashCommands.length > 0 ? 'chat-slash-command-menu' : undefined}
             />
 
             <div className="flex items-center gap-0.5 px-2 pb-1.5">
