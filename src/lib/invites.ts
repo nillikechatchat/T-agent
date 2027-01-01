@@ -117,28 +117,41 @@ export async function listInviteCodes(createdBy?: string): Promise<InviteCodeRec
   return records
 }
 
+function isConditionalUpdateConflict(error: unknown): boolean {
+  const code = (error as { code?: unknown })?.code
+  return code === 'P2025' || code === 'P2002' || code === 'P2034'
+}
+
 export async function consumeInviteCode(
   code: string,
   now: Date = new Date()
 ): Promise<{ ok: true; record: InviteCodeRecord } | { ok: false; reason: string }> {
   const normalized = normalizeInviteCode(code)
   const key = invitePrefKey(normalized)
-  const row = await db.setting.findUnique({ where: { key } })
-  if (!row) return { ok: false, reason: '邀请码不存在' }
-  const record = parseInviteValue(normalized, row.value)
-  if (!record) return { ok: false, reason: '邀请码数据无效' }
-  const usable = isInviteUsable(record, now)
-  if (!usable.ok) return { ok: false, reason: usable.reason || '邀请码不可用' }
-  const next: InviteCodeRecord = {
-    ...record,
-    usedCount: record.usedCount + 1,
-    lastUsedAt: now.toISOString(),
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const row = await db.setting.findUnique({ where: { key } })
+    if (!row) return { ok: false, reason: '邀请码不存在' }
+    const record = parseInviteValue(normalized, row.value)
+    if (!record) return { ok: false, reason: '邀请码数据无效' }
+    const usable = isInviteUsable(record, now)
+    if (!usable.ok) return { ok: false, reason: usable.reason || '邀请码不可用' }
+    const next: InviteCodeRecord = {
+      ...record,
+      usedCount: record.usedCount + 1,
+      lastUsedAt: now.toISOString(),
+    }
+    try {
+      await db.setting.update({
+        where: { key, value: row.value },
+        data: { value: JSON.stringify(next) },
+      })
+      return { ok: true, record: next }
+    } catch (error) {
+      if (isConditionalUpdateConflict(error)) continue
+      return { ok: false, reason: '邀请码校验失败，请稍后重试' }
+    }
   }
-  await db.setting.update({
-    where: { key },
-    data: { value: JSON.stringify(next) },
-  })
-  return { ok: true, record: next }
+  return { ok: false, reason: '邀请码正在被使用，请稍后重试' }
 }
 
 export async function setInviteCodeDisabled(

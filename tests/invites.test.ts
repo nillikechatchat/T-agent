@@ -98,14 +98,40 @@ describe('invite persistence', () => {
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.record.usedCount).toBe(1)
     expect(mocks.update).toHaveBeenCalledWith({
-      where: { key: 'invite:ABCD2345' },
+      where: {
+        key: 'invite:ABCD2345',
+        value: JSON.stringify(record),
+      },
       data: {
         value: expect.stringContaining('"usedCount":1'),
       },
     })
   })
 
+  it('消费冲突时重读最新次数，不超发邀请码', async () => {
+    mocks.findUnique.mockReset()
+    mocks.update.mockReset()
+    const raw = JSON.stringify(record)
+    const consumed = JSON.stringify({ ...record, usedCount: 1 })
+    const exhausted = JSON.stringify({ ...record, usedCount: 2 })
+    mocks.findUnique
+      .mockResolvedValueOnce({ value: raw })
+      .mockResolvedValueOnce({ value: exhausted })
+      .mockResolvedValueOnce({ value: exhausted })
+    mocks.update.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('concurrent update'), { code: 'P2025' })
+    })
+    const result = await consumeInviteCode('abcd2345')
+    expect(mocks.update).toHaveBeenCalledTimes(1)
+    expect(mocks.findUnique).toHaveBeenCalledTimes(2)
+    expect(result).toEqual({
+      ok: false,
+      reason: '邀请码已用完',
+    })
+  })
+
   it('不存在的邀请码被拒绝', async () => {
+    mocks.findUnique.mockReset()
     mocks.findUnique.mockResolvedValue(null)
     const result = await consumeInviteCode('NOPE')
     expect(result).toEqual({ ok: false, reason: '邀请码不存在' })
