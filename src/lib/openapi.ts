@@ -448,6 +448,44 @@ export const openapiSpec = {
         },
       },
     },
+    '/conversations/{id}/export': {
+      get: {
+        tags: ['对话'],
+        summary: '导出会话 Markdown',
+        description: '导出当前用户有权访问的单智能体会话，返回 text/markdown 附件。',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': {
+            description: 'Markdown 会话文件',
+            content: { 'text/markdown': { schema: { type: 'string' } } },
+          },
+          '403': { description: '无权访问该会话' },
+          '404': { description: '会话不存在' },
+        },
+      },
+    },
+    '/group-chat/{id}/export': {
+      get: {
+        tags: ['对话'],
+        summary: '导出群聊 Markdown',
+        description: '导出当前用户有权访问的多智能体群聊，返回 text/markdown 附件。',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': {
+            description: 'Markdown 群聊文件',
+            content: { 'text/markdown': { schema: { type: 'string' } } },
+          },
+          '403': { description: '无权访问该群聊' },
+          '404': { description: '群聊不存在' },
+        },
+      },
+    },
     '/conversations/{id}/messages/stream': {
       post: {
         tags: ['对话'],

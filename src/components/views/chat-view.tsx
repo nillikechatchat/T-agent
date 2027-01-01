@@ -48,6 +48,7 @@ import {
   CheckSquare,
   FolderOpen,
   MessageSquare,
+  Download,
   Settings,
   MoreHorizontal,
   Sparkles,
@@ -1072,6 +1073,61 @@ export function ChatView() {
     []
   )
 
+  const downloadConversationExport = useCallback(async (url: string, fallbackName: string) => {
+    const res = await apiFetch(url)
+    if (!res.ok) {
+      const body = await res.json().catch(() => null) as { error?: string } | null
+      throw new Error(body?.error || `导出失败 (${res.status})`)
+    }
+    const contentDisposition = res.headers.get('Content-Disposition') || ''
+    const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i)
+    const plainMatch = contentDisposition.match(/filename="?([^";]+)"?/i)
+    const filename = utf8Match
+      ? decodeURIComponent(utf8Match[1])
+      : plainMatch?.[1] || fallbackName
+    const blob = await res.blob()
+    const objectUrl = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = objectUrl
+    anchor.download = filename
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    URL.revokeObjectURL(objectUrl)
+  }, [])
+
+  const handleExportCurrentConversation = useCallback(async () => {
+    if (!currentConv) {
+      toast.info('请先选择一个会话')
+      return
+    }
+    try {
+      await downloadConversationExport(
+        `/api/conversations/${currentConv.id}/export`,
+        'conversation.md'
+      )
+      toast.success('会话已导出为 Markdown')
+    } catch (e) {
+      toast.error('导出失败', { description: (e as Error).message })
+    }
+  }, [currentConv, downloadConversationExport])
+
+  const handleExportGroupConversation = useCallback(async () => {
+    if (!currentGroupConv) {
+      toast.info('请先选择一个群聊')
+      return
+    }
+    try {
+      await downloadConversationExport(
+        `/api/group-chat/${currentGroupConv.id}/export`,
+        'group-chat.md'
+      )
+      toast.success('群聊已导出为 Markdown')
+    } catch (e) {
+      toast.error('导出失败', { description: (e as Error).message })
+    }
+  }, [currentGroupConv, downloadConversationExport])
+
   // 清空当前对话输入
   const handleClearInput = () => setInput('')
 
@@ -1710,6 +1766,13 @@ export function ChatView() {
                         <Settings className="mr-2 h-3.5 w-3.5" />
                         管理群聊
                       </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={!currentGroupConv}
+                        onClick={() => void handleExportGroupConversation()}
+                      >
+                        <Download className="mr-2 h-3.5 w-3.5" />
+                        导出群聊 Markdown
+                      </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onClick={() => changeMode(false)}>
                         <MessageSquare className="mr-2 h-3.5 w-3.5" />
@@ -1732,6 +1795,13 @@ export function ChatView() {
                       >
                         <CheckSquare className="mr-2 h-3.5 w-3.5" />
                         从对话创建任务
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={!currentConv}
+                        onClick={() => void handleExportCurrentConversation()}
+                      >
+                        <Download className="mr-2 h-3.5 w-3.5" />
+                        导出会话 Markdown
                       </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => setView('workspace')}>
                         <FolderOpen className="mr-2 h-3.5 w-3.5" />
