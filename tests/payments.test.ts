@@ -252,7 +252,7 @@ describe('payments helpers', () => {
     expect(mocks.setUserPlan).not.toHaveBeenCalled()
   })
 
-  it('订阅到期前 7 天内生成提醒，过期或超出窗口不提醒', async () => {
+  it('订阅与试用到期前 7 天内生成提醒，过期或超出窗口不提醒', async () => {
     const now = new Date('2027-01-01T00:00:00.000Z')
     mocks.settingFindMany.mockResolvedValue([
       {
@@ -270,7 +270,7 @@ describe('payments helpers', () => {
           userId: 'u2',
           planId: 'pro',
           status: 'trialing',
-          currentPeriodEnd: '2027-02-01T00:00:00.000Z',
+          currentPeriodEnd: '2027-01-03T00:00:00.000Z',
         }),
       },
       {
@@ -293,13 +293,21 @@ describe('payments helpers', () => {
       },
     ])
     const reminders = await listSubscriptionReminders(now, 7)
-    expect(reminders).toHaveLength(1)
-    expect(reminders[0]).toMatchObject({
+    expect(reminders).toHaveLength(2)
+    expect(reminders.find((item) => item.userId === 'u1')).toMatchObject({
       id: 'subscription-reminder-u1-2027-01-04',
       userId: 'u1',
       planId: 'pro',
+      status: 'active',
+      isTrial: false,
       daysLeft: 3,
       currentPeriodEnd: '2027-01-04T00:00:00.000Z',
+    })
+    expect(reminders.find((item) => item.userId === 'u2')).toMatchObject({
+      userId: 'u2',
+      status: 'trialing',
+      isTrial: true,
+      daysLeft: 2,
     })
   })
 

@@ -20,6 +20,7 @@ describe('notification isolation', () => {
     vi.mocked(db.agent.count).mockResolvedValue(0)
     vi.mocked(db.task.count).mockResolvedValue(0)
     vi.mocked(db.agentRun.count).mockResolvedValue(0)
+    vi.mocked(db.taskLoop.findFirst).mockResolvedValue(null)
   })
 
   it('requires a session and scopes every aggregate to the user agents', async () => {
@@ -53,5 +54,31 @@ describe('notification isolation', () => {
 
     vi.mocked(db.setting.findUnique).mockResolvedValue({ value: 'not-json' } as never)
     await expect(getDismissedNotifications('user-1')).resolves.toEqual([])
+  })
+
+  it('surfaces quota-paused loops as plan recovery actions', async () => {
+    vi.mocked(db.taskLoop.findFirst).mockResolvedValue({
+      id: 'loop-1',
+      initialInput: '整理本周销售线索并推进重点客户跟进',
+      updatedAt: new Date('2027-01-01T00:00:00.000Z'),
+    } as never)
+
+    const response = await GET(new NextRequest('http://localhost/api/notifications'))
+    expect(response.status).toBe(200)
+    const body = await response.json()
+
+    expect(db.taskLoop.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        createdBy: 'user-1',
+        status: 'paused',
+        result: { contains: '[配额不足' },
+      }),
+    }))
+    expect(body.notifications).toContainEqual(expect.objectContaining({
+      id: 'quota-paused-loop-1',
+      type: 'billing',
+      title: '任务已因额度不足暂停',
+      actionView: 'plans',
+    }))
   })
 })

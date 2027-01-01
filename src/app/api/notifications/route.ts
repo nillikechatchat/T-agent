@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
   const agentFilter = notificationAgentFilter(session.role, session.userId)
 
-  const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, preferences, reminders, quotaCheck] = await Promise.all([
+  const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, preferences, reminders, quotaCheck, quotaPausedLoop] = await Promise.all([
     db.task.findMany({
       where: { updatedAt: { gte: dayAgo }, ...agentFilter },
       orderBy: { updatedAt: 'desc' },
@@ -41,6 +41,15 @@ export async function GET(req: NextRequest) {
     getNotificationPreferences(),
     listSubscriptionReminders(now),
     checkUsageQuota(session.userId, session.role, now).catch(() => null),
+    db.taskLoop.findFirst({
+      where: {
+        createdBy: session.userId,
+        status: 'paused',
+        result: { contains: '[配额不足' },
+      },
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, initialInput: true, updatedAt: true },
+    }).catch(() => null),
   ])
 
   // 组装统一通知列表
@@ -54,7 +63,7 @@ export async function GET(req: NextRequest) {
     agentType?: string
     agentId?: string
     severity: 'info' | 'success' | 'warning' | 'error'
-    actionView?: 'tasks' | 'chat' | 'agents' | 'analytics' | 'settings'
+    actionView?: 'tasks' | 'chat' | 'agents' | 'analytics' | 'settings' | 'plans'
     actionId?: string
   }
 
@@ -130,11 +139,15 @@ export async function GET(req: NextRequest) {
     notifications.push({
       id: reminder.id,
       type: 'billing',
-      title: `套餐即将到期 · ${planName}`,
-      desc: `还有 ${reminder.daysLeft} 天到期（${reminder.currentPeriodEnd.slice(0, 10)}）`,
+      title: reminder.isTrial
+        ? `免费试用即将结束 · ${planName}`
+        : `套餐即将到期 · ${planName}`,
+      desc: reminder.isTrial
+        ? `试用还剩 ${reminder.daysLeft} 天，结束后将自动回到默认套餐`
+        : `还有 ${reminder.daysLeft} 天到期（${reminder.currentPeriodEnd.slice(0, 10)}）`,
       time: now.toISOString(),
       severity: 'warning',
-      actionView: 'settings',
+      actionView: 'plans',
     })
   }
 
@@ -147,9 +160,26 @@ export async function GET(req: NextRequest) {
         desc: warning.desc,
         time: now.toISOString(),
         severity: warning.severity,
-        actionView: 'settings',
+        actionView: 'plans',
       })
     }
+  }
+
+  if (quotaPausedLoop) {
+    const snippet = quotaPausedLoop.initialInput.replace(/\s+/g, ' ').trim().slice(0, 48)
+    const desc = snippet
+      ? `「${snippet}${quotaPausedLoop.initialInput.length > 48 ? '…' : ''}」已暂停，升级套餐或等待额度重置后可在任务页恢复`
+      : '任务循环已暂停，升级套餐或等待额度重置后可在任务页恢复'
+    notifications.push({
+      id: `quota-paused-${quotaPausedLoop.id}`,
+      type: 'billing',
+      title: '任务已因额度不足暂停',
+      desc,
+      time: quotaPausedLoop.updatedAt.toISOString(),
+      severity: 'warning',
+      actionView: 'plans',
+      actionId: quotaPausedLoop.id,
+    })
   }
 
   // 按时间倒序

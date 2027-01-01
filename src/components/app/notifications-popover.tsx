@@ -5,7 +5,6 @@ import { useAppStore, ViewKey } from '@/lib/store'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import {
@@ -28,6 +27,7 @@ import {
   X,
   Search,
   CreditCard,
+  ArrowUpRight,
 } from 'lucide-react'
 
 interface Notification {
@@ -428,6 +428,12 @@ export function NotificationsPopover() {
                             <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
                               <Bot className="h-2.5 w-2.5" />
                               {n.agentName}
+                            </span>
+                          )}
+                          {n.actionView === 'plans' && (
+                            <span className="ml-auto flex items-center gap-0.5 rounded-full bg-violet-500/10 px-1.5 py-0.5 text-[9px] font-medium text-violet-600 dark:text-violet-300">
+                              查看套餐
+                              <ArrowUpRight className="h-2.5 w-2.5" />
                             </span>
                           )}
                         </div>
