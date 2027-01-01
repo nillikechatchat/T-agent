@@ -14,18 +14,29 @@ export async function GET(req: NextRequest) {
   const success = url.searchParams.get('success')
   const q = url.searchParams.get('q')?.trim()
   const range = url.searchParams.get('range') // today / 7d / 30d / all
-  const limit = Math.min(parseInt(url.searchParams.get('limit') || '20'), 50)
+  const parsedLimit = parseInt(url.searchParams.get('limit') || '20', 10)
+  const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(1, parsedLimit), 50) : 20
 
-  const where: Record<string, unknown> = session.role === 'admin' ? {} : { createdBy: session.userId }
+  const ownership = session.role === 'admin' ? {} : { createdBy: session.userId }
+  const where: Record<string, unknown> = { ...ownership }
   if (workflowId) where.workflowId = workflowId
   if (success === 'true') where.success = true
   if (success === 'false') where.success = false
   if (q) {
-    where.OR = [
-      { workflowName: { contains: q } },
-      { input: { contains: q } },
-      { finalOutput: { contains: q } },
-    ]
+    const keyword = q.slice(0, 100)
+    const keywordFilter = {
+      OR: [
+        { workflowName: { contains: keyword } },
+        { input: { contains: keyword } },
+        { finalOutput: { contains: keyword } },
+      ],
+    }
+    if (session.role === 'admin') {
+      where.OR = keywordFilter.OR
+    } else {
+      delete where.createdBy
+      where.AND = [ownership, keywordFilter]
+    }
   }
   if (range && range !== 'all') {
     const now = Date.now()
