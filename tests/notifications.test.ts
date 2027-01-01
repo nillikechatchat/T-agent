@@ -117,6 +117,31 @@ describe('notification isolation', () => {
     expect(body.notifications.filter((item: { id: string }) => item.id.startsWith('trial-conversion-u2'))).toHaveLength(0)
   })
 
+  it('distinguishes subscriptions whose auto-renew was turned off', async () => {
+    vi.mocked(db.setting.findMany).mockResolvedValue([
+      {
+        key: 'subscription:user-1',
+        value: JSON.stringify({
+          userId: 'user-1',
+          planId: 'pro',
+          status: 'active',
+          cancelAtPeriodEnd: true,
+          currentPeriodEnd: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+        }),
+      },
+    ] as never)
+
+    const response = await GET(new NextRequest('http://localhost/api/notifications'))
+    expect(response.status).toBe(200)
+    const body = await response.json()
+
+    expect(body.notifications).toContainEqual(expect.objectContaining({
+      type: 'billing',
+      title: '订阅即将到期且不会自动续费 · pro',
+      actionView: 'plans',
+    }))
+  })
+
   it('surfaces Stripe payment failure alerts with a plan recovery action', async () => {
     vi.mocked(db.setting.findMany).mockResolvedValue([
       {

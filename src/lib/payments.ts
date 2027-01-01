@@ -329,6 +329,7 @@ export interface SubscriptionReminder {
   planId: string
   status: 'active' | 'trialing'
   isTrial: boolean
+  cancelAtPeriodEnd: boolean
   daysLeft: number
   currentPeriodEnd: string
 }
@@ -1145,6 +1146,7 @@ export async function listSubscriptionReminders(
       planId: record.planId,
       status: record.status,
       isTrial: record.status === 'trialing',
+      cancelAtPeriodEnd: record.cancelAtPeriodEnd === true,
       daysLeft: Math.max(0, Math.ceil(diff / (24 * 60 * 60 * 1000))),
       currentPeriodEnd: record.currentPeriodEnd,
     })

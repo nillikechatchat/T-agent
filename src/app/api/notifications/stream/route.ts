@@ -180,8 +180,12 @@ export async function GET(req: NextRequest) {
             notifications.push({
               id: reminder.id,
               type: 'billing',
-              title: `套餐即将到期 · ${planName}`,
-              desc: `还有 ${reminder.daysLeft} 天到期（${reminder.currentPeriodEnd.slice(0, 10)}）`,
+              title: reminder.cancelAtPeriodEnd
+                ? `订阅即将到期且不会自动续费 · ${planName}`
+                : `套餐即将到期 · ${planName}`,
+              desc: reminder.cancelAtPeriodEnd
+                ? `自动续费已关闭，还有 ${reminder.daysLeft} 天到期（${reminder.currentPeriodEnd.slice(0, 10)}），如需继续使用可恢复续费`
+                : `还有 ${reminder.daysLeft} 天到期（${reminder.currentPeriodEnd.slice(0, 10)}）`,
               time: now.toISOString(),
               severity: 'warning',
               actionView: 'plans',

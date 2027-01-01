@@ -79,13 +79,19 @@ export async function notifyBillingLifecyclePushes(
     for (const reminder of reminders) {
       if (reminder.isTrial) continue
       const periodDay = reminder.currentPeriodEnd.slice(0, 10)
-      await dispatch(reminder.userId, `renewal:${reminder.userId}:${periodDay}`, {
-        reason: 'subscription_renewal',
-        planId: reminder.planId,
-        planName: planNames.get(reminder.planId) ?? reminder.planId,
-        daysLeft: reminder.daysLeft,
-        currentPeriodEnd: reminder.currentPeriodEnd,
-      })
+      const canceling = reminder.cancelAtPeriodEnd === true
+      await dispatch(
+        reminder.userId,
+        `renewal:${reminder.userId}:${periodDay}:${canceling ? 'canceling' : 'active'}`,
+        {
+          reason: canceling ? 'subscription_canceling' : 'subscription_renewal',
+          planId: reminder.planId,
+          planName: planNames.get(reminder.planId) ?? reminder.planId,
+          daysLeft: reminder.daysLeft,
+          currentPeriodEnd: reminder.currentPeriodEnd,
+          cancelAtPeriodEnd: canceling,
+        }
+      )
     }
 
     for (const alert of trialAlerts) {

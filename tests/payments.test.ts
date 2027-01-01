@@ -455,6 +455,33 @@ describe('payments helpers', () => {
     expect(reminders[0].userId).toBe('u1')
   })
 
+  it('周期末取消的订阅提醒会标记 cancelAtPeriodEnd', async () => {
+    mocks.settingFindMany.mockResolvedValue([
+      {
+        key: 'subscription:u1',
+        value: JSON.stringify({
+          userId: 'u1',
+          planId: 'pro',
+          status: 'active',
+          cancelAtPeriodEnd: true,
+          currentPeriodEnd: '2027-01-03T00:00:00.000Z',
+        }),
+      },
+      {
+        key: 'subscription:u2',
+        value: JSON.stringify({
+          userId: 'u2',
+          planId: 'pro',
+          status: 'active',
+          currentPeriodEnd: '2027-01-03T00:00:00.000Z',
+        }),
+      },
+    ])
+    const reminders = await listSubscriptionReminders(new Date('2027-01-01T00:00:00.000Z'), 7)
+    expect(reminders.find((item) => item.userId === 'u1')).toMatchObject({ cancelAtPeriodEnd: true })
+    expect(reminders.find((item) => item.userId === 'u2')).toMatchObject({ cancelAtPeriodEnd: false })
+  })
+
   it('试用结束前与刚结束时生成转化提醒', async () => {
     mocks.settingFindMany.mockResolvedValue([
       {

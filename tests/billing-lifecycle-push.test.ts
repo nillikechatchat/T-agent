@@ -102,12 +102,13 @@ describe('billing lifecycle push', () => {
     const calls = mocks.dispatchUserPush.mock.calls
     expect(calls[0][0]).toBe('u1')
     expect(calls[0][1]).toBe('billing_reminder')
-    expect(calls[0][2]).toBe('renewal:u1:2027-01-01')
+    expect(calls[0][2]).toBe('renewal:u1:2027-01-01:active')
     expect(calls[0][3]).toEqual(expect.objectContaining({
       kind: 'billing_reminder',
       reason: 'subscription_renewal',
       planName: '专业版',
       daysLeft: 2,
+      cancelAtPeriodEnd: false,
     }))
     expect(calls[0][4]).toBe(NOW)
 
@@ -161,6 +162,33 @@ describe('billing lifecycle push', () => {
 
     expect(result).toEqual({ scanned: 0, attempted: 0, delivered: 0, failed: 0, skipped: 0 })
     expect(mocks.dispatchUserPush).not.toHaveBeenCalled()
+  })
+
+  it('uses a distinct dedupe key and reason when auto-renew is turned off', async () => {
+    mocks.listSubscriptionReminders.mockResolvedValue([
+      {
+        id: 'reminder-canceling',
+        userId: 'u1',
+        planId: 'pro',
+        status: 'active',
+        isTrial: false,
+        cancelAtPeriodEnd: true,
+        daysLeft: 2,
+        currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+      },
+    ])
+
+    const result = await notifyBillingLifecyclePushes(NOW)
+
+    expect(result).toEqual({ scanned: 1, attempted: 1, delivered: 1, failed: 0, skipped: 0 })
+    const [userId, event, dedupeKey, payload] = mocks.dispatchUserPush.mock.calls[0]
+    expect(userId).toBe('u1')
+    expect(event).toBe('billing_reminder')
+    expect(dedupeKey).toBe('renewal:u1:2027-01-01:canceling')
+    expect(payload).toEqual(expect.objectContaining({
+      reason: 'subscription_canceling',
+      cancelAtPeriodEnd: true,
+    }))
   })
 
   it('returns empty result when scanning throws', async () => {
