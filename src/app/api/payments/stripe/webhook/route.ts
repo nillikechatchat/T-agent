@@ -7,6 +7,7 @@ import {
   isPaymentsEnabled,
   recordStripePayment,
   recordStripePaymentFailure,
+  getSubscription,
 } from '@/lib/payments'
 import { applyPromoUsage } from '@/lib/promo-codes'
 import { recordFunnelEvent } from '@/lib/funnel-events'
@@ -119,24 +120,38 @@ export async function POST(req: NextRequest) {
         const userId = session.metadata?.userId || session.client_reference_id || ''
         const planId = session.metadata?.planId
         if (userId) {
+            // Stripe 会重放 Webhook 或乱序投递：若该订阅已在 Stripe 端取消/失效，不能用旧 checkout 事件重新激活套餐
+            const subscriptionId = session.subscription || ''
+            const currentSubscription = subscriptionId ? await getSubscription(userId) : null
+            if (
+              currentSubscription?.stripeSubscriptionId === subscriptionId &&
+              currentSubscription.status &&
+              !['active', 'trialing'].includes(currentSubscription.status)
+            ) {
+              logger.warn('跳过已失效订阅的 checkout 重放事件', {
+                subscriptionId,
+                currentStatus: currentSubscription.status,
+              })
+              break
+            }
           const plan = planId ? getBillingPlans().find((item) => item.id === planId) : null
           await applySubscriptionStatus({
             userId,
             planId,
             status: 'active',
             stripeCustomerId: session.customer || '',
-            stripeSubscriptionId: session.subscription || '',
+              stripeSubscriptionId: subscriptionId,
           })
           await recordStripePayment({
             userId,
             planId: planId || '',
-            tradeNo: session.subscription || session.id || '',
+              tradeNo: subscriptionId || session.id || '',
             amount: typeof session.amount_total === 'number' && session.amount_total > 0
               ? session.amount_total / 100
               : (plan?.priceCny ?? 0),
             paymentIntentId: objectId(session.payment_intent),
           })
-          await clearBillingAlerts(userId, session.subscription || undefined)
+          await clearBillingAlerts(userId, subscriptionId || undefined)
           void recordFunnelEvent('checkout_completed').catch(() => {})
           const promoCode = session.metadata?.promoCode
           if (promoCode) {

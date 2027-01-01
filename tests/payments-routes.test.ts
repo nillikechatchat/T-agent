@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   recordStripePaymentFailure: vi.fn(),
   clearBillingAlerts: vi.fn(),
   findSubscriptionByStripeReference: vi.fn(),
+  getSubscription: vi.fn(),
   applyPromoUsage: vi.fn(),
   recordFunnelEvent: vi.fn(),
 }))
@@ -27,6 +28,7 @@ vi.mock('@/lib/payments', () => ({
   recordStripePaymentFailure: mocks.recordStripePaymentFailure,
   clearBillingAlerts: mocks.clearBillingAlerts,
   findSubscriptionByStripeReference: mocks.findSubscriptionByStripeReference,
+  getSubscription: mocks.getSubscription,
 }))
 
 import { POST as checkoutPost } from '@/app/api/payments/stripe/checkout/route'
@@ -158,6 +160,36 @@ describe('Stripe webhook', () => {
       userId: 'u1',
       status: 'canceled',
     }))
+  })
+
+  it('已取消订阅的 checkout 重放不会重新激活套餐', async () => {
+    process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test'
+    mocks.getStripeClient.mockResolvedValue({
+      webhooks: {
+        constructEvent: vi.fn().mockReturnValue({
+          type: 'checkout.session.completed',
+          data: { object: {
+            client_reference_id: 'u1',
+            customer: 'cus_1',
+            subscription: 'sub_canceled',
+            metadata: { planId: 'pro' },
+          } },
+        }),
+      },
+    })
+    mocks.getSubscription.mockResolvedValue({
+      userId: 'u1',
+      planId: 'pro',
+      stripeCustomerId: 'cus_1',
+      stripeSubscriptionId: 'sub_canceled',
+      status: 'canceled',
+      currentPeriodEnd: null,
+      updatedAt: '2027-01-01T00:00:00.000Z',
+    })
+    const res = await webhookPost(postRequest('http://localhost/api/payments/stripe/webhook', { 'stripe-signature': 'sig' }))
+    expect(res.status).toBe(200)
+    expect(mocks.applySubscriptionStatus).not.toHaveBeenCalled()
+    expect(mocks.recordStripePayment).not.toHaveBeenCalled()
   })
 
   it('checkout.session.completed 核销优惠码但不阻断支付处理', async () => {
