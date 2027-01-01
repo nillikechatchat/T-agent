@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { canAccessTaskLoop, enqueueTaskLoopMessage, isTaskLoopRunning } from '@/lib/task-loop'
 import { db } from '@/lib/db'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +23,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!message || message.length > 20_000) {
     return NextResponse.json({ error: 'message 长度需为 1–20000 字符' }, { status: 400 })
   }
-  await enqueueTaskLoopMessage(id, 'steer', message)
-  return NextResponse.json({ ok: true })
+  try {
+    await enqueueTaskLoopMessage(id, 'steer', message)
+    return NextResponse.json({ ok: true })
+  } catch (e) {
+    logger.error('任务循环纠偏入队失败', { userId: session.userId, taskLoopId: id, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '纠偏入队失败，请稍后重试' }, { status: 500 })
+  }
 }

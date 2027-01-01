@@ -3,6 +3,7 @@ import { requireSession } from '@/lib/session-guard'
 import { canAccessTaskLoop, enqueueTaskLoopMessage, startTaskLoop } from '@/lib/task-loop'
 import { db } from '@/lib/db'
 import { enforceUsageQuota } from '@/lib/quota-response'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,6 +31,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (wasTerminal) await startTaskLoop(id, message)
     return NextResponse.json({ ok: true })
   } catch (error) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 409 })
+    logger.error('任务循环追问入队失败', { userId: session.userId, taskLoopId: id, error: error instanceof Error ? error.message : String(error) })
+    return NextResponse.json({ error: '追问入队失败，请稍后重试' }, { status: 409 })
   }
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { abortTaskLoop, canAccessTaskLoop } from '@/lib/task-loop'
 import { db } from '@/lib/db'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,9 +10,9 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  const { id } = await params
 
   try {
-    const { id } = await params
     const loop = await db.taskLoop.findUnique({ where: { id } })
     if (!loop) return NextResponse.json({ error: '未找到该任务循环' }, { status: 404 })
     if (!await canAccessTaskLoop(loop, session)) {
@@ -20,6 +21,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     await abortTaskLoop(id)
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('中止任务循环失败', { userId: session.userId, taskLoopId: id, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '中止任务循环失败' }, { status: 500 })
   }
 }

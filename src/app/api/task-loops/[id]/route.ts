@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { updateTaskLoopStatus, canAccessTaskLoop, type TaskLoopStatus } from '@/lib/task-loop'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,9 +10,9 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  const { id } = await params
 
   try {
-    const { id } = await params
     const taskLoop = await db.taskLoop.findUnique({ where: { id } })
     if (!taskLoop) return NextResponse.json({ error: '未找到该任务循环' }, { status: 404 })
     if (!await canAccessTaskLoop(taskLoop, session)) {
@@ -19,7 +20,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     }
     return NextResponse.json({ taskLoop })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('获取任务循环详情失败', { userId: session.userId, taskLoopId: id, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '获取任务循环详情失败' }, { status: 500 })
   }
 }
 
@@ -28,9 +30,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  const { id } = await params
 
   try {
-    const { id } = await params
     const existing = await db.taskLoop.findUnique({ where: { id } })
     if (!existing) return NextResponse.json({ error: '未找到该任务循环' }, { status: 404 })
     if (!await canAccessTaskLoop(existing, session)) {
@@ -55,6 +57,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const taskLoop = await db.taskLoop.findUnique({ where: { id } })
     return NextResponse.json({ taskLoop })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('更新任务循环状态失败', { userId: session.userId, taskLoopId: id, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '更新任务循环状态失败' }, { status: 500 })
   }
 }
