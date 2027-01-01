@@ -4,6 +4,7 @@ import { chatCompletion, resolveModel } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
 import { rateLimit } from '@/lib/rate-limit'
 import { enforceUsageQuota } from '@/lib/quota-response'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -58,9 +59,11 @@ function topoSort(nodes: RunNode[], edges: RunEdge[]): RunNode[] {
 }
 
 export async function POST(req: NextRequest) {
+  let sessionUserId = 'anonymous'
   try {
     const session = await requireSession(req)
     if (!session.ok) return session.response
+    sessionUserId = session.userId
 
     // 限流：一次执行会按节点数链式调用 LLM（单个工作流可达数十次模型调用），
     // 不限流等于给每个用户一张无限额的模型账单。
@@ -70,7 +73,10 @@ export async function POST(req: NextRequest) {
     const quotaGate = await enforceUsageQuota(session)
     if (!quotaGate.ok) return quotaGate.response
 
-    const body = await req.json()
+    const body = await req.json().catch(() => null) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: '请求体必须是 JSON 对象' }, { status: 400 })
+    }
     const { nodes = [], edges = [], input = '', workflowName = '未命名工作流', workflowId } = body as {
       nodes: RunNode[]
       edges: RunEdge[]
@@ -79,8 +85,14 @@ export async function POST(req: NextRequest) {
       workflowId?: string
     }
 
-    if (!nodes.length) {
-      return NextResponse.json({ error: '工作流没有节点' }, { status: 400 })
+    if (!Array.isArray(nodes) || !Array.isArray(edges) || !nodes.length) {
+      return NextResponse.json({ error: '工作流节点与边格式错误' }, { status: 400 })
+    }
+    if (nodes.length > 30 || edges.length > 100) {
+      return NextResponse.json({ error: '单次执行最多支持 30 个节点与 100 条边' }, { status: 400 })
+    }
+    if (typeof input !== 'string' || input.length > 20_000 || typeof workflowName !== 'string' || workflowName.length > 120) {
+      return NextResponse.json({ error: '输入或工作流名称不合法' }, { status: 400 })
     }
 
     if (workflowId) {
@@ -190,7 +202,8 @@ export async function POST(req: NextRequest) {
         })
       } catch (e) {
         const duration = Date.now() - nodeStart
-        const errMsg = (e as Error).message
+        logger.warn('工作流节点执行失败', { workflowId, nodeId: node.id, error: e instanceof Error ? e.message : String(e) })
+        const errMsg = '模型调用失败'
         outputs.set(node.id, `[执行失败: ${errMsg}]`)
 
         steps.push({
@@ -252,7 +265,7 @@ export async function POST(req: NextRequest) {
       },
     })
   } catch (e) {
-    console.error('Workflow run error:', e)
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('Workflow run error', { userId: sessionUserId, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '工作流执行失败' }, { status: 500 })
   }
 }

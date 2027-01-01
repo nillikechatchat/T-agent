@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -85,21 +86,24 @@ export async function GET(req: NextRequest) {
 
 // 批量删除执行历史
 export async function DELETE(req: NextRequest) {
+  let sessionUserId = 'anonymous'
   try {
     const session = await requireSession(req)
     if (!session.ok) return session.response
+    sessionUserId = session.userId
     if (session.role !== 'admin') {
       return NextResponse.json({ error: '只有管理员可以删除工作流执行记录' }, { status: 403 })
     }
 
-    const body = await req.json()
+    const body = await req.json().catch(() => null) as { ids?: unknown } | null
     const { ids } = body as { ids?: string[]; all?: boolean }
-    if (Array.isArray(ids) && ids.length > 0) {
+    if (Array.isArray(ids) && ids.length > 0 && ids.length <= 100 && ids.every((id) => typeof id === 'string')) {
       const result = await db.workflowRun.deleteMany({ where: { id: { in: ids } } })
       return NextResponse.json({ deleted: result.count })
     }
-    return NextResponse.json({ error: 'ids 不能为空' }, { status: 400 })
+    return NextResponse.json({ error: 'ids 必须是 1-100 个字符串' }, { status: 400 })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('删除工作流执行记录失败', { userId: sessionUserId, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '删除工作流执行记录失败' }, { status: 500 })
   }
 }
