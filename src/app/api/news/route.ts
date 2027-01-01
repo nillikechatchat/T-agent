@@ -51,8 +51,10 @@ export async function GET(req: NextRequest) {
     const fallbackItems = items.length > 0 ? [] : await fetchAihotItems({ mode: 'all', take: 50 })
     const aihotItems = await fetchAihotSkillSupplement({ take: 30 })
     const allItems = [...items, ...fallbackItems, ...aihotItems]
+    const seen = new Set<string>()
     for (const item of allItems) {
-      if (articles.some((a) => a.url === item.url)) continue
+      if (seen.has(item.url)) continue
+      seen.add(item.url)
       articles.push({
         title: item.title,
         url: item.url,

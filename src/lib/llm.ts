@@ -1308,6 +1308,21 @@ const AITOP_INSTALL_ID = process.env.AITOP_INSTALL_ID || 'tagent000001'
 const AIHOT_SKILL_BASE = 'https://aihot.news/api/v1/agent'
 const AIHOT_SKILL_UA = 'aihot-skill/2.0.0 (+https://aihot.news/aihot-skill/)'
 const AIHOT_ACTOR_ID = process.env.AIHOT_ACTOR_ID || 'fcc065e2-87c8-43e6-9dbb-06a9a3220ef4'
+const AIHOT_API_BASE = 'https://aihot.news/api/v1'
+const AIHOT_API_UA = 'aihot-api/2.0.0'
+
+type FeedItem = {
+  title: string
+  url: string
+  snippet: string
+  source: string
+  category: string
+  publishedAt: string | null
+}
+
+function isAuthorizedAihotCommercialUse(): boolean {
+  return process.env.AIHOT_COMMERCIAL_LICENSE === 'true'
+}
 
 function mapAihotNewsCategory(category: string, title: string): string {
   const c = category.toLowerCase()
@@ -1385,10 +1400,7 @@ function parseAihotPublishedAt(metaLine: string | undefined): string | null {
   return `${year}-${short[1].padStart(2, '0')}-${short[2].padStart(2, '0')}T${short[3].padStart(2, '0')}:${short[4]}:00+08:00`
 }
 
-async function fetchAihotSkillItems(options: { take?: number } = {}): Promise<Array<{
-  title: string; url: string; snippet: string; source: string;
-  category: string; publishedAt: string | null
-}>> {
+async function fetchAihotSkillItems(options: { take?: number } = {}): Promise<FeedItem[]> {
   if (process.env.AIHOT_SKILL_COMPLEMENT !== 'true') return []
   const actor = AIHOT_ACTOR_ID
   const headers: Record<string, string> = {
@@ -1418,16 +1430,94 @@ export async function fetchAihotSkillSupplement(options: { take?: number } = {})
   return fetchAihotSkillItems(options)
 }
 
+/** 把 AIHOT 开放 API 的分类映射到项目内部使用的分类 */
+function mapAihotApiCategory(category: unknown): string {
+  const c = String(category || '').toLowerCase()
+  if (c === 'paper' || c.includes('research') || c.includes('论文')) return 'paper'
+  if (c === 'ai-models' || c.includes('model') || c.includes('release')) return 'ai-models'
+  if (c === 'ai-products' || c.includes('product') || c.includes('tool')) return 'ai-products'
+  if (c === 'tip') return 'tip'
+  if (c === 'opinion') return 'opinion'
+  return 'industry'
+}
+
+/**
+ * AIHOT 2.0 开放 JSON API（https://aihot.news/openapi-v1.json）。
+ * 仅用于内部知识/个人非商业场景的兜底补源；面向外部的商业部署须先取得书面授权。
+ */
+export async function fetchAihotApiItems(options: {
+  mode?: 'selected' | 'all'
+  category?: string
+  since?: string
+  take?: number
+  q?: string
+} = {}): Promise<FeedItem[]> {
+  if (!isAuthorizedAihotCommercialUse()) return []
+  const params = new URLSearchParams()
+  params.set('mode', options.mode || 'selected')
+  if (options.category) params.set('category', options.category)
+  if (options.q) params.set('q', options.q)
+  params.set('limit', String(Math.min(100, Math.max(1, options.take || 50))))
+  params.set('lang', 'zh')
+
+  const actor = AIHOT_ACTOR_ID
+  const headers: Record<string, string> = {
+    'User-Agent': actor ? `${AIHOT_API_UA} aihot-actor/${actor}` : AIHOT_API_UA,
+    'Accept-Encoding': 'gzip, deflate, br',
+  }
+  try {
+    const res = await fetch(`${AIHOT_API_BASE}/items?${params.toString()}`, {
+      headers,
+      signal: AbortSignal.timeout(8_000),
+      next: { revalidate: 60 },
+    })
+    if (!res.ok) return []
+    const data = await res.json() as { items?: Array<Record<string, unknown>> }
+    return (Array.isArray(data.items) ? data.items : []).map((item) => {
+      const links = (item.links || {}) as Record<string, unknown>
+      const source = (item.source || {}) as Record<string, unknown>
+      const attribution = (item.attribution || {}) as Record<string, unknown>
+      const url = String(links.aihot || attribution.url || links.original || '')
+      const publishedAt = typeof item.publishedAt === 'string' && item.publishedAt
+        ? item.publishedAt
+        : typeof item.discoveredAt === 'string'
+          ? item.discoveredAt
+          : null
+      return {
+        title: String(item.title || ''),
+        url,
+        snippet: String(item.summary || item.reason || item.title || ''),
+        source: String(source.name || attribution.name || 'AIHOT'),
+        category: mapAihotApiCategory(item.category),
+        publishedAt,
+      }
+    }).filter((item) => item.title && item.url)
+  } catch {
+    return []
+  }
+}
+
+/** 合并多个资讯源并按 URL 去重；AITOP 为主，AIHOT 开放 API 为兜底 */
+export function mergeFeedItems(...groups: FeedItem[][]): FeedItem[] {
+  const seen = new Set<string>()
+  const merged: FeedItem[] = []
+  for (const group of groups) {
+    for (const item of group) {
+      if (!item.url || seen.has(item.url)) continue
+      seen.add(item.url)
+      merged.push(item)
+    }
+  }
+  return merged
+}
+
 export async function fetchAihotItems(options: {
   mode?: 'selected' | 'all'
   category?: string
   since?: string
   take?: number
   q?: string
-} = {}): Promise<Array<{
-  title: string; url: string; snippet: string; source: string;
-  category: string; publishedAt: string | null
-}>> {
+} = {}): Promise<FeedItem[]> {
   const params = new URLSearchParams()
   params.set('mode', options.mode || 'selected')
   if (options.category) params.set('category', options.category)
@@ -1448,9 +1538,15 @@ export async function fetchAihotItems(options: {
   try {
     res = await fetch(`${AITOP_BASE}/items?${params.toString()}`, { headers })
   } catch {
-    throw new Error(`无法连接到 AI 资讯服务（AITOP / airebao.com），请检查网络连接`)
+    const aihotFallback = await fetchAihotApiItems(options)
+    if (aihotFallback.length > 0) return aihotFallback
+    throw new Error(`无法连接到 AI 资讯服务（AITOP / airebao.com，AIHOT / aihot.news），请检查网络连接`)
   }
-  if (!res.ok) throw new Error(`AITOP API ${res.status}`)
+  if (!res.ok) {
+    const aihotFallback = await fetchAihotApiItems(options)
+    if (aihotFallback.length > 0) return aihotFallback
+    throw new Error(`AITOP API ${res.status}`)
+  }
   const data = await res.json()
   const items = (data.items || []).map((item: Record<string, unknown>) => ({
     title: String(item.title || ''),
@@ -1461,13 +1557,9 @@ export async function fetchAihotItems(options: {
     category: String(item.category || 'news'),
     publishedAt: item.publishedAt ? String(item.publishedAt) : null,
   }))
+  const aihotItems = await fetchAihotApiItems(options)
+  if (aihotItems.length > 0) return mergeFeedItems(items, aihotItems).slice(0, options.take ?? 50)
   if (items.length >= (options.take ?? 50)) return items
   const supplement = await fetchAihotSkillItems({ take: options.take ?? 50 })
-  const seen = new Set(items.map((item) => item.url))
-  for (const item of supplement) {
-    if (seen.has(item.url)) continue
-    seen.add(item.url)
-    items.push(item)
-  }
-  return items
+  return mergeFeedItems(items, supplement).slice(0, options.take ?? 50)
 }

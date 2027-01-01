@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchAihotItems, parseAihotSkillMarkdown } from '@/lib/llm'
+import { fetchAihotApiItems, fetchAihotItems, parseAihotSkillMarkdown } from '@/lib/llm'
 import { searchWeb } from '@/lib/web-search'
 
 afterEach(() => {
   vi.unstubAllGlobals()
   delete process.env.TAVILY_API_KEY
   delete process.env.WEB_SEARCH_PROVIDER
+  delete process.env.AIHOT_COMMERCIAL_LICENSE
+  delete process.env.AIHOT_SKILL_COMPLEMENT
 })
 
 describe('AITOP client', () => {
@@ -142,6 +144,54 @@ describe('AITOP client', () => {
       '   摘要：跨年测试',
     ].join('\n'))
     expect(parsed[0].publishedAt).toMatch(/^\d{4}-12-31T23:30:00\+08:00$/)
+  })
+
+  it('uses the official AIHOT 2.0 JSON API when AITOP is unavailable and authorized', async () => {
+    process.env.AIHOT_COMMERCIAL_LICENSE = 'true'
+    const aihotJson = {
+      items: [{
+        id: 'jxwx',
+        title: 'OpenAI 桌面版隐私事件',
+        summary: '摘要内容',
+        links: { aihot: 'https://aihot.news/items/jxwx', original: 'https://example.com/original' },
+        source: { name: 'The Decoder' },
+        category: 'industry',
+        publishedAt: '2027-01-01T09:01:47.000Z',
+      }],
+    }
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('airebao.com')) throw new Error('network down')
+      if (url.includes('aihot.news/api/v1/items')) {
+        return new Response(JSON.stringify(aihotJson), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response('', { status: 404 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const items = await fetchAihotItems({ mode: 'selected', take: 10 })
+
+    expect(items).toEqual([{
+      title: 'OpenAI 桌面版隐私事件',
+      url: 'https://aihot.news/items/jxwx',
+      snippet: '摘要内容',
+      source: 'The Decoder',
+      category: 'industry',
+      publishedAt: '2027-01-01T09:01:47.000Z',
+    }])
+    const apiCall = fetchMock.mock.calls.find((call) => String(call[0]).includes('/api/v1/items')) as unknown as [string, RequestInit] | undefined
+    expect(apiCall?.[0]).toContain('https://aihot.news/api/v1/items')
+    expect((apiCall?.[1]?.headers as Record<string, string>)['User-Agent']).toContain('aihot-api/2.0.0')
+    expect((apiCall?.[1]?.headers as Record<string, string>)['Accept-Encoding']).toContain('gzip')
+  })
+
+  it('gates the AIHOT JSON API unless commercial use is authorized', async () => {
+    delete process.env.AIHOT_COMMERCIAL_LICENSE
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    expect(await fetchAihotApiItems({ take: 5 })).toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 

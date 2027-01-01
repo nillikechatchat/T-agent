@@ -134,7 +134,7 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
             </div>
             <h2 className="text-2xl font-bold tracking-tight">最新动态</h2>
             <p className="text-sm text-muted-foreground max-w-xl">
-              汇聚 AI 资讯与学术论文，实时追踪前沿动态。主数据源：AITOP（airebao.com）；AIHOT Skill 补充源仅在获得商用授权后启用
+              汇聚 AI 资讯与学术论文，实时追踪前沿动态。主数据源：AITOP（airebao.com），AIHOT 开放接口兜底；外部商业用途需取得授权
             </p>
             <div className="flex gap-2 pt-1">
               <Button onClick={() => fetchFeed(true)} disabled={refreshing} variant="outline" size="sm">
