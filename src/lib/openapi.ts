@@ -418,6 +418,36 @@ export const openapiSpec = {
         responses: { '201': { description: '创建成功' } },
       },
     },
+    '/conversations/{id}': {
+      patch: {
+        tags: ['对话'],
+        summary: '重命名会话',
+        security: [{ sessionAuth: [], bearerAuth: [], csrfAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['title'],
+                properties: {
+                  title: { type: 'string', maxLength: 120 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: '重命名成功' },
+          '400': { description: '标题为空或超过 120 个字符' },
+          '403': { description: '无权操作该会话' },
+          '404': { description: '会话不存在' },
+        },
+      },
+    },
     '/conversations/{id}/messages/stream': {
       post: {
         tags: ['对话'],

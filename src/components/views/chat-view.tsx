@@ -1043,6 +1043,35 @@ export function ChatView() {
     }
   }
 
+  const handleRenameConversation = useCallback(
+    async (id: string, title: string): Promise<boolean> => {
+      try {
+        const res = await api<{ conversation: Conversation }>(
+          `/api/conversations/${id}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ title }),
+          }
+        )
+        const updated = res.conversation
+        setConversations((prev) =>
+          prev.map((conversation) =>
+            conversation.id === id ? { ...conversation, ...updated } : conversation
+          )
+        )
+        setCurrentConv((prev) =>
+          prev?.id === id ? { ...prev, ...updated } : prev
+        )
+        toast.success('会话已重命名')
+        return true
+      } catch (e) {
+        toast.error('重命名失败', { description: (e as Error).message })
+        return false
+      }
+    },
+    []
+  )
+
   // 清空当前对话输入
   const handleClearInput = () => setInput('')
 
@@ -1833,6 +1862,7 @@ export function ChatView() {
                 setHistoryOpen(false)
                 setShowCreateGroup(true)
               }}
+              onRenameConversation={handleRenameConversation}
               onDeleteConversation={setDeleteConvId}
               onDeleteGroupConversation={setDeleteGroupConvId}
               onManageGroup={handleOpenManageGroup}

@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { getAgentTypeInfo } from '@/lib/agents'
 import { Button } from '@/components/ui/button'
@@ -15,6 +15,7 @@ import {
   MessageSquarePlus,
   MoreHorizontal,
   PanelLeftClose,
+  Pencil,
   Search,
   Settings,
   Sparkles,
@@ -36,6 +37,7 @@ export interface ChatSidebarProps {
   onSelectGroupConversation: (id: string) => void
   onNewConversation: () => void
   onNewGroup: () => void
+  onRenameConversation: (id: string, title: string) => Promise<boolean>
   onDeleteConversation: (id: string) => void
   onDeleteGroupConversation: (id: string) => void
   onManageGroup: (conversation: GroupConversation) => void
@@ -61,6 +63,7 @@ export function ChatSidebar({
   onSelectGroupConversation,
   onNewConversation,
   onNewGroup,
+  onRenameConversation,
   onDeleteConversation,
   onDeleteGroupConversation,
   onManageGroup,
@@ -72,6 +75,10 @@ export function ChatSidebar({
   onCollapse,
 }: ChatSidebarProps) {
   const [query, setQuery] = useState('')
+  const [editingConversationId, setEditingConversationId] = useState<string | null>(null)
+  const [editingTitle, setEditingTitle] = useState('')
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const cancelRenameRef = useRef(false)
   const agentInfo = getAgentTypeInfo(currentAgent.type)
   const AgentIcon = TYPE_ICON_MAP[agentInfo.icon] ?? Bot
   const isPersonal = currentAgent.type === 'personal'
@@ -93,6 +100,34 @@ export function ChatSidebar({
   }, [groupConversations, query])
 
   const loading = groupMode ? loadingGroupConversations : loadingConversations
+
+  const startRename = (conversation: Conversation) => {
+    cancelRenameRef.current = false
+    setEditingConversationId(conversation.id)
+    setEditingTitle(conversation.title)
+  }
+
+  const cancelRename = () => {
+    cancelRenameRef.current = true
+    setEditingConversationId(null)
+    setEditingTitle('')
+  }
+
+  const submitRename = async (id: string) => {
+    const title = editingTitle.trim()
+    if (!title) {
+      cancelRename()
+      return
+    }
+    if (renamingId) return
+    setRenamingId(id)
+    try {
+      const ok = await onRenameConversation(id, title)
+      if (ok) cancelRename()
+    } finally {
+      setRenamingId(null)
+    }
+  }
 
   return (
     <aside
@@ -351,7 +386,46 @@ export function ChatSidebar({
                       <AgentIcon className="h-3.5 w-3.5" />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium">{conversation.title}</p>
+                      {editingConversationId === conversation.id ? (
+                        <input
+                          autoFocus
+                          value={editingTitle}
+                          disabled={renamingId === conversation.id}
+                          maxLength={120}
+                          onChange={(event) => setEditingTitle(event.target.value)}
+                          onClick={(event) => event.stopPropagation()}
+                          onFocus={(event) => event.currentTarget.select()}
+                          onKeyDown={(event) => {
+                            event.stopPropagation()
+                            if (event.key === 'Enter') {
+                              event.preventDefault()
+                              event.currentTarget.blur()
+                            }
+                            if (event.key === 'Escape') {
+                              event.preventDefault()
+                              cancelRename()
+                            }
+                          }}
+                          onBlur={() => {
+                            if (!cancelRenameRef.current) {
+                              void submitRename(conversation.id)
+                            }
+                          }}
+                          aria-label={`重命名会话 ${conversation.title}`}
+                          className="h-6 w-full rounded-md border border-emerald-500/40 bg-background px-1.5 text-xs font-medium outline-none ring-emerald-500/20 focus:ring-2"
+                        />
+                      ) : (
+                        <p
+                          className="truncate text-xs font-medium"
+                          title="双击重命名"
+                          onDoubleClick={(event) => {
+                            event.stopPropagation()
+                            startRename(conversation)
+                          }}
+                        >
+                          {conversation.title}
+                        </p>
+                      )}
                       <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
                         <span className="inline-flex items-center gap-0.5">
                           <Hash className="h-2.5 w-2.5" />
@@ -363,17 +437,32 @@ export function ChatSidebar({
                         </span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        onDeleteConversation(conversation.id)
-                      }}
-                      className="shrink-0 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-background hover:text-destructive group-hover:opacity-100"
-                      aria-label={`删除会话 ${conversation.title}`}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                    {editingConversationId !== conversation.id && (
+                      <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            startRename(conversation)
+                          }}
+                          className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+                          aria-label={`重命名会话 ${conversation.title}`}
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onDeleteConversation(conversation.id)
+                          }}
+                          className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-destructive"
+                          aria-label={`删除会话 ${conversation.title}`}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )

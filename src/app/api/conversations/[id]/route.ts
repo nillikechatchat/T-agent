@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,4 +41,40 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
 
   await db.conversation.delete({ where: { id } })
   return NextResponse.json({ ok: true })
+}
+
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  const { id } = await params
+  const parsed = await readJsonBody<{ title?: unknown }>(req)
+  if (!parsed.ok) return parsed.response
+
+  const title =
+    typeof parsed.body.title === 'string'
+      ? parsed.body.title.replace(/\s+/g, ' ').trim()
+      : ''
+  if (!title) {
+    return NextResponse.json({ error: '会话标题不能为空' }, { status: 400 })
+  }
+  if (title.length > 120) {
+    return NextResponse.json({ error: '会话标题不能超过 120 个字符' }, { status: 400 })
+  }
+
+  const existing = await db.conversation.findUnique({
+    where: { id },
+    select: { id: true, createdBy: true },
+  })
+  if (!existing) return NextResponse.json({ error: '未找到' }, { status: 404 })
+  if (session.role !== 'admin' && existing.createdBy !== session.userId) {
+    return NextResponse.json({ error: '无权操作' }, { status: 403 })
+  }
+
+  const conversation = await db.conversation.update({
+    where: { id },
+    data: { title },
+    include: { agent: true, _count: { select: { messages: true } } },
+  })
+  return NextResponse.json({ conversation })
 }
