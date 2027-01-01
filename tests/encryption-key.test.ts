@@ -14,6 +14,9 @@ describe('production encryption key guard', () => {
     expect(isEncryptionKeySafe('short-key')).toBe(false)
     expect(isEncryptionKeySafe('change-this-to-a-random-secret')).toBe(false)
     expect(isEncryptionKeySafe('t-agent-default-key-change-in-production')).toBe(false)
+    expect(isEncryptionKeySafe('t-agent-login-challenge-dev-secret')).toBe(false)
+    expect(isEncryptionKeySafe('t-agent-download-dev-key')).toBe(false)
+    expect(isEncryptionKeySafe('replace-with-a-random-96-char-hex-string-0123456789abcdef0123456789abcdef')).toBe(false)
   })
 
   it('accepts a sufficiently long random key', () => {

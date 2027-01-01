@@ -15,7 +15,7 @@ services:
     restart: unless-stopped
     command: >
       sh -c '
-        if [ -z "$ENCRYPTION_KEY" ] || [ "$ENCRYPTION_KEY" = "change-this-to-a-random-secret" ]; then
+        if [ -z "$ENCRYPTION_KEY" ] || ! node -e "const k=process.env.ENCRYPTION_KEY||''; process.exit(k.length>=32 && !k.includes('change-this') && !k.includes('replace-with') ? 0 : 1)"; then
           if [ ! -f /app/data/encryption.key ]; then
             head -c 48 /dev/urandom | od -An -tx1 | tr -d " \n" > /app/data/encryption.key
             chmod 600 /app/data/encryption.key

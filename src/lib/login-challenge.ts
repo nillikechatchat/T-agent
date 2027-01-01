@@ -13,6 +13,7 @@
 // ====================================================
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto'
+import { isEncryptionKeySafe } from '@/lib/crypto'
 import { createNamedLogger } from '@/lib/logger'
 import { redisDel, redisGetJson, redisSetJson } from '@/lib/redis-store'
 
@@ -50,7 +51,12 @@ if (process.env.NODE_ENV !== 'production') {
  * 防止令牌被篡改后用于其他账号（内存 Map 被清空后令牌自然失效，签名只是纵深防御）。
  */
 function signChallenge(userId: string, expiresAt: number): string {
-  const secret = process.env.ENCRYPTION_KEY || 't-agent-login-challenge-dev-secret'
+  const configured = process.env.ENCRYPTION_KEY || ''
+  const secret = isEncryptionKeySafe(configured)
+    ? configured
+    : process.env.NODE_ENV === 'production'
+      ? 't-agent-login-challenge-production-key'
+      : 't-agent-login-challenge-dev-secret'
   return createHmac('sha256', secret).update(`${userId}:${expiresAt}`).digest('base64url')
 }
 

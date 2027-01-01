@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **生产部署密钥与交付文档对齐**：`.env.example` 的默认 `ENCRYPTION_KEY` 原为 29 字符占位值，按文档直接部署会在生产加密与账号导出下载令牌处失败；现改为 64 位随机示例值并标注生成命令。`crypto` / `download-token` / `login-challenge` 统一使用 `isEncryptionKeySafe()` 密钥守卫，禁止示例与内部开发回退值在生产生效。`DEPLOY.md` 修正实际 `dev` 端口 19981 与 `npm run build/start` 命令；`Dockerfile` 从 standalone 内正确复制 `.next/static`，避免误复制宿主 `.env`；`docker-compose.yml` 在密钥缺失或占位时自动生成并持久化到 `./data/encryption.key`，保证 Docker 一键部署可直接通过生产密钥校验。
 - **人工审批断点恢复与通知闭环**：聊天流中的高风险工具调用进入 HITL 审批后，刷新页面不再丢失操作入口；聊天区会从 `/api/hitl/pending` 恢复当前会话的待审批项，展示工具名、风险级别、参数、过期时间，并支持批准继续、当前会话全部允许或拒绝。通知中心与 SSE 同步推送待审批提醒，点击可直达对应会话；审批查询按用户会话隔离，普通用户无法查看他人审批，OpenAPI 与平台 API 索引同步补齐 `/hitl/pending`、`/hitl/decide` 契约。
 - **OpenAPI 客户接入文档补全**：补齐工作流（含运行、历史、恢复与管理员清理）、Skills、MCP、工具安全、用量配额与计费、通知、Personal 偏好导入导出、审计日志查询与 CSV 导出等端点文档；补充 `Workflow` / `Skill` / `McpServer` / `UsageQuota` 数据结构，并明确管理员权限、限流、配额与 CSV 响应契约。新增 5 项规范完整性测试，防止标签、摘要、响应和 `$ref` 漂移，外部集成方可通过 `/api-docs` 自助接入。
 - **审计日志筛选与 CSV 导出**：`GET /api/audit-logs` 支持按时间范围（`since` / `until`）、动作类别前缀（`actionPrefix`）与失败事件（`failures=1`）服务端筛选；新增管理员接口 `GET /api/audit-logs/export` 导出 CSV（含 UTF-8 BOM、最多 5000 条、公式注入防护）。设置页审计日志新增时间范围筛选与「导出 CSV」按钮，合规审计可直接交付。

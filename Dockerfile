@@ -32,7 +32,7 @@ ENV DATABASE_URL=file:/app/data/prod.db
 
 # standalone 输出已包含运行所需依赖
 COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
+COPY --from=builder /app/.next/standalone/.next/static ./.next/static
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/prisma/schema.prisma ./prisma/schema.prisma
 COPY --from=builder /app/node_modules/prisma ./node_modules/prisma

@@ -6,21 +6,24 @@
 
 ```bash
 # 1. 构建
-bun run build
+npm run build
 
 # 2. 生产启动（standalone server）
-bun run start
+npm run start
 ```
 
-`npm run start` 会设置 `NODE_ENV=production` 并启动 `.next/standalone/server.js`，
+`npm run start` 会启动 `.next/standalone/server.js`（默认读取 `PORT`，未设置时为 `3000`），
 **不会**创建 `/_next/webpack-hmr` WebSocket，因此也不会出现 HMR 连接失败的报错。
+
+> 生产环境必须提供至少 32 位随机 `ENCRYPTION_KEY`（见 `.env.example`）。若通过 Docker Compose 部署，未配置或仍为占位值时容器会自动在 `./data/encryption.key` 生成并持久化随机密钥，无需手工填写。
 
 ## Docker Compose 一键部署
 
 ```bash
 # 复制并编辑环境变量
 cp .env.example .env
-# 编辑 .env，至少配置 DATABASE_URL、ADMIN_PASSWORD 等
+# 编辑 .env，建议配置 ADMIN_PASSWORD；未配置 ENCRYPTION_KEY 或保留占位值时，
+# docker-compose 会自动在 ./data/encryption.key 生成并持久化 96 位十六进制随机密钥
 
 # 启动
 docker compose up -d
@@ -103,7 +106,7 @@ proxy_set_header Connection "upgrade";
 
 ### Chunk 加载失败 / `Failed to load chunk`
 
-1. 确认生产启动使用的是 `bun run start`，而不是 `bun run dev`。
+1. 确认生产启动使用的是 `npm run start`，而不是 `npm run dev`。
 2. 确保 HTML 页面不被 CDN/浏览器长期缓存（项目已配置 `Cache-Control: max-age=0, must-revalidate`）。
 3. 如果仍出现，页面会自动带 `?__r=<timestamp>` 刷新一次以穿透缓存。
 
@@ -111,11 +114,11 @@ proxy_set_header Connection "upgrade";
 
 默认端口：
 
-- `dev`: 3000
+- `dev`: 19981
 - `start`: 3000（由 standalone server 读取 `PORT` 环境变量）
 
 可通过环境变量修改：
 
 ```bash
-PORT=4000 bun run start
+PORT=4000 npm run start
 ```

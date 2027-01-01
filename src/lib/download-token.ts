@@ -4,12 +4,13 @@
 // ====================================================
 
 import { createHmac, timingSafeEqual } from 'crypto'
+import { isEncryptionKeySafe } from '@/lib/crypto'
 
 export const DOWNLOAD_TOKEN_TTL_MS = 5 * 60 * 1000
 
 function getDownloadSecret(): string {
   const secret = process.env.ENCRYPTION_KEY || ''
-  if (secret.length >= 32 && !secret.includes('change-this')) return secret
+  if (isEncryptionKeySafe(secret)) return secret
   if (process.env.NODE_ENV === 'production') {
     throw new Error('[Security] 生产环境必须设置安全的 ENCRYPTION_KEY 才能签发下载链接')
   }

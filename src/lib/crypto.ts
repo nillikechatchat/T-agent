@@ -8,11 +8,15 @@ const DEV_FALLBACK_KEY = 't-agent-default-key-change-in-production'
 const PLACEHOLDER_KEYS = new Set([
   'change-this-to-a-random-secret',
   DEV_FALLBACK_KEY,
+  't-agent-login-challenge-dev-secret',
+  't-agent-download-dev-key',
 ])
 
 export function isEncryptionKeySafe(value: string | undefined = ENCRYPTION_KEY): boolean {
   const key = value?.trim() || ''
-  return key.length >= 32 && !PLACEHOLDER_KEYS.has(key)
+  if (key.length < 32 || PLACEHOLDER_KEYS.has(key)) return false
+  const lower = key.toLowerCase()
+  return !lower.includes('change-this') && !lower.includes('replace-with')
 }
 
 function getEncryptionKey(): string {
