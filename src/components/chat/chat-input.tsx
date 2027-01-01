@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { ChatExecutionSettings } from '@/components/chat/execution-settings'
+import { UpgradeHintBanner } from '@/components/chat/upgrade-hint-banner'
 import type { ChatExecutionPreferences } from '@/lib/chat-execution-policy'
 import {
   Search,
@@ -113,6 +114,8 @@ export function ChatInput({
       )}
 
       <div className={cn('mx-auto flex w-full flex-1 flex-col', mobileFullscreen ? 'max-w-none' : 'max-w-4xl')}>
+        {!groupMode && <UpgradeHintBanner refreshKey={sending ? 'sending' : 'idle'} />}
+
         {!groupMode && uploadedFile && (
           <div className="mb-2 flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
             {uploadedFile.name.match(/\.(jpg|jpeg|png|gif|webp|svg)$/i) ? (
