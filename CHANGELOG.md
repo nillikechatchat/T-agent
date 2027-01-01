@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **公开页 metadataBase 对齐交付域名**：根布局新增 `metadataBase: new URL(getSiteUrl())`，使 Open Graph / social 卡片与相对元数据在客户部署后使用真实公开域名而非 `localhost`；同步补充回归断言，全量 202 个测试文件 / 1387 项通过。
 - **公开 SEO 元数据使用绝对站点地址**：把静态 `public/robots.txt` 改为 Next 动态 `src/app/robots.ts`，`Sitemap:` 由 `getSiteUrl()` 生成绝对 URL（与 `sitemap.ts` 一致），避免客户部署后因相对 sitemap 路径导致收录异常；新增 SEO 元数据测试，全量 202 个测试文件 / 1387 项通过。
 - **演示邀请码一键初始化**：新增 `npm run commercial:setup`（`scripts/commercial-setup.ts` + `src/lib/commercial-setup.ts`），幂等复用或生成管理员邀请码并打印带 `?invite=` 的预填注册链接，便于客户交付与培训现场快速发码；关闭自助注册时安全跳过。新增 3 项单测，全量 201 个测试文件 / 1386 项通过。
 - **商业化配置示例与 Docker 路径对齐**：新增 `.env.commercial.example`（邀请制 + 体验版 + 可选正式套餐/支付宝/微信/Stripe 与 AIHOT 授权开关，已加入 `.gitignore` 白名单可直接 `cp`），并修正 `COMMERCIAL.md` 在 Docker Compose 下的 `DATABASE_URL=file:/app/data/prod.db` 持久化路径，避免交付时把数据库指到容器临时目录。

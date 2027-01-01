@@ -4,6 +4,7 @@ import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ChunkErrorHandler } from "@/components/chunk-error-handler";
 import { PwaRegistration } from "@/components/pwa-registration";
+import { getSiteUrl } from "@/lib/site-url";
 
 // 系统字体回退 - 避免构建时 Google Fonts 网络请求
 const geistSans = {
@@ -15,6 +16,7 @@ const geistMono = {
 };
 
 export const metadata: Metadata = {
+  metadataBase: new URL(getSiteUrl()),
   title: "T-agent · 企业级智能体平台",
   description: "一站式 AI 智能体管理平台：多运行时支持、记忆+做梦模块、工作流编排、Markdown 渲染、实时追踪 AI 前沿动态与论文。",
   keywords: ["AI Agent", "智能体平台", "LLM", "多智能体", "Agent Management", "Hermes", "OpenClaw", "记忆模块", "做梦模块"],
