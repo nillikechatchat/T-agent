@@ -144,7 +144,11 @@ async function WelcomeContent({
   const primaryCtaLabel = registration.requiresInvite && registrationEnabled
     ? '使用邀请码开始'
     : getRegistrationCtaLabel(registration)
-  const pricingHref = from ? `/pricing?from=${encodeURIComponent(from)}` : '/pricing'
+  const pricingParams = new URLSearchParams()
+  if (from) pricingParams.set('from', from)
+  if (/^[A-Z0-9]{4,16}$/.test(sharedInvite)) pricingParams.set('invite', sharedInvite)
+  const pricingQuery = pricingParams.toString()
+  const pricingHref = pricingQuery ? `/pricing?${pricingQuery}` : '/pricing'
 
   const plans = toPublicPlans(getBillingPlans())
   const paidPlans = plans.filter((plan) => !plan.isFree && plan.priceCny > 0)

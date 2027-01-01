@@ -24,4 +24,14 @@ describe('welcome page public CTA', () => {
     expect(source).toContain("loginQuery.set('next', from)")
     expect(source).toContain("registerQuery.set('mode', 'register')")
   })
+
+  it('propagates invite code from welcome to pricing', () => {
+    expect(source).toContain("pricingParams.set('invite', sharedInvite)")
+    const pricingSource = readFileSync(
+      resolve(__dirname, '../src/app/pricing/page.tsx'),
+      'utf8'
+    )
+    expect(pricingSource).toContain("loginParams.set('invite', sharedInvite)")
+    expect(pricingSource).toContain("plainLoginParams.set('invite', sharedInvite)")
+  })
 })

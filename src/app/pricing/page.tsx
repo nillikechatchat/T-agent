@@ -92,9 +92,13 @@ export default async function PricingPage({
   }
   const query = loginParams.toString()
   const ctaHref = query ? `/login?${query}` : '/login'
-  const plainLoginHref = nextTarget
-    ? `/login?next=${encodeURIComponent(nextTarget)}`
-    : '/login'
+  const plainLoginParams = new URLSearchParams()
+  if (nextTarget) plainLoginParams.set('next', nextTarget)
+  if (registrationEnabled && /^[A-Z0-9]{4,16}$/.test(sharedInvite)) {
+    plainLoginParams.set('invite', sharedInvite)
+  }
+  const plainLoginQuery = plainLoginParams.toString()
+  const plainLoginHref = plainLoginQuery ? `/login?${plainLoginQuery}` : '/login'
   const ctaLabel = getRegistrationCtaLabel(registration)
 
   return (
