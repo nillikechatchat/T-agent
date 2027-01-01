@@ -26,6 +26,14 @@ const dbMock = vi.hoisted(() => ({
   sloAlert: { findFirst: vi.fn(), create: vi.fn() },
 }))
 
+const redisMock = vi.hoisted(() => ({
+  redisIncrWindow: vi.fn(),
+}))
+
+vi.mock('@/lib/redis-store', () => ({
+  redisIncrWindow: redisMock.redisIncrWindow,
+}))
+
 vi.mock('@/lib/db', () => ({ db: dbMock }))
 
 const endpoint = { providerId: 'provider-a', modelId: 'model-a' }
@@ -53,6 +61,7 @@ describe('gateway policy', () => {
     vi.clearAllMocks()
     resetGatewayPolicyForTests()
     vi.unstubAllEnvs()
+    redisMock.redisIncrWindow.mockResolvedValue(null)
     dbMock.modelCallLog.aggregate.mockResolvedValue({
       _sum: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     })
@@ -79,6 +88,22 @@ describe('gateway policy', () => {
       now: 61_001,
     })
     expect(reset.allowed).toBe(true)
+  })
+
+  it('uses shared Redis counters for multi-instance rate limiting', async () => {
+    vi.stubEnv('GATEWAY_AGENT_RPM', '2')
+    vi.stubEnv('GATEWAY_GLOBAL_RPM', '100')
+    redisMock.redisIncrWindow.mockImplementation(async (key: string) => (
+      key.includes('agent:agent-a') ? { count: 3, ttlMs: 30_000 } : { count: 1, ttlMs: 30_000 }
+    ))
+
+    const limited = await checkGatewayRequest({ agentId: 'agent-a', now: 10_000 })
+    expect(limited).toMatchObject({
+      allowed: false,
+      code: 'GATEWAY_RATE_LIMITED',
+      retryAfter: 30,
+    })
+    expect(redisMock.redisIncrWindow).toHaveBeenCalledWith('tagent:gateway:rpm:agent:agent-a', 60_000)
   })
 
   it('bounds concurrent model calls and releases slots exactly once', async () => {

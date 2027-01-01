@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **网关限流多实例共享**：`checkGatewayRequest` 的智能体/全局 RPM 计数优先使用 Redis（`tagent:gateway:rpm:*` 固定窗口），Redis 未配置或异常时自动回退进程内存，单实例行为不变。
 - **订阅到期提醒**：新增 `listSubscriptionReminders()`，通知中心与 SSE 实时通知在 `currentPeriodEnd` 前 `SUBSCRIPTION_REMIND_DAYS`（默认 7 天）推送「套餐即将到期」提醒（仅本人可见），点击跳转设置页，按天去重。
 
 - **订阅到期自动降级**：调度器每小时巡检 `Setting('subscription:*')`，`active`/`trialing` 且 `currentPeriodEnd` 超过 `SUBSCRIPTION_GRACE_DAYS`（默认 3 天）后回退默认套餐并标记 `expired`，避免仅依赖 Stripe Webhook。

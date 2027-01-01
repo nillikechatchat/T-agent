@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { createNamedLogger } from '@/lib/logger'
+import { redisIncrWindow } from '@/lib/redis-store'
 
 const logger = createNamedLogger('gateway-policy')
 
@@ -112,6 +113,18 @@ function retryAfterSeconds(resetAt: number, now: number): number {
   return Math.max(1, Math.ceil((resetAt - now) / 1000))
 }
 
+/** 进程内固定窗口计数（Redis 不可用时的回退实现） */
+function incrementRateWindow(key: string, now: number): number {
+  const current = rateWindows.get(key)
+  if (!current || current.resetAt <= now) {
+    rateWindows.set(key, { count: 1, resetAt: now + 60_000 })
+    enforceStoreLimit(rateWindows)
+    return 1
+  }
+  current.count++
+  return current.count
+}
+
 function deny(
   code: GatewayDecisionCode,
   message: string,
@@ -133,21 +146,17 @@ export async function checkGatewayRequest(options: {
 
   if (options.agentId) {
     const key = `agent:${options.agentId}`
-    const current = rateWindows.get(key)
-    if (!current || current.resetAt <= now) {
-      rateWindows.set(key, { count: 1, resetAt: now + 60_000 })
-      enforceStoreLimit(rateWindows)
-    } else {
-      current.count++
-      if (current.count > config.agentRpm) {
-        return deny(
-          'GATEWAY_RATE_LIMITED',
-          `当前智能体模型调用过于频繁，请 ${retryAfterSeconds(current.resetAt, now)} 秒后重试`,
-          retryAfterSeconds(current.resetAt, now),
-          0,
-          config.agentRpm,
-        )
-      }
+    const shared = await redisIncrWindow(`tagent:gateway:rpm:${key}`, 60_000)
+    const count = shared?.count ?? incrementRateWindow(key, now)
+    const resetAt = shared ? now + shared.ttlMs : (rateWindows.get(key)?.resetAt ?? now + 60_000)
+    if (count > config.agentRpm) {
+      return deny(
+        'GATEWAY_RATE_LIMITED',
+        `当前智能体模型调用过于频繁，请 ${retryAfterSeconds(resetAt, now)} 秒后重试`,
+        retryAfterSeconds(resetAt, now),
+        0,
+        config.agentRpm,
+      )
     }
 
     const active = concurrency.get(key) ?? 0
@@ -163,21 +172,17 @@ export async function checkGatewayRequest(options: {
   }
 
   const globalKey = 'global:all'
-  const globalWindow = rateWindows.get(globalKey)
-  if (!globalWindow || globalWindow.resetAt <= now) {
-    rateWindows.set(globalKey, { count: 1, resetAt: now + 60_000 })
-    enforceStoreLimit(rateWindows)
-  } else {
-    globalWindow.count++
-    if (globalWindow.count > config.globalRpm) {
-      return deny(
-        'GATEWAY_RATE_LIMITED',
-        '平台模型调用过于频繁，请稍后重试',
-        retryAfterSeconds(globalWindow.resetAt, now),
-        0,
-        config.globalRpm,
-      )
-    }
+  const sharedGlobal = await redisIncrWindow(`tagent:gateway:rpm:${globalKey}`, 60_000)
+  const globalCount = sharedGlobal?.count ?? incrementRateWindow(globalKey, now)
+  const globalResetAt = sharedGlobal ? now + sharedGlobal.ttlMs : (rateWindows.get(globalKey)?.resetAt ?? now + 60_000)
+  if (globalCount > config.globalRpm) {
+    return deny(
+      'GATEWAY_RATE_LIMITED',
+      '平台模型调用过于频繁，请稍后重试',
+      retryAfterSeconds(globalResetAt, now),
+      0,
+      config.globalRpm,
+    )
   }
 
   const tokenBudget = config.agentDailyTokenBudget
