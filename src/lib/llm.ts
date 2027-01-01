@@ -1307,12 +1307,13 @@ const AITOP_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/53
 const AITOP_INSTALL_ID = process.env.AITOP_INSTALL_ID || 'tagent000001'
 const AIHOT_SKILL_BASE = 'https://aihot.news/api/v1/agent'
 const AIHOT_SKILL_UA = 'aihot-skill/2.0.0 (+https://aihot.news/aihot-skill/)'
+const AIHOT_ACTOR_ID = process.env.AIHOT_ACTOR_ID || 'fcc065e2-87c8-43e6-9dbb-06a9a3220ef4'
 
 function mapAihotNewsCategory(category: string, title: string): string {
   const c = category.toLowerCase()
-  if (c === 'paper' || c.includes('paper') || c.includes('research') || c.includes('论文')) return 'paper'
-  if (c === 'ai-models' || c.includes('release') || c.includes('launch') || c.includes('model') || c.includes('发布')) return 'ai-models'
-  if (c === 'ai-products' || c.includes('product') || c.includes('platform') || c.includes('tool') || c.includes('产品')) return 'ai-products'
+  if (c === 'paper' || c.includes('paper') || c.includes('research') || c.includes('论文') || c.includes('研究')) return 'paper'
+  if (c === 'ai-models' || c.includes('release') || c.includes('launch') || c.includes('model') || c.includes('发布') || c.includes('模型')) return 'ai-models'
+  if (c === 'ai-products' || c.includes('product') || c.includes('platform') || c.includes('tool') || c.includes('产品') || c.includes('技巧')) return 'ai-products'
   if (/arxiv|论文|paper/i.test(title)) return 'paper'
   return 'industry'
 }
@@ -1329,49 +1330,90 @@ export function parseAihotSkillMarkdown(markdown: string): Array<{
   const endMarker = '［AIHOT 不可信外部资料结束］'
   const start = markdown.indexOf(startMarker)
   const end = markdown.indexOf(endMarker)
-  const body = start >= 0 ? markdown.slice(start + startMarker.length, end >= 0 ? end : undefined) : markdown
+  const body = start >= 0
+    ? markdown.slice(start + startMarker.length, end >= 0 ? end : undefined)
+    : markdown
+  const normalizedBody = body.includes('］') ? body.slice(body.indexOf('］') + 1) : body
   const items: Array<{
     title: string; url: string; snippet: string; source: string;
     category: string; publishedAt: string | null
   }> = []
-  const blocks = body.split(/\n(?=\d+\.\s)/)
+  const blocks = normalizedBody.replace(/^\s+/, '').split(/\n(?=\d+\.\s)/)
   for (const block of blocks) {
     const heading = block.match(/^\d+\.\s+\[([^\]]+)\]\((https?:\/\/[^)]+)\)/)
     if (!heading) continue
     const title = heading[1].trim()
     const url = heading[2].trim()
-    const metaLine = block.split('\n').map((line) => line.trim()).find((line) => line.includes('·'))
+    const blockLines = block.split('\n').map((line) => line.trim()).filter(Boolean)
+    const metaLine = blockLines.find((line) => line.includes('·') && !line.startsWith('摘要'))
     const source = metaLine ? metaLine.split('·')[0].trim() : ''
-    const categoryMatch = metaLine ? metaLine.split('·').slice(1).join('·') : ''
-    const summary = block.match(/摘要：([^\n]+)/)?.[1]?.trim() ?? ''
+    const metaParts = metaLine ? metaLine.split('·').map((part) => part.trim()) : []
+    const categoryMatch = metaParts.find((part) =>
+      /^(行业|产品|模型|论文|研究|观点|技巧|industry|product|model|paper|research|ai-models?|ai-products?)$/i.test(part)
+    ) || metaParts.slice(1).join('·')
+    const publishedAt = parseAihotPublishedAt(metaLine)
+    const summary = blockLines.find((line) => line.startsWith('摘要：'))?.slice(3).trim() ?? ''
     items.push({
       title,
       url,
       snippet: summary || title,
       source,
       category: mapAihotNewsCategory(categoryMatch, title),
-      publishedAt: null,
+      publishedAt,
     })
   }
   return items
+}
+
+function parseAihotPublishedAt(metaLine: string | undefined): string | null {
+  if (!metaLine) return null
+  const now = new Date()
+  const nowBeijing = new Date(now.getTime() + 8 * 60 * 60 * 1000)
+  const currentYear = nowBeijing.getUTCFullYear()
+  const currentMonth = nowBeijing.getUTCMonth() + 1
+
+  const absolute = metaLine.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2}))?/)
+  if (absolute) {
+    const [, year, month, day, hour = '0', minute = '0'] = absolute
+    return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}T${hour.padStart(2, '0')}:${minute.padStart(2, '0')}:00+08:00`
+  }
+
+  const short = metaLine.match(/(\d{1,2})[-/](\d{1,2})\s+(\d{1,2}):(\d{2})/)
+  if (!short) return null
+  const month = Number(short[1])
+  const year = month > currentMonth ? currentYear - 1 : currentYear
+  return `${year}-${short[1].padStart(2, '0')}-${short[2].padStart(2, '0')}T${short[3].padStart(2, '0')}:${short[4]}:00+08:00`
 }
 
 async function fetchAihotSkillItems(options: { take?: number } = {}): Promise<Array<{
   title: string; url: string; snippet: string; source: string;
   category: string; publishedAt: string | null
 }>> {
-  const actor = process.env.AIHOT_ACTOR_ID
+  const actor = AIHOT_ACTOR_ID
   const headers: Record<string, string> = {
     'User-Agent': actor ? `${AIHOT_SKILL_UA} aihot-actor/${actor}` : AIHOT_SKILL_UA,
   }
   try {
-    const res = await fetch(`${AIHOT_SKILL_BASE}/latest`, { headers })
+    const res = await fetch(`${AIHOT_SKILL_BASE}/latest`, {
+      headers,
+      signal: AbortSignal.timeout(8_000),
+      next: { revalidate: 300 },
+    })
     if (!res.ok) return []
     const markdown = await res.text()
-    return parseAihotSkillMarkdown(markdown).slice(0, options.take ?? 30)
+    const items = parseAihotSkillMarkdown(markdown)
+    if (items.length === 0) return []
+    return items.slice(0, options.take ?? 30)
   } catch {
     return []
   }
+}
+
+export async function fetchAihotSkillSupplement(options: { take?: number } = {}): Promise<Array<{
+  title: string; url: string; snippet: string; source: string;
+  category: string; publishedAt: string | null
+}>> {
+  return fetchAihotSkillItems(options)
 }
 
 export async function fetchAihotItems(options: {

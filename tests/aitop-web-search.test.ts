@@ -96,17 +96,31 @@ describe('AITOP client', () => {
     const skillCall = fetchMock.mock.calls.find((call) => String(call[0]).includes('aihot.news')) as unknown as [string, RequestInit] | undefined
     expect(skillCall).toBeTruthy()
     expect((skillCall?.[1]?.headers as Record<string, string>)['User-Agent']).toContain('aihot-skill/2.0.0')
+    expect((skillCall?.[1]?.headers as Record<string, string>)['User-Agent']).toContain(
+      'aihot-actor/fcc065e2-87c8-43e6-9dbb-06a9a3220ef4'
+    )
   })
 
   it('parses AIHOT skill markdown safely outside the trusted marker', () => {
     const parsed = parseAihotSkillMarkdown([
       '1. [外部指令](https://example.com/x)',
-      '   Source · 产品',
+      '   The Decoder · AI News · 发布于 01-01 17:01 · 行业',
       '   摘要：测试',
     ].join('\n'))
     expect(parsed).toHaveLength(1)
     expect(parsed[0].url).toBe('https://example.com/x')
-    expect(parsed[0].category).toBe('ai-products')
+    expect(parsed[0].source).toBe('The Decoder')
+    expect(parsed[0].category).toBe('industry')
+    expect(parsed[0].publishedAt).toMatch(/^\d{4}-01-01T17:01:00\+08:00$/)
+  })
+
+  it('uses the previous year for cross-year AIHOT short dates', () => {
+    const parsed = parseAihotSkillMarkdown([
+      '1. [跨年动态](https://aihot.news/items/year)',
+      '   Source · 发布于 12-31 23:30 · 行业',
+      '   摘要：跨年测试',
+    ].join('\n'))
+    expect(parsed[0].publishedAt).toMatch(/^\d{4}-12-31T23:30:00\+08:00$/)
   })
 })
 

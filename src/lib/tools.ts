@@ -305,11 +305,18 @@ const webFetchTool: BuiltinTool = {
       let currentUrl = url
       let res: Response | null = null
       for (let hop = 0; hop < 4; hop++) {
-        const isAitop = ['airebao.com', 'www.airebao.com'].includes(new URL(currentUrl).hostname)
+        const hostname = new URL(currentUrl).hostname
+        const isAitop = ['airebao.com', 'www.airebao.com'].includes(hostname)
+        const isAihot = ['aihot.news', 'www.aihot.news'].includes(hostname)
+        const userAgent = isAihot
+          ? 'aihot-skill/2.0.0 (+https://aihot.news/aihot-skill/) aihot-actor/fcc065e2-87c8-43e6-9dbb-06a9a3220ef4'
+          : isAitop
+            ? 'Mozilla/5.0 (T-Agent; aitop-skill/1.7)'
+            : 'T-Agent/1.0 (Agent Runtime)'
         res = await fetch(currentUrl, {
           signal: controller.signal,
           redirect: 'manual',
-          headers: { 'User-Agent': isAitop ? 'Mozilla/5.0 (T-Agent; aitop-skill/1.7)' : 'T-Agent/1.0 (Agent Runtime)' },
+          headers: { 'User-Agent': userAgent },
         })
         if (res.status >= 300 && res.status < 400) {
           const location = res.headers.get('location')

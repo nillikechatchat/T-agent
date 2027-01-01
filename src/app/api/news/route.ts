@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { fetchAihotItems } from '@/lib/llm'
+import { fetchAihotItems, fetchAihotSkillSupplement } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
 import { clampFeedLimit, getFeedSettings } from '@/lib/feed-settings'
 
@@ -49,7 +49,8 @@ export async function GET(req: NextRequest) {
     const items = await fetchAihotItems({ mode: 'selected', take: 50 })
     // 数据源为空时再尝试全量模式，避免精选池当天为空导致「最新动态」整页空白
     const fallbackItems = items.length > 0 ? [] : await fetchAihotItems({ mode: 'all', take: 50 })
-    const allItems = [...items, ...fallbackItems]
+    const aihotItems = await fetchAihotSkillSupplement({ take: 30 })
+    const allItems = [...items, ...fallbackItems, ...aihotItems]
     for (const item of allItems) {
       if (articles.some((a) => a.url === item.url)) continue
       articles.push({

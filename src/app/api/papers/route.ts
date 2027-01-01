@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { fetchAihotItems } from '@/lib/llm'
+import { fetchAihotItems, fetchAihotSkillSupplement } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
 import { clampFeedLimit, getFeedSettings } from '@/lib/feed-settings'
 
@@ -54,12 +54,13 @@ export async function GET(req: NextRequest) {
     // 也拉取关键词搜索的论文相关内容
     const searchItems = await fetchAihotItems({ mode: 'selected', q: 'paper arxiv 论文', take: 20 })
     // 精选/搜索都为空时退回全量模式，避免论文页无数据
+    const aihotItems = await fetchAihotSkillSupplement({ take: 30 })
     const fallbackItems =
-      items.length === 0 && searchItems.length === 0
+      items.length === 0 && searchItems.length === 0 && aihotItems.length === 0
         ? await fetchAihotItems({ mode: 'all', take: 50 })
         : []
 
-    const allItems = [...items, ...searchItems, ...fallbackItems]
+    const allItems = [...items, ...searchItems, ...fallbackItems, ...aihotItems]
     const seen = new Set<string>()
 
     for (const item of allItems) {
