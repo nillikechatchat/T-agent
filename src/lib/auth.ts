@@ -4,6 +4,7 @@ import { randomBytes, timingSafeEqual } from 'crypto'
 import * as OTPAuth from 'otpauth'
 import bcrypt from 'bcryptjs'
 import { createNamedLogger } from '@/lib/logger'
+import { redisDel, redisIncrWindow } from '@/lib/redis-store'
 
 const logger = createNamedLogger('auth')
 
@@ -356,7 +357,14 @@ export async function revokeUserSessions(userId: string): Promise<void> {
 const MAX_LOGIN_ATTEMPTS = 5
 const LOGIN_WINDOW = 15 * 60 * 1000 // 15 min
 
-export function checkRateLimit(ip: string): { allowed: boolean; remaining: number } {
+export async function checkRateLimit(ip: string): Promise<{ allowed: boolean; remaining: number }> {
+  const shared = await redisIncrWindow(`tagent:login:ip:${ip}`, LOGIN_WINDOW).catch(() => null)
+  if (shared) {
+    return {
+      allowed: shared.count <= MAX_LOGIN_ATTEMPTS,
+      remaining: Math.max(0, MAX_LOGIN_ATTEMPTS - shared.count),
+    }
+  }
   const entry = loginAttempts.get(ip)
   if (!entry) return { allowed: true, remaining: MAX_LOGIN_ATTEMPTS }
   if (Date.now() - entry.lastAttempt > LOGIN_WINDOW) {
@@ -369,7 +377,10 @@ export function checkRateLimit(ip: string): { allowed: boolean; remaining: numbe
   }
 }
 
-export function recordLoginAttempt(ip: string, success: boolean): void {
+export async function recordLoginAttempt(ip: string, success: boolean): Promise<void> {
+  if (success) {
+    await redisDel(`tagent:login:ip:${ip}`).catch(() => false)
+  }
   const entry = loginAttempts.get(ip) || { count: 0, lastAttempt: 0 }
   if (success) {
     loginAttempts.delete(ip)

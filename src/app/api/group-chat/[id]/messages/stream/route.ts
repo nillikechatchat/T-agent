@@ -259,7 +259,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
-  const limited = rateLimit(`group-chat-stream:${session.userId}`, {
+  const limited = await rateLimit(`group-chat-stream:${session.userId}`, {
     max: RATE_LIMIT_CHAT_PER_MIN,
     windowMs: 60_000,
   })

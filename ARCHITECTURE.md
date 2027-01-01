@@ -416,7 +416,7 @@ helpfulCredits / harmfulCredits → 排序修正、强化、降权、遗忘保�
 
 ### 模型网关治理与监控
 
-`src/lib/protocol-stack/gateway-policy.ts` 在统一模型入口提供进程内治理：默认每个 Agent 每分钟 60 次、并发 8 次、平台每分钟 600 次；连续 5 次失败后熔断 30 秒，半开冷却期允许重新探测。`GATEWAY_AGENT_DAILY_TOKEN_BUDGET` 与 `GATEWAY_DAILY_COST_BUDGET_CNY` 默认关闭，开启后基于最近 24 小时 `ModelCallLog` 预检；预算查询失败只记录告警并放行。限流、并发与熔断状态均为单实例内存状态，多实例部署应替换为 Redis 等共享存储。
+`src/lib/protocol-stack/gateway-policy.ts` 在统一模型入口提供治理：默认每个 Agent 每分钟 60 次、并发 8 次、平台每分钟 600 次；连续 5 次失败后熔断 30 秒，半开冷却期允许重新探测。`GATEWAY_AGENT_DAILY_TOKEN_BUDGET` 与 `GATEWAY_DAILY_COST_BUDGET_CNY` 默认关闭，开启后基于最近 24 小时 `ModelCallLog` 预检；预算查询失败只记录告警并放行。API 限流、登录限流与 OTP 挑战令牌在配置 `REDIS_URL` 后写入 Redis 共享（连接失败自动回退进程内存），网关限流/并发/熔断仍为进程内状态。
 
 `recordModelCallAsync()` 同时更新进程指标、成功/失败熔断状态和持久化调用日志。`getRoutingLoadAnalytics()` 在路由负载之外计算总调用量、错误率、输入/输出 Token、成本、P50/P95/P99 延迟、错误类别、Agent 排行、UTC 日趋势与最近错误摘要。`/api/analytics` 和 `/api/analytics/cost` 要求登录，普通用户仅能查看自己及系统默认 Agent；全局服务商分析与 `/api/gateway/status` 仅管理员可访问。SLO 巡检每 5 分钟随调度器执行，相同 `signal + window` 的未恢复告警不会重复创建。
 

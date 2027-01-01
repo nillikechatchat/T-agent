@@ -39,12 +39,12 @@ export async function POST(req: NextRequest) {
   // 限流：恢复码是恢复账号的最后一道门，必须防爆破
   const clientIp = resolveClientIp(req)
   const userAgent = req.headers.get('user-agent') || ''
-  const limited = rateLimit(`otp-recover:${userId}`, { max: 5, windowMs: 60_000 })
-    ?? rateLimit(`otp-recover-ip:${clientIp}`, { max: 10, windowMs: 60_000 })
+  const limited = (await rateLimit(`otp-recover:${userId}`, { max: 5, windowMs: 60_000 }))
+    ?? (await rateLimit(`otp-recover-ip:${clientIp}`, { max: 10, windowMs: 60_000 }))
   if (limited) return limited
 
   // 恢复码同样必须先通过密码环节：没有有效挑战令牌一律拒绝
-  if (!verifyLoginChallenge(challengeToken, userId)) {
+  if (!(await verifyLoginChallenge(challengeToken, userId))) {
     await recordAudit({
       action: 'auth.recovery.used',
       resource: `user:${userId}`,
@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
   // 3. 校验恢复码
   const matchedIndex = await verifyRecoveryCode(recoveryCode, user.otpRecoveryCodes)
   if (matchedIndex < 0) {
-    const remaining = recordChallengeFailure(challengeToken)
+    const remaining = await recordChallengeFailure(challengeToken)
     await recordAudit({
       action: 'auth.recovery.used',
       userId: user.id,
@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 恢复码校验通过：消费挑战令牌（一次性）
-  consumeLoginChallenge(challengeToken, userId)
+  await consumeLoginChallenge(challengeToken, userId)
 
   // 4. 删除该恢复码（一次性使用），同时记录最后登录时间
   const newHashedCodes = removeRecoveryCodeByIndex(user.otpRecoveryCodes, matchedIndex)

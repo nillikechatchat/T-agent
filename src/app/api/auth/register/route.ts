@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
   }
 
   const clientIP = resolveClientIp(req)
-  const limited = rateLimit(`register:${clientIP}`, { max: 5, windowMs: 15 * 60_000 })
+  const limited = await rateLimit(`register:${clientIP}`, { max: 5, windowMs: 15 * 60_000 })
   if (limited) return limited
 
   const parsed = await readJsonBody<{

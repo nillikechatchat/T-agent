@@ -14,6 +14,7 @@
 
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto'
 import { createNamedLogger } from '@/lib/logger'
+import { redisDel, redisGetJson, redisSetJson } from '@/lib/redis-store'
 
 const logger = createNamedLogger('login-challenge')
 
@@ -77,7 +78,7 @@ function evict(now: number): void {
  * 为已完成密码校验的用户签发一次性挑战令牌。
  * @returns 令牌字符串（需原样回传给 /api/auth/otp 或 /api/auth/otp/recover）
  */
-export function issueLoginChallenge(userId: string): string {
+export async function issueLoginChallenge(userId: string): Promise<string> {
   const now = Date.now()
   evict(now)
 
@@ -94,6 +95,7 @@ export function issueLoginChallenge(userId: string): string {
   const expiresAt = now + LOGIN_CHALLENGE_TTL_MS
   const token = `${nonce}.${expiresAt}.${signChallenge(userId, expiresAt)}`
   challenges.set(token, { userId, expiresAt, failures: 0 })
+  await redisSetJson(`tagent:challenge:${token}`, { userId, expiresAt, failures: 0 }, LOGIN_CHALLENGE_TTL_MS).catch(() => false)
   return token
 }
 
@@ -103,10 +105,20 @@ export function issueLoginChallenge(userId: string): string {
  * 错误次数由 recordChallengeFailure 单独累计，超过上限即作废。
  * @returns 校验通过返回 userId，否则返回 null
  */
-export function verifyLoginChallenge(token: string | undefined | null, expectedUserId: string): string | null {
+export async function verifyLoginChallenge(
+  token: string | undefined | null,
+  expectedUserId: string
+): Promise<string | null> {
   if (!token || typeof token !== 'string') return null
   const now = Date.now()
-  const entry = challenges.get(token)
+  let entry = challenges.get(token)
+  if (!entry) {
+    const shared = await redisGetJson<ChallengeEntry>(`tagent:challenge:${token}`).catch(() => null)
+    if (shared) {
+      entry = shared
+      challenges.set(token, shared)
+    }
+  }
   if (!entry) return null
   if (entry.expiresAt <= now) {
     challenges.delete(token)
@@ -132,13 +144,25 @@ export function verifyLoginChallenge(token: string | undefined | null, expectedU
  * 记录一次验证码错误。达到上限即销毁令牌，强制重新走密码环节。
  * @returns 该令牌剩余可用次数
  */
-export function recordChallengeFailure(token: string | undefined | null): number {
+export async function recordChallengeFailure(token: string | undefined | null): Promise<number> {
   if (!token) return 0
-  const entry = challenges.get(token)
+  let entry = challenges.get(token)
+  if (!entry) {
+    const shared = await redisGetJson<ChallengeEntry>(`tagent:challenge:${token}`).catch(() => null)
+    if (shared) {
+      entry = shared
+      challenges.set(token, shared)
+    }
+  }
   if (!entry) return 0
   entry.failures += 1
   const remaining = Math.max(0, LOGIN_CHALLENGE_MAX_FAILURES - entry.failures)
-  if (remaining === 0) challenges.delete(token)
+  if (remaining === 0) {
+    challenges.delete(token)
+    await redisDel(`tagent:challenge:${token}`).catch(() => false)
+  } else {
+    await redisSetJson(`tagent:challenge:${token}`, entry, Math.max(1000, entry.expiresAt - Date.now())).catch(() => false)
+  }
   return remaining
 }
 
@@ -146,10 +170,14 @@ export function recordChallengeFailure(token: string | undefined | null): number
  * 消费挑战令牌（登录成功时调用，一次性）。
  * @returns 校验通过返回 userId，否则返回 null
  */
-export function consumeLoginChallenge(token: string | undefined | null, expectedUserId: string): string | null {
-  const userId = verifyLoginChallenge(token, expectedUserId)
+export async function consumeLoginChallenge(
+  token: string | undefined | null,
+  expectedUserId: string
+): Promise<string | null> {
+  const userId = await verifyLoginChallenge(token, expectedUserId)
   if (!userId || !token) return null
   challenges.delete(token)
+  await redisDel(`tagent:challenge:${token}`).catch(() => false)
   return userId
 }
 

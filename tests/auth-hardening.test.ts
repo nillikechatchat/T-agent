@@ -74,43 +74,43 @@ describe('登录挑战令牌', () => {
     vi.clearAllMocks()
     resetLoginChallenges()
     authMocks.ensureDefaultAdmin.mockResolvedValue(undefined)
-    authMocks.checkRateLimit.mockReturnValue({ allowed: true, remaining: 5 })
+    authMocks.checkRateLimit.mockResolvedValue({ allowed: true, remaining: 5 })
     authMocks.createSession.mockResolvedValue('session-token')
     dbMocks.auditLogCreate.mockResolvedValue({})
     dbMocks.userUpdate.mockResolvedValue({})
   })
 
-  it('签发的令牌只能被对应用户使用，且消费后失效', () => {
-    const token = issueLoginChallenge('user-1')
-    expect(verifyLoginChallenge(token, 'user-1')).toBe('user-1')
-    expect(verifyLoginChallenge(token, 'user-2')).toBeNull()
-    expect(consumeLoginChallenge(token, 'user-1')).toBe('user-1')
-    expect(verifyLoginChallenge(token, 'user-1')).toBeNull()
+  it('签发的令牌只能被对应用户使用，且消费后失效', async () => {
+    const token = await issueLoginChallenge('user-1')
+    expect(await verifyLoginChallenge(token, 'user-1')).toBe('user-1')
+    expect(await verifyLoginChallenge(token, 'user-2')).toBeNull()
+    expect(await consumeLoginChallenge(token, 'user-1')).toBe('user-1')
+    expect(await verifyLoginChallenge(token, 'user-1')).toBeNull()
   })
 
-  it('伪造或篡改的令牌一律无效', () => {
-    const token = issueLoginChallenge('user-1')
+  it('伪造或篡改的令牌一律无效', async () => {
+    const token = await issueLoginChallenge('user-1')
     const [nonce, expiresAt] = token.split('.')
-    expect(verifyLoginChallenge(`${nonce}.${expiresAt}.forged-signature`, 'user-1')).toBeNull()
-    expect(verifyLoginChallenge('not-a-token', 'user-1')).toBeNull()
-    expect(verifyLoginChallenge(undefined, 'user-1')).toBeNull()
+    expect(await verifyLoginChallenge(`${nonce}.${expiresAt}.forged-signature`, 'user-1')).toBeNull()
+    expect(await verifyLoginChallenge('not-a-token', 'user-1')).toBeNull()
+    expect(await verifyLoginChallenge(undefined, 'user-1')).toBeNull()
   })
 
-  it('错误次数达到上限后令牌作废', () => {
-    const token = issueLoginChallenge('user-1')
+  it('错误次数达到上限后令牌作废', async () => {
+    const token = await issueLoginChallenge('user-1')
     for (let i = 0; i < LOGIN_CHALLENGE_MAX_FAILURES; i++) {
-      expect(verifyLoginChallenge(token, 'user-1')).toBe('user-1')
-      recordChallengeFailure(token)
+      expect(await verifyLoginChallenge(token, 'user-1')).toBe('user-1')
+      await recordChallengeFailure(token)
     }
-    expect(verifyLoginChallenge(token, 'user-1')).toBeNull()
+    expect(await verifyLoginChallenge(token, 'user-1')).toBeNull()
   })
 
-  it('同一用户重复登录时顶掉最旧的令牌', () => {
-    const oldest = issueLoginChallenge('user-1')
-    issueLoginChallenge('user-1')
-    issueLoginChallenge('user-1')
-    issueLoginChallenge('user-1')
-    expect(verifyLoginChallenge(oldest, 'user-1')).toBeNull()
+  it('同一用户重复登录时顶掉最旧的令牌', async () => {
+    const oldest = await issueLoginChallenge('user-1')
+    await issueLoginChallenge('user-1')
+    await issueLoginChallenge('user-1')
+    await issueLoginChallenge('user-1')
+    expect(await verifyLoginChallenge(oldest, 'user-1')).toBeNull()
   })
 })
 
@@ -119,7 +119,7 @@ describe('登录安全：禁用账号与 OTP 绑定密码环节', () => {
     vi.clearAllMocks()
     resetLoginChallenges()
     authMocks.ensureDefaultAdmin.mockResolvedValue(undefined)
-    authMocks.checkRateLimit.mockReturnValue({ allowed: true, remaining: 5 })
+    authMocks.checkRateLimit.mockResolvedValue({ allowed: true, remaining: 5 })
     authMocks.createSession.mockResolvedValue('session-token')
     authMocks.verifyPassword.mockResolvedValue(true)
     dbMocks.auditLogCreate.mockResolvedValue({})
@@ -186,7 +186,7 @@ describe('登录安全：禁用账号与 OTP 绑定密码环节', () => {
   it('持有有效挑战令牌且验证码正确时登录成功并消费令牌', async () => {
     dbMocks.userFindUnique.mockResolvedValue({ ...activeUser, otpEnabled: true, otpSecret: 'secret' })
     authMocks.verifyOTP.mockReturnValue(true)
-    const challengeToken = issueLoginChallenge('user-1')
+    const challengeToken = await issueLoginChallenge('user-1')
 
     const res = await otpPost(request('/api/auth/otp', {
       userId: 'user-1', otpToken: '123456', challengeToken,
@@ -204,7 +204,7 @@ describe('登录安全：禁用账号与 OTP 绑定密码环节', () => {
   it('验证码错误时令牌仍然有效，但错误次数累计', async () => {
     dbMocks.userFindUnique.mockResolvedValue({ ...activeUser, otpEnabled: true, otpSecret: 'secret' })
     authMocks.verifyOTP.mockReturnValue(false)
-    const challengeToken = issueLoginChallenge('user-1')
+    const challengeToken = await issueLoginChallenge('user-1')
 
     const first = await otpPost(request('/api/auth/otp', {
       userId: 'user-1', otpToken: '000000', challengeToken,
@@ -213,7 +213,7 @@ describe('登录安全：禁用账号与 OTP 绑定密码环节', () => {
     expect((await first.json()).error).toContain('剩余 4 次')
 
     // 令牌未被销毁，用户可以直接重试
-    expect(verifyLoginChallenge(challengeToken, 'user-1')).toBe('user-1')
+    expect(await verifyLoginChallenge(challengeToken, 'user-1')).toBe('user-1')
   })
 
   it('恢复码登录同样要求挑战令牌', async () => {
@@ -236,7 +236,7 @@ describe('登录安全：禁用账号与 OTP 绑定密码环节', () => {
       ...activeUser, status: 'disabled', otpEnabled: true, otpSecret: 'secret', otpRecoveryCodes: '["h1"]',
     })
     authMocks.verifyRecoveryCode.mockResolvedValue(0)
-    const challengeToken = issueLoginChallenge('user-1')
+    const challengeToken = await issueLoginChallenge('user-1')
 
     const res = await recoverPost(request('/api/auth/otp/recover', {
       userId: 'user-1', recoveryCode: 'ABCD2345', challengeToken,

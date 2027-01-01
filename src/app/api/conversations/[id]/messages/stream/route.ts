@@ -29,7 +29,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!session.ok) return session.response
 
   // 速率限制：每用户每分钟 20 条消息
-  const limited = rateLimit(`chat-stream:${session.userId}`, { max: 20, windowMs: 60_000 })
+  const limited = await rateLimit(`chat-stream:${session.userId}`, { max: 20, windowMs: 60_000 })
   if (limited) return limited
 
   const { id } = await params

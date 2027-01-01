@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **多实例共享状态（可选 Redis）**：新增 `REDIS_URL` 支持——API 限流（`rateLimit`）、登录 IP 限流（`checkRateLimit`/`recordLoginAttempt`）、OTP 挑战令牌写入 Redis 共享；未配置或连接失败时自动回退进程内存，单实例行为不变。新增 `tests/redis-store.test.ts`。
 - **自助注册与邀请码**：新增 `GET/POST /api/auth/register`（受 `ALLOW_SELF_REGISTRATION` 控制，默认关闭；默认需邀请码，`REGISTRATION_REQUIRE_INVITE=false` 可关闭校验）与 `GET/POST /api/admin/invites`（管理员生成/查看邀请码，支持 `maxUses` / `expiresInDays` / `note`）；登录页在开启后显示注册入口。邀请码存 `Setting` 表（`category='invite'`），注册成功即创建会话并写审计。
 - **套餐与月度账单**：新增 `BILLING_PLANS` / `BILLING_DEFAULT_PLAN` 套餐配置，套餐限制优先于 `USAGE_DAILY_*`；用户套餐存于 `UserPreference('billing.plan')`，管理员可通过 `POST /api/billing` 或 `PATCH /api/users/[id]`（`planId`）调整。新增 `GET /api/billing`（套餐 + 当月用量）、`GET /api/billing/export`（CSV 对账），设置页新增「套餐账单」标签页，聊天输入区显示当前套餐名称。
 - **用户每日用量配额**：新增 `USAGE_DAILY_TOKEN_LIMIT` / `USAGE_DAILY_COST_LIMIT`（默认 0 = 不限制，管理员不受限），按配额日（默认 UTC+8 零点）聚合 `AgentRun` 的 token 与费用；超限时聊天、流式对话、群聊与工具调用统一返回 429 并附带用量，前端输入区策略面板显示「今日用量」。

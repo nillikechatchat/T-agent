@@ -87,9 +87,9 @@ describe('Auth CSRF 与 RateLimit 容量控制', () => {
   it('rateLimit 在窗口内超限返回 429', async () => {
     const { rateLimit } = await import('@/lib/rate-limit')
     const key = `test-rl-${Date.now()}`
-    expect(rateLimit(key, { max: 2, windowMs: 60_000 })).toBeNull()
-    expect(rateLimit(key, { max: 2, windowMs: 60_000 })).toBeNull()
-    const limited = rateLimit(key, { max: 2, windowMs: 60_000 })
+    expect(await rateLimit(key, { max: 2, windowMs: 60_000 })).toBeNull()
+    expect(await rateLimit(key, { max: 2, windowMs: 60_000 })).toBeNull()
+    const limited = await rateLimit(key, { max: 2, windowMs: 60_000 })
     expect(limited).not.toBeNull()
     expect(limited?.status).toBe(429)
   })

@@ -15,7 +15,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!session.ok) return session.response
 
   // 限流：手动触发会真实调用 LLM，按用户限制频率避免刷爆模型账单
-  const limited = rateLimit(`task-run:${session.userId}`, { max: 10, windowMs: 60_000 })
+  const limited = await rateLimit(`task-run:${session.userId}`, { max: 10, windowMs: 60_000 })
   if (limited) return limited
 
   const { id } = await params

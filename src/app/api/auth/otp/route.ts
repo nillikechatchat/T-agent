@@ -33,12 +33,12 @@ export async function POST(req: NextRequest) {
   // 速率限制：每用户每分钟 5 次 + 每 IP 每分钟 15 次（防暴力破解与分布式撞库）
   const clientIp = resolveClientIp(req)
   const userAgent = req.headers.get('user-agent') || ''
-  const limited = rateLimit(`otp:${userId}`, { max: 5, windowMs: 60_000 })
-    ?? rateLimit(`otp-ip:${clientIp}`, { max: 15, windowMs: 60_000 })
+  const limited = (await rateLimit(`otp:${userId}`, { max: 5, windowMs: 60_000 }))
+    ?? (await rateLimit(`otp-ip:${clientIp}`, { max: 15, windowMs: 60_000 }))
   if (limited) return limited
 
   // 必须持有密码校验后签发的挑战令牌，否则视为未通过第一因素
-  if (!verifyLoginChallenge(challengeToken, userId)) {
+  if (!(await verifyLoginChallenge(challengeToken, userId))) {
     await recordAudit({
       action: 'auth.otp.failed',
       resource: `user:${userId}`,
@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (!verifyOTP(otpToken, user.otpSecret)) {
-    const remaining = recordChallengeFailure(challengeToken)
+    const remaining = await recordChallengeFailure(challengeToken)
     if (remaining === 0) {
       return NextResponse.json(
         { error: '验证码错误次数过多，请重新输入密码', code: 'CHALLENGE_EXHAUSTED' },
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 验证成功：消费挑战令牌（一次性）
-  consumeLoginChallenge(challengeToken, userId)
+  await consumeLoginChallenge(challengeToken, userId)
 
   await db.user.update({
     where: { id: user.id },

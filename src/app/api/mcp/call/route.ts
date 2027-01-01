@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
   if (!session.ok) return session.response
 
   // 限流：MCP 工具可能触发外部系统调用并产生费用，按用户限制调用频率
-  const limited = mcpRateLimit(session.userId)
+  const limited = await mcpRateLimit(session.userId)
   if (limited) return limited
 
   try {

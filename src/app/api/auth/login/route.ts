@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
   // 部署在可信反向代理之后时，设置 TRUST_PROXY=true 再采信代理头
   const clientIP = resolveClientIp(req)
   const userAgent = req.headers.get('user-agent') || ''
-  const rateCheck = checkRateLimit(clientIP)
+  const rateCheck = await checkRateLimit(clientIP)
   if (!rateCheck.allowed) {
     await recordAudit({
       action: 'auth.login.rate_limited',
@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
     ? await verifyPassword(password, user.passwordHash)
     : await verifyPassword(password, DUMMY_PASSWORD_HASH)
   if (!user || !passwordOk) {
-    recordLoginAttempt(clientIP, false)
+    await recordLoginAttempt(clientIP, false)
     const failure = recordLoginFailure(lockoutKey)
     if (failure.locked) {
       const retryAfterSec = Math.ceil(failure.retryAfterMs / 1000)
@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
 
   // 账号被管理员禁用：拒绝登录（此前 status 字段只存不读，禁用后仍可登录）
   if (user.status === 'disabled') {
-    recordLoginAttempt(clientIP, false)
+    await recordLoginAttempt(clientIP, false)
     await recordAudit({
       action: 'auth.login.failed',
       userId: user.id,
@@ -114,7 +114,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '账号已被禁用，请联系管理员' }, { status: 403 })
   }
 
-  recordLoginAttempt(clientIP, true)
+  await recordLoginAttempt(clientIP, true)
   clearLoginFailures(lockoutKey)
   // 记录最后登录时间（用户管理页「最后登录」列此前永远显示为空）
   await db.user.update({
@@ -136,7 +136,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       requireOTP: true,
       userId: user.id,
-      challengeToken: issueLoginChallenge(user.id),
+      challengeToken: await issueLoginChallenge(user.id),
       message: '请输入二次验证码',
     })
   }

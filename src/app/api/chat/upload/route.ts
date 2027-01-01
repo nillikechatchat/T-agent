@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     if (!session.ok) return session.response
 
     // 限流：上传会写磁盘，按用户限制频率避免被用来耗尽存储
-    const limited = rateLimit(`chat-upload:${session.userId}`, { max: 20, windowMs: 60_000 })
+    const limited = await rateLimit(`chat-upload:${session.userId}`, { max: 20, windowMs: 60_000 })
     if (limited) return limited
 
     const formData = await req.formData()

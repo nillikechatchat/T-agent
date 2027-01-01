@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
 
     // 限流：一次执行会按节点数链式调用 LLM（单个工作流可达数十次模型调用），
     // 不限流等于给每个用户一张无限额的模型账单。
-    const limited = rateLimit(`workflow-run:${session.userId}`, { max: 10, windowMs: 60_000 })
+    const limited = await rateLimit(`workflow-run:${session.userId}`, { max: 10, windowMs: 60_000 })
     if (limited) return limited
 
     const body = await req.json()

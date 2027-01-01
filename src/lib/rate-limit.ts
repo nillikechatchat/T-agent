@@ -5,6 +5,7 @@
 // ====================================================
 
 import { NextResponse } from 'next/server'
+import { redisIncrWindow } from '@/lib/redis-store'
 
 interface RateLimitEntry {
   count: number
@@ -50,7 +51,32 @@ export interface RateLimitOptions {
  * @param options 限流参数
  * @returns null 表示放行，NextResponse 表示被限流（直接返回给客户端）
  */
-export function rateLimit(key: string, options: RateLimitOptions): NextResponse | null {
+export async function rateLimit(key: string, options: RateLimitOptions): Promise<NextResponse | null> {
+  // 多实例部署：配置 REDIS_URL 后使用共享计数（失败自动退回内存实现）
+  const shared = await redisIncrWindow(`tagent:rl:${key}`, options.windowMs)
+  if (shared) {
+    if (shared.count > options.max) {
+      const retryAfter = Math.max(1, Math.ceil(shared.ttlMs / 1000))
+      return NextResponse.json(
+        {
+          error: '请求过于频繁，请稍后再试',
+          code: 'RATE_LIMITED',
+          retryAfter,
+        },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(retryAfter),
+            'X-RateLimit-Limit': String(options.max),
+            'X-RateLimit-Remaining': '0',
+            'X-RateLimit-Reset': String(Math.floor((Date.now() + shared.ttlMs) / 1000)),
+          },
+        }
+      )
+    }
+    return null
+  }
+
   cleanup()
   const now = Date.now()
   const entry = store.get(key)
@@ -97,7 +123,7 @@ export function withRateLimit<T extends (...args: never[]) => Promise<unknown>>(
 ): T {
   return (async (...args: Parameters<T>) => {
     const key = keyFn(...args)
-    const limited = rateLimit(key, options)
+    const limited = await rateLimit(key, options)
     if (limited) return limited
     return handler(...args)
   }) as T
@@ -112,6 +138,6 @@ export function withRateLimit<T extends (...args: never[]) => Promise<unknown>>(
 // ====================================================
 
 // MCP 工具调用：每用户每分钟 20 次
-export function mcpRateLimit(userId: string): NextResponse | null {
+export function mcpRateLimit(userId: string): Promise<NextResponse | null> {
   return rateLimit(`mcp:${userId}`, { max: 20, windowMs: 60_000 })
 }
