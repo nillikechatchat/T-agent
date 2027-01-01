@@ -64,6 +64,19 @@ describe('account routes', () => {
     expect((await res.json()).account.username).toBe('alice')
   })
 
+  it('sanitizes username in export filename', async () => {
+    mocks.exportAccountData.mockResolvedValueOnce({
+      schemaVersion: 1,
+      exportedAt: '2027-03-01T00:00:00.000Z',
+      account: { id: 'u2', username: 'a"b;c\\d\r\ne', email: '', role: 'user', status: 'active', createdAt: new Date() },
+      counts: {},
+    })
+    const res = await exportFile(new NextRequest('http://localhost/api/account/download/file?token=signed-token'))
+    expect(res.headers.get('content-disposition')).toBe(
+      'attachment; filename="t-agent-account-a_b_c_d__e-2027-03-01.json"',
+    )
+  })
+
   it('deletes the account and clears cookies', async () => {
     const res = await deleteAccount(new NextRequest('http://localhost/api/account', { method: 'DELETE' }))
     expect(res.status).toBe(200)
