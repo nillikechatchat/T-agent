@@ -3,6 +3,7 @@ import {
   DEFAULT_CHAT_EXECUTION_PREFERENCES,
   MAX_CHAT_TOOL_ROUNDS,
   UNLIMITED_TOOL_ROUNDS,
+  isAuthorizationAllowedForRole,
   parseChatExecutionPolicy,
   resolveToolRoundLimit,
 } from '@/lib/chat-execution-policy'
@@ -69,5 +70,14 @@ describe('chat execution policy', () => {
     expect(resolveToolRoundLimit(25, { mode: 'unlimited' })).toBe(
       UNLIMITED_TOOL_ROUNDS
     )
+  })
+
+  it('restricts full_access to administrators', () => {
+    expect(isAuthorizationAllowedForRole('full_access', 'admin')).toBe(true)
+    expect(isAuthorizationAllowedForRole('full_access', 'user')).toBe(false)
+    expect(isAuthorizationAllowedForRole('full_access', 'viewer')).toBe(false)
+    expect(isAuthorizationAllowedForRole('on_exception', 'user')).toBe(true)
+    expect(isAuthorizationAllowedForRole('confirm_each', 'viewer')).toBe(true)
+    expect(isAuthorizationAllowedForRole(null, 'viewer')).toBe(true)
   })
 })

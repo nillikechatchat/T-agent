@@ -4,7 +4,7 @@ import { hermesChat } from '@/lib/hermes'
 import { resolveModel } from '@/lib/llm'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { requireSession } from '@/lib/session-guard'
-import { parseChatExecutionPolicy } from '@/lib/chat-execution-policy'
+import { isAuthorizationAllowedForRole, parseChatExecutionPolicy } from '@/lib/chat-execution-policy'
 import { checkUsageQuota } from '@/lib/usage-quota'
 import { readJsonBody } from '@/lib/json-body'
 
@@ -42,6 +42,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const parsedPolicy = parseChatExecutionPolicy(body?.executionPolicy)
   if (!parsedPolicy.ok) {
     return NextResponse.json({ error: parsedPolicy.error }, { status: 400 })
+  }
+  if (!isAuthorizationAllowedForRole(parsedPolicy.policy.authorization, session.role)) {
+    return NextResponse.json(
+      { error: '当前账号无权使用该授权级别（全部放权仅管理员可用）' },
+      { status: 403 }
+    )
   }
   const quota = await checkUsageQuota(session.userId, session.role)
   if (!quota.ok) {

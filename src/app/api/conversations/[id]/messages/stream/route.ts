@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { db } from '@/lib/db'
 import { hermesChatStream, type StreamSnapshot } from '@/lib/hermes'
-import { parseChatExecutionPolicy } from '@/lib/chat-execution-policy'
+import { isAuthorizationAllowedForRole, parseChatExecutionPolicy } from '@/lib/chat-execution-policy'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { rateLimit } from '@/lib/rate-limit'
 import { resolveModel } from '@/lib/llm'
@@ -39,6 +39,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const parsedPolicy = parseChatExecutionPolicy(body?.executionPolicy)
   if (!parsedPolicy.ok) {
     return NextResponse.json({ error: parsedPolicy.error }, { status: 400 })
+  }
+  if (!isAuthorizationAllowedForRole(parsedPolicy.policy.authorization, session.role)) {
+    return NextResponse.json(
+      { error: '当前账号无权使用该授权级别（全部放权仅管理员可用）' },
+      { status: 403 }
+    )
   }
   const quota = await checkUsageQuota(session.userId, session.role)
   if (!quota.ok) {

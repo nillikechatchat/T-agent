@@ -55,6 +55,27 @@ export function isChatToolRoundMode(value: unknown): value is ChatToolRoundMode 
   )
 }
 
+// 更宽松的授权级别需要更高角色：普通用户可使用逐次确认/异常确认/仅审计，
+// 全部放权（跳过交互式审批）仅管理员可用。
+const AUTHORIZATION_MIN_ROLE: Record<ChatAuthorizationMode, 'viewer' | 'user' | 'admin'> = {
+  confirm_each: 'viewer',
+  on_exception: 'viewer',
+  post_audit: 'user',
+  full_access: 'admin',
+}
+
+export function isAuthorizationAllowedForRole(
+  authorization: ChatAuthorizationMode | null,
+  role: string
+): boolean {
+  if (authorization === null) return true
+  if (role === 'admin') return true
+  const required = AUTHORIZATION_MIN_ROLE[authorization]
+  if (required === 'viewer') return true
+  if (required === 'user') return role === 'user' || role === 'viewer'
+  return false
+}
+
 export function parseChatExecutionPolicy(input: unknown): ChatExecutionPolicyParseResult {
   if (input === undefined || input === null) {
     return {

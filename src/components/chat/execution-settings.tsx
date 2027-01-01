@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
+import { useCurrentUser } from '@/lib/use-current-user-role'
 import type {
   ChatAuthorizationMode,
   ChatExecutionPreferences,
@@ -114,6 +115,8 @@ export function ChatExecutionSettings({
 }: ChatExecutionSettingsProps) {
   const [open, setOpen] = useState(false)
   const [quota, setQuota] = useState<UsageQuotaSnapshot | null>(null)
+  const currentUser = useCurrentUser()
+  const canUseFullAccess = currentUser === null || currentUser.role === 'admin'
 
   useEffect(() => {
     let cancelled = false
@@ -201,14 +204,17 @@ export function ChatExecutionSettings({
             <div className="space-y-1">
               {AUTHORIZATION_OPTIONS.map((option) => {
                 const selected = option.value === value.authorization
+                const disabled = option.value === 'full_access' && !canUseFullAccess
                 return (
                   <button
                     key={option.value}
                     type="button"
                     aria-pressed={selected}
+                    disabled={disabled}
                     onClick={() => onChange({ ...value, authorization: option.value })}
                     className={cn(
                       'flex w-full items-start gap-2 rounded-lg border px-2 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40',
+                      disabled && 'cursor-not-allowed opacity-45',
                       selected
                         ? option.value === 'full_access'
                           ? 'border-rose-500/50 bg-rose-500/10'
@@ -240,7 +246,9 @@ export function ChatExecutionSettings({
                         {option.label}
                       </span>
                       <span className="mt-0.5 block text-[10px] leading-relaxed text-muted-foreground">
-                        {option.description}
+                        {disabled
+                          ? '仅管理员可用；普通账号保留交互式审批与审计'
+                          : option.description}
                       </span>
                     </span>
                   </button>
