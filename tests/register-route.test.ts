@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   setSessionCookie: vi.fn(),
   recordAudit: vi.fn(),
   rateLimit: vi.fn(),
+  getDefaultBillingPlan: vi.fn(),
+  setUserPlan: vi.fn(),
 }))
 
 vi.mock('@/lib/db', () => ({
@@ -32,6 +34,10 @@ vi.mock('@/lib/protocol-stack/audit-log', () => ({ recordAudit: mocks.recordAudi
 vi.mock('@/lib/invites', () => ({ consumeInviteCode: mocks.consumeInviteCode }))
 vi.mock('@/lib/rate-limit', () => ({ rateLimit: mocks.rateLimit }))
 vi.mock('@/lib/json-body', () => ({ readJsonBody: mocks.readJsonBody }))
+vi.mock('@/lib/billing', () => ({
+  getDefaultBillingPlan: mocks.getDefaultBillingPlan,
+  setUserPlan: mocks.setUserPlan,
+}))
 
 import { GET, POST } from '@/app/api/auth/register/route'
 
@@ -55,6 +61,8 @@ describe('self registration', () => {
     mocks.generateCsrfToken.mockReturnValue('csrf')
     mocks.consumeInviteCode.mockResolvedValue({ ok: true, record: { usedCount: 1 } })
     mocks.recordAudit.mockResolvedValue(undefined)
+    mocks.getDefaultBillingPlan.mockReturnValue({ id: 'free', name: '免费版' })
+    mocks.setUserPlan.mockResolvedValue(undefined)
   })
 
   it('未开启自助注册时 GET 返回 enabled=false 且 POST 403', async () => {
@@ -117,5 +125,17 @@ describe('self registration', () => {
       action: 'user.create',
       details: expect.objectContaining({ source: 'self-register' }),
     }))
+    expect(mocks.setUserPlan).toHaveBeenCalledWith('u1', 'free')
+  })
+
+  it('未配置套餐时注册不写入默认套餐', async () => {
+    mocks.getDefaultBillingPlan.mockReturnValue(null)
+    mocks.readJsonBody.mockResolvedValue({
+      ok: true,
+      body: { username: 'bob', password: 'pass1234', inviteCode: 'ABCD2345' },
+    })
+    const res = await POST(postRequest())
+    expect(res.status).toBe(200)
+    expect(mocks.setUserPlan).not.toHaveBeenCalled()
   })
 })

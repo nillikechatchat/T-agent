@@ -9,6 +9,7 @@ import { consumeInviteCode } from '@/lib/invites'
 import { validatePasswordStrength } from '@/lib/password-policy'
 import { rateLimit } from '@/lib/rate-limit'
 import { readJsonBody } from '@/lib/json-body'
+import { getDefaultBillingPlan, setUserPlan } from '@/lib/billing'
 
 export const dynamic = 'force-dynamic'
 
@@ -87,6 +88,15 @@ export async function POST(req: NextRequest) {
       },
       select: { id: true, username: true, role: true },
     })
+
+    const defaultPlan = getDefaultBillingPlan()
+    if (defaultPlan) {
+      try {
+        await setUserPlan(user.id, defaultPlan.id)
+      } catch (e) {
+        console.warn('[register] 初始化默认套餐失败:', e)
+      }
+    }
 
     const token = await createSession(user.id, user.username, user.role, {
       userAgent: req.headers.get('user-agent') || '',

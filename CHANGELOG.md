@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **注册默认套餐**：自助注册成功后按 `BILLING_DEFAULT_PLAN`（或首个套餐）写入 `UserPreference('billing.plan')`，避免新用户处于「无套餐」状态；未配置套餐时保持原行为。
 - **支付宝当面付渠道**：新增 `POST /api/payments/alipay/checkout`（创建当面付二维码，RSA2 签名）与 `POST /api/payments/alipay/notify`（异步通知验签 + 交易号幂等开通，写入 `Setting('alipay:paid:*')` 防重放）；`GET /api/billing` 返回 `channels` 与套餐 `stripePurchasable` / `alipayPurchasable`，设置页套餐卡片按渠道显示「Stripe」「支付宝」按钮与扫码弹窗。套餐可配置 `alipayAmount`，未配置时回退 `priceCny`。新增 `tests/payments.test.ts` 渠道与签名用例。
 - **网关限流多实例共享**：`checkGatewayRequest` 的智能体/全局 RPM 计数优先使用 Redis（`tagent:gateway:rpm:*` 固定窗口），Redis 未配置或异常时自动回退进程内存，单实例行为不变。
 - **订阅到期提醒**：新增 `listSubscriptionReminders()`，通知中心与 SSE 实时通知在 `currentPeriodEnd` 前 `SUBSCRIPTION_REMIND_DAYS`（默认 7 天）推送「套餐即将到期」提醒（仅本人可见），点击跳转设置页，按天去重。
