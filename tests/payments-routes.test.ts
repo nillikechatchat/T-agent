@@ -91,7 +91,14 @@ describe('Stripe webhook', () => {
       webhooks: {
         constructEvent: vi.fn().mockReturnValue({
           type: 'checkout.session.completed',
-          data: { object: { client_reference_id: 'u1', customer: 'cus_1', subscription: 'sub_1', metadata: { planId: 'pro' } } },
+          data: { object: {
+            client_reference_id: 'u1',
+            customer: 'cus_1',
+            subscription: 'sub_1',
+            payment_intent: 'pi_1',
+            amount_total: 9900,
+            metadata: { planId: 'pro' },
+          } },
         }),
       },
     })
@@ -106,6 +113,13 @@ describe('Stripe webhook', () => {
       stripeCustomerId: 'cus_1',
       stripeSubscriptionId: 'sub_1',
     }))
+    expect(mocks.recordStripePayment).toHaveBeenCalledWith({
+      userId: 'u1',
+      planId: 'pro',
+      tradeNo: 'sub_1',
+      amount: 99,
+      paymentIntentId: 'pi_1',
+    })
   })
 
   it('订阅删除事件回退套餐', async () => {

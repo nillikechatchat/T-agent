@@ -297,6 +297,8 @@ export interface PaymentRecord {
   createdAt: string
   updatedAt?: string
   note?: string
+  stripePaymentIntentId?: string
+  stripeChargeId?: string
 }
 
 export interface PaymentRecordFilter {
@@ -335,6 +337,8 @@ async function fetchPaymentRecords(limit: number, filter: PaymentRecordFilter = 
         createdAt: parsed.createdAt || row.updatedAt?.toISOString?.() || new Date().toISOString(),
         updatedAt: parsed.updatedAt || row.updatedAt?.toISOString?.() || undefined,
         note: typeof parsed.note === 'string' ? parsed.note : undefined,
+        stripePaymentIntentId: typeof parsed.stripePaymentIntentId === 'string' ? parsed.stripePaymentIntentId : undefined,
+        stripeChargeId: typeof parsed.stripeChargeId === 'string' ? parsed.stripeChargeId : undefined,
       })
     } catch {
       // 忽略损坏的流水记录
@@ -433,11 +437,32 @@ export async function recordStripePayment(options: {
   planId: string
   tradeNo: string
   amount: number
+  paymentIntentId?: string
+  chargeId?: string
 }): Promise<void> {
   if (!options.tradeNo) return
   const key = `stripe:paid:${options.tradeNo}`
   const existing = await db.setting.findUnique({ where: { key } })
-  if (existing) return
+  if (existing) {
+    try {
+      const parsed = JSON.parse(existing.value) as PaymentRecord
+      let changed = false
+      if (options.paymentIntentId && !parsed.stripePaymentIntentId) {
+        parsed.stripePaymentIntentId = options.paymentIntentId
+        changed = true
+      }
+      if (options.chargeId && !parsed.stripeChargeId) {
+        parsed.stripeChargeId = options.chargeId
+        changed = true
+      }
+      if (changed) {
+        await db.setting.update({ where: { key }, data: { value: JSON.stringify(parsed) } })
+      }
+    } catch {
+      // 旧流水损坏时保持原状，避免重复事件覆盖
+    }
+    return
+  }
   const value = JSON.stringify({
     id: key,
     provider: 'stripe',
@@ -447,6 +472,8 @@ export async function recordStripePayment(options: {
     tradeNo: options.tradeNo,
     status: 'paid',
     createdAt: new Date().toISOString(),
+    stripePaymentIntentId: options.paymentIntentId,
+    stripeChargeId: options.chargeId,
   })
   await db.setting.upsert({
     where: { key },

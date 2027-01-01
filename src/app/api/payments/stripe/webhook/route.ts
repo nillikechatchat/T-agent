@@ -51,6 +51,8 @@ export async function POST(req: NextRequest) {
           client_reference_id?: string | null
           customer?: string | null
           subscription?: string | null
+          payment_intent?: unknown
+          amount_total?: number | null
           metadata?: Record<string, string> | null
         }
         const userId = session.metadata?.userId || session.client_reference_id || ''
@@ -68,7 +70,10 @@ export async function POST(req: NextRequest) {
             userId,
             planId: planId || '',
             tradeNo: session.subscription || session.id || '',
-            amount: plan?.priceCny ?? 0,
+            amount: typeof session.amount_total === 'number' && session.amount_total > 0
+              ? session.amount_total / 100
+              : (plan?.priceCny ?? 0),
+            paymentIntentId: objectId(session.payment_intent),
           })
         }
         break

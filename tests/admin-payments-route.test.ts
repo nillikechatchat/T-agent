@@ -82,6 +82,12 @@ describe('admin payments route', () => {
   })
 
   it('PATCH 校验状态并写审计', async () => {
+    mocks.getStripeClient.mockResolvedValue({
+      refunds: {
+        list: vi.fn().mockResolvedValue({ data: [{ id: 're_existing' }] }),
+        create: vi.fn(),
+      },
+    })
     mocks.readJsonBody.mockResolvedValue({ ok: true, body: { id: 'stripe:paid:1', status: 'refunded', note: '客服处理' } })
     mocks.updatePaymentRecordStatus.mockResolvedValue({
       id: 'stripe:paid:1', provider: 'stripe', userId: 'u1', planId: 'pro', amount: 39, tradeNo: '1', status: 'refunded', createdAt: '2026-12-30T00:00:00.000Z',
@@ -109,6 +115,11 @@ describe('admin payments route', () => {
     const stripeRefundList = vi.fn().mockResolvedValue({ data: [] })
     mocks.getStripeClient.mockResolvedValue({
       refunds: { create: stripeRefundCreate, list: stripeRefundList },
+      subscriptions: {
+        retrieve: vi.fn().mockResolvedValue({
+          latest_invoice: { payment_intent: { id: 'pi_1', latest_charge: 'ch_1' } },
+        }),
+      },
     })
     mocks.updatePaymentRecordStatus.mockResolvedValue({
       id: 'stripe:paid:sub_1', provider: 'stripe', userId: 'u1', planId: 'pro', amount: 39, tradeNo: 'sub_1', status: 'refunded', createdAt: '2026-12-30T00:00:00.000Z',
@@ -116,7 +127,8 @@ describe('admin payments route', () => {
     mocks.readJsonBody.mockResolvedValue({ ok: true, body: { id: 'stripe:paid:sub_1', status: 'refunded' } })
     const res = await PATCH(patchRequest())
     expect(res.status).toBe(200)
-    expect(stripeRefundCreate).toHaveBeenCalledWith({ charge: 'sub_1', reason: 'requested_by_customer' })
+    expect(stripeRefundList).toHaveBeenCalledWith({ charge: 'ch_1', limit: 1 })
+    expect(stripeRefundCreate).toHaveBeenCalledWith({ charge: 'ch_1', reason: 'requested_by_customer' })
     expect((await res.json()).stripeRefund).toBe('re_1')
 
     stripeRefundList.mockResolvedValue({ data: [{ id: 're_existing' }] })
@@ -130,6 +142,11 @@ describe('admin payments route', () => {
       refunds: {
         create: vi.fn().mockRejectedValue(new Error('insufficient funds')),
         list: vi.fn().mockResolvedValue({ data: [] }),
+      },
+      subscriptions: {
+        retrieve: vi.fn().mockResolvedValue({
+          latest_invoice: { payment_intent: { id: 'pi_1', latest_charge: 'ch_1' } },
+        }),
       },
     })
     mocks.updatePaymentRecordStatus.mockResolvedValue({
