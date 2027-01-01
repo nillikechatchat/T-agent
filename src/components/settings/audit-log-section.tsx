@@ -16,7 +16,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { ScrollText, Clock, ShieldAlert, RefreshCw } from 'lucide-react'
+import { ScrollText, Clock, ShieldAlert, RefreshCw, Download } from 'lucide-react'
+import { AUDIT_FAILURE_ACTIONS } from '@/lib/audit-log-csv'
 
 export interface AuditLogEntry {
   id: string
@@ -40,11 +41,23 @@ const ACTION_GROUPS: Array<{ prefix: string; label: string; className: string }>
   { prefix: 'provider.', label: '服务商', className: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20' },
 ]
 
-const FAILURE_ACTIONS = new Set([
-  'auth.login.failed',
-  'auth.login.rate_limited',
-  'auth.otp.failed',
-])
+const FAILURE_ACTIONS = new Set<string>(AUDIT_FAILURE_ACTIONS)
+
+type TimeRange = 'all' | '24h' | '7d' | '30d'
+
+const RANGE_LABELS: Array<{ value: TimeRange; label: string }> = [
+  { value: 'all', label: '全部时间' },
+  { value: '24h', label: '最近 24 小时' },
+  { value: '7d', label: '最近 7 天' },
+  { value: '30d', label: '最近 30 天' },
+]
+
+function sinceForRange(range: TimeRange, now: number = Date.now()): string | null {
+  if (range === '24h') return new Date(now - 24 * 60 * 60 * 1000).toISOString()
+  if (range === '7d') return new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString()
+  if (range === '30d') return new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString()
+  return null
+}
 
 function groupFor(action: string) {
   return ACTION_GROUPS.find((g) => action.startsWith(g.prefix))
@@ -65,13 +78,27 @@ export function AuditLogSection() {
   const [loading, setLoading] = useState(true)
   const [group, setGroup] = useState<string>('all')
   const [onlyFailures, setOnlyFailures] = useState(false)
+  const [range, setRange] = useState<TimeRange>('all')
   const [error, setError] = useState<string | null>(null)
+
+  const buildParams = useCallback((limit: number): URLSearchParams => {
+    const params = new URLSearchParams()
+    params.set('limit', String(limit))
+    if (onlyFailures) {
+      params.set('failures', '1')
+    } else if (group !== 'all') {
+      params.set('actionPrefix', group)
+    }
+    const since = sinceForRange(range)
+    if (since) params.set('since', since)
+    return params
+  }, [group, onlyFailures, range])
 
   const fetchLogs = useCallback(async () => {
     setError(null)
     try {
       // 审计日志仅管理员可读；非管理员会收到 403
-      const data = await api<{ logs: AuditLogEntry[] }>('/api/audit-logs?limit=200')
+      const data = await api<{ logs: AuditLogEntry[] }>(`/api/audit-logs?${buildParams(200).toString()}`)
       setLogs(data.logs || [])
     } catch (e) {
       const message = (e as Error).message
@@ -81,12 +108,12 @@ export function AuditLogSection() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [buildParams])
 
   useEffect(() => {
-    // 初始加载：在异步回调中更新 state，避免在 effect 体内同步 setState
+    // 筛选条件变化时重新加载：在异步回调中更新 state，避免在 effect 体内同步 setState
     let cancelled = false
-    api<{ logs: AuditLogEntry[] }>('/api/audit-logs?limit=200')
+    api<{ logs: AuditLogEntry[] }>(`/api/audit-logs?${buildParams(200).toString()}`)
       .then((data) => { if (!cancelled) setLogs(data.logs || []) })
       .catch((e: Error) => {
         if (cancelled) return
@@ -96,13 +123,14 @@ export function AuditLogSection() {
       })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [])
+  }, [buildParams])
 
-  const filtered = logs.filter((log) => {
-    if (group !== 'all' && !log.action.startsWith(group)) return false
-    if (onlyFailures && !FAILURE_ACTIONS.has(log.action)) return false
-    return true
-  })
+  const filtered = logs
+
+  const handleExport = () => {
+    const params = buildParams(5000)
+    window.location.assign(`/api/audit-logs/export?${params.toString()}`)
+  }
 
   if (loading) {
     return (
@@ -130,6 +158,14 @@ export function AuditLogSection() {
             variant="outline"
             size="sm"
             className="gap-1"
+            onClick={handleExport}
+          >
+            <Download className="h-3.5 w-3.5" /> 导出 CSV
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1"
             onClick={() => {
               setLoading(true)
               void fetchLogs()
@@ -141,7 +177,7 @@ export function AuditLogSection() {
       </CardHeader>
       <CardContent>
         <div className="flex flex-wrap items-center gap-2 mb-3">
-          <Select value={group} onValueChange={setGroup}>
+          <Select value={group} onValueChange={setGroup} disabled={onlyFailures}>
             <SelectTrigger className="h-8 w-36 text-xs">
               <SelectValue placeholder="按类别筛选" />
             </SelectTrigger>
@@ -149,6 +185,16 @@ export function AuditLogSection() {
               <SelectItem value="all">全部类别</SelectItem>
               {ACTION_GROUPS.map((g) => (
                 <SelectItem key={g.prefix} value={g.prefix}>{g.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={range} onValueChange={(value) => setRange(value as TimeRange)}>
+            <SelectTrigger className="h-8 w-36 text-xs">
+              <SelectValue placeholder="时间范围" />
+            </SelectTrigger>
+            <SelectContent>
+              {RANGE_LABELS.map((item) => (
+                <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
               ))}
             </SelectContent>
           </Select>

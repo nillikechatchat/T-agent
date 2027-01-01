@@ -32,14 +32,23 @@ export async function queryAuditLogs(filters: {
   agentId?: string
   userId?: string
   action?: AuditAction
+  actionPrefix?: string
+  actions?: readonly string[]
   since?: Date
   until?: Date
   limit?: number
+  maxLimit?: number
 }) {
   const where: Record<string, unknown> = {}
   if (filters.agentId) where.agentId = filters.agentId
   if (filters.userId) where.userId = filters.userId
-  if (filters.action) where.action = filters.action
+  if (filters.action) {
+    where.action = filters.action
+  } else if (filters.actions && filters.actions.length > 0) {
+    where.action = { in: [...filters.actions] }
+  } else if (filters.actionPrefix) {
+    where.action = { startsWith: filters.actionPrefix }
+  }
   if (filters.since || filters.until) {
     where.createdAt = {
       ...(filters.since && { gte: filters.since }),
@@ -47,7 +56,8 @@ export async function queryAuditLogs(filters: {
     }
   }
   // 上限保护：避免一次性拉取过多记录
-  const take = Math.min(Math.max(filters.limit || 100, 1), 1000)
+  const cap = Math.min(Math.max(filters.maxLimit ?? 1000, 1), 5000)
+  const take = Math.min(Math.max(filters.limit || 100, 1), cap)
   return db.auditLog.findMany({
     where,
     orderBy: { createdAt: 'desc' },
