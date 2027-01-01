@@ -31,6 +31,8 @@ interface UsageQuotaSnapshot {
   costUsed: number
   costLimit: number
   resetAt: string
+  planId?: string | null
+  planName?: string | null
 }
 
 const AUTHORIZATION_OPTIONS: Array<{
@@ -302,7 +304,11 @@ export function ChatExecutionSettings({
               <div className="mb-1 flex items-center justify-between">
                 <span className="font-medium text-foreground">今日用量</span>
                 <span>
-                  {quota.unlimited ? '管理员不限' : '配额内可用'}
+                  {quota.planName
+                    ? quota.planName
+                    : quota.unlimited
+                      ? '管理员不限'
+                      : '配额内可用'}
                 </span>
               </div>
               {quota.tokensLimit > 0 && (
