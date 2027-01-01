@@ -26,20 +26,30 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '仅管理员可管理插件' }, { status: 403 })
   }
   try {
-    const body = await req.json()
+    let body: { action?: unknown; pluginId?: unknown }
+    try {
+      body = await req.json()
+    } catch {
+      return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+    }
     const { action, pluginId } = body
-    if (!pluginId || !action) {
+    if (typeof pluginId !== 'string' || !pluginId.trim() || typeof action !== 'string') {
       return NextResponse.json({ error: 'pluginId 和 action 必填' }, { status: 400 })
     }
+    if (action !== 'install' && action !== 'uninstall') {
+      return NextResponse.json({ error: 'action 必须是 install 或 uninstall' }, { status: 400 })
+    }
+    const normalizedPluginId = pluginId.trim()
     if (action === 'install') {
-      const result = await installPlugin(pluginId)
-      return NextResponse.json({ success: true, result })
-    } else if (action === 'uninstall') {
-      const result = await uninstallPlugin(pluginId)
+      const result = await installPlugin(normalizedPluginId)
       return NextResponse.json({ success: true, result })
     }
-    return NextResponse.json({ error: 'action 必须是 install 或 uninstall' }, { status: 400 })
+    const result = await uninstallPlugin(normalizedPluginId)
+      return NextResponse.json({ success: true, result })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    return NextResponse.json({ error: '插件操作失败' }, { status: 500 })
   }
 }
