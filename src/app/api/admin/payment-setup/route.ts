@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getBillingPlans } from '@/lib/billing'
 import { listPaymentChannels } from '@/lib/payments'
+import { listInviteCodes } from '@/lib/invites'
 
 export const dynamic = 'force-dynamic'
 
@@ -85,6 +86,17 @@ export async function GET(req: NextRequest) {
     }
   })
 
+  const registrationEnabled = process.env.ALLOW_SELF_REGISTRATION === 'true'
+  const requiresInvite = process.env.REGISTRATION_REQUIRE_INVITE !== 'false'
+  const activeInvites = registrationEnabled && requiresInvite
+    ? (await listInviteCodes().catch(() => [])).filter((invite) =>
+        !invite.disabled &&
+        invite.usedCount < invite.maxUses &&
+        (!invite.expiresAt || new Date(invite.expiresAt).getTime() > Date.now())
+      ).length
+    : 0
+  const canRegisterVisitors = registrationEnabled && (!requiresInvite || activeInvites > 0)
+
   return NextResponse.json({
     plansConfigured: hasPaidPlan,
     planCount: plans.length,
@@ -94,13 +106,22 @@ export async function GET(req: NextRequest) {
       { key: 'plans', label: '配置 BILLING_PLANS 付费套餐', done: hasPurchasablePlan },
       { key: 'channel', label: '至少启用一个支付渠道（或人工转账开通）', done: channels.some((c) => c.readyForSales) },
       { key: 'notify', label: '支付回调地址公网可达', done: envConfigured('ALIPAY_NOTIFY_URL') || envConfigured('WECHAT_PAY_NOTIFY_URL') || envConfigured('APP_URL') },
-      { key: 'registration', label: '开启自助注册 / 邀请码', done: process.env.ALLOW_SELF_REGISTRATION === 'true' },
+      {
+        key: 'registration',
+        label: requiresInvite
+          ? '开启自助注册并准备可用邀请码'
+          : '开启自助注册（免邀请码）',
+        done: canRegisterVisitors,
+      },
       { key: 'trial', label: '配置套餐试用天数（可选，提升转化）', done: hasTrialPlan },
     ],
     salesReadiness: {
       canPublishPricing: hasPurchasablePlan,
       canCollectOnline: channels.some((c) => c.id !== 'manual' && c.readyForSales),
-      canConvertVisitors: hasPurchasablePlan && process.env.ALLOW_SELF_REGISTRATION === 'true',
+      canConvertVisitors: canRegisterVisitors,
+      canConvertToPaid: canRegisterVisitors && hasPurchasablePlan && channels.some((c) => c.readyForSales),
+      activeInvites,
+      requiresInvite,
     },
   })
 }

@@ -37,6 +37,9 @@ interface SetupStatus {
     canPublishPricing: boolean
     canCollectOnline: boolean
     canConvertVisitors: boolean
+    canConvertToPaid?: boolean
+    activeInvites?: number
+    requiresInvite?: boolean
   }
 }
 
@@ -107,7 +110,8 @@ export function PaymentSetupSection() {
       </CardHeader>
       <CardContent className="space-y-4">
         {readiness && (
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2.5 text-xs">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2.5 text-xs">
             <span className="font-semibold text-emerald-800 dark:text-emerald-300">商业化就绪度</span>
             <Badge variant="outline" className={cn('text-[10px]', readiness.canPublishPricing ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>
               {readiness.canPublishPricing ? '可发布定价页' : '套餐不可售卖'}
@@ -116,8 +120,17 @@ export function PaymentSetupSection() {
               {readiness.canCollectOnline ? '可在线收款' : '仅人工开通'}
             </Badge>
             <Badge variant="outline" className={cn('text-[10px]', readiness.canConvertVisitors ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>
-              {readiness.canConvertVisitors ? '访客可自助转化' : '访客转化未打通'}
+              {readiness.canConvertVisitors ? '访客可注册体验' : '访客注册未打通'}
             </Badge>
+            <Badge variant="outline" className={cn('text-[10px]', readiness.canConvertToPaid ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'text-muted-foreground')}>
+              {readiness.canConvertToPaid ? '可完成付费转化' : '付费转化待配置'}
+            </Badge>
+            </div>
+            {!readiness.canConvertVisitors && readiness.requiresInvite && (
+              <p className="text-[11px] text-muted-foreground">
+                当前自助注册要求邀请码，但暂无可用邀请码；请在「用户管理 → 邀请码管理」生成后，访客才能完成注册与转化。
+              </p>
+            )}
           </div>
         )}
         <div className="grid gap-2 sm:grid-cols-2">
