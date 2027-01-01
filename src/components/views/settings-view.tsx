@@ -9,6 +9,13 @@ import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import { useCurrentUser } from '@/lib/use-current-user-role'
 import { toast } from 'sonner'
+import {
+  isSettingsTab,
+  readInitialSettingsTab,
+  readSettingsTab,
+  updateSettingsTabSearch,
+  type SettingsTab,
+} from '@/lib/settings-tabs'
 import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
 import { RuntimesSection } from '@/components/views/runtimes-section'
 import { MatrixSection } from '@/components/views/matrix-section'
@@ -2875,32 +2882,6 @@ function ModelPricingSection() {
 }
 
 // ============ 主组件 ============
-const SETTINGS_TABS = [
-  'system',
-  'plugins',
-  'platform',
-  'circuit-breaker',
-  'audit',
-  'billing',
-  'payment-setup',
-] as const
-
-type SettingsTab = (typeof SETTINGS_TABS)[number]
-
-function isSettingsTab(value: string | null): value is SettingsTab {
-  return value !== null && (SETTINGS_TABS as readonly string[]).includes(value)
-}
-
-function readInitialSettingsTab(): SettingsTab {
-  if (typeof window === 'undefined') return 'system'
-  try {
-    const tab = new URLSearchParams(window.location.search).get('tab')
-    return isSettingsTab(tab) ? tab : 'system'
-  } catch {
-    return 'system'
-  }
-}
-
 export function SettingsView() {
   const { theme, setTheme } = useTheme()
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(readInitialSettingsTab)
@@ -2908,12 +2889,7 @@ export function SettingsView() {
   // 支持 /?view=settings&tab=audit 这类深链直达具体设置分区
   useEffect(() => {
     const syncTabFromLocation = () => {
-      try {
-        const tab = new URLSearchParams(window.location.search).get('tab')
-        if (isSettingsTab(tab)) setSettingsTab(tab)
-      } catch {
-        // 忽略地址栏解析失败
-      }
+      setSettingsTab(readSettingsTab(window.location.search))
     }
     window.addEventListener('popstate', syncTabFromLocation)
     return () => window.removeEventListener('popstate', syncTabFromLocation)
@@ -2925,8 +2901,7 @@ export function SettingsView() {
     if (typeof window === 'undefined') return
     try {
       const url = new URL(window.location.href)
-      if (next === 'system') url.searchParams.delete('tab')
-      else url.searchParams.set('tab', next)
+      url.search = updateSettingsTabSearch(url.search, next)
       window.history.replaceState(null, '', url.toString())
     } catch {
       // 地址栏不可写时仅切换本地状态
