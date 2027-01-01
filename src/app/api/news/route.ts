@@ -49,7 +49,8 @@ export async function GET(req: NextRequest) {
     const items = await fetchAihotItems({ mode: 'selected', take: 50 })
     // 数据源为空时再尝试全量模式，避免精选池当天为空导致「最新动态」整页空白
     const fallbackItems = items.length > 0 ? [] : await fetchAihotItems({ mode: 'all', take: 50 })
-    const aihotItems = await fetchAihotSkillSupplement({ take: 30 })
+    // AIHOT Agent Skill 为匿名只读公开能力，默认作为补充源（设 AIHOT_SKILL_COMPLEMENT=false 可关闭）。
+    const aihotItems = await fetchAihotSkillSupplement({ take: 100 })
     const allItems = [...items, ...fallbackItems, ...aihotItems]
     const seen = new Set<string>()
     for (const item of allItems) {

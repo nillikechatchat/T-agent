@@ -1400,8 +1400,14 @@ function parseAihotPublishedAt(metaLine: string | undefined): string | null {
   return `${year}-${short[1].padStart(2, '0')}-${short[2].padStart(2, '0')}T${short[3].padStart(2, '0')}:${short[4]}:00+08:00`
 }
 
+// AIHOT Agent Skill 是匿名、只读、无需 API Key 的公开能力（个人非商业 / 组织内部免费），
+// 因此默认始终作为可用资讯源；如需关闭设 AIHOT_SKILL_COMPLEMENT=false。
+function isAihotSkillEnabled(): boolean {
+  return process.env.AIHOT_SKILL_COMPLEMENT !== 'false'
+}
+
 async function fetchAihotSkillItems(options: { take?: number } = {}): Promise<FeedItem[]> {
-  if (process.env.AIHOT_SKILL_COMPLEMENT !== 'true') return []
+  if (!isAihotSkillEnabled()) return []
   const actor = AIHOT_ACTOR_ID
   const headers: Record<string, string> = {
     'User-Agent': actor ? `${AIHOT_SKILL_UA} aihot-actor/${actor}` : AIHOT_SKILL_UA,
@@ -1511,6 +1517,25 @@ export function mergeFeedItems(...groups: FeedItem[][]): FeedItem[] {
   return merged
 }
 
+/**
+ * AITOP 主源不可用时的兜底顺序：
+ * 1. 已取得书面授权 → 使用 AIHOT 2.0 JSON 主接口；
+ * 2. 未授权（个人非商业 / 组织内部）→ 回退匿名 Agent Skill 补源，
+ *    避免主源故障时「最新动态」整页空白；两者都空则返回空数组由调用方决定。
+ */
+async function resolveAihotFallback(
+  options: { mode?: 'selected' | 'all'; category?: string; since?: string; take?: number; q?: string },
+): Promise<FeedItem[]> {
+  const take = options.take ?? 50
+  if (isAuthorizedAihotCommercialUse()) {
+    const jsonFallback = await fetchAihotApiItems({ ...options, take })
+    if (jsonFallback.length > 0) return jsonFallback
+  }
+  const skillFallback = await fetchAihotSkillItems({ take })
+  if (skillFallback.length > 0) return skillFallback
+  return []
+}
+
 export async function fetchAihotItems(options: {
   mode?: 'selected' | 'all'
   category?: string
@@ -1538,12 +1563,12 @@ export async function fetchAihotItems(options: {
   try {
     res = await fetch(`${AITOP_BASE}/items?${params.toString()}`, { headers })
   } catch {
-    const aihotFallback = await fetchAihotApiItems(options)
+    const aihotFallback = await resolveAihotFallback(options)
     if (aihotFallback.length > 0) return aihotFallback
     throw new Error(`无法连接到 AI 资讯服务（AITOP / airebao.com，AIHOT / aihot.news），请检查网络连接`)
   }
   if (!res.ok) {
-    const aihotFallback = await fetchAihotApiItems(options)
+    const aihotFallback = await resolveAihotFallback(options)
     if (aihotFallback.length > 0) return aihotFallback
     throw new Error(`AITOP API ${res.status}`)
   }

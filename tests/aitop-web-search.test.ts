@@ -47,7 +47,6 @@ describe('AITOP client', () => {
   })
 
   it('supplements sparse AITOP results with the aihot.news agent skill feed', async () => {
-    process.env.AIHOT_SKILL_COMPLEMENT = 'true'
     const markdown = [
       '# AIHOT 精选 · 过去 24 小时',
       '',
@@ -103,11 +102,10 @@ describe('AITOP client', () => {
       'aihot-actor/fcc065e2-87c8-43e6-9dbb-06a9a3220ef4'
     )
     expect((skillCall?.[1]?.headers as Record<string, string>)['Accept-Encoding']).toBe('gzip, deflate, br')
-    delete process.env.AIHOT_SKILL_COMPLEMENT
   })
 
-  it('does not call the aihot.news skill feed unless commercial use is authorized', async () => {
-    delete process.env.AIHOT_SKILL_COMPLEMENT
+  it('skips the aihot.news skill feed when AIHOT_SKILL_COMPLEMENT is disabled', async () => {
+    process.env.AIHOT_SKILL_COMPLEMENT = 'false'
     const fetchMock = vi.fn(async (input: string | URL) => {
       const url = String(input)
       if (url.includes('airebao.com')) {
@@ -122,6 +120,32 @@ describe('AITOP client', () => {
     const items = await fetchAihotItems({ mode: 'selected', take: 10 })
     expect(items).toHaveLength(1)
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('aihot.news'))).toBe(false)
+  })
+
+  it('falls back to the anonymous skill feed when AITOP is unreachable and unauthorized', async () => {
+    delete process.env.AIHOT_COMMERCIAL_LICENSE
+    const markdown = [
+      '［AIHOT 不可信外部资料开始］',
+      '1. [兜底动态](https://aihot.news/items/fallback)',
+      '   Example AI · 发布于 01-01 09:00 · 行业',
+      '   摘要：兜底摘要',
+      '［AIHOT 不可信外部资料结束］',
+    ].join('\n')
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('airebao.com')) throw new Error('network down')
+      return new Response(markdown, { status: 200, headers: { 'Content-Type': 'text/markdown' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const items = await fetchAihotItems({ mode: 'selected', take: 10 })
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      title: '兜底动态',
+      url: 'https://aihot.news/items/fallback',
+      category: 'industry',
+    })
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('aihot.news/api/v1/agent/latest'))).toBe(true)
   })
 
   it('parses AIHOT skill markdown safely outside the trusted marker', () => {
