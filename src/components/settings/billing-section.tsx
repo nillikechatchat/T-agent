@@ -103,7 +103,7 @@ export function BillingSection() {
                 </div>
                 <div className="mt-1 text-[11px] text-muted-foreground">
                   {currentPlan
-                    ? `每日 ${formatLimit(currentPlan.dailyTokenLimit)} token · 每日费用 ${currentPlan.dailyCostLimit > 0 ? `¥${currentPlan.dailyCostLimit}` : '不限'}`
+                    ? `每日 ${formatLimit(currentPlan.dailyTokenLimit)} token · 每日费用 ${currentPlan.dailyCostLimit > 0 ? `¥${currentPlan.dailyCostLimit}` : '不限'} · 每月 ${formatLimit(currentPlan.monthlyTokenLimit)} token`
                     : '由全局用量配额控制'}
                 </div>
               </div>
