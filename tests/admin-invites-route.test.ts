@@ -70,4 +70,16 @@ describe('admin invites route', () => {
       resource: 'invite:DISABLED1',
     }))
   })
+
+  it('拒绝非法邀请码创建参数', async () => {
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { maxUses: 0 } })
+    expect((await POST(request('POST'))).status).toBe(400)
+
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { expiresInDays: 99999 } })
+    expect((await POST(request('POST'))).status).toBe(400)
+
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { note: 'x'.repeat(201) } })
+    expect((await POST(request('POST'))).status).toBe(400)
+    expect(mocks.createInviteCode).not.toHaveBeenCalled()
+  })
 })
