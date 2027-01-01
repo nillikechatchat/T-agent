@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **账号数据导出与自助注销**：新增 `POST /api/account/export` 签发 5 分钟有效的 HMAC 下载令牌与 `GET /api/account/export/file` 下载账号业务数据 JSON（偏好、智能体、会话与消息、任务、Personal 目标/收件箱；剔除密码哈希、OTP 密钥/恢复码、Matrix token、服务商 API Key）；新增 `DELETE /api/account` 自助永久删除账号（保护最后一个管理员、清理会话与偏好、写审计 `user.delete` 并清除登录 cookie）。设置页「账号安全」新增「导出我的数据」与「删除账号」（输入 `DELETE` 二次确认）。
 - **长期目标永久删除**：新增 `DELETE /api/agents/[id]/personal/goals/[goalId]`（会话校验 + 智能体写权限 + 按 `agentId` 隔离），删除目标时级联清理其步骤，关联任务与历史记忆保留便于追溯；Personal 工作台目标卡片新增「删除」按钮与二次确认。补充 `deletePersonalGoal` 与路由单测。
 - **公开落地页与 SEO**：新增无需登录的 `/welcome` 产品首页，包含价值主张、产品界面示意、核心能力、三步工作方式、授权与安全边界、最终转化 CTA；未登录访客统一先进入落地页并携带 `from` 来源，落地页 CTA 再把来源透传到定价页与登录页。新增 `robots.txt`、`sitemap.xml` 与 `getSiteUrl()`（可由 `NEXT_PUBLIC_SITE_URL` / `SITE_URL` 配置，非法协议自动回退），定价页与登录页补上产品首页入口。
 - **公开定价页**：新增无需登录的 `GET /api/public/plans` 与 `/pricing` 页面，展示套餐价格、额度、试用天数、核心能力、套餐对比表与常见问题；仅暴露营销字段（不透出 `stripePriceId` 等内部配置），按注册开关动态显示「免费开始使用 / 登录使用」入口。未登录访客访问应用页时先重定向到定价页并携带 `from` 来源，登录/注册成功后回到原目标页面；页头新增套餐快捷入口，登录页增加定价页链接。

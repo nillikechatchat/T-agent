@@ -18,6 +18,7 @@ const PUBLIC_PATHS = [
   '/welcome',
   '/login',
   '/pricing',
+  '/api/account/download/file',
   '/robots.txt',
   '/sitemap.xml',
   '/api/public/plans',

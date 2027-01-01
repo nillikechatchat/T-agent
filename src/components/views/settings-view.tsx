@@ -1344,6 +1344,12 @@ function AccountSecuritySection() {
   const [showDisablePw, setShowDisablePw] = useState(false)
   const [disabling, setDisabling] = useState(false)
 
+  // ===== 数据导出与账号删除 =====
+  const [exporting, setExporting] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteConfirmText, setDeleteConfirmText] = useState('')
+  const [deletingAccount, setDeletingAccount] = useState(false)
+
   // 加载用户信息
   const loadMe = useCallback(async () => {
     setMeLoading(true)
@@ -1551,6 +1557,41 @@ function AccountSecuritySection() {
       })
     } finally {
       setDisabling(false)
+    }
+  }
+
+  const handleExportAccount = async () => {
+    setExporting(true)
+    try {
+      const data = await api<{ url: string }>('/api/account/export', { method: 'POST' })
+      const link = document.createElement('a')
+      link.href = data.url
+      link.download = ''
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      toast.success('已开始下载账号数据', { description: '链接 5 分钟内有效，包含你的会话、任务与偏好设置。' })
+    } catch (error) {
+      toast.error('导出失败', { description: (error as Error).message })
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText !== 'DELETE') {
+      toast.error('请输入 DELETE 以确认')
+      return
+    }
+    setDeletingAccount(true)
+    try {
+      await api('/api/account', { method: 'DELETE' })
+      toast.success('账号已永久删除')
+      window.location.href = '/login'
+    } catch (error) {
+      toast.error('删除账号失败', { description: (error as Error).message })
+    } finally {
+      setDeletingAccount(false)
     }
   }
 
@@ -2159,6 +2200,76 @@ function AccountSecuritySection() {
                   确认禁用
                 </>
               )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ===== 数据主权：导出与删除 ===== */}
+      <div className="py-4 space-y-3">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Download className="h-4 w-4 text-muted-foreground" />
+          数据与账号主权
+        </div>
+        <p className="text-xs text-muted-foreground">
+          你可以随时导出自己的业务数据（会话、任务、偏好与 Personal 数据），不包含密码、验证器密钥或模型 API Key；也可以永久删除账号。
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 text-xs"
+            disabled={exporting}
+            onClick={() => void handleExportAccount()}
+          >
+            {exporting ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Download className="h-3.5 w-3.5 mr-1.5" />}
+            导出我的数据
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 text-xs text-rose-600 border-rose-500/30 hover:bg-rose-500/10"
+            onClick={() => setDeleteOpen(true)}
+          >
+            <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+            删除账号
+          </Button>
+        </div>
+      </div>
+
+      <Dialog open={deleteOpen} onOpenChange={(v) => { if (!deletingAccount) setDeleteOpen(v) }}>
+        <DialogContent className="sm:max-w-md" showCloseButton={!deletingAccount}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base text-rose-600 dark:text-rose-400">
+              <AlertTriangle className="h-4 w-4" />
+              永久删除账号
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              此操作不可撤销：将删除登录会话、用户偏好与账号信息。管理员账号在仅剩一位时不可删除。建议先导出数据备份。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label className="text-xs">输入 DELETE 确认</Label>
+            <Input
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              placeholder="DELETE"
+              className="h-9 font-mono"
+              disabled={deletingAccount}
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setDeleteOpen(false)} disabled={deletingAccount} className="h-9">
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void handleDeleteAccount()}
+              disabled={deletingAccount || deleteConfirmText !== 'DELETE'}
+              className="h-9"
+            >
+              {deletingAccount ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5 mr-1.5" />}
+              永久删除
             </Button>
           </DialogFooter>
         </DialogContent>
