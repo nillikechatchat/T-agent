@@ -13,12 +13,17 @@ import {
   AlertTriangle,
   ArrowRight,
   Bot,
+  BrainCircuit,
+  CheckCircle2,
   Compass,
   Gauge,
+  LineChart,
   MessageSquarePlus,
+  Radar,
   ShieldCheck,
   Sparkles,
   Workflow,
+  Zap,
 } from 'lucide-react'
 import {
   Area,
@@ -64,21 +69,24 @@ const QUICK_ACTIONS = [
     label: '新对话',
     description: '开始或继续任务',
     view: 'chat' as const,
-    gradient: 'from-emerald-500 to-teal-600',
+    gradient: 'from-emerald-500 via-teal-500 to-cyan-600',
+    ring: 'ring-emerald-500/20',
   },
   {
     icon: Sparkles,
     label: '技能',
     description: '扩展智能体能力',
     view: 'skills' as const,
-    gradient: 'from-cyan-500 to-blue-600',
+    gradient: 'from-cyan-500 via-blue-500 to-indigo-600',
+    ring: 'ring-cyan-500/20',
   },
   {
     icon: Workflow,
     label: '工作流',
     description: '编排自动化执行',
     view: 'workflows' as const,
-    gradient: 'from-violet-500 to-purple-600',
+    gradient: 'from-violet-500 via-purple-500 to-fuchsia-600',
+    ring: 'ring-violet-500/20',
   },
 ]
 
@@ -126,24 +134,30 @@ export function DashboardView() {
       value: ov.totalAgents,
       hint: `${ov.activeAgents} 活跃`,
       icon: Bot,
-      gradient: 'from-emerald-500 to-teal-600',
-      glow: 'bg-emerald-500/10',
+      accentIcon: BrainCircuit,
+      gradient: 'from-emerald-500 via-teal-500 to-cyan-600',
+      glow: 'bg-emerald-500/12',
+      ring: 'ring-emerald-500/20',
     },
     {
       label: '运行',
       value: ov.totalRuns,
       hint: `${ov.totalConversations} 会话`,
       icon: Activity,
-      gradient: 'from-sky-500 to-blue-600',
-      glow: 'bg-sky-500/10',
+      accentIcon: Radar,
+      gradient: 'from-sky-500 via-blue-500 to-indigo-600',
+      glow: 'bg-sky-500/12',
+      ring: 'ring-sky-500/20',
     },
     {
       label: '成功率',
       value: `${ov.successRate.toFixed(1)}%`,
       hint: ov.successRate >= 90 ? '健康' : '需关注',
       icon: ShieldCheck,
-      gradient: 'from-violet-500 to-purple-600',
-      glow: 'bg-violet-500/10',
+      accentIcon: CheckCircle2,
+      gradient: 'from-violet-500 via-purple-500 to-fuchsia-600',
+      glow: 'bg-violet-500/12',
+      ring: 'ring-violet-500/20',
       warning: ov.successRate < 90,
     },
     {
@@ -151,8 +165,10 @@ export function DashboardView() {
       value: ov.totalTokens >= 1000 ? `${(ov.totalTokens / 1000).toFixed(1)}K` : ov.totalTokens,
       hint: `${ov.completedTasks} 任务完成`,
       icon: Gauge,
-      gradient: 'from-amber-500 to-orange-600',
-      glow: 'bg-amber-500/10',
+      accentIcon: Zap,
+      gradient: 'from-amber-500 via-orange-500 to-rose-500',
+      glow: 'bg-amber-500/12',
+      ring: 'ring-amber-500/20',
     },
   ]
 
@@ -164,9 +180,12 @@ export function DashboardView() {
         <div className="pointer-events-none absolute -bottom-24 left-1/3 h-48 w-48 rounded-full bg-cyan-500/8 blur-3xl" />
         <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-4">
-            <div className="relative hidden h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 via-teal-500 to-cyan-600 text-white shadow-lg shadow-emerald-500/20 sm:flex">
-              <div className="absolute inset-1 rounded-[14px] border border-white/20" />
-              <Compass className="h-7 w-7" />
+            <div className="relative hidden h-16 w-16 shrink-0 items-center justify-center rounded-[22px] bg-gradient-to-br from-emerald-500 via-teal-500 to-cyan-600 text-white shadow-xl shadow-emerald-500/25 sm:flex">
+              <div className="absolute inset-1 rounded-[18px] border border-white/20" />
+              <Compass className="h-8 w-8" />
+              <span className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-background text-emerald-500 shadow-sm ring-1 ring-emerald-500/20">
+                <Sparkles className="h-3 w-3" />
+              </span>
             </div>
             <div className="min-w-0">
               <Badge variant="outline" className="h-6 rounded-full bg-emerald-500/10 px-2 text-[10px] text-emerald-600 dark:text-emerald-400">
@@ -202,8 +221,8 @@ export function DashboardView() {
                   onClick={() => setView(action.view)}
                   title={action.description}
                 >
-                  <span className={cn('flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br text-white', action.gradient)}>
-                    <Icon className="h-3 w-3" />
+                  <span className={cn('flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow-sm ring-2', action.gradient, action.ring)}>
+                    <Icon className="h-3.5 w-3.5" />
                   </span>
                   <span>{action.label}</span>
                 </Button>
@@ -224,9 +243,13 @@ export function DashboardView() {
               className="group relative overflow-hidden rounded-2xl border border-border bg-card/60 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-500/25 hover:shadow-md"
             >
               <span className={cn('pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full blur-2xl', metric.glow)} />
+              <span className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/50 to-transparent dark:via-white/10" />
               <div className="relative flex items-start gap-3">
-                <span className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br text-white shadow-sm', metric.gradient)}>
+                <span className={cn('relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br text-white shadow-md ring-2', metric.gradient, metric.ring)}>
                   <Icon className="h-5 w-5" />
+                  <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-background text-muted-foreground shadow-sm ring-1 ring-border">
+                    <metric.accentIcon className="h-2.5 w-2.5" />
+                  </span>
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
@@ -245,8 +268,8 @@ export function DashboardView() {
       <section className="rounded-2xl border border-border bg-card/60 p-4">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/15 to-cyan-500/10 text-emerald-600 ring-1 ring-emerald-500/15 dark:text-emerald-400">
-              <Activity className="h-4 w-4" />
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 via-teal-500 to-cyan-600 text-white shadow-sm ring-2 ring-emerald-500/20">
+              <LineChart className="h-4.5 w-4.5" />
             </span>
             <div>
               <h2 className="text-sm font-semibold">执行趋势</h2>

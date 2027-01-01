@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildConversationDeepLink,
+  buildViewDeepLink,
   readConversationDeepLink,
   readDeepLinkView,
 } from '@/lib/workspace-deep-links'
@@ -25,6 +26,16 @@ describe('workspace deep links', () => {
 
   it('reads the view key from a deep link', () => {
     expect(readDeepLinkView('?view=settings&tab=audit')).toBe('settings')
+    expect(readDeepLinkView('?view=%20chat%20')).toBe('chat')
     expect(readDeepLinkView('')).toBeNull()
+  })
+
+  it('builds view deep links and drops parameters owned by other views', () => {
+    expect(buildViewDeepLink('', 'chat')).toBe('?view=chat')
+    expect(buildViewDeepLink('?view=settings&tab=audit', 'chat')).toBe('?view=chat')
+    expect(buildViewDeepLink('?view=chat&conversation=conv-1', 'settings')).toBe(
+      '?view=settings'
+    )
+    expect(buildViewDeepLink('?view=settings&tab=audit', null)).toBe('')
   })
 })

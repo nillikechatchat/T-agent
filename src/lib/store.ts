@@ -1,6 +1,10 @@
 import { create } from 'zustand'
 import type { ChatAuthorizationMode } from '@/lib/chat-execution-policy'
-import { readConversationDeepLink } from '@/lib/workspace-deep-links'
+import {
+  buildViewDeepLink,
+  readConversationDeepLink,
+  readDeepLinkView,
+} from '@/lib/workspace-deep-links'
 
 export type ViewKey =
   | 'dashboard'
@@ -42,17 +46,23 @@ const VIEW_KEYS: ViewKey[] = [
 ]
 
 /** 支持 ?view=settings 这类深链（旧路由重定向后落到正确视图） */
-function resolveInitialView(): ViewKey {
-  if (typeof window === 'undefined') return 'dashboard'
+function resolveViewFromSearch(search: string): ViewKey {
   try {
-    const requested = new URLSearchParams(window.location.search).get('view')
-    if (requested && (VIEW_KEYS as string[]).includes(requested)) {
-      return requested as ViewKey
-    }
+    const requested = readDeepLinkView(search)
+    if (isViewKey(requested)) return requested
   } catch {
     // 解析失败时回退默认视图
   }
   return 'dashboard'
+}
+
+function resolveInitialView(): ViewKey {
+  if (typeof window === 'undefined') return 'dashboard'
+  return resolveViewFromSearch(window.location.search)
+}
+
+export function isViewKey(value: string | null): value is ViewKey {
+  return value !== null && (VIEW_KEYS as string[]).includes(value)
 }
 
 interface AppState {
@@ -90,7 +100,18 @@ interface AppState {
 
 export const useAppStore = create<AppState>((set) => ({
   view: resolveInitialView(),
-  setView: (view) => set({ view, mobileSidebarOpen: false }),
+  setView: (view) => {
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href)
+        url.search = buildViewDeepLink(url.search, view)
+        window.history.pushState({ view }, '', url.toString())
+      } catch {
+        // 地址栏不可写时仍完成视图切换
+      }
+    }
+    set({ view, mobileSidebarOpen: false })
+  },
   selectedAgentId: null,
   setSelectedAgentId: (id) => set({ selectedAgentId: id }),
   selectedConversationId:
@@ -129,3 +150,20 @@ export const useAppStore = create<AppState>((set) => ({
   activeTraceId: null,
   setActiveTraceId: (id) => set({ activeTraceId: id }),
 }))
+
+function syncViewFromLocation() {
+  if (typeof window === 'undefined') return
+  const conversationId = readConversationDeepLink(window.location.search)
+  const current = useAppStore.getState().selectedConversationId
+  useAppStore.setState({
+    view: resolveViewFromSearch(window.location.search),
+    mobileSidebarOpen: false,
+    ...(conversationId !== null || current !== null
+      ? { selectedConversationId: conversationId }
+      : {}),
+  })
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', syncViewFromLocation)
+}

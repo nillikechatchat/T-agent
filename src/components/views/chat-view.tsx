@@ -10,7 +10,10 @@ import { copyMarkdownToClipboard } from '@/lib/clipboard'
 import { dispatchQuotaExceeded, type QuotaSnapshot } from '@/lib/quota-events'
 import { consumeSse, parseSseJson } from '@/lib/sse-client'
 import { useAppStore } from '@/lib/store'
-import { buildConversationDeepLink } from '@/lib/workspace-deep-links'
+import {
+  buildConversationDeepLink,
+  buildViewDeepLink,
+} from '@/lib/workspace-deep-links'
 import {
   resolveRestoredConversationId,
   shouldResetChatForAgent,
@@ -316,12 +319,32 @@ export function ChatView() {
     if (typeof window === 'undefined') return
     try {
       const url = new URL(window.location.href)
-      url.search = buildConversationDeepLink(url.search, currentConv?.id ?? null)
+      const withView = buildViewDeepLink(url.search, 'chat')
+      url.search = buildConversationDeepLink(withView, currentConv?.id ?? null)
       window.history.replaceState(null, '', url.toString())
     } catch {
       // 地址栏不可写时不影响聊天
     }
   }, [currentConv?.id])
+
+  // 浏览器前进/后退或外部链接切换会话时，恢复对应会话
+  useEffect(() => {
+    const syncConversationFromLocation = () => {
+      const params = new URLSearchParams(window.location.search)
+      const requested = params.get('conversation')
+      if (!requested) {
+        if (selectedConversationId !== null) setSelectedConversationId(null)
+        return
+      }
+      if (requested === selectedConversationId) return
+      if (currentAgent?.id) setNewConversationDraftActive(currentAgent.id, false)
+      newConversationDraftRef.current = false
+      setNewConversationDraft(false)
+      setSelectedConversationId(requested)
+    }
+    window.addEventListener('popstate', syncConversationFromLocation)
+    return () => window.removeEventListener('popstate', syncConversationFromLocation)
+  }, [currentAgent?.id, selectedConversationId, setSelectedConversationId])
 
   useEffect(() => {
     const conversationId = activeConversationIdRef.current
