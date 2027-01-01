@@ -1,4 +1,4 @@
-import { NextRequest } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { db } from '@/lib/db'
 import { hermesChatStream } from '@/lib/hermes'
@@ -7,6 +7,8 @@ import { getModelPricing, calculateCost } from '@/lib/models'
 import { rateLimit } from '@/lib/rate-limit'
 import { createNamedLogger } from '@/lib/logger'
 import { createTraceContext, injectTraceHeaders, withTraceContext } from '@/lib/trace-context'
+import { checkUsageQuota } from '@/lib/usage-quota'
+import { readJsonBody } from '@/lib/json-body'
 import {
   CONTEXT_WINDOW,
   MAX_MENTION_CHAIN,
@@ -264,8 +266,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (limited) return limited
 
   const { id } = await params
-  const body = await req.json()
+  const parsed = await readJsonBody<any>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const { content } = body ?? {}
+  const quota = await checkUsageQuota(session.userId, session.role)
+  if (!quota.ok) {
+    return NextResponse.json({ error: quota.message, quota: quota.status }, { status: 429 })
+  }
   const traceContext = createTraceContext(req.headers.get('traceparent'))
 
   const stream = new ReadableStream({

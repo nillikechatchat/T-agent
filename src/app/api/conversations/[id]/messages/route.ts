@@ -5,6 +5,8 @@ import { resolveModel } from '@/lib/llm'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { requireSession } from '@/lib/session-guard'
 import { parseChatExecutionPolicy } from '@/lib/chat-execution-policy'
+import { checkUsageQuota } from '@/lib/usage-quota'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -32,12 +34,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!session.ok) return session.response
 
   const { id } = await params
-  const body = await req.json()
+  const parsed = await readJsonBody<any>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const { content } = body
   if (!content) return NextResponse.json({ error: 'content 必填' }, { status: 400 })
   const parsedPolicy = parseChatExecutionPolicy(body?.executionPolicy)
   if (!parsedPolicy.ok) {
     return NextResponse.json({ error: parsedPolicy.error }, { status: 400 })
+  }
+  const quota = await checkUsageQuota(session.userId, session.role)
+  if (!quota.ok) {
+    return NextResponse.json({ error: quota.message, quota: quota.status }, { status: 429 })
   }
 
   const conversation = await db.conversation.findUnique({

@@ -1,0 +1,132 @@
+// ====================================================
+// 用户用量配额（日 token 上限 / 日费用上限）
+//
+// 面向商业化部署：管理员可通过环境变量为所有非管理员用户设置
+// 每日 token 与费用上限；管理员账号不受限（便于运维与计费核对）。
+//
+//   USAGE_DAILY_TOKEN_LIMIT   每日 token 上限（默认 0 = 不限制）
+//   USAGE_DAILY_COST_LIMIT    每日费用上限，单位元（默认 0 = 不限制）
+//   USAGE_QUOTA_TZ_OFFSET_MIN 配额日界时区偏移，分钟（默认 480 = UTC+8）
+//
+// 数据来源：AgentRun（inputTokens / outputTokens / cost / createdAt），
+// 按 Agent.createdBy 归属到用户；无归属的运行不计入个人配额。
+// ====================================================
+
+import { db } from '@/lib/db'
+
+export interface UsageQuotaConfig {
+  dailyTokenLimit: number
+  dailyCostLimit: number
+  tzOffsetMinutes: number
+}
+
+export interface UsageQuotaStatus {
+  enabled: boolean
+  unlimited: boolean
+  tokensUsed: number
+  tokensLimit: number
+  costUsed: number
+  costLimit: number
+  resetAt: string
+}
+
+export type UsageQuotaCheck =
+  | { ok: true; status: UsageQuotaStatus }
+  | { ok: false; status: UsageQuotaStatus; message: string }
+
+function readPositiveNumber(raw: string | undefined, fallback: number): number {
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 0) return fallback
+  return parsed
+}
+
+export function getUsageQuotaConfig(env: NodeJS.ProcessEnv = process.env): UsageQuotaConfig {
+  return {
+    dailyTokenLimit: readPositiveNumber(env.USAGE_DAILY_TOKEN_LIMIT, 0),
+    dailyCostLimit: readPositiveNumber(env.USAGE_DAILY_COST_LIMIT, 0),
+    tzOffsetMinutes: readPositiveNumber(env.USAGE_QUOTA_TZ_OFFSET_MIN, 480),
+  }
+}
+
+/**
+ * 计算当前配额日的起止时间（配额日按 tzOffsetMinutes 对齐）。
+ */
+export function getQuotaWindow(
+  now: Date = new Date(),
+  tzOffsetMinutes: number = 480
+): { start: Date; end: Date } {
+  const offsetMs = tzOffsetMinutes * 60_000
+  const local = new Date(now.getTime() + offsetMs)
+  const startLocal = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate())
+  const start = new Date(startLocal - offsetMs)
+  return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) }
+}
+
+function emptyStatus(config: UsageQuotaConfig, unlimited: boolean, resetAt: Date): UsageQuotaStatus {
+  return {
+    enabled: config.dailyTokenLimit > 0 || config.dailyCostLimit > 0,
+    unlimited,
+    tokensUsed: 0,
+    tokensLimit: config.dailyTokenLimit,
+    costUsed: 0,
+    costLimit: config.dailyCostLimit,
+    resetAt: resetAt.toISOString(),
+  }
+}
+
+/**
+ * 查询用户当日用量并判断是否超限。
+ * 未配置任何上限时直接返回 enabled=false，不产生数据库查询。
+ */
+export async function checkUsageQuota(
+  userId: string,
+  role: string,
+  now: Date = new Date(),
+  env: NodeJS.ProcessEnv = process.env
+): Promise<UsageQuotaCheck> {
+  const config = getUsageQuotaConfig(env)
+  const { start, end } = getQuotaWindow(now, config.tzOffsetMinutes)
+
+  if (config.dailyTokenLimit <= 0 && config.dailyCostLimit <= 0) {
+    return { ok: true, status: emptyStatus(config, true, end) }
+  }
+  if (role === 'admin') {
+    return { ok: true, status: emptyStatus(config, true, end) }
+  }
+
+  const agg = await db.agentRun.aggregate({
+    where: {
+      createdAt: { gte: start, lt: end },
+      agent: { createdBy: userId },
+    },
+    _sum: { inputTokens: true, outputTokens: true, cost: true },
+  })
+  const tokensUsed = (agg._sum.inputTokens ?? 0) + (agg._sum.outputTokens ?? 0)
+  const costUsed = agg._sum.cost ?? 0
+
+  const status: UsageQuotaStatus = {
+    enabled: true,
+    unlimited: false,
+    tokensUsed,
+    tokensLimit: config.dailyTokenLimit,
+    costUsed,
+    costLimit: config.dailyCostLimit,
+    resetAt: end.toISOString(),
+  }
+
+  if (config.dailyTokenLimit > 0 && tokensUsed >= config.dailyTokenLimit) {
+    return {
+      ok: false,
+      status,
+      message: `今日 token 用量已达上限（${tokensUsed}/${config.dailyTokenLimit}），将在 ${end.toISOString()} 重置`,
+    }
+  }
+  if (config.dailyCostLimit > 0 && costUsed >= config.dailyCostLimit) {
+    return {
+      ok: false,
+      status,
+      message: `今日费用已达上限（¥${costUsed.toFixed(4)}/¥${config.dailyCostLimit}），将在 ${end.toISOString()} 重置`,
+    }
+  }
+  return { ok: true, status }
+}

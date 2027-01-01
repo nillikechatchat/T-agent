@@ -91,9 +91,11 @@ export async function api<T>(
   // 429：速率限制
   if (res.status === 429) {
     const retryAfter = res.headers.get('Retry-After')
-    const msg = retryAfter
+    const body = (await res.clone().json().catch(() => null)) as { error?: string } | null
+    const msg = body?.error
+      || (retryAfter
       ? `请求过于频繁，请在 ${retryAfter} 秒后重试`
-      : '请求过于频繁，请稍后再试'
+      : '请求过于频繁，请稍后再试')
     throw new Error(msg)
   }
 
