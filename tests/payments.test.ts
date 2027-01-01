@@ -28,11 +28,17 @@ import {
   findPlanByStripePrice,
   getSubscription,
   isPaymentsEnabled,
+  isAlipayEnabled,
+  isPlanPurchasable,
   listSubscriptionReminders,
+  resolveAlipayAmount,
+  signAlipayParams,
+  verifyAlipaySign,
   resolvePlanForSubscription,
   saveSubscription,
   subscriptionKey,
 } from '@/lib/payments'
+import { generateKeyPairSync } from 'node:crypto'
 
 const PLANS_ENV = {
   BILLING_PLANS: JSON.stringify([
@@ -233,5 +239,31 @@ describe('payments helpers', () => {
     const reminders = await listSubscriptionReminders(new Date('2027-01-01T00:00:00.000Z'), 7)
     expect(reminders).toHaveLength(1)
     expect(reminders[0].userId).toBe('u1')
+  })
+
+  it('支付宝渠道可用性取决于密钥配置与套餐金额', () => {
+    const env = { ALIPAY_APP_ID: 'app', ALIPAY_PRIVATE_KEY: 'key' } as unknown as NodeJS.ProcessEnv
+    const original = process.env
+    process.env = { ...env } as NodeJS.ProcessEnv
+    try {
+      expect(isAlipayEnabled()).toBe(true)
+      expect(resolveAlipayAmount({ id: 'pro', name: '专业版', dailyTokenLimit: 0, dailyCostLimit: 0, monthlyTokenLimit: 0, priceCny: 39 })).toBe(39)
+      expect(resolveAlipayAmount({ id: 'pro', name: '专业版', dailyTokenLimit: 0, dailyCostLimit: 0, monthlyTokenLimit: 0, alipayAmount: 49 })).toBe(49)
+      expect(resolveAlipayAmount({ id: 'free', name: '免费版', dailyTokenLimit: 0, dailyCostLimit: 0, monthlyTokenLimit: 0 })).toBeNull()
+      expect(isPlanPurchasable({ id: 'pro', name: '专业版', dailyTokenLimit: 0, dailyCostLimit: 0, monthlyTokenLimit: 0, priceCny: 39 }, 'alipay')).toBe(true)
+    } finally {
+      process.env = original
+    }
+  })
+
+  it('支付宝 RSA2 签名可被对应公钥验签', () => {
+    const pair = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const privateKey = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    const publicKey = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+    const params = { app_id: 'app-1', method: 'alipay.trade.precreate', charset: 'utf-8', timestamp: '2026-12-30 10:00:00' }
+    const sign = signAlipayParams(params, privateKey)
+    expect(sign.length).toBeGreaterThan(20)
+    expect(verifyAlipaySign({ ...params, sign }, publicKey)).toBe(true)
+    expect(verifyAlipaySign({ ...params, sign }, publicKey.replace('A', 'B'))).toBe(false)
   })
 })

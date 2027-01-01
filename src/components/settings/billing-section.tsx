@@ -5,6 +5,7 @@ import { Download, RefreshCw, Wallet } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
 interface BillingPlan {
   id: string
@@ -14,6 +15,9 @@ interface BillingPlan {
   monthlyTokenLimit: number
   priceCny?: number
   purchasable?: boolean
+  stripePurchasable?: boolean
+  alipayPurchasable?: boolean
+  alipayAmount?: number
 }
 
 interface SubscriptionRecord {
@@ -45,9 +49,11 @@ export function BillingSection() {
   const [plans, setPlans] = useState<BillingPlan[]>([])
   const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null)
   const [paymentsEnabled, setPaymentsEnabled] = useState(false)
+  const [alipayEnabled, setAlipayEnabled] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busyPlan, setBusyPlan] = useState('')
+  const [alipay, setAlipay] = useState<{ planName: string; amount: number; qrImage: string; outTradeNo: string } | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -58,11 +64,13 @@ export function BillingSection() {
         plans: BillingPlan[]
         subscription?: SubscriptionRecord | null
         paymentsEnabled?: boolean
+        channels?: Array<{ id: string; enabled: boolean }>
       }>('/api/billing')
       setSummary(data.summary)
       setPlans(data.plans || [])
       setSubscription(data.subscription ?? null)
       setPaymentsEnabled(Boolean(data.paymentsEnabled))
+      setAlipayEnabled(Boolean(data.channels?.find((c) => c.id === 'alipay')?.enabled))
     } catch (e) {
       setError((e as Error).message || '加载账单失败')
     } finally {
@@ -87,6 +95,25 @@ export function BillingSection() {
       if (data.url) window.location.assign(data.url)
     } catch (e) {
       setError((e as Error).message || '创建支付会话失败')
+    } finally {
+      setBusyPlan('')
+    }
+  }
+
+  const payWithAlipay = async (plan: BillingPlan) => {
+    setBusyPlan(plan.id)
+    setError('')
+    try {
+      const data = await api<{ qrCode?: string; outTradeNo?: string; amount?: number }>(
+        '/api/payments/alipay/checkout',
+        { method: 'POST', body: JSON.stringify({ planId: plan.id, months: 1 }) }
+      )
+      if (!data.qrCode) throw new Error('未返回支付二维码')
+      const QRCode = (await import('qrcode')).default
+      const qrImage = await QRCode.toDataURL(data.qrCode, { width: 240, margin: 1 })
+      setAlipay({ planName: plan.name, amount: data.amount ?? 0, qrImage, outTradeNo: data.outTradeNo ?? '' })
+    } catch (e) {
+      setError((e as Error).message || '创建支付宝订单失败')
     } finally {
       setBusyPlan('')
     }
@@ -218,15 +245,29 @@ export function BillingSection() {
                       <span className="text-sm font-semibold">
                         {plan.priceCny && plan.priceCny > 0 ? `¥${plan.priceCny}/月` : '免费'}
                       </span>
-                      {paymentsEnabled && plan.purchasable && plan.id !== currentPlan?.id && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busyPlan === plan.id}
-                          onClick={() => void subscribe(plan.id)}
-                        >
-                          {busyPlan === plan.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '订阅'}
-                        </Button>
+                      {plan.id !== currentPlan?.id && (
+                        <div className="flex items-center gap-1.5">
+                          {paymentsEnabled && plan.stripePurchasable !== false && plan.purchasable && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busyPlan === plan.id}
+                              onClick={() => void subscribe(plan.id)}
+                            >
+                              {busyPlan === plan.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : 'Stripe'}
+                            </Button>
+                          )}
+                          {alipayEnabled && plan.alipayPurchasable && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busyPlan === plan.id}
+                              onClick={() => void payWithAlipay(plan)}
+                            >
+                              {busyPlan === plan.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '支付宝'}
+                            </Button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -236,7 +277,7 @@ export function BillingSection() {
 
             {subscription && (
               <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
-                Stripe 订阅状态：{subscription.status}
+                订阅状态：{subscription.status}
                 {subscription.currentPeriodEnd
                   ? ` · 当前周期至 ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
                   : ''}
@@ -249,6 +290,22 @@ export function BillingSection() {
           <div className="h-24 animate-pulse rounded-xl bg-muted/40" />
         )}
       </CardContent>
+      <Dialog open={Boolean(alipay)} onOpenChange={(open) => { if (!open) setAlipay(null) }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>支付宝扫码支付 · {alipay?.planName}</DialogTitle>
+            <DialogDescription>
+              应付 ¥{alipay?.amount.toFixed(2)}，请使用支付宝扫码完成支付，支付成功后自动开通。
+            </DialogDescription>
+          </DialogHeader>
+          {alipay && (
+            <div className="flex flex-col items-center gap-3 py-2">
+              <img src={alipay.qrImage} alt="支付宝支付二维码" className="h-56 w-56 rounded-lg border border-border" />
+              <p className="text-[11px] text-muted-foreground">订单号：{alipay.outTradeNo}</p>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </Card>
   )
 }

@@ -14,6 +14,7 @@
 import { db } from '@/lib/db'
 import { getBillingPlans, setUserPlan, type BillingPlan } from '@/lib/billing'
 import { createNamedLogger } from '@/lib/logger'
+import { createSign, createVerify } from 'node:crypto'
 
 const logger = createNamedLogger('payments')
 
@@ -160,6 +161,117 @@ export interface SubscriptionReminder {
   planId: string
   daysLeft: number
   currentPeriodEnd: string
+}
+
+// ====================================================
+// 支付渠道抽象（Stripe / 支付宝当面付 / 人工对公）
+// ====================================================
+
+export type PaymentProviderId = 'stripe' | 'alipay' | 'manual'
+
+export interface PaymentChannelInfo {
+  id: PaymentProviderId
+  label: string
+  enabled: boolean
+}
+
+export function isAlipayEnabled(): boolean {
+  return Boolean(process.env.ALIPAY_APP_ID && process.env.ALIPAY_PRIVATE_KEY)
+}
+
+export function listPaymentChannels(): PaymentChannelInfo[] {
+  return [
+    { id: 'stripe', label: 'Stripe 订阅', enabled: isPaymentsEnabled() },
+    { id: 'alipay', label: '支付宝当面付', enabled: isAlipayEnabled() },
+    { id: 'manual', label: '对公转账 / 人工开通', enabled: true },
+  ]
+}
+
+export function resolveAlipayAmount(plan: BillingPlan): number | null {
+  const amount = plan.alipayAmount && plan.alipayAmount > 0 ? plan.alipayAmount : (plan.priceCny ?? 0)
+  return amount > 0 ? Number(amount.toFixed(2)) : null
+}
+
+/** 按渠道判断套餐是否可购买 */
+export function isPlanPurchasable(plan: BillingPlan, channel: PaymentProviderId): boolean {
+  if (channel === 'stripe') return Boolean(plan.stripePriceId) && isPaymentsEnabled()
+  if (channel === 'alipay') return isAlipayEnabled() && resolveAlipayAmount(plan) !== null
+  return false
+}
+
+function normalizePemKey(key: string, label: 'PRIVATE KEY' | 'PUBLIC KEY'): string {
+  if (key.includes('-----BEGIN')) return key
+  const body = key.replace(/\s+/g, '').match(/.{1,64}/g)?.join('\n') ?? ''
+  return `-----BEGIN ${label}-----\n${body}\n-----END ${label}-----`
+}
+
+/** 支付宝 RSA2 签名（key 为 PEM 私钥内容，不含头尾） */
+export function signAlipayParams(params: Record<string, string>, privateKey: string): string {
+  const signContent = Object.keys(params)
+    .filter((key) => params[key] !== undefined && params[key] !== '' && key !== 'sign' && key !== 'sign_type')
+    .sort()
+    .map((key) => `${key}=${params[key]}`)
+    .join('&')
+  const normalizedKey = normalizePemKey(privateKey, 'PRIVATE KEY')
+  return createSign('RSA-SHA256').update(signContent, 'utf8').sign(normalizedKey, 'base64')
+}
+
+/** 支付宝异步通知验签：使用支付宝公钥校验 sign */
+export function verifyAlipaySign(params: Record<string, string>, publicKey: string): boolean {
+  if (!params.sign) return false
+  const signContent = Object.keys(params)
+    .filter((key) => params[key] !== undefined && params[key] !== '' && key !== 'sign' && key !== 'sign_type')
+    .sort()
+    .map((key) => `${key}=${params[key]}`)
+    .join('&')
+  const normalizedKey = normalizePemKey(publicKey, 'PUBLIC KEY')
+  try {
+    return createVerify('RSA-SHA256').update(signContent, 'utf8').verify(normalizedKey, params.sign, 'base64')
+  } catch {
+    return false
+  }
+}
+
+export function alipayGateway(): string {
+  return process.env.ALIPAY_GATEWAY || 'https://openapi.alipay.com/gateway.do'
+}
+
+/** 支付宝交易号幂等键：同一交易号只应用一次套餐变更 */
+export async function applyAlipayPayment(options: {
+  userId: string
+  planId: string
+  tradeNo: string
+  paidAt?: string
+  months?: number
+}): Promise<{ planId: string; applied: boolean }> {
+  const markerKey = `alipay:paid:${options.tradeNo}`
+  const existing = await db.setting.findUnique({ where: { key: markerKey } })
+  if (existing) {
+    logger.info('支付宝交易已处理，跳过重复应用', { tradeNo: options.tradeNo })
+    return { planId: options.planId, applied: false }
+  }
+  const plan = getBillingPlans().find((item) => item.id === options.planId)
+  if (!plan) return { planId: options.planId, applied: false }
+  await setUserPlan(options.userId, plan.id)
+  const months = Math.max(1, Math.trunc(options.months ?? 1))
+  const start = options.paidAt ? new Date(options.paidAt) : new Date()
+  const end = new Date(start)
+  end.setMonth(end.getMonth() + months)
+  await saveSubscription({
+    userId: options.userId,
+    planId: plan.id,
+    stripeCustomerId: '',
+    stripeSubscriptionId: options.tradeNo,
+    status: 'active',
+    currentPeriodEnd: end.toISOString(),
+    updatedAt: new Date().toISOString(),
+  })
+  await db.setting.upsert({
+    where: { key: markerKey },
+    create: { key: markerKey, value: JSON.stringify({ userId: options.userId, planId: plan.id, tradeNo: options.tradeNo }), category: 'payment' },
+    update: { value: JSON.stringify({ userId: options.userId, planId: plan.id, tradeNo: options.tradeNo }) },
+  })
+  return { planId: plan.id, applied: true }
 }
 
 /**

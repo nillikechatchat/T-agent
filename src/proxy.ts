@@ -42,6 +42,7 @@ const EXTERNAL_AUTH_PATHS = [
   '/api/matrix/incoming',
   '/api/a2a/agent.json',
   '/api/payments/stripe/webhook',
+  '/api/payments/alipay/notify',
 ]
 
 // 按路径段前缀匹配（覆盖 /api/a2a/tasks 与 /api/a2a/tasks/{id}）

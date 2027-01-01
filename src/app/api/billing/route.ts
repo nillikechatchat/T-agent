@@ -9,7 +9,7 @@ import {
 } from '@/lib/billing'
 import { readJsonBody } from '@/lib/json-body'
 import { db } from '@/lib/db'
-import { getSubscription, isPaymentsEnabled } from '@/lib/payments'
+import { getSubscription, isPaymentsEnabled, isPlanPurchasable, listPaymentChannels } from '@/lib/payments'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,6 +29,7 @@ export async function GET(req: NextRequest) {
     summary,
     subscription,
     paymentsEnabled: isPaymentsEnabled(),
+    channels: listPaymentChannels(),
     plans: plans.map((plan) => ({
       id: plan.id,
       name: plan.name,
@@ -36,7 +37,10 @@ export async function GET(req: NextRequest) {
       dailyCostLimit: plan.dailyCostLimit,
       monthlyTokenLimit: plan.monthlyTokenLimit,
       priceCny: plan.priceCny ?? 0,
-      purchasable: Boolean(plan.stripePriceId),
+      purchasable: isPlanPurchasable(plan, 'stripe') || isPlanPurchasable(plan, 'alipay'),
+      stripePurchasable: isPlanPurchasable(plan, 'stripe'),
+      alipayPurchasable: isPlanPurchasable(plan, 'alipay'),
+      alipayAmount: plan.alipayAmount ?? plan.priceCny ?? 0,
     })),
   })
 }

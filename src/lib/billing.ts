@@ -24,6 +24,7 @@ export interface BillingPlan {
   monthlyTokenLimit: number
   priceCny?: number
   stripePriceId?: string
+  alipayAmount?: number
 }
 
 export interface BillingSummary {
@@ -58,6 +59,7 @@ function normalizePlan(raw: unknown): BillingPlan | null {
     monthlyTokenLimit: toNumber(record.monthlyTokenLimit),
     priceCny: toNumber(record.priceCny),
     stripePriceId: typeof record.stripePriceId === 'string' ? record.stripePriceId : undefined,
+    alipayAmount: toNumber(record.alipayAmount),
   }
 }
 
