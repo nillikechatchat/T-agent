@@ -5,7 +5,7 @@
 // ====================================================
 
 import { checkUsageQuota, type UsageQuotaStatus } from '@/lib/usage-quota'
-import { getSubscription, listTrialConversionAlerts, type SubscriptionRecord } from '@/lib/payments'
+import { getSubscription, isPlanPurchasable, listTrialConversionAlerts, type SubscriptionRecord } from '@/lib/payments'
 import { getBillingPlans, type BillingPlan } from '@/lib/billing'
 
 export type UpgradeHintTone = 'error' | 'warning' | 'info'
@@ -29,6 +29,7 @@ export interface UpgradeHintInput {
   trialExpired?: boolean
   trialEndsAt?: string | null
   now?: Date
+  purchasablePlanIds?: string[] | null
 }
 
 const NEAR_LIMIT_RATIO = 0.8
@@ -72,11 +73,23 @@ export function resolveUpgradeHint(input: UpgradeHintInput): UpgradeHint | null 
   const target = pickUpgradePlan(plans, currentPlan)
   if (!target) return null
 
+  const purchasableIds = input.purchasablePlanIds
+  const canPurchase = purchasableIds == null || purchasableIds.includes(target.id)
   const base = {
     planId: target.id,
     planName: target.name,
     priceCny: target.priceCny ?? 0,
-    cta: '查看套餐',
+    cta: canPurchase ? '查看套餐' : '联系管理员',
+  }
+
+  if (!canPurchase) {
+    return {
+      ...base,
+      id: `billing-unavailable:${target.id}`,
+      tone: 'info',
+      title: '管理员尚未开通自助升级',
+      desc: `当前部署未配置可用支付渠道或「${target.name}」的购买参数，请联系管理员开通后升级。`,
+    }
   }
 
   const quota = input.quota
@@ -166,18 +179,23 @@ export async function getUpgradeHint(
   now: Date = new Date()
 ): Promise<UpgradeHint | null> {
   try {
-    const [quotaCheck, subscription, trialAlerts] = await Promise.all([
+    const [quotaCheck, subscription, trialAlerts, plans] = await Promise.all([
       checkUsageQuota(userId, role, now).catch(() => null),
       getSubscription(userId).catch(() => null),
       listTrialConversionAlerts(now, 30).catch(() => []),
+      Promise.resolve().then(() => getBillingPlans()).catch(() => []),
     ])
     const alert = trialAlerts.find((item) => item.userId === userId)
     const trialing = subscription?.status === 'trialing'
+    const purchasablePlanIds = plans
+      .filter((plan) => isPlanPurchasable(plan, 'stripe') || isPlanPurchasable(plan, 'alipay') || isPlanPurchasable(plan, 'wechat'))
+      .map((plan) => plan.id)
     return resolveUpgradeHint({
       role,
       quota: quotaCheck?.status ?? null,
       subscription,
-      plans: getBillingPlans(),
+      plans,
+      purchasablePlanIds,
       trialExpired: Boolean(alert?.isExpired && trialing),
       trialEndsAt: trialing ? (subscription?.currentPeriodEnd ?? null) : null,
       now,

@@ -150,7 +150,7 @@ export function UpgradeHintBanner({ refreshKey }: { refreshKey?: string | number
             className="h-7 shrink-0 rounded-lg bg-background/70 px-2 text-[10px]"
             onClick={() => {
               trackFunnelEvent('upgrade_hint_click', { onceKey: hint.id })
-              window.location.assign('/?view=plans')
+              window.location.assign(hint.cta === '联系管理员' ? '/?view=settings&tab=billing' : '/?view=plans')
             }}
           >
             {hint.cta}

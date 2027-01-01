@@ -139,6 +139,7 @@ export function BillingSection() {
   const [canManageStripeBilling, setCanManageStripeBilling] = useState(false)
   const [alipayEnabled, setAlipayEnabled] = useState(false)
   const [wechatEnabled, setWechatEnabled] = useState(false)
+  const hasPaymentChannel = paymentsEnabled || alipayEnabled || wechatEnabled
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [trial, setTrial] = useState<TrialStatus | null>(null)
@@ -758,6 +759,13 @@ export function BillingSection() {
               </div>
             )}
 
+            {plans.length > 0 && (
+              !hasPaymentChannel && (
+                <div className="rounded-xl border border-amber-500/25 bg-amber-500/8 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+                  当前部署尚未启用在线支付渠道；可先体验或申请试用，正式升级请联系管理员手动开通，或在「设置 → 支付上线向导」完成支付配置。
+                </div>
+              )
+            )}
             {plans.length > 0 && (
               <div className="grid gap-3 sm:grid-cols-2">
                 {plans.map((plan) => (

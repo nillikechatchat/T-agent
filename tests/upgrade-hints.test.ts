@@ -157,6 +157,17 @@ describe('resolveUpgradeHint', () => {
     expect(hint).toBeNull()
   })
 
+  it('routes users to admin contact when no payment channel can sell the target plan', () => {
+    const hint = resolveUpgradeHint(input({ purchasablePlanIds: [] }))
+    expect(hint).toMatchObject({
+      id: 'billing-unavailable:pro',
+      tone: 'info',
+      planId: 'pro',
+      cta: '联系管理员',
+    })
+    expect(hint?.desc).toContain('联系管理员')
+  })
+
   it('still surfaces the current plan when it is already the top tier', () => {
     const hint = resolveUpgradeHint(input({
       quota: quota({ planId: 'teams', tokensUsed: 100000, tokensLimit: 100000 }),
