@@ -3,6 +3,7 @@ import os from 'os'
 import path from 'path'
 import { describe, expect, it } from 'vitest'
 import {
+  checkUpdate,
   evaluateUpdatePreflight,
   probeStagedReleaseHealth,
   verifyStagedReleaseBoot,
@@ -85,6 +86,21 @@ describe('online update preflight', () => {
       behindCount: 2,
       schemaChanged: true,
     }).code).toBe('diverged_history')
+  })
+})
+
+describe('online update check version reporting', () => {
+  it('reports the workspace package version as currentVersion instead of the hardcoded APP_VERSION', async () => {
+    const status = await checkUpdate()
+    const pkg = JSON.parse(await fs.readFile(path.join(process.cwd(), 'package.json'), 'utf8')) as { version: string }
+
+    expect(status.currentVersion).toBe(pkg.version)
+    if (status.error) {
+      // 离线或远程不可达时仍应返回本地版本，便于界面展示真实当前版本
+      expect(status.remoteVersion).toBe(pkg.version)
+    } else {
+      expect(typeof status.currentCommit).toBe('string')
+    }
   })
 })
 

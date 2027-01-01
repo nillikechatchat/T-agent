@@ -263,6 +263,7 @@ export function resetUpdateState(): void {
  * 流程：git fetch → 对比 commit hash + 版本号
  */
 export async function checkUpdate(): Promise<UpdateStatus> {
+  const localVersion = await readWorkspaceVersion(getProjectRoot())
   // 1. 获取本地 commit
   const localRev = await execGit(['rev-parse', 'HEAD'])
   if (localRev.code !== 0) {
@@ -270,8 +271,8 @@ export async function checkUpdate(): Promise<UpdateStatus> {
       hasUpdate: false,
       currentCommit: '',
       remoteCommit: '',
-      currentVersion: APP_VERSION,
-      remoteVersion: APP_VERSION,
+      currentVersion: localVersion,
+      remoteVersion: localVersion,
       behindCount: 0,
       aheadCount: 0,
       recentCommits: [],
@@ -287,8 +288,8 @@ export async function checkUpdate(): Promise<UpdateStatus> {
       hasUpdate: false,
       currentCommit,
       remoteCommit: '',
-      currentVersion: APP_VERSION,
-      remoteVersion: APP_VERSION,
+      currentVersion: localVersion,
+      remoteVersion: localVersion,
       behindCount: 0,
       aheadCount: 0,
       recentCommits: [],
@@ -304,8 +305,8 @@ export async function checkUpdate(): Promise<UpdateStatus> {
       hasUpdate: false,
       currentCommit,
       remoteCommit: '',
-      currentVersion: APP_VERSION,
-      remoteVersion: APP_VERSION,
+      currentVersion: localVersion,
+      remoteVersion: localVersion,
       behindCount: 0,
       aheadCount: 0,
       recentCommits: [],
@@ -324,7 +325,7 @@ export async function checkUpdate(): Promise<UpdateStatus> {
   }
 
   // 5. 获取远程版本号（解析远程 package.json）
-  let remoteVersion = APP_VERSION
+  let remoteVersion = localVersion
   const remotePkgResult = await execGit(['show', 'origin/main:package.json'])
   if (remotePkgResult.code === 0) {
     try {
@@ -350,7 +351,7 @@ export async function checkUpdate(): Promise<UpdateStatus> {
     hasUpdate: behindCount > 0,
     currentCommit,
     remoteCommit,
-    currentVersion: APP_VERSION,
+    currentVersion: localVersion,
     remoteVersion,
     behindCount,
     aheadCount,
