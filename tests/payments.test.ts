@@ -26,10 +26,13 @@ vi.mock('@/lib/billing', async (importOriginal) => {
 
 import {
   applySubscriptionStatus,
+  billingAlertKey,
   cancelSubscriptionAtPeriodEnd,
+  clearBillingAlerts,
   createStripeBillingPortalSession,
   createPaymentOrder,
   expireOverdueSubscriptions,
+  findSubscriptionByStripeReference,
   findPlanByStripePrice,
   getSubscription,
   getPaymentOrder,
@@ -38,6 +41,7 @@ import {
   isAlipayEnabled,
   isPlanPurchasable,
   listTrialConversionAlerts,
+  listOpenBillingAlerts,
   listSubscriptionReminders,
   markPaymentOrderPaid,
   paymentOrderKey,
@@ -45,6 +49,7 @@ import {
   listUserPaymentRecords,
   paymentRecordsToCsv,
   reactivateSubscription,
+  recordStripePaymentFailure,
   resolveAlipayAmount,
   resolvePaymentOrderStatus,
   resolveWechatAmount,
@@ -564,5 +569,92 @@ describe('payments helpers', () => {
     const csv = paymentRecordsToCsv(records)
     expect(csv.startsWith('\uFEFF')).toBe(true)
     expect(csv).toContain('"a,b"')
+  })
+
+  it('Stripe 扣款失败写入账单告警并可按客户或订阅反查用户', async () => {
+    mocks.settingUpsert.mockResolvedValue({})
+    const alert = await recordStripePaymentFailure({
+      userId: 'u1',
+      subscriptionId: 'sub_1',
+      invoiceId: 'in_1',
+      amount: 39,
+    })
+    expect(billingAlertKey('u1', 'sub_1', 'in_1')).toBe('billing-alert:u1:sub_1')
+    expect(alert).toMatchObject({
+      id: 'billing-alert:u1:sub_1',
+      userId: 'u1',
+      subscriptionId: 'sub_1',
+      invoiceId: 'in_1',
+      amount: 39,
+      status: 'open',
+      type: 'payment_failed',
+    })
+    expect(mocks.settingUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { key: 'billing-alert:u1:sub_1' },
+      create: expect.objectContaining({ category: 'billing-alert' }),
+    }))
+
+    mocks.settingFindMany.mockResolvedValue([
+      {
+        key: 'subscription:u1',
+        value: JSON.stringify({
+          userId: 'u1',
+          planId: 'pro',
+          stripeCustomerId: 'cus_1',
+          stripeSubscriptionId: 'sub_1',
+          status: 'past_due',
+        }),
+      },
+      { key: 'subscription:bad', value: 'not-json' },
+    ])
+    await expect(findSubscriptionByStripeReference({ customerId: 'cus_1' })).resolves.toMatchObject({
+      userId: 'u1',
+      record: { stripeSubscriptionId: 'sub_1' },
+    })
+    await expect(findSubscriptionByStripeReference({ subscriptionId: 'sub_1' })).resolves.toMatchObject({
+      userId: 'u1',
+    })
+    await expect(findSubscriptionByStripeReference({})).resolves.toBeNull()
+  })
+
+  it('账单告警按用户隔离、过滤已恢复记录并支持按订阅清理', async () => {
+    const open = {
+      id: 'billing-alert:u1:sub_1',
+      provider: 'stripe',
+      type: 'payment_failed',
+      userId: 'u1',
+      subscriptionId: 'sub_1',
+      message: '扣款失败',
+      status: 'open',
+      createdAt: '2027-01-01T00:00:00.000Z',
+      updatedAt: '2027-01-01T00:00:00.000Z',
+    }
+    const resolved = {
+      ...open,
+      id: 'billing-alert:u1:sub_old',
+      subscriptionId: 'sub_old',
+      status: 'resolved',
+    }
+    const otherUser = {
+      ...open,
+      id: 'billing-alert:u2:sub_2',
+      userId: 'u2',
+      subscriptionId: 'sub_2',
+    }
+    mocks.settingFindMany.mockResolvedValue([
+      { key: open.id, value: JSON.stringify(open) },
+      { key: resolved.id, value: JSON.stringify(resolved) },
+      { key: otherUser.id, value: JSON.stringify(otherUser) },
+    ])
+    const alerts = await listOpenBillingAlerts('u1')
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0]).toMatchObject({ id: open.id, status: 'open' })
+
+    mocks.settingUpdate.mockResolvedValue({})
+    await expect(clearBillingAlerts('u1', 'sub_1')).resolves.toBe(1)
+    expect(mocks.settingUpdate).toHaveBeenCalledWith({
+      where: { key: open.id },
+      data: { value: expect.stringContaining('"status":"resolved"') },
+    })
   })
 })

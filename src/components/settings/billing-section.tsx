@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowUpRight, Ban, CheckCircle2, Download, ExternalLink, FileText, RefreshCw, RotateCcw, Sparkles, Wallet } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, Ban, CheckCircle2, Download, ExternalLink, FileText, RefreshCw, RotateCcw, Sparkles, Wallet } from 'lucide-react'
 import { Receipt } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -89,6 +89,21 @@ interface SubscriptionRecord {
   updatedAt: string
 }
 
+interface BillingAlert {
+  id: string
+  provider: 'stripe'
+  type: 'payment_failed'
+  userId: string
+  subscriptionId: string
+  invoiceId?: string
+  amount?: number
+  message: string
+  status: 'open' | 'resolved'
+  createdAt: string
+  updatedAt: string
+  resolvedAt?: string
+}
+
 function formatLimit(value: number): string {
   if (value <= 0) return '不限'
   return value.toLocaleString()
@@ -98,6 +113,7 @@ export function BillingSection() {
   const [summary, setSummary] = useState<BillingSummary | null>(null)
   const [plans, setPlans] = useState<BillingPlan[]>([])
   const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null)
+  const [billingAlerts, setBillingAlerts] = useState<BillingAlert[]>([])
   const [paymentsEnabled, setPaymentsEnabled] = useState(false)
   const [canManageStripeBilling, setCanManageStripeBilling] = useState(false)
   const [alipayEnabled, setAlipayEnabled] = useState(false)
@@ -142,6 +158,7 @@ export function BillingSection() {
         summary: BillingSummary
         plans: BillingPlan[]
         subscription?: SubscriptionRecord | null
+        billingAlerts?: BillingAlert[]
         paymentsEnabled?: boolean
         canManageStripeBilling?: boolean
         channels?: Array<{ id: string; enabled: boolean }>
@@ -150,6 +167,7 @@ export function BillingSection() {
       setSummary(data.summary)
       setPlans(data.plans || [])
       setSubscription(data.subscription ?? null)
+      setBillingAlerts(data.billingAlerts ?? [])
       setPaymentsEnabled(Boolean(data.paymentsEnabled))
       setCanManageStripeBilling(Boolean(data.canManageStripeBilling))
       setAlipayEnabled(Boolean(data.channels?.find((c) => c.id === 'alipay')?.enabled))
@@ -469,6 +487,48 @@ export function BillingSection() {
         {error && (
           <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
             {error}
+          </div>
+        )}
+
+        {billingAlerts.length > 0 && (
+          <div className="space-y-2">
+            {billingAlerts.map((alert) => (
+              <div
+                key={alert.id}
+                className="flex flex-col gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-300">
+                    <AlertTriangle className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-rose-700 dark:text-rose-200">
+                      订阅续费扣款失败
+                      {typeof alert.amount === 'number' && alert.amount > 0 ? ` · ¥${alert.amount.toFixed(2)}` : ''}
+                    </div>
+                    <div className="mt-1 text-[11px] leading-relaxed text-rose-700/80 dark:text-rose-200/80">
+                      {alert.message}，请尽快更新支付方式以避免服务中断。
+                    </div>
+                  </div>
+                </div>
+                {canManageStripeBilling ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0 border-rose-500/30 bg-background/70"
+                    disabled={portalBusy}
+                    onClick={() => void openStripePortal()}
+                  >
+                    {portalBusy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <ExternalLink className="h-3.5 w-3.5" />}
+                    更新支付方式
+                  </Button>
+                ) : (
+                  <span className="shrink-0 text-[11px] text-rose-700/80 dark:text-rose-200/80">
+                    等待支付回调或联系管理员
+                  </span>
+                )}
+              </div>
+            ))}
           </div>
         )}
 

@@ -481,6 +481,130 @@ export async function listTrialConversionAlerts(
   return alerts
 }
 
+export interface BillingAlert {
+  id: string
+  provider: 'stripe'
+  type: 'payment_failed'
+  userId: string
+  subscriptionId: string
+  invoiceId?: string
+  amount?: number
+  message: string
+  status: 'open' | 'resolved'
+  createdAt: string
+  updatedAt: string
+  resolvedAt?: string
+}
+
+export function billingAlertKey(userId: string, subscriptionId?: string, invoiceId?: string): string {
+  return `billing-alert:${userId}:${subscriptionId || invoiceId || 'stripe'}`
+}
+
+export async function findSubscriptionByStripeReference(options: {
+  customerId?: string
+  subscriptionId?: string
+}): Promise<{ userId: string; record: SubscriptionRecord } | null> {
+  if (!options.customerId && !options.subscriptionId) return null
+  const rows = await db.setting.findMany({
+    where: { category: 'subscription', key: { startsWith: SUBSCRIPTION_KEY_PREFIX } },
+  })
+  if (!Array.isArray(rows)) return null
+  for (const row of rows) {
+    try {
+      const record = JSON.parse(row.value) as SubscriptionRecord
+      if (!record?.userId) continue
+      if (options.customerId && record.stripeCustomerId === options.customerId) {
+        return { userId: record.userId, record }
+      }
+      if (options.subscriptionId && record.stripeSubscriptionId === options.subscriptionId) {
+        return { userId: record.userId, record }
+      }
+    } catch {
+      continue
+    }
+  }
+  return null
+}
+
+export async function recordStripePaymentFailure(options: {
+  userId: string
+  subscriptionId?: string
+  invoiceId?: string
+  amount?: number
+  message?: string
+}): Promise<BillingAlert> {
+  const now = new Date().toISOString()
+  const id = billingAlertKey(options.userId, options.subscriptionId, options.invoiceId)
+  const alert: BillingAlert = {
+    id,
+    provider: 'stripe',
+    type: 'payment_failed',
+    userId: options.userId,
+    subscriptionId: options.subscriptionId || '',
+    invoiceId: options.invoiceId,
+    amount: options.amount,
+    message: options.message || 'Stripe 自动续费扣款失败，请检查支付方式或余额',
+    status: 'open',
+    createdAt: now,
+    updatedAt: now,
+  }
+  const value = JSON.stringify(alert)
+  await db.setting.upsert({
+    where: { key: id },
+    create: { key: id, value, category: 'billing-alert' },
+    update: { value },
+  })
+  return alert
+}
+
+export async function listOpenBillingAlerts(userId: string): Promise<BillingAlert[]> {
+  const rows = await db.setting.findMany({
+    where: { category: 'billing-alert', key: { startsWith: `billing-alert:${userId}:` } },
+  })
+  if (!Array.isArray(rows)) return []
+  const alerts: BillingAlert[] = []
+  for (const row of rows) {
+    try {
+      const alert = JSON.parse(row.value) as BillingAlert
+      if (alert?.userId === userId && alert.status === 'open') alerts.push(alert)
+    } catch {
+      continue
+    }
+  }
+  return alerts.sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime())
+}
+
+export async function clearBillingAlerts(userId: string, subscriptionId?: string): Promise<number> {
+  const rows = await db.setting.findMany({
+    where: { category: 'billing-alert', key: { startsWith: `billing-alert:${userId}:` } },
+  })
+  if (!Array.isArray(rows)) return 0
+  let cleared = 0
+  const now = new Date().toISOString()
+  for (const row of rows) {
+    let alert: BillingAlert
+    try {
+      alert = JSON.parse(row.value) as BillingAlert
+    } catch {
+      continue
+    }
+    if (alert?.userId !== userId || alert.status !== 'open') continue
+    if (subscriptionId && alert.subscriptionId && alert.subscriptionId !== subscriptionId) continue
+    const resolved: BillingAlert = {
+      ...alert,
+      status: 'resolved',
+      updatedAt: now,
+      resolvedAt: now,
+    }
+    await db.setting.update({
+      where: { key: alert.id || row.key },
+      data: { value: JSON.stringify(resolved) },
+    })
+    cleared += 1
+  }
+  return cleared
+}
+
 export async function markPaymentOrderPaid(options: {
   outTradeNo?: string
   tradeNo: string

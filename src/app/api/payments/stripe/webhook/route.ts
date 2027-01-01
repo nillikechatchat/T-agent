@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getStripeClient, applySubscriptionStatus, isPaymentsEnabled, recordStripePayment } from '@/lib/payments'
+import {
+  getStripeClient,
+  applySubscriptionStatus,
+  clearBillingAlerts,
+  findSubscriptionByStripeReference,
+  isPaymentsEnabled,
+  recordStripePayment,
+  recordStripePaymentFailure,
+} from '@/lib/payments'
 import { getBillingPlans } from '@/lib/billing'
 import { createNamedLogger } from '@/lib/logger'
 
@@ -20,6 +28,57 @@ function toIsoDate(seconds: unknown): string | null {
   return typeof seconds === 'number' && Number.isFinite(seconds)
     ? new Date(seconds * 1000).toISOString()
     : null
+}
+
+interface StripeInvoiceLike {
+  id?: string
+  customer?: unknown
+  subscription?: unknown
+  amount_due?: number | null
+  metadata?: Record<string, string> | null
+  subscription_details?: {
+    subscription?: unknown
+    metadata?: Record<string, string> | null
+  } | null
+  parent?: {
+    subscription_details?: {
+      subscription?: unknown
+      metadata?: Record<string, string> | null
+    } | null
+  } | null
+  lines?: {
+    data?: Array<{ metadata?: Record<string, string> | null }>
+  } | null
+}
+
+async function resolveInvoiceOwner(invoice: StripeInvoiceLike): Promise<{
+  userId: string
+  subscriptionId?: string
+  customerId?: string
+}> {
+  const subscriptionId =
+    objectId(invoice.subscription) ||
+    objectId(invoice.subscription_details?.subscription) ||
+    objectId(invoice.parent?.subscription_details?.subscription)
+  const customerId = objectId(invoice.customer)
+  let userId =
+    invoice.metadata?.userId ||
+    invoice.subscription_details?.metadata?.userId ||
+    invoice.parent?.subscription_details?.metadata?.userId ||
+    ''
+  if (!userId) {
+    const lineWithUser = invoice.lines?.data?.find((line) => line.metadata?.userId)
+    userId = lineWithUser?.metadata?.userId || ''
+  }
+  let resolvedSubscriptionId = subscriptionId
+  if (!userId) {
+    const reference = await findSubscriptionByStripeReference({ customerId, subscriptionId })
+    if (reference) {
+      userId = reference.userId
+      resolvedSubscriptionId ||= reference.record.stripeSubscriptionId || undefined
+    }
+  }
+  return { userId, subscriptionId: resolvedSubscriptionId, customerId }
 }
 
 // POST /api/payments/stripe/webhook — Stripe 订阅事件回调（验签）
@@ -75,6 +134,7 @@ export async function POST(req: NextRequest) {
               : (plan?.priceCny ?? 0),
             paymentIntentId: objectId(session.payment_intent),
           })
+          await clearBillingAlerts(userId, session.subscription || undefined)
         }
         break
       }
@@ -106,21 +166,41 @@ export async function POST(req: NextRequest) {
             cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
             canceledAt: toIsoDate(sub.canceled_at),
           })
+          if (status === 'active' || status === 'trialing') {
+            await clearBillingAlerts(userId, sub.id || undefined)
+          }
         } else {
           logger.warn('订阅事件缺少 userId 元数据，跳过处理', { eventType: event.type, subscriptionId: sub.id })
         }
         break
       }
       case 'invoice.payment_failed': {
-        const invoice = event.data.object as {
-          customer?: string
-          subscription?: string
-          lines?: { data?: Array<{ price?: { id?: string }; metadata?: Record<string, string> | null }> }
-        }
+        const invoice = event.data.object as StripeInvoiceLike
+        const owner = await resolveInvoiceOwner(invoice)
         logger.warn('Stripe 发票支付失败', {
-          customer: objectId(invoice.customer),
-          subscription: objectId(invoice.subscription),
+          invoiceId: invoice.id,
+          customer: owner.customerId,
+          subscription: owner.subscriptionId,
+          userId: owner.userId || undefined,
         })
+        if (!owner.userId) break
+        await recordStripePaymentFailure({
+          userId: owner.userId,
+          subscriptionId: owner.subscriptionId,
+          invoiceId: invoice.id,
+          amount: typeof invoice.amount_due === 'number' && invoice.amount_due >= 0
+            ? invoice.amount_due / 100
+            : undefined,
+        })
+        break
+      }
+      case 'invoice.payment_succeeded':
+      case 'invoice.paid': {
+        const invoice = event.data.object as StripeInvoiceLike
+        const owner = await resolveInvoiceOwner(invoice)
+        if (owner.userId) {
+          await clearBillingAlerts(owner.userId, owner.subscriptionId)
+        }
         break
       }
       default:

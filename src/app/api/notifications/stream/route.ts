@@ -2,7 +2,7 @@ import { db } from '@/lib/db'
 import { NextRequest } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getDismissedNotifications, getNotificationPreferences, notificationAgentFilter } from '@/lib/notifications'
-import { listSubscriptionReminders, listTrialConversionAlerts } from '@/lib/payments'
+import { listOpenBillingAlerts, listSubscriptionReminders, listTrialConversionAlerts } from '@/lib/payments'
 import { getBillingPlans } from '@/lib/billing'
 import { buildQuotaWarnings, checkUsageQuota } from '@/lib/usage-quota'
 
@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
           const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
           const fiveMinAgo = new Date(now.getTime() - 5 * 60 * 1000)
 
-          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount, preferences, reminders, trialAlerts, quotaCheck, quotaPausedLoop] = await Promise.all([
+          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount, preferences, reminders, trialAlerts, billingAlerts, quotaCheck, quotaPausedLoop] = await Promise.all([
             db.task.findMany({
               where: { updatedAt: { gte: dayAgo }, ...agentFilter },
               orderBy: { updatedAt: 'desc' },
@@ -71,6 +71,7 @@ export async function GET(req: NextRequest) {
             getNotificationPreferences(),
             listSubscriptionReminders(now, 7).catch(() => []),
             listTrialConversionAlerts(now, 30).catch(() => []),
+            listOpenBillingAlerts(session.userId).catch(() => []),
             checkUsageQuota(session.userId, session.role, now).catch(() => null),
             db.taskLoop.findFirst({
               where: {
@@ -201,6 +202,18 @@ export async function GET(req: NextRequest) {
                 : `试用还剩 ${alert.daysLeft} 天，结束后将自动回到默认套餐`,
               time: now.toISOString(),
               severity: alert.isExpired ? 'error' : 'warning',
+              actionView: 'plans',
+            })
+          }
+
+          for (const alert of billingAlerts) {
+            notifications.push({
+              id: alert.id,
+              type: 'billing',
+              title: '订阅续费扣款失败',
+              desc: `${alert.message}，请尽快更新支付方式以避免服务中断`,
+              time: alert.createdAt,
+              severity: 'error',
               actionView: 'plans',
             })
           }

@@ -9,7 +9,13 @@ import {
 } from '@/lib/billing'
 import { readJsonBody } from '@/lib/json-body'
 import { db } from '@/lib/db'
-import { getSubscription, isPaymentsEnabled, isPlanPurchasable, listPaymentChannels } from '@/lib/payments'
+import {
+  getSubscription,
+  isPaymentsEnabled,
+  isPlanPurchasable,
+  listOpenBillingAlerts,
+  listPaymentChannels,
+} from '@/lib/payments'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
 
@@ -26,17 +32,21 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'month 格式应为 YYYY-MM' }, { status: 400 })
   }
   const plans = getBillingPlans()
-  const subscription = await getSubscription(session.userId)
-  const trialUsed = await db.setting.findUnique({
-    where: { key: `trial:used:${session.userId}` },
-    select: { key: true },
-  }).catch(() => null)
+  const [subscription, trialUsed, billingAlerts] = await Promise.all([
+    getSubscription(session.userId),
+    db.setting.findUnique({
+      where: { key: `trial:used:${session.userId}` },
+      select: { key: true },
+    }).catch(() => null),
+    listOpenBillingAlerts(session.userId).catch(() => []),
+  ])
   const trialPlan = plans.find((plan) => (plan.trialDays ?? 0) > 0)
   const canStartTrial = Boolean(trialPlan) && !trialUsed
   const paymentsEnabled = isPaymentsEnabled()
   return NextResponse.json({
     summary,
     subscription,
+    billingAlerts,
     paymentsEnabled,
     canManageStripeBilling: Boolean(paymentsEnabled && subscription?.stripeCustomerId),
     channels: listPaymentChannels(),

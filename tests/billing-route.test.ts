@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   readJsonBody: vi.fn(),
   userFindUnique: vi.fn(),
   settingFindUnique: vi.fn(),
+  settingFindMany: vi.fn(),
   recordAudit: vi.fn(),
 }))
 
@@ -30,7 +31,7 @@ vi.mock('@/lib/client-ip', () => ({ resolveClientIp: () => '127.0.0.1' }))
 vi.mock('@/lib/db', () => ({
   db: {
     user: { findUnique: mocks.userFindUnique },
-    setting: { findUnique: mocks.settingFindUnique, upsert: vi.fn() },
+    setting: { findUnique: mocks.settingFindUnique, findMany: mocks.settingFindMany, upsert: vi.fn() },
   },
 }))
 
@@ -56,6 +57,7 @@ describe('GET /api/billing', () => {
     vi.clearAllMocks()
     mocks.recordAudit.mockResolvedValue(undefined)
     mocks.settingFindUnique.mockResolvedValue(null)
+    mocks.settingFindMany.mockResolvedValue([])
   })
 
   it('返回当月账单与可选套餐', async () => {
@@ -81,6 +83,7 @@ describe('GET /api/billing', () => {
     const body = await res.json()
     expect(body.summary.totalTokens).toBe(15)
     expect(body.plans).toHaveLength(1)
+    expect(body.billingAlerts).toEqual([])
     expect(body.canManageStripeBilling).toBe(false)
     expect(body.trial).toEqual({ used: false, eligible: false, planId: null, days: 0 })
     expect(mocks.getBillingSummary).toHaveBeenCalledWith('u1', '2027-01')

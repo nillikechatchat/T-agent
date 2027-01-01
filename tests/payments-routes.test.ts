@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
   isPaymentsEnabled: vi.fn(),
   applySubscriptionStatus: vi.fn(),
   recordStripePayment: vi.fn(),
+  recordStripePaymentFailure: vi.fn(),
+  clearBillingAlerts: vi.fn(),
+  findSubscriptionByStripeReference: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
@@ -17,6 +20,9 @@ vi.mock('@/lib/payments', () => ({
   isPaymentsEnabled: mocks.isPaymentsEnabled,
   applySubscriptionStatus: mocks.applySubscriptionStatus,
   recordStripePayment: mocks.recordStripePayment,
+  recordStripePaymentFailure: mocks.recordStripePaymentFailure,
+  clearBillingAlerts: mocks.clearBillingAlerts,
+  findSubscriptionByStripeReference: mocks.findSubscriptionByStripeReference,
 }))
 
 import { POST as checkoutPost } from '@/app/api/payments/stripe/checkout/route'
@@ -68,6 +74,9 @@ describe('Stripe webhook', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.isPaymentsEnabled.mockReturnValue(true)
+    mocks.clearBillingAlerts.mockResolvedValue(0)
+    mocks.findSubscriptionByStripeReference.mockResolvedValue(null)
+    mocks.recordStripePaymentFailure.mockResolvedValue({})
   })
 
   it('缺少签名返回 400', async () => {
@@ -120,6 +129,7 @@ describe('Stripe webhook', () => {
       amount: 99,
       paymentIntentId: 'pi_1',
     })
+    expect(mocks.clearBillingAlerts).toHaveBeenCalledWith('u1', 'sub_1')
   })
 
   it('订阅删除事件回退套餐', async () => {
@@ -139,5 +149,61 @@ describe('Stripe webhook', () => {
       userId: 'u1',
       status: 'canceled',
     }))
+  })
+
+  it('invoice.payment_failed 通过订阅引用定位用户并写入账单告警', async () => {
+    process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test'
+    mocks.getStripeClient.mockResolvedValue({
+      webhooks: {
+        constructEvent: vi.fn().mockReturnValue({
+          type: 'invoice.payment_failed',
+          data: { object: {
+            id: 'in_1',
+            customer: 'cus_1',
+            subscription: 'sub_1',
+            amount_due: 3900,
+          } },
+        }),
+      },
+    })
+    mocks.findSubscriptionByStripeReference.mockResolvedValue({
+      userId: 'u1',
+      record: { stripeSubscriptionId: 'sub_1' },
+    })
+
+    const res = await webhookPost(postRequest('http://localhost/api/payments/stripe/webhook', { 'stripe-signature': 'sig' }))
+    expect(res.status).toBe(200)
+    expect(mocks.findSubscriptionByStripeReference).toHaveBeenCalledWith({
+      customerId: 'cus_1',
+      subscriptionId: 'sub_1',
+    })
+    expect(mocks.recordStripePaymentFailure).toHaveBeenCalledWith({
+      userId: 'u1',
+      subscriptionId: 'sub_1',
+      invoiceId: 'in_1',
+      amount: 39,
+    })
+  })
+
+  it('invoice.payment_succeeded 自动清理扣款失败告警', async () => {
+    process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test'
+    mocks.getStripeClient.mockResolvedValue({
+      webhooks: {
+        constructEvent: vi.fn().mockReturnValue({
+          type: 'invoice.payment_succeeded',
+          data: { object: {
+            id: 'in_2',
+            customer: 'cus_1',
+            subscription: 'sub_1',
+            metadata: { userId: 'u1' },
+          } },
+        }),
+      },
+    })
+
+    const res = await webhookPost(postRequest('http://localhost/api/payments/stripe/webhook', { 'stripe-signature': 'sig' }))
+    expect(res.status).toBe(200)
+    expect(mocks.clearBillingAlerts).toHaveBeenCalledWith('u1', 'sub_1')
+    expect(mocks.recordStripePaymentFailure).not.toHaveBeenCalled()
   })
 })

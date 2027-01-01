@@ -116,4 +116,38 @@ describe('notification isolation', () => {
     }))
     expect(body.notifications.filter((item: { id: string }) => item.id.startsWith('trial-conversion-u2'))).toHaveLength(0)
   })
+
+  it('surfaces Stripe payment failure alerts with a plan recovery action', async () => {
+    vi.mocked(db.setting.findMany).mockResolvedValue([
+      {
+        key: 'billing-alert:user-1:sub_1',
+        value: JSON.stringify({
+          id: 'billing-alert:user-1:sub_1',
+          provider: 'stripe',
+          type: 'payment_failed',
+          userId: 'user-1',
+          subscriptionId: 'sub_1',
+          invoiceId: 'in_1',
+          amount: 39,
+          message: 'Stripe 自动续费扣款失败，请检查支付方式或余额',
+          status: 'open',
+          createdAt: '2027-01-01T00:00:00.000Z',
+          updatedAt: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+    ] as never)
+
+    const response = await GET(new NextRequest('http://localhost/api/notifications'))
+    expect(response.status).toBe(200)
+    const body = await response.json()
+
+    expect(body.notifications).toContainEqual(expect.objectContaining({
+      id: 'billing-alert:user-1:sub_1',
+      type: 'billing',
+      title: '订阅续费扣款失败',
+      severity: 'error',
+      actionView: 'plans',
+      desc: expect.stringContaining('请尽快更新支付方式'),
+    }))
+  })
 })
