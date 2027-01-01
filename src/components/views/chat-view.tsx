@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api, apiFetch } from '@/lib/api'
+import { copyMarkdownToClipboard } from '@/lib/clipboard'
 import { dispatchQuotaExceeded, type QuotaSnapshot } from '@/lib/quota-events'
 import { consumeSse, parseSseJson } from '@/lib/sse-client'
 import { useAppStore } from '@/lib/store'
@@ -1247,7 +1248,7 @@ export function ChatView() {
         throw new Error(body?.error || `复制失败 (${res.status})`)
       }
       const markdown = await res.text()
-      await navigator.clipboard.writeText(markdown)
+      await copyMarkdownToClipboard(markdown)
       toast.success('已复制会话 Markdown')
     } catch (e) {
       toast.error('复制失败', { description: (e as Error).message })
