@@ -153,6 +153,7 @@ export function BillingSection() {
   } | null>(null)
   const [qrPaymentStatus, setQrPaymentStatus] = useState<'pending' | 'paid' | 'expired' | 'closed'>('pending')
   const [qrRefreshing, setQrRefreshing] = useState(false)
+  const [qrCheckError, setQrCheckError] = useState('')
   const currentUser = useCurrentUser()
   const isAdmin = currentUser?.role === 'admin'
   const [payments, setPayments] = useState<PaymentRecord[]>([])
@@ -365,6 +366,7 @@ export function BillingSection() {
 
   const checkQrPayment = useCallback(async (outTradeNo: string, manual = false) => {
     if (manual) setQrRefreshing(true)
+    setQrCheckError('')
     try {
       const data = await api<{ order?: { status?: string } }>(
         `/api/billing/payments/status?outTradeNo=${encodeURIComponent(outTradeNo)}`
@@ -383,6 +385,7 @@ export function BillingSection() {
       }
       setQrPaymentStatus('pending')
     } catch (e) {
+      setQrCheckError((e as Error).message || '暂时无法确认支付状态，请稍后重试')
       if (manual) {
         toast.error('查询支付状态失败', { description: (e as Error).message })
       }
@@ -1074,6 +1077,7 @@ export function BillingSection() {
           if (!open) {
             setQrDialog(null)
             setQrPaymentStatus('pending')
+            setQrCheckError('')
           }
         }}
       >
@@ -1092,6 +1096,11 @@ export function BillingSection() {
                 <div className="flex items-center gap-2 rounded-full bg-emerald-500/10 px-3 py-1 text-[11px] text-emerald-700 dark:text-emerald-300">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
                   等待支付，正在自动确认到账
+                </div>
+              )}
+              {qrPaymentStatus === 'pending' && qrCheckError && (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-center text-[11px] text-amber-700 dark:text-amber-300">
+                  暂时无法确认支付状态：{qrCheckError}。请勿重复付款，可稍后点击手动刷新。
                 </div>
               )}
               {qrPaymentStatus === 'expired' && (
