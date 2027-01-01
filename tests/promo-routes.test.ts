@@ -118,6 +118,17 @@ describe('admin promos route', () => {
     expect((await adminPromoPost(request('POST'))).status).toBe(400)
     mocks.readJsonBody.mockResolvedValue({ ok: true, body: { type: 'percent', value: 10, expiresInDays: -1 } })
     expect((await adminPromoPost(request('POST'))).status).toBe(400)
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { type: 'percent', value: 10, code: 123 } })
+    expect((await adminPromoPost(request('POST'))).status).toBe(400)
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { type: 'percent', value: 10, note: { bad: true } } })
+    expect((await adminPromoPost(request('POST'))).status).toBe(400)
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { type: 'percent', value: 10, maxUses: '5' } })
+    expect((await adminPromoPost(request('POST'))).status).toBe(400)
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { type: 'percent', value: 10, maxUses: 0 } })
+    expect((await adminPromoPost(request('POST'))).status).toBe(400)
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { type: 'percent', value: 10, expiresInDays: 99999 } })
+    expect((await adminPromoPost(request('POST'))).status).toBe(400)
+    expect(mocks.createPromoCode).not.toHaveBeenCalled()
   })
 
   it('toggles disabled state with audit', async () => {

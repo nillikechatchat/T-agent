@@ -52,6 +52,12 @@ export async function POST(req: NextRequest) {
   }>(req)
   if (!parsed.ok) return parsed.response
   const { code, type, value, planId, maxUses, expiresInDays, note } = parsed.body
+  if (code !== undefined && typeof code !== 'string') {
+    return NextResponse.json({ error: 'code 必须是字符串' }, { status: 400 })
+  }
+  if (note !== undefined && typeof note !== 'string') {
+    return NextResponse.json({ error: 'note 必须是字符串' }, { status: 400 })
+  }
   if (type !== 'percent' && type !== 'fixed') {
     return NextResponse.json({ error: 'type 必须为 percent 或 fixed' }, { status: 400 })
   }
@@ -61,13 +67,18 @@ export async function POST(req: NextRequest) {
   if (type === 'percent' && value > 100) {
     return NextResponse.json({ error: '百分比折扣不能超过 100' }, { status: 400 })
   }
+  if (maxUses !== undefined && (
+    typeof maxUses !== 'number' || !Number.isFinite(maxUses) || !Number.isInteger(maxUses) || maxUses < 1
+  )) {
+    return NextResponse.json({ error: 'maxUses 必须是正整数' }, { status: 400 })
+  }
   if (planId && !getBillingPlans().some((plan) => plan.id === planId)) {
     return NextResponse.json({ error: `未知套餐: ${planId}` }, { status: 400 })
   }
   if (expiresInDays !== undefined && (
-    typeof expiresInDays !== 'number' || !Number.isFinite(expiresInDays) || expiresInDays <= 0
+    typeof expiresInDays !== 'number' || !Number.isFinite(expiresInDays) || expiresInDays <= 0 || expiresInDays > 3650
   )) {
-    return NextResponse.json({ error: 'expiresInDays 必须是正数' }, { status: 400 })
+    return NextResponse.json({ error: 'expiresInDays 必须是 1-3650 之间的正数' }, { status: 400 })
   }
   const expiresAt = expiresInDays ? new Date(Date.now() + expiresInDays * DAY_MS) : null
   try {
