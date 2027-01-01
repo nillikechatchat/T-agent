@@ -4,6 +4,9 @@ import { hashPassword } from '@/lib/auth'
 import { requireSession } from '@/lib/session-guard'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
+import { readJsonBody } from '@/lib/json-body'
+import { validateUsername } from '@/lib/username'
+import { validatePasswordStrength } from '@/lib/password-policy'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,20 +44,6 @@ function sanitizeUser(u: {
     createdAt: u.createdAt,
     updatedAt: u.updatedAt,
   }
-}
-
-// 密码强度校验：≥8 位，含字母+数字，不允许与用户名相同
-function validatePasswordStrength(password: string, username: string): string | null {
-  if (!password || password.length < 8) {
-    return '密码至少 8 位'
-  }
-  if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
-    return '密码必须同时包含字母和数字'
-  }
-  if (password === username) {
-    return '密码不能与用户名相同'
-  }
-  return null
 }
 
 // GET /api/users — 列出所有用户（仅 admin 可访问，返回脱敏信息）
@@ -104,25 +93,20 @@ export async function POST(req: NextRequest) {
   }
 
   // 3. 解析请求体
-  let body: { username?: string; password?: string; email?: string; role?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-  }
+  const parsed = await readJsonBody<{
+    username?: unknown; password?: unknown; email?: unknown; role?: unknown
+  }>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const { username, password, email, role } = body
 
   // 4. 参数校验
-  if (!username || typeof username !== 'string' || !username.trim()) {
-    return NextResponse.json({ error: '用户名必填' }, { status: 400 })
-  }
   if (!password || typeof password !== 'string') {
     return NextResponse.json({ error: '密码必填' }, { status: 400 })
   }
-  const trimmedUsername = username.trim()
-  if (trimmedUsername.length < 2 || trimmedUsername.length > 32) {
-    return NextResponse.json({ error: '用户名长度需在 2-32 之间' }, { status: 400 })
-  }
+  const usernameResult = validateUsername(username)
+  if (!usernameResult.ok) return NextResponse.json({ error: usernameResult.error }, { status: 400 })
+  const trimmedUsername = usernameResult.value!
   const strengthError = validatePasswordStrength(password, trimmedUsername)
   if (strengthError) {
     return NextResponse.json({ error: strengthError }, { status: 400 })
@@ -139,6 +123,9 @@ export async function POST(req: NextRequest) {
   }
   // 邮箱格式校验（可选字段）
   const finalEmail = (email || '').trim()
+  if (finalEmail.length > 254) {
+    return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 })
+  }
   if (finalEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(finalEmail)) {
     return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 })
   }

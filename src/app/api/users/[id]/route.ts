@@ -5,6 +5,8 @@ import { requireSession } from '@/lib/session-guard'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
 import { getBillingPlans, getUserPlan, setUserPlan } from '@/lib/billing'
+import { readJsonBody } from '@/lib/json-body'
+import { validatePasswordStrength } from '@/lib/password-policy'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,20 +45,6 @@ function sanitizeUser(u: {
     createdAt: u.createdAt,
     updatedAt: u.updatedAt,
   }
-}
-
-// 密码强度校验：≥8 位，含字母+数字，不允许与用户名相同
-function validatePasswordStrength(password: string, username: string): string | null {
-  if (!password || password.length < 8) {
-    return '密码至少 8 位'
-  }
-  if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
-    return '密码必须同时包含字母和数字'
-  }
-  if (password === username) {
-    return '密码不能与用户名相同'
-  }
-  return null
 }
 
 // GET /api/users/[id] — 获取单个用户详情（仅 admin 或本人可访问）
@@ -116,17 +104,18 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   // 3. 解析请求体
-  let body: {
-    email?: string
-    password?: string
-    role?: string
-    status?: string
-    planId?: string
-  }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+  const parsed = await readJsonBody<{
+    email?: unknown
+    password?: unknown
+    role?: unknown
+    status?: unknown
+    planId?: unknown
+  }>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
+  const allowedFields = new Set(['email', 'password', 'role', 'status', 'planId'])
+  for (const key of Object.keys(body)) {
+    if (!allowedFields.has(key)) return NextResponse.json({ error: `不支持的字段: ${key}` }, { status: 400 })
   }
 
   // 4. 目标用户必须存在
@@ -152,6 +141,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 })
     }
     const finalEmail = (body.email || '').trim()
+    if (finalEmail.length > 254) {
+      return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 })
+    }
     if (finalEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(finalEmail)) {
       return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 })
     }
@@ -173,7 +165,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   // 角色（仅 admin）
   if (body.role !== undefined) {
-    if (!VALID_ROLES.has(body.role)) {
+    if (typeof body.role !== 'string' || !VALID_ROLES.has(body.role)) {
       return NextResponse.json({ error: '角色非法，可选：admin / user / viewer' }, { status: 400 })
     }
     data.role = body.role
@@ -181,7 +173,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   // 状态（仅 admin）
   if (body.status !== undefined) {
-    if (!VALID_STATUS.has(body.status)) {
+    if (typeof body.status !== 'string' || !VALID_STATUS.has(body.status)) {
       return NextResponse.json({ error: '状态非法，可选：active / disabled' }, { status: 400 })
     }
     data.status = body.status
@@ -190,7 +182,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // 套餐（仅 admin）
   if (body.planId !== undefined) {
     const plans = getBillingPlans()
-    if (!plans.some((plan) => plan.id === body.planId)) {
+    if (typeof body.planId !== 'string' || !plans.some((plan) => plan.id === body.planId)) {
       return NextResponse.json({ error: `未知套餐: ${body.planId}` }, { status: 400 })
     }
     await setUserPlan(id, body.planId)
