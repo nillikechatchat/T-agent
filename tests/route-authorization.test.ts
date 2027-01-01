@@ -68,6 +68,25 @@ describe('route authorization and isolation', () => {
     expect(db.newsArticle.findMany).toHaveBeenCalled()
   })
 
+  it('searches conversation message contents and returns the latest message preview', async () => {
+    const response = await searchGet(request('/api/search?q=部署报告'))
+
+    expect(response.status).toBe(200)
+    expect(db.conversation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        createdBy: 'user-1',
+        OR: expect.arrayContaining([
+          { title: { contains: '部署报告' } },
+          { agent: { name: { contains: '部署报告' } } },
+          { messages: { some: { content: { contains: '部署报告' } } } },
+        ]),
+      }),
+      include: expect.objectContaining({
+        messages: expect.objectContaining({ take: 1 }),
+      }),
+    }))
+  })
+
   it('lists only accessible workspaces and rejects deleting another owner workspace', async () => {
     vi.mocked(db.agent.findMany).mockResolvedValue([{ id: 'system-agent' } as never])
     const list = await workspaceGet(request('/api/workspace'))

@@ -83,7 +83,14 @@ interface SearchAgent { id: string; name: string; description: string; type: str
 interface SearchTask { id: string; title: string; status: string; priority: string; progress: number; agent: { name: string; type: string } | null }
 interface SearchPaper { id: string; title: string; authors: string; url: string; tags: string; publishedAt: string | null }
 interface SearchNews { id: string; title: string; snippet: string; source: string; url: string; category: string; publishedAt: string | null }
-interface SearchConversation { id: string; title: string; agentId: string; agent: { name: string; type: string }; _count: { messages: number } }
+interface SearchConversation {
+  id: string
+  title: string
+  agentId: string
+  agent: { name: string; type: string }
+  _count: { messages: number }
+  messages?: Array<{ id: string; role: string; content: string; createdAt: string }>
+}
 interface SearchResults { agents: SearchAgent[]; tasks: SearchTask[]; papers: SearchPaper[]; news: SearchNews[]; conversations: SearchConversation[] }
 
 export function CommandPalette() {
@@ -214,9 +221,13 @@ export function CommandPalette() {
     window.open(url, '_blank', 'noopener,noreferrer')
   }, [setCommandOpen])
 
-  const openNews = useCallback(() => {
+  const openNews = useCallback((url?: string) => {
     setCommandOpen(false)
-    setView('analytics')
+    if (url && /^https?:\/\//i.test(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    } else {
+      setView('feed')
+    }
   }, [setCommandOpen, setView])
 
   const hasResults = results && (results.agents.length || results.tasks.length || results.papers.length || results.news.length || results.conversations.length)
@@ -298,7 +309,7 @@ export function CommandPalette() {
                 {results!.conversations.map((c) => (
                   <CommandItem
                     key={`c-${c.id}`}
-                    value={`conversation ${c.title} ${c.agent.name}`}
+                    value={`conversation ${c.title} ${c.agent.name} ${c.messages?.[0]?.content ?? ''}`}
                     onSelect={() => openConversation(c.agentId, c.id)}
                     className="flex items-center gap-3 px-3 py-2.5 cursor-pointer"
                   >
@@ -307,7 +318,9 @@ export function CommandPalette() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-medium truncate">{c.title}</div>
-                      <div className="text-[11px] text-muted-foreground truncate">{c.agent.name} · {c._count.messages} 条消息</div>
+                      <div className="text-[11px] text-muted-foreground truncate">
+                        {c.messages?.[0]?.content || `${c.agent.name} · ${c._count.messages} 条消息`}
+                      </div>
                     </div>
                     <ArrowRight className="h-3 w-3 text-muted-foreground shrink-0" />
                   </CommandItem>
@@ -353,7 +366,7 @@ export function CommandPalette() {
                   <CommandItem
                     key={`n-${n.id}`}
                     value={`news ${n.title} ${n.source} ${n.snippet}`}
-                    onSelect={() => openNews()}
+                    onSelect={() => openNews(n.url)}
                     className="flex items-center gap-3 px-3 py-2.5 cursor-pointer"
                   >
                     <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-400">

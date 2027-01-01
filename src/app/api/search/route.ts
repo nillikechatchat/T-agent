@@ -80,11 +80,20 @@ export async function GET(req: NextRequest) {
         OR: [
           { title: { contains: keyword } },
           { agent: { name: { contains: keyword } } },
+          { messages: { some: { content: { contains: keyword } } } },
         ],
       },
       take: 5,
       orderBy: { updatedAt: 'desc' },
-      include: { agent: { select: { name: true, type: true } }, _count: { select: { messages: true } } },
+      include: {
+        agent: { select: { name: true, type: true } },
+        _count: { select: { messages: true } },
+        messages: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { id: true, role: true, content: true, createdAt: true },
+        },
+      },
     }),
   ])
 
