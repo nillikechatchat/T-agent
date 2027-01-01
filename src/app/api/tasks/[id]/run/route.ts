@@ -22,9 +22,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params
   const task = await db.task.findUnique({ where: { id } })
   if (!task) return NextResponse.json({ error: '任务不存在' }, { status: 404 })
-  if (session.role !== 'admin' && task.createdBy !== session.userId &&
-      !await requireAgentAccess(task.agentId, session)) {
+  if (session.role === 'viewer') {
+    return NextResponse.json({ error: '只读账号无法执行任务' }, { status: 403 })
+  }
+  if (session.role !== 'admin' && task.createdBy !== session.userId) {
     return NextResponse.json({ error: '无权执行该任务' }, { status: 403 })
+  }
+  if (!await requireAgentAccess(task.agentId, session)) {
+    return NextResponse.json({ error: '无权使用该任务关联的智能体' }, { status: 403 })
   }
 
   const quotaGate = await enforceUsageQuota(session)
