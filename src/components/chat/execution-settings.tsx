@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Check,
   ChevronUp,
@@ -20,6 +20,16 @@ import type {
 interface ChatExecutionSettingsProps {
   value: ChatExecutionPreferences
   onChange: (next: ChatExecutionPreferences) => void
+}
+
+interface UsageQuotaSnapshot {
+  enabled: boolean
+  unlimited: boolean
+  tokensUsed: number
+  tokensLimit: number
+  costUsed: number
+  costLimit: number
+  resetAt: string
 }
 
 const AUTHORIZATION_OPTIONS: Array<{
@@ -103,6 +113,22 @@ export function ChatExecutionSettings({
   onChange,
 }: ChatExecutionSettingsProps) {
   const [open, setOpen] = useState(false)
+  const [quota, setQuota] = useState<UsageQuotaSnapshot | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/usage/quota', { credentials: 'same-origin', cache: 'no-store' })
+      .then((res) => res.json())
+      .then((data: { quota?: UsageQuotaSnapshot }) => {
+        if (!cancelled && data?.quota) setQuota(data.quota)
+      })
+      .catch(() => {
+        // 配额状态是附加信息，加载失败不影响输入与发送
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
   const authorization =
     AUTHORIZATION_OPTIONS.find((option) => option.value === value.authorization) ??
     AUTHORIZATION_OPTIONS[1]
@@ -260,6 +286,30 @@ export function ChatExecutionSettings({
               <span>
                 全部放权会跳过交互式审批，但危险操作硬拦截、工具守卫与工具调用审计仍然生效。
               </span>
+            </div>
+          )}
+
+          {quota?.enabled && (
+            <div className="rounded-lg border border-border bg-muted/30 px-2.5 py-2 text-[10px] leading-relaxed text-muted-foreground">
+              <div className="mb-1 flex items-center justify-between">
+                <span className="font-medium text-foreground">今日用量</span>
+                <span>
+                  {quota.unlimited ? '管理员不限' : '配额内可用'}
+                </span>
+              </div>
+              {quota.tokensLimit > 0 && (
+                <div>
+                  token {quota.tokensUsed.toLocaleString()} / {quota.tokensLimit.toLocaleString()}
+                </div>
+              )}
+              {quota.costLimit > 0 && (
+                <div>
+                  费用 ¥{quota.costUsed.toFixed(4)} / ¥{quota.costLimit}
+                </div>
+              )}
+              <div className="mt-0.5 opacity-70">
+                {new Date(quota.resetAt).toLocaleString()} 重置
+              </div>
             </div>
           )}
         </div>
