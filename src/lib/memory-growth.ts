@@ -676,3 +676,33 @@ export async function cleanupStaleCheckpoints(conversationId: string, retainCoun
     return 0
   }
 }
+
+// 清理所有会话中超出保留数量的陈旧检查点，返回删除总数。
+export async function cleanupAllStaleCheckpoints(retainCount: number = 30): Promise<number> {
+  try {
+    const rows = await db.memory.findMany({
+      where: { category: 'memory_checkpoint' },
+      select: { id: true, sourceId: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    })
+    const grouped = new Map<string, Array<{ id: string; createdAt: Date }>>()
+    for (const row of rows) {
+      const list = grouped.get(row.sourceId) ?? []
+      list.push({ id: row.id, createdAt: row.createdAt })
+      grouped.set(row.sourceId, list)
+    }
+    const idsToDelete: string[] = []
+    for (const list of grouped.values()) {
+      if (list.length > retainCount) {
+        idsToDelete.push(...list.slice(retainCount).map((item) => item.id))
+      }
+    }
+    if (idsToDelete.length === 0) return 0
+    const result = await db.memory.deleteMany({ where: { id: { in: idsToDelete } } })
+    logger.info('清理全局陈旧记忆检查点', { deletedCount: result.count })
+    return result.count
+  } catch (e) {
+    logger.error('全局陈旧检查点清理失败', { error: (e as Error).message })
+    return 0
+  }
+}

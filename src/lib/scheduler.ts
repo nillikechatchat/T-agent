@@ -313,7 +313,9 @@ let lastWeeklyReviewPushKey = ''
 let lastDailyPlanAttemptAt = 0
 let lastConnectorHistoryPruneAt = 0
 let lastUploadCleanupAt = 0
+let lastCheckpointCleanupAt = 0
 const UPLOAD_CLEANUP_INTERVAL_MS = 60 * 60_000
+const CHECKPOINT_CLEANUP_INTERVAL_MS = 6 * 60 * 60_000
 let lastPushRetryAt = 0
 const FLYWHEEL_INTERVAL_MS = 5 * 60_000
 const GOAL_REVIEW_INTERVAL_MS = 60_000
@@ -461,6 +463,15 @@ async function tick() {
         await cleanupUploadDirectory(undefined, now.getTime())
       } catch (error) {
         logger.warn('上传目录清理失败', { error: (error as Error).message })
+      }
+    }
+    if (now.getTime() - lastCheckpointCleanupAt >= CHECKPOINT_CLEANUP_INTERVAL_MS) {
+      lastCheckpointCleanupAt = now.getTime()
+      try {
+        const { cleanupAllStaleCheckpoints } = await import('@/lib/memory-growth')
+        await cleanupAllStaleCheckpoints()
+      } catch (error) {
+        logger.warn('记忆检查点清理失败', { error: (error as Error).message })
       }
     }
     if (now.getTime() - lastInboxRulesAt >= 5 * 60_000) {
