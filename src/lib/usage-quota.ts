@@ -101,8 +101,8 @@ export async function checkUsageQuota(
     },
     _sum: { inputTokens: true, outputTokens: true, cost: true },
   })
-  const tokensUsed = (agg._sum.inputTokens ?? 0) + (agg._sum.outputTokens ?? 0)
-  const costUsed = agg._sum.cost ?? 0
+  const tokensUsed = (agg._sum?.inputTokens ?? 0) + (agg._sum?.outputTokens ?? 0)
+  const costUsed = agg._sum?.cost ?? 0
 
   const status: UsageQuotaStatus = {
     enabled: true,
