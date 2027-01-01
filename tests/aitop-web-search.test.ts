@@ -45,6 +45,7 @@ describe('AITOP client', () => {
   })
 
   it('supplements sparse AITOP results with the aihot.news agent skill feed', async () => {
+    process.env.AIHOT_SKILL_COMPLEMENT = 'true'
     const markdown = [
       '# AIHOT 精选 · 过去 24 小时',
       '',
@@ -99,6 +100,26 @@ describe('AITOP client', () => {
     expect((skillCall?.[1]?.headers as Record<string, string>)['User-Agent']).toContain(
       'aihot-actor/fcc065e2-87c8-43e6-9dbb-06a9a3220ef4'
     )
+    expect((skillCall?.[1]?.headers as Record<string, string>)['Accept-Encoding']).toBe('gzip, deflate, br')
+    delete process.env.AIHOT_SKILL_COMPLEMENT
+  })
+
+  it('does not call the aihot.news skill feed unless commercial use is authorized', async () => {
+    delete process.env.AIHOT_SKILL_COMPLEMENT
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('airebao.com')) {
+        return new Response(JSON.stringify({
+          items: [{ id: '1', title: '已有条目', summary: '摘要', detailUrl: 'https://airebao.com/item/1' }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response('# AIHOT', { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const items = await fetchAihotItems({ mode: 'selected', take: 10 })
+    expect(items).toHaveLength(1)
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('aihot.news'))).toBe(false)
   })
 
   it('parses AIHOT skill markdown safely outside the trusted marker', () => {

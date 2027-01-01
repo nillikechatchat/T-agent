@@ -316,7 +316,10 @@ const webFetchTool: BuiltinTool = {
         res = await fetch(currentUrl, {
           signal: controller.signal,
           redirect: 'manual',
-          headers: { 'User-Agent': userAgent },
+          headers: {
+            'User-Agent': userAgent,
+            ...(isAihot ? { 'Accept-Encoding': 'gzip, deflate, br' } : {}),
+          },
         })
         if (res.status >= 300 && res.status < 400) {
           const location = res.headers.get('location')

@@ -1389,9 +1389,11 @@ async function fetchAihotSkillItems(options: { take?: number } = {}): Promise<Ar
   title: string; url: string; snippet: string; source: string;
   category: string; publishedAt: string | null
 }>> {
+  if (process.env.AIHOT_SKILL_COMPLEMENT !== 'true') return []
   const actor = AIHOT_ACTOR_ID
   const headers: Record<string, string> = {
     'User-Agent': actor ? `${AIHOT_SKILL_UA} aihot-actor/${actor}` : AIHOT_SKILL_UA,
+    'Accept-Encoding': 'gzip, deflate, br',
   }
   try {
     const res = await fetch(`${AIHOT_SKILL_BASE}/latest`, {
