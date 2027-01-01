@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { ChatAuthorizationMode } from '@/lib/chat-execution-policy'
+import { readConversationDeepLink } from '@/lib/workspace-deep-links'
 
 export type ViewKey =
   | 'dashboard'
@@ -92,7 +93,10 @@ export const useAppStore = create<AppState>((set) => ({
   setView: (view) => set({ view, mobileSidebarOpen: false }),
   selectedAgentId: null,
   setSelectedAgentId: (id) => set({ selectedAgentId: id }),
-  selectedConversationId: null,
+  selectedConversationId:
+    typeof window === 'undefined'
+      ? null
+      : readConversationDeepLink(window.location.search),
   setSelectedConversationId: (id) => set({ selectedConversationId: id }),
   pendingChatPrompt: null,
   setPendingChatPrompt: (prompt) => set({ pendingChatPrompt: prompt }),

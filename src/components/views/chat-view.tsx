@@ -10,6 +10,7 @@ import { copyMarkdownToClipboard } from '@/lib/clipboard'
 import { dispatchQuotaExceeded, type QuotaSnapshot } from '@/lib/quota-events'
 import { consumeSse, parseSseJson } from '@/lib/sse-client'
 import { useAppStore } from '@/lib/store'
+import { buildConversationDeepLink } from '@/lib/workspace-deep-links'
 import {
   resolveRestoredConversationId,
   shouldResetChatForAgent,
@@ -309,6 +310,18 @@ export function ChatView() {
     inputRef.current = input
     sendingRef.current = sending
   })
+
+  // 当前会话同步到地址栏，便于刷新、分享和从通知直达同一会话
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    try {
+      const url = new URL(window.location.href)
+      url.search = buildConversationDeepLink(url.search, currentConv?.id ?? null)
+      window.history.replaceState(null, '', url.toString())
+    } catch {
+      // 地址栏不可写时不影响聊天
+    }
+  }, [currentConv?.id])
 
   useEffect(() => {
     const conversationId = activeConversationIdRef.current
