@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   if (!q || q.length < 1) {
     return NextResponse.json({ agents: [], tasks: [], papers: [], news: [], conversations: [] })
   }
-  const keyword = q.toLowerCase()
+  const keyword = q.toLowerCase().slice(0, 100)
   const agentVisibility = session.role === 'admin'
     ? {}
     : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }
@@ -23,13 +23,23 @@ export async function GET(req: NextRequest) {
   const [agents, tasks, papers, news, conversations] = await Promise.all([
     db.agent.findMany({
       where: {
-        ...agentVisibility,
-        OR: [
-          { name: { contains: keyword } },
-          { description: { contains: keyword } },
-          { capabilities: { contains: keyword } },
-          { tags: { contains: keyword } },
-        ],
+        ...(session.role === 'admin'
+          ? {
+              OR: [
+                { name: { contains: keyword } },
+                { description: { contains: keyword } },
+                { capabilities: { contains: keyword } },
+                { tags: { contains: keyword } },
+              ],
+            }
+          : { AND: [agentVisibility, {
+              OR: [
+                { name: { contains: keyword } },
+                { description: { contains: keyword } },
+                { capabilities: { contains: keyword } },
+                { tags: { contains: keyword } },
+              ],
+            }] }),
       },
       take: 6,
       orderBy: { updatedAt: 'desc' },
@@ -39,11 +49,19 @@ export async function GET(req: NextRequest) {
     }),
     db.task.findMany({
       where: {
-        ...taskVisibility,
-        OR: [
-          { title: { contains: keyword } },
-          { description: { contains: keyword } },
-        ],
+        ...(session.role === 'admin'
+          ? {
+              OR: [
+                { title: { contains: keyword } },
+                { description: { contains: keyword } },
+              ],
+            }
+          : { AND: [taskVisibility, {
+              OR: [
+                { title: { contains: keyword } },
+                { description: { contains: keyword } },
+              ],
+            }] }),
       },
       take: 6,
       orderBy: { updatedAt: 'desc' },
@@ -76,12 +94,24 @@ export async function GET(req: NextRequest) {
     }),
     db.conversation.findMany({
       where: {
-        ...(session.role === 'admin' ? {} : { createdBy: session.userId }),
-        OR: [
-          { title: { contains: keyword } },
-          { agent: { name: { contains: keyword } } },
-          { messages: { some: { content: { contains: keyword } } } },
-        ],
+        ...(session.role === 'admin'
+          ? {
+              OR: [
+                { title: { contains: keyword } },
+                { agent: { name: { contains: keyword } } },
+                { messages: { some: { content: { contains: keyword } } } },
+              ],
+            }
+          : { AND: [
+              { OR: [{ createdBy: session.userId }, { createdBy: '' }] },
+              {
+                OR: [
+                  { title: { contains: keyword } },
+                  { agent: { name: { contains: keyword } } },
+                  { messages: { some: { content: { contains: keyword } } } },
+                ],
+              },
+            ] }),
       },
       take: 5,
       orderBy: { updatedAt: 'desc' },

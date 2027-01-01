@@ -60,7 +60,11 @@ describe('route authorization and isolation', () => {
 
     expect(response.status).toBe(200)
     expect(db.conversation.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ createdBy: 'user-1' }),
+      where: expect.objectContaining({
+        AND: expect.arrayContaining([
+          { OR: [{ createdBy: 'user-1' }, { createdBy: '' }] },
+        ]),
+      }),
     }))
     expect(db.paper.findMany).toHaveBeenCalledWith(expect.not.objectContaining({
       where: expect.objectContaining({ createdBy: expect.anything() }),
@@ -74,11 +78,15 @@ describe('route authorization and isolation', () => {
     expect(response.status).toBe(200)
     expect(db.conversation.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
-        createdBy: 'user-1',
-        OR: expect.arrayContaining([
-          { title: { contains: '部署报告' } },
-          { agent: { name: { contains: '部署报告' } } },
-          { messages: { some: { content: { contains: '部署报告' } } } },
+        AND: expect.arrayContaining([
+          { OR: [{ createdBy: 'user-1' }, { createdBy: '' }] },
+          {
+            OR: expect.arrayContaining([
+              { title: { contains: '部署报告' } },
+              { agent: { name: { contains: '部署报告' } } },
+              { messages: { some: { content: { contains: '部署报告' } } } },
+            ]),
+          },
         ]),
       }),
       include: expect.objectContaining({
