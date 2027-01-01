@@ -43,6 +43,15 @@ export async function POST(req: NextRequest) {
     logger.warn('支付宝通知缺少用户或套餐信息', { outTradeNo: params.out_trade_no })
     return new Response('fail', { status: 400 })
   }
+  if (context.months !== undefined && (!Number.isInteger(context.months) || context.months < 1 || context.months > 36)) {
+    logger.warn('支付宝通知购买月数异常', { outTradeNo: params.out_trade_no, months: context.months })
+    return new Response('fail', { status: 400 })
+  }
+  const paidAmount = Number(params.total_amount ?? 0)
+  if (!Number.isFinite(paidAmount) || paidAmount <= 0) {
+    logger.warn('支付宝通知金额异常', { outTradeNo: params.out_trade_no, amount: params.total_amount })
+    return new Response('fail', { status: 400 })
+  }
 
   try {
     const result = await applyAlipayPayment({
@@ -52,7 +61,7 @@ export async function POST(req: NextRequest) {
       outTradeNo: params.out_trade_no,
       paidAt: params.gmt_payment,
       months: Number(context.months ?? 1),
-      amount: Number(params.total_amount ?? 0),
+      amount: paidAmount,
     })
     logger.info('支付宝订单已处理', { userId, planId, tradeNo, applied: result.applied })
     return new Response('success')

@@ -90,6 +90,13 @@ export async function POST(req: NextRequest) {
   if (!context.userId || !context.planId || !tradeNo) {
     return NextResponse.json({ code: 'FAIL', message: '缺少订单信息' }, { status: 400 })
   }
+  if (context.months !== undefined && (!Number.isInteger(context.months) || context.months < 1 || context.months > 36)) {
+    return NextResponse.json({ code: 'FAIL', message: '购买月数异常' }, { status: 400 })
+  }
+  const paidAmount = (resource.amount?.total ?? resource.amount?.payer_total ?? 0) / 100
+  if (!Number.isFinite(paidAmount) || paidAmount <= 0) {
+    return NextResponse.json({ code: 'FAIL', message: '支付金额异常' }, { status: 400 })
+  }
 
   try {
     const result = await applyWechatPayment({
@@ -99,7 +106,7 @@ export async function POST(req: NextRequest) {
       outTradeNo: resource.out_trade_no,
       paidAt: resource.success_time,
       months: Number(context.months ?? 1),
-      amount: (resource.amount?.total ?? resource.amount?.payer_total ?? 0) / 100,
+      amount: paidAmount,
     })
     logger.info('微信支付订单已处理', { userId: context.userId, planId: context.planId, tradeNo, applied: result.applied })
     return NextResponse.json({ code: 'SUCCESS', message: '成功' })

@@ -82,4 +82,37 @@ describe('wechat notify route', () => {
     expect(res.status).toBe(400)
     expect(mocks.applyWechatPayment).not.toHaveBeenCalled()
   })
+
+  it('rejects invalid payment amount and months', async () => {
+    const badAmount = new NextRequest('http://localhost/api/payments/wechat/notify', {
+      method: 'POST',
+      body: JSON.stringify({
+        resource: {
+          ciphertext: encryptResource({
+            trade_state: 'SUCCESS',
+            transaction_id: 'tx-3',
+            attach: JSON.stringify({ userId: 'user-1', planId: 'pro' }),
+            amount: { total: 0 },
+          }),
+        },
+      }),
+    })
+    expect((await POST(badAmount)).status).toBe(400)
+
+    const badMonths = new NextRequest('http://localhost/api/payments/wechat/notify', {
+      method: 'POST',
+      body: JSON.stringify({
+        resource: {
+          ciphertext: encryptResource({
+            trade_state: 'SUCCESS',
+            transaction_id: 'tx-4',
+            attach: JSON.stringify({ userId: 'user-1', planId: 'pro', months: 999 }),
+            amount: { total: 9900 },
+          }),
+        },
+      }),
+    })
+    expect((await POST(badMonths)).status).toBe(400)
+    expect(mocks.applyWechatPayment).not.toHaveBeenCalled()
+  })
 })
