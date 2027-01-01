@@ -11,7 +11,7 @@ vi.mock('@/lib/billing', () => ({
   getDefaultBillingPlan: mocks.getDefaultBillingPlan,
 }))
 
-import { formatTokenQuota, toPublicPlans } from '@/lib/public-pricing'
+import { formatTokenQuota, STARTER_PREVIEW_PLAN, toPublicPlans } from '@/lib/public-pricing'
 import { GET } from '@/app/api/public/plans/route'
 
 const plans: BillingPlan[] = [
@@ -46,6 +46,19 @@ describe('public pricing', () => {
     expect(formatTokenQuota(200_000)).toBe('200K tokens')
     expect(formatTokenQuota(500)).toBe('500 tokens')
   })
+
+  it('未配置套餐时提供免费体验版用于公开转化', () => {
+    const result = toPublicPlans([], { defaultPlanId: null })
+    expect(result).toHaveLength(1)
+    expect(result[0]).toMatchObject({
+      id: STARTER_PREVIEW_PLAN.id,
+      name: '体验版',
+      priceCny: 0,
+      isFree: true,
+      isDefault: true,
+      purchasable: false,
+    })
+  })
 })
 
 describe('GET /api/public/plans', () => {
@@ -70,12 +83,13 @@ describe('GET /api/public/plans', () => {
     delete process.env.REGISTRATION_REQUIRE_INVITE
   })
 
-  it('未配置套餐时返回空列表', async () => {
+  it('未配置套餐时返回体验版套餐', async () => {
     mocks.getBillingPlans.mockReturnValue([])
     mocks.getDefaultBillingPlan.mockReturnValue(null)
     const res = await GET()
     const body = await res.json()
-    expect(body.plans).toEqual([])
-    expect(body.defaultPlanId).toBeNull()
+    expect(body.plans).toHaveLength(1)
+    expect(body.plans[0].id).toBe(STARTER_PREVIEW_PLAN.id)
+    expect(body.defaultPlanId).toBe(STARTER_PREVIEW_PLAN.id)
   })
 })

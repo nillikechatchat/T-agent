@@ -75,6 +75,7 @@ export default async function PricingPage({
 }) {
   const plans = getBillingPlans()
   const defaultPlan = getDefaultBillingPlan()
+  const plansConfigured = plans.length > 0
   const publicPlans = toPublicPlans(plans, { defaultPlanId: defaultPlan?.id ?? null })
   const registrationEnabled = process.env.ALLOW_SELF_REGISTRATION === 'true'
   const params = (await searchParams) ?? {}
@@ -134,25 +135,13 @@ export default async function PricingPage({
           </p>
         </section>
 
-        {publicPlans.length === 0 ? (
-          <section className="mx-auto max-w-lg rounded-2xl border border-border/60 bg-background/70 p-8 text-center">
-            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-600">
-              <Sparkles className="h-5 w-5" />
-            </span>
-            <h2 className="mt-4 text-base font-semibold">套餐即将上线</h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-              当前部署尚未配置公开套餐。你可以先登录体验，或在部署中设置 <code className="rounded bg-muted px-1 py-0.5">BILLING_PLANS</code> 后自动展示。
-            </p>
-            <Link
-              href={plainLoginHref}
-              className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-4 py-2 text-xs font-medium text-white shadow-sm shadow-emerald-500/20 transition-opacity hover:opacity-90"
-            >
-              登录体验
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </section>
-        ) : (
-          <section
+        {!plansConfigured && (
+          <div className="mx-auto mb-4 max-w-2xl rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-4 py-2.5 text-center text-[11px] text-muted-foreground">
+            当前部署使用默认体验额度，登录即可开始对话与 Personal Agent；正式订阅套餐可在部署中配置{' '}
+            <code className="rounded bg-muted px-1 py-0.5">BILLING_PLANS</code> 后展示。
+          </div>
+        )}
+        <section
             className={cn(
               'grid gap-4',
               publicPlans.length === 1
@@ -231,7 +220,6 @@ export default async function PricingPage({
               </div>
             ))}
           </section>
-        )}
 
         <section className="mt-16">
           <h2 className="text-center text-lg font-semibold tracking-tight">每个方案都包含完整能力</h2>

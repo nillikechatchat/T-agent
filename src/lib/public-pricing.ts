@@ -25,11 +25,22 @@ export interface PublicPricing {
   requiresInvite: boolean
 }
 
+export const STARTER_PREVIEW_PLAN: BillingPlan = {
+  id: 'starter-preview',
+  name: '体验版',
+  dailyTokenLimit: 200_000,
+  dailyCostLimit: 0,
+  monthlyTokenLimit: 0,
+  priceCny: 0,
+  trialDays: 0,
+}
+
 export function toPublicPlans(
   plans: BillingPlan[],
   options: { defaultPlanId?: string | null } = {}
 ): PublicPlan[] {
-  return plans
+  const effectivePlans = plans.length > 0 ? plans : [STARTER_PREVIEW_PLAN]
+  return effectivePlans
     .map((plan) => {
       const priceCny = Math.max(0, plan.priceCny ?? 0)
       const purchasable = Boolean(
@@ -45,7 +56,9 @@ export function toPublicPlans(
         trialDays: Math.max(0, plan.trialDays ?? 0),
         purchasable,
         isFree: priceCny <= 0,
-        isDefault: plan.id === options.defaultPlanId,
+        isDefault: options.defaultPlanId
+          ? plan.id === options.defaultPlanId
+          : plan.id === effectivePlans[0].id,
       }
     })
     .sort((left, right) => left.priceCny - right.priceCny)
