@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({
   db: {
     agentRun: { aggregate: mocks.agentRunAggregate },
+    userPreference: { findUnique: vi.fn().mockResolvedValue(null) },
   },
 }))
 
@@ -82,5 +83,20 @@ describe('checkUsageQuota', () => {
     expect(result.ok).toBe(true)
     expect(result.status.tokensUsed).toBe(0)
     expect(result.status.costUsed).toBe(0)
+  })
+
+  it('套餐限制优先于全局环境变量', async () => {
+    mocks.agentRunAggregate.mockResolvedValue({
+      _sum: { inputTokens: 900, outputTokens: 100, cost: 0 },
+    })
+    const result = await checkUsageQuota('u1', 'user', NOW, {
+      BILLING_PLANS: JSON.stringify([
+        { id: 'free', name: '免费版', dailyTokenLimit: 1000, dailyCostLimit: 0 },
+      ]),
+      USAGE_DAILY_TOKEN_LIMIT: '999999',
+    } as unknown as NodeJS.ProcessEnv)
+    expect(result.ok).toBe(false)
+    expect(result.status.planId).toBe('free')
+    expect(result.status.tokensLimit).toBe(1000)
   })
 })

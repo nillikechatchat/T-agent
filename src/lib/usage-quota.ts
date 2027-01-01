@@ -13,6 +13,7 @@
 // ====================================================
 
 import { db } from '@/lib/db'
+import { getUserPlan, resolveQuotaConfigForPlan } from '@/lib/billing'
 
 export interface UsageQuotaConfig {
   dailyTokenLimit: number
@@ -28,6 +29,8 @@ export interface UsageQuotaStatus {
   costUsed: number
   costLimit: number
   resetAt: string
+  planId?: string | null
+  planName?: string | null
 }
 
 export type UsageQuotaCheck =
@@ -84,14 +87,29 @@ export async function checkUsageQuota(
   now: Date = new Date(),
   env: NodeJS.ProcessEnv = process.env
 ): Promise<UsageQuotaCheck> {
-  const config = getUsageQuotaConfig(env)
+  const plan = await getUserPlan(userId, env).catch(() => null)
+  const config = resolveQuotaConfigForPlan(plan, env)
   const { start, end } = getQuotaWindow(now, config.tzOffsetMinutes)
 
   if (config.dailyTokenLimit <= 0 && config.dailyCostLimit <= 0) {
-    return { ok: true, status: emptyStatus(config, true, end) }
+    return {
+      ok: true,
+      status: {
+        ...emptyStatus(config, true, end),
+        planId: plan?.id ?? null,
+        planName: plan?.name ?? null,
+      },
+    }
   }
   if (role === 'admin') {
-    return { ok: true, status: emptyStatus(config, true, end) }
+    return {
+      ok: true,
+      status: {
+        ...emptyStatus(config, true, end),
+        planId: plan?.id ?? null,
+        planName: plan?.name ?? null,
+      },
+    }
   }
 
   const agg = await db.agentRun.aggregate({
@@ -112,6 +130,8 @@ export async function checkUsageQuota(
     costUsed,
     costLimit: config.dailyCostLimit,
     resetAt: end.toISOString(),
+    planId: plan?.id ?? null,
+    planName: plan?.name ?? null,
   }
 
   if (config.dailyTokenLimit > 0 && tokensUsed >= config.dailyTokenLimit) {

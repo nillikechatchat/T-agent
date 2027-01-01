@@ -1,0 +1,63 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { requireSession } from '@/lib/session-guard'
+import {
+  formatMonth,
+  getBillingPlans,
+  getBillingSummary,
+  getUserPlan,
+  setUserPlan,
+} from '@/lib/billing'
+import { readJsonBody } from '@/lib/json-body'
+import { db } from '@/lib/db'
+
+export const dynamic = 'force-dynamic'
+
+// GET /api/billing?month=YYYY-MM — 当前用户账单摘要（含套餐）
+export async function GET(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+
+  const month = req.nextUrl.searchParams.get('month') || formatMonth()
+  const summary = await getBillingSummary(session.userId, month)
+  if (!summary) {
+    return NextResponse.json({ error: 'month 格式应为 YYYY-MM' }, { status: 400 })
+  }
+  const plans = getBillingPlans()
+  return NextResponse.json({
+    summary,
+    plans: plans.map((plan) => ({
+      id: plan.id,
+      name: plan.name,
+      dailyTokenLimit: plan.dailyTokenLimit,
+      dailyCostLimit: plan.dailyCostLimit,
+      monthlyTokenLimit: plan.monthlyTokenLimit,
+    })),
+  })
+}
+
+// POST /api/billing — 管理员为用户设置套餐（普通用户不可自助改套餐）
+export async function POST(req: NextRequest) {
+  const session = await requireSession(req)
+  if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '只有管理员可以调整用户套餐' }, { status: 403 })
+  }
+
+  const parsed = await readJsonBody<{ userId?: string; planId?: string }>(req)
+  if (!parsed.ok) return parsed.response
+  const { userId, planId } = parsed.body
+  if (!userId || !planId) {
+    return NextResponse.json({ error: 'userId 与 planId 必填' }, { status: 400 })
+  }
+  const plans = getBillingPlans()
+  if (!plans.some((plan) => plan.id === planId)) {
+    return NextResponse.json({ error: `未知套餐: ${planId}` }, { status: 400 })
+  }
+  const user = await db.user.findUnique({ where: { id: userId }, select: { id: true } })
+  if (!user) {
+    return NextResponse.json({ error: '用户不存在' }, { status: 404 })
+  }
+  await setUserPlan(userId, planId)
+  const plan = await getUserPlan(userId)
+  return NextResponse.json({ ok: true, userId, plan })
+}
