@@ -8,6 +8,8 @@
 
 ### 商业化与生产健壮性
 
+- **订阅到期提醒**：新增 `listSubscriptionReminders()`，通知中心与 SSE 实时通知在 `currentPeriodEnd` 前 `SUBSCRIPTION_REMIND_DAYS`（默认 7 天）推送「套餐即将到期」提醒（仅本人可见），点击跳转设置页，按天去重。
+
 - **订阅到期自动降级**：调度器每小时巡检 `Setting('subscription:*')`，`active`/`trialing` 且 `currentPeriodEnd` 超过 `SUBSCRIPTION_GRACE_DAYS`（默认 3 天）后回退默认套餐并标记 `expired`，避免仅依赖 Stripe Webhook。
 - **Stripe 订阅支付**：新增 `POST /api/payments/stripe/checkout`（创建订阅 Checkout 会话）与 `POST /api/payments/stripe/webhook`（验签处理 `checkout.session.completed` / `customer.subscription.updated` / `deleted` / `invoice.payment_failed`）；支付成功后自动写入套餐（`UserPreference('billing.plan')`），取消/过期回退默认套餐；订阅状态存 `Setting('subscription:<userId>')`。`GET /api/billing` 返回 `paymentsEnabled` / `subscription` / 套餐 `priceCny` 与 `purchasable`，设置页「套餐账单」提供订阅按钮与订阅状态展示。
 - **多实例共享状态（可选 Redis）**：新增 `REDIS_URL` 支持——API 限流（`rateLimit`）、登录 IP 限流（`checkRateLimit`/`recordLoginAttempt`）、OTP 挑战令牌写入 Redis 共享；未配置或连接失败时自动回退进程内存，单实例行为不变。新增 `tests/redis-store.test.ts`。

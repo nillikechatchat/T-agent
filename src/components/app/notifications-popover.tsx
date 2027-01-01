@@ -27,11 +27,12 @@ import {
   Inbox,
   X,
   Search,
+  CreditCard,
 } from 'lucide-react'
 
 interface Notification {
   id: string
-  type: 'task' | 'alert' | 'chat' | 'system'
+  type: 'task' | 'alert' | 'chat' | 'system' | 'billing'
   title: string
   desc: string
   time: string
@@ -67,6 +68,7 @@ const TYPE_ICON = {
   alert: AlertTriangle,
   chat: MessageSquare,
   system: Bell,
+  billing: CreditCard,
 } as const
 
 function formatRelativeTime(iso: string): string {
@@ -88,7 +90,7 @@ export function NotificationsPopover() {
   const [loading, setLoading] = useState(false)
   const [readIds, setReadIds] = useState<Set<string>>(new Set())
   const [sseStatus, setSseStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting')
-  const [typeFilter, setTypeFilter] = useState<'all' | 'task' | 'alert' | 'chat'>('all')
+  const [typeFilter, setTypeFilter] = useState<'all' | 'task' | 'alert' | 'chat' | 'billing'>('all')
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set())
   const [agentFilter, setAgentFilter] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -206,13 +208,14 @@ export function NotificationsPopover() {
 
   // 各类型计数（排除已删除，但不受类型/智能体筛选影响）
   const typeCounts = useMemo(() => {
-    if (!data) return { all: 0, task: 0, alert: 0, chat: 0 }
+    if (!data) return { all: 0, task: 0, alert: 0, chat: 0, billing: 0 }
     const visible = data.notifications.filter((n) => !dismissedIds.has(n.id) && (agentFilter === 'all' || n.agentName === agentFilter))
-    const counts = { all: visible.length, task: 0, alert: 0, chat: 0 }
+    const counts = { all: visible.length, task: 0, alert: 0, chat: 0, billing: 0 }
     for (const n of visible) {
       if (n.type === 'task') counts.task++
       else if (n.type === 'alert') counts.alert++
       else if (n.type === 'chat') counts.chat++
+      else if (n.type === 'billing') counts.billing++
     }
     return counts
   }, [data, dismissedIds, agentFilter])
@@ -310,6 +313,7 @@ export function NotificationsPopover() {
               { key: 'task', label: '任务', count: typeCounts.task, color: 'text-amber-600 dark:text-amber-400' },
               { key: 'alert', label: '告警', count: typeCounts.alert, color: 'text-rose-600 dark:text-rose-400' },
               { key: 'chat', label: '会话', count: typeCounts.chat, color: 'text-cyan-600 dark:text-cyan-400' },
+              { key: 'billing', label: '账单', count: typeCounts.billing, color: 'text-violet-600 dark:text-violet-400' },
             ] as const).map((tab) => (
               <button
                 key={tab.key}

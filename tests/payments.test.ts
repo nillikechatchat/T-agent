@@ -28,6 +28,7 @@ import {
   findPlanByStripePrice,
   getSubscription,
   isPaymentsEnabled,
+  listSubscriptionReminders,
   resolvePlanForSubscription,
   saveSubscription,
   subscriptionKey,
@@ -163,5 +164,74 @@ describe('payments helpers', () => {
     const count = await expireOverdueSubscriptions(new Date('2027-01-10T00:00:00.000Z'), 3)
     expect(count).toBe(0)
     expect(mocks.setUserPlan).not.toHaveBeenCalled()
+  })
+
+  it('订阅到期前 7 天内生成提醒，过期或超出窗口不提醒', async () => {
+    const now = new Date('2027-01-01T00:00:00.000Z')
+    mocks.settingFindMany.mockResolvedValue([
+      {
+        key: 'subscription:u1',
+        value: JSON.stringify({
+          userId: 'u1',
+          planId: 'pro',
+          status: 'active',
+          currentPeriodEnd: '2027-01-04T00:00:00.000Z',
+        }),
+      },
+      {
+        key: 'subscription:u2',
+        value: JSON.stringify({
+          userId: 'u2',
+          planId: 'pro',
+          status: 'trialing',
+          currentPeriodEnd: '2027-02-01T00:00:00.000Z',
+        }),
+      },
+      {
+        key: 'subscription:u3',
+        value: JSON.stringify({
+          userId: 'u3',
+          planId: 'pro',
+          status: 'active',
+          currentPeriodEnd: '2026-12-30T00:00:00.000Z',
+        }),
+      },
+      {
+        key: 'subscription:u4',
+        value: JSON.stringify({
+          userId: 'u4',
+          planId: 'pro',
+          status: 'canceled',
+          currentPeriodEnd: '2027-01-03T00:00:00.000Z',
+        }),
+      },
+    ])
+    const reminders = await listSubscriptionReminders(now, 7)
+    expect(reminders).toHaveLength(1)
+    expect(reminders[0]).toMatchObject({
+      id: 'subscription-reminder-u1-2027-01-04',
+      userId: 'u1',
+      planId: 'pro',
+      daysLeft: 3,
+      currentPeriodEnd: '2027-01-04T00:00:00.000Z',
+    })
+  })
+
+  it('损坏的订阅记录不会中断提醒生成', async () => {
+    mocks.settingFindMany.mockResolvedValue([
+      { key: 'subscription:bad', value: 'not-json' },
+      {
+        key: 'subscription:u1',
+        value: JSON.stringify({
+          userId: 'u1',
+          planId: 'pro',
+          status: 'active',
+          currentPeriodEnd: '2027-01-02T00:00:00.000Z',
+        }),
+      },
+    ])
+    const reminders = await listSubscriptionReminders(new Date('2027-01-01T00:00:00.000Z'), 7)
+    expect(reminders).toHaveLength(1)
+    expect(reminders[0].userId).toBe('u1')
   })
 })

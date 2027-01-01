@@ -153,3 +153,48 @@ export async function expireOverdueSubscriptions(
   }
   return expired
 }
+
+export interface SubscriptionReminder {
+  id: string
+  userId: string
+  planId: string
+  daysLeft: number
+  currentPeriodEnd: string
+}
+
+/**
+ * 到期前提醒：返回 currentPeriodEnd 距 now 不超过 remindDays 天（且未过期）的订阅。
+ */
+export async function listSubscriptionReminders(
+  now: Date = new Date(),
+  remindDays: number = Number(process.env.SUBSCRIPTION_REMIND_DAYS || 7)
+): Promise<SubscriptionReminder[]> {
+  const remindMs = Math.max(0, remindDays) * 24 * 60 * 60 * 1000
+  const rows = await db.setting.findMany({
+    where: { category: 'subscription', key: { startsWith: SUBSCRIPTION_KEY_PREFIX } },
+  })
+  const reminders: SubscriptionReminder[] = []
+  if (!Array.isArray(rows)) return reminders
+  for (const row of rows) {
+    let record: SubscriptionRecord
+    try {
+      record = JSON.parse(row.value) as SubscriptionRecord
+    } catch {
+      continue
+    }
+    if (!record?.userId || !record.currentPeriodEnd) continue
+    if (record.status !== 'active' && record.status !== 'trialing') continue
+    const end = new Date(record.currentPeriodEnd).getTime()
+    if (!Number.isFinite(end)) continue
+    const diff = end - now.getTime()
+    if (diff <= 0 || diff > remindMs) continue
+    reminders.push({
+      id: `subscription-reminder-${record.userId}-${record.currentPeriodEnd.slice(0, 10)}`,
+      userId: record.userId,
+      planId: record.planId,
+      daysLeft: Math.max(0, Math.ceil(diff / (24 * 60 * 60 * 1000))),
+      currentPeriodEnd: record.currentPeriodEnd,
+    })
+  }
+  return reminders
+}

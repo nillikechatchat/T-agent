@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { getDismissedNotifications, getNotificationPreferences, notificationAgentFilter } from '@/lib/notifications'
+import { listSubscriptionReminders } from '@/lib/payments'
+import { getBillingPlans } from '@/lib/billing'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,7 +15,7 @@ export async function GET(req: NextRequest) {
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
   const agentFilter = notificationAgentFilter(session.role, session.userId)
 
-  const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, preferences] = await Promise.all([
+  const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, preferences, reminders] = await Promise.all([
     db.task.findMany({
       where: { updatedAt: { gte: dayAgo }, ...agentFilter },
       orderBy: { updatedAt: 'desc' },
@@ -36,12 +38,13 @@ export async function GET(req: NextRequest) {
     db.task.count({ where: { status: { in: ['pending', 'in_progress'] }, ...agentFilter } }),
     db.agentRun.count({ where: { createdAt: { gte: dayAgo }, ...agentFilter } }),
     getNotificationPreferences(),
+    listSubscriptionReminders(now),
   ])
 
   // 组装统一通知列表
   type Notification = {
     id: string
-    type: 'task' | 'alert' | 'chat' | 'system'
+    type: 'task' | 'alert' | 'chat' | 'system' | 'billing'
     title: string
     desc: string
     time: string
@@ -49,7 +52,7 @@ export async function GET(req: NextRequest) {
     agentType?: string
     agentId?: string
     severity: 'info' | 'success' | 'warning' | 'error'
-    actionView?: 'tasks' | 'chat' | 'agents' | 'analytics'
+    actionView?: 'tasks' | 'chat' | 'agents' | 'analytics' | 'settings'
     actionId?: string
   }
 
@@ -115,6 +118,21 @@ export async function GET(req: NextRequest) {
       severity: 'info',
       actionView: 'chat',
       actionId: c.id,
+    })
+  }
+
+  const planNames = new Map(getBillingPlans().map((p) => [p.id, p.name]))
+  for (const reminder of reminders) {
+    if (reminder.userId !== session.userId) continue
+    const planName = planNames.get(reminder.planId) ?? reminder.planId
+    notifications.push({
+      id: reminder.id,
+      type: 'billing',
+      title: `套餐即将到期 · ${planName}`,
+      desc: `还有 ${reminder.daysLeft} 天到期（${reminder.currentPeriodEnd.slice(0, 10)}）`,
+      time: now.toISOString(),
+      severity: 'warning',
+      actionView: 'settings',
     })
   }
 
