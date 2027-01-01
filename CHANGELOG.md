@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **订阅提醒巡检**：调度器每小时在到期降级巡检的同时统计即将到期的订阅数量并记录日志，便于运营提前触达。
 - **支付流水与管理视图**：新增 `GET /api/admin/payments`（仅管理员，返回最近支付流水与已支付总额），Stripe Webhook 与支付宝通知均写入 `Setting(category='payment')` 流水（按交易号幂等）；设置页「套餐账单」对管理员展示最近支付流水。
 - **注册默认套餐**：自助注册成功后按 `BILLING_DEFAULT_PLAN`（或首个套餐）写入 `UserPreference('billing.plan')`，避免新用户处于「无套餐」状态；未配置套餐时保持原行为。
 - **支付宝当面付渠道**：新增 `POST /api/payments/alipay/checkout`（创建当面付二维码，RSA2 签名）与 `POST /api/payments/alipay/notify`（异步通知验签 + 交易号幂等开通，写入 `Setting('alipay:paid:*')` 防重放）；`GET /api/billing` 返回 `channels` 与套餐 `stripePurchasable` / `alipayPurchasable`，设置页套餐卡片按渠道显示「Stripe」「支付宝」按钮与扫码弹窗。套餐可配置 `alipayAmount`，未配置时回退 `priceCny`。新增 `tests/payments.test.ts` 渠道与签名用例。
