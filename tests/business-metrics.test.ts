@@ -92,6 +92,7 @@ function input(overrides: Partial<BusinessMetricsInput> = {}): BusinessMetricsIn
     funnelEvents: [
       { date: '2027-02-05', kind: 'upgrade_hint_impression', count: 40 },
       { date: '2027-02-05', kind: 'upgrade_hint_click', count: 10 },
+      { date: '2027-02-05', kind: 'plan_viewed', count: 8 },
       { date: '2027-02-06', kind: 'checkout_started', count: 6 },
       { date: '2027-02-07', kind: 'checkout_completed', count: 3 },
     ],
@@ -137,7 +138,7 @@ describe('computeBusinessMetrics', () => {
     expect(metrics.funnel).toEqual({
       upgradeHintImpressions: 40,
       upgradeHintClicks: 10,
-      planViewed: 0,
+      planViewed: 8,
       checkoutStarted: 6,
       checkoutCompleted: 3,
       clickThroughRate: 0.25,
