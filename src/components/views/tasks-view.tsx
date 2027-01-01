@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { getAgentTypeInfo } from '@/lib/agents'
+import { makeTaskFilename, renderTaskMarkdown } from '@/lib/task-export'
 import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -42,6 +43,7 @@ import {
 import { EmptyState } from '@/components/ui/feedback'
 import {
   Plus,
+  Download,
   CheckSquare,
   Bot,
   Clock,
@@ -156,6 +158,7 @@ function TaskCard({
   onDelete,
   onStatusChange,
   onRun,
+  onExport,
   running,
 }: {
   task: Task
@@ -163,6 +166,7 @@ function TaskCard({
   onDelete: (id: string) => void
   onStatusChange: (id: string, status: string) => void
   onRun: (id: string) => void
+  onExport: (t: Task) => void
   running: boolean
 }) {
   const info = getAgentTypeInfo(task.agent?.type || 'assistant')
@@ -206,6 +210,9 @@ function TaskCard({
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => onRun(task.id)} {...{} as any}>
                 <Play className="h-3.5 w-3.5 text-emerald-500" /> 立即执行
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => onExport(task)} {...{} as any}>
+                <Download className="h-3.5 w-3.5 text-cyan-500" /> 导出报告
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => onStatusChange(task.id, 'in_progress')} {...{} as any}>
@@ -747,6 +754,20 @@ export function TasksView() {
     }
   }
 
+  const handleExportTask = (task: Task) => {
+    const content = renderTaskMarkdown(task)
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = makeTaskFilename(task.title)
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    URL.revokeObjectURL(url)
+    toast.success('任务报告已导出')
+  }
+
   // 立即执行任务
   const handleRun = async (id: string) => {
     setRunningTaskId(id)
@@ -878,6 +899,7 @@ export function TasksView() {
                           onDelete={handleDelete}
                           onStatusChange={handleStatusChange}
                           onRun={handleRun}
+                          onExport={handleExportTask}
                           running={runningTaskId === t.id}
                         />
                       ))}

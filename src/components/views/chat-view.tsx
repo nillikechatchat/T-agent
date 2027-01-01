@@ -30,6 +30,11 @@ import {
   writeChatDraft,
   writeSelectedGroupConversationId,
 } from '@/lib/chat-draft-cache'
+import {
+  cacheChatTask,
+  clearCachedChatTask,
+  readCachedChatTask,
+} from '@/lib/chat-task-cache'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/feedback'
@@ -148,6 +153,7 @@ export function ChatView() {
   const [currentConv, setCurrentConv] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [pendingApprovals, setPendingApprovals] = useState<PendingApprovalView[]>([])
+  const [resumableTask, setResumableTask] = useState<{ conversationId: string; preview: string } | null>(null)
 
   const [loadingAgents, setLoadingAgents] = useState(true)
   const [loadingConvs, setLoadingConvs] = useState(false)
@@ -230,6 +236,12 @@ export function ChatView() {
   const abortRef = useRef<AbortController | null>(null)
   const skipNextConversationLoadRef = useRef<string | null>(null)
   const previousAgentIdRef = useRef<string | null>(null)
+  const activeConversationIdRef = useRef<string | null>(null)
+  const activeAgentIdRef = useRef<string | null>(null)
+  const currentAgentIdRef = useRef<string | null>(null)
+  const messagesRef = useRef<Message[]>([])
+  const inputRef = useRef('')
+  const sendingRef = useRef(false)
 
   // 当前选中的智能体（store 优先，否则取第一个）
   const currentAgent = useMemo(() => {
@@ -284,6 +296,59 @@ export function ChatView() {
     }
     writeChatDraft(draftKey, input)
   }, [draftKey, input])
+
+  useEffect(() => {
+    messagesRef.current = messages
+    const conversationId = activeConversationIdRef.current
+    const agentId = activeAgentIdRef.current
+    if (conversationId && agentId) {
+      cacheChatTask({
+        conversationId,
+        agentId,
+        messages,
+        input: inputRef.current,
+      })
+    }
+  }, [messages])
+
+  useEffect(() => {
+    inputRef.current = input
+    const conversationId = activeConversationIdRef.current
+    const agentId = activeAgentIdRef.current
+    if (conversationId && agentId) {
+      cacheChatTask({
+        conversationId,
+        agentId,
+        messages: messagesRef.current,
+        input,
+      })
+    }
+  }, [input])
+
+  useEffect(() => {
+    sendingRef.current = sending
+  }, [sending])
+
+  useEffect(() => {
+    activeConversationIdRef.current = currentConv?.id ?? null
+    activeAgentIdRef.current = currentAgent?.id ?? null
+    currentAgentIdRef.current = currentAgent?.id ?? null
+  }, [currentConv?.id, currentAgent?.id])
+
+  useEffect(() => {
+    return () => {
+      const conversationId = activeConversationIdRef.current
+      const agentId = activeAgentIdRef.current
+      if (conversationId && agentId && (sendingRef.current || messagesRef.current.length > 0)) {
+        cacheChatTask({
+          conversationId,
+          agentId,
+          messages: messagesRef.current,
+          input: inputRef.current,
+        })
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!currentAgent || currentAgent.type !== 'personal') {
@@ -412,6 +477,7 @@ export function ChatView() {
       setPendingApprovals([])
       setInput('')
       setUploadedFile(null)
+      setResumableTask(null)
     }
     if (nextAgentId) {
       newConversationDraftRef.current = draftActive
@@ -436,7 +502,35 @@ export function ChatView() {
         `/api/conversations/${convId}`
       )
       setCurrentConv(res.conversation)
-      setMessages(res.conversation.messages ?? [])
+      const history = res.conversation.messages ?? []
+      const cached = readCachedChatTask(convId)
+      const useCached =
+        cached &&
+        cached.agentId === currentAgentIdRef.current &&
+        cached.messages.length > 0 &&
+        cached.messages[cached.messages.length - 1]?.isStreaming
+      if (useCached) {
+        setMessages(
+          cached.messages.map((message) => ({
+            ...message,
+            isStreaming: message.isStreaming ?? true,
+          }))
+        )
+        setResumableTask({
+          conversationId: convId,
+          preview:
+            cached.messages
+              .filter((message) => message.role === 'user')
+              .slice(-1)[0]
+              ?.content.slice(0, 40) || '上一轮任务',
+        })
+      } else {
+        setMessages(history)
+        setResumableTask(null)
+      }
+      if (cached?.input) {
+        setInput(cached.input)
+      }
     } catch (e) {
       const msg = (e as Error).message
       setLoadError(msg)
@@ -474,6 +568,7 @@ export function ChatView() {
     } else {
       setCurrentConv(null)
       setMessages([])
+      setResumableTask(null)
     }
   }, [selectedConversationId, loadConversation])
 
@@ -537,6 +632,10 @@ export function ChatView() {
     setInput(readChatDraft(agentId ? agentNewDraftKey(agentId) : null))
     setUploadedFile(null)
     setHistoryOpen(false)
+    setResumableTask(null)
+    if (currentConv?.id) {
+      clearCachedChatTask(currentConv.id)
+    }
   }, [currentAgent?.id, setSelectedConversationId])
 
   // 新对话快捷键：与主流 Agent 的 Cmd/Ctrl+Shift+O 一致
@@ -825,6 +924,10 @@ export function ChatView() {
 
       // 兜底：确保所有消息的 isStreaming 状态被重置
       setMessages(prev => prev.map(m => m.isStreaming ? { ...m, isStreaming: false } : m))
+      setResumableTask(null)
+      if (convId) {
+        clearCachedChatTask(convId)
+      }
 
       // 刷新会话列表
       if (currentAgent) {
@@ -834,6 +937,10 @@ export function ChatView() {
       if (e instanceof Error && e.name === 'AbortError') {
         // 用户主动终止，保留已生成的部分内容，仅重置流式状态
         setMessages(prev => prev.map(m => m.isStreaming ? { ...m, isStreaming: false } : m))
+        setResumableTask({
+          conversationId: convId,
+          preview: content.slice(0, 40) || '上一轮任务',
+        })
         return  // 不走错误处理
       }
       // 移除乐观消息
@@ -1029,6 +1136,7 @@ export function ChatView() {
       const remaining = conversations.filter((c) => c.id !== deleteConvId)
       setConversations(remaining)
       clearChatDraft(conversationDraftKey(deleteConvId))
+      clearCachedChatTask(deleteConvId)
       if (selectedConversationId === deleteConvId) {
         newConversationDraftRef.current = false
         setNewConversationDraft(false)
@@ -1036,6 +1144,7 @@ export function ChatView() {
         setCurrentConv(null)
         setMessages([])
         setPendingApprovals([])
+        setResumableTask(null)
       }
       toast.success('会话已删除')
       setDeleteConvId(null)
@@ -1868,6 +1977,35 @@ export function ChatView() {
 
         {/* 消息列表 */}
         <div className="relative min-h-0 flex-1">
+          {!groupMode && resumableTask && (
+            <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2">
+              <div className="flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-50/95 px-3 py-1.5 text-xs text-amber-800 shadow-sm dark:bg-amber-950/60 dark:text-amber-200">
+                <span className="font-medium">发现未完成任务</span>
+                <span className="truncate max-w-[180px] text-amber-700/80 dark:text-amber-300/80">
+                  {resumableTask.preview}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 rounded-full px-2 text-[11px]"
+                  onClick={() => {
+                    setResumableTask(null)
+                    void handleSendRef.current?.('继续', resumableTask.conversationId)
+                  }}
+                >
+                  继续任务
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 rounded-full px-2 text-[11px]"
+                  onClick={() => setResumableTask(null)}
+                >
+                  忽略
+                </Button>
+              </div>
+            </div>
+          )}
           <MessageList
             groupMode={groupMode}
             currentAgent={currentAgent}
