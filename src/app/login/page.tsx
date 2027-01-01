@@ -101,6 +101,10 @@ export default function LoginPage() {
   }, [step, registrationInviteRequired, inviteCode])
 
   const handleRegister = async () => {
+    if (registrationInviteRequired && inviteStatus !== 'valid') {
+      setError(inviteStatus || '请输入有效邀请码')
+      return
+    }
     setLoading(true)
     setError('')
     try {
@@ -374,7 +378,7 @@ export default function LoginPage() {
 
             <Button
               onClick={step === 'login' ? handleLogin : step === 'register' ? handleRegister : step === 'otp' ? () => { void handleOTP() } : handleRecover}
-              disabled={loading || (step === 'login' || step === 'register' ? (!username || !password) : step === 'otp' ? otpToken.length !== 6 : recoveryCode.length < 4)}
+              disabled={loading || (step === 'login' ? (!username || !password) : step === 'register' ? (!username || !password || (registrationInviteRequired && inviteStatus !== 'valid')) : step === 'otp' ? otpToken.length !== 6 : recoveryCode.length < 4)}
               className="w-full h-10 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white"
             >
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : step === 'login' ? '登录' : step === 'register' ? '注册并登录' : step === 'otp' ? '验证' : '恢复登录'}
