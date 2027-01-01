@@ -15,7 +15,7 @@
 
 **[** [架构总览](#-系统全景架构) **·** [五大技术突破](#-五大核心技术突破) **·** [智能路由与模型发现](#-智能路由负载与远程模型拉取) **·** [快速开始](#-快速开始) **·** [工程质量门禁](#-工程验证与开发命令) **]**
 
-> 📦 代码仓库：[https://atomgit.com/hongjianjian/T-agent](https://atomgit.com/hongjianjian/T-agent)
+> 📦 代码仓库：[https://atomgit.com/hongjianjian/T-agent](https://atomgit.com/hongjianjian/T-agent) · 💼 商业化部署：[COMMERCIAL.md](COMMERCIAL.md) · 🚀 部署指南：[DEPLOY.md](DEPLOY.md)
 
 </div>
 
