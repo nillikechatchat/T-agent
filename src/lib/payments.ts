@@ -13,6 +13,7 @@
 
 import { db } from '@/lib/db'
 import { getBillingPlans, setUserPlan, type BillingPlan } from '@/lib/billing'
+import { recordFunnelEvent } from '@/lib/funnel-events'
 import { createNamedLogger } from '@/lib/logger'
 import { createSign, createVerify } from 'node:crypto'
 
@@ -445,6 +446,7 @@ export async function createPaymentOrder(options: {
     create: { key: order.id, value: JSON.stringify(order), category: 'payment-order' },
     update: { value: JSON.stringify(order) },
   })
+  void recordFunnelEvent('checkout_started').catch(() => {})
   return order
 }
 
@@ -1111,6 +1113,7 @@ async function applyPaidPlan(options: {
     paidAt: options.paidAt,
     userId: options.userId,
   })
+  void recordFunnelEvent('checkout_completed').catch(() => {})
   return { planId: plan.id, applied: true }
 }
 
