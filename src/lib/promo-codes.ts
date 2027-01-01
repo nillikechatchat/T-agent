@@ -267,35 +267,45 @@ export async function redeemPromoCode(options: {
   | { ok: true; record: PromoCodeRecord; redemption: PromoRedemption }
   | { ok: false; reason: string }
 > {
-  const validated = await validatePromoCode(options)
-  if (!validated.ok) return validated
-  const now = options.now ?? new Date()
-  const record = validated.record
-  const redemption: PromoRedemption = {
-    code: record.code,
-    userId: options.userId,
-    planId: options.planId || record.planId,
-    redeemedAt: now.toISOString(),
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const validated = await validatePromoCode(options)
+    if (!validated.ok) return validated
+    const now = options.now ?? new Date()
+    const record = validated.record
+    const redemption: PromoRedemption = {
+      code: record.code,
+      userId: options.userId,
+      planId: options.planId || record.planId,
+      redeemedAt: now.toISOString(),
+    }
+    const next: PromoCodeRecord = {
+      ...record,
+    createdAt: record.createdAt || new Date().toISOString(),
+      usedCount: record.usedCount + 1,
+      lastUsedAt: now.toISOString(),
+    }
+    try {
+      // 条件更新保证并发兑换不会突破 maxUses；SQLite 下 updateMany 受影响行数为 0 表示版本已变化
+      const updated = await db.setting.updateMany({
+        where: { key: promoKey(record.code), value: JSON.stringify({ ...record, createdAt: next.createdAt }) },
+        data: { value: JSON.stringify(next) },
+      })
+      if (updated.count !== 1) continue
+      await db.setting.upsert({
+        where: { key: promoRedemptionKey(options.userId, record.code) },
+        create: {
+          key: promoRedemptionKey(options.userId, record.code),
+          value: JSON.stringify(redemption),
+          category: 'promo-redemption',
+        },
+        update: { value: JSON.stringify(redemption) },
+      })
+      return { ok: true, record: next, redemption }
+    } catch {
+      continue
+    }
   }
-  await db.setting.upsert({
-    where: { key: promoRedemptionKey(options.userId, record.code) },
-    create: {
-      key: promoRedemptionKey(options.userId, record.code),
-      value: JSON.stringify(redemption),
-      category: 'promo-redemption',
-    },
-    update: { value: JSON.stringify(redemption) },
-  })
-  const next: PromoCodeRecord = {
-    ...record,
-    usedCount: record.usedCount + 1,
-    lastUsedAt: now.toISOString(),
-  }
-  await db.setting.update({
-    where: { key: promoKey(record.code) },
-    data: { value: JSON.stringify(next) },
-  })
-  return { ok: true, record: next, redemption }
+  return { ok: false, reason: '优惠码已被抢完，请重试或换一个优惠码' }
 }
 
 /**
@@ -308,35 +318,44 @@ export async function applyPromoUsage(options: {
   planId?: string
   now?: Date
 }): Promise<{ applied: boolean; record?: PromoCodeRecord }> {
-  const record = await getPromoCode(options.code)
-  if (!record) return { applied: false }
-  const redemptionKey = promoRedemptionKey(options.userId, record.code)
-  const existing = await db.setting.findUnique({ where: { key: redemptionKey } })
-  if (existing) return { applied: false }
-  const now = options.now ?? new Date()
-  const redemption: PromoRedemption = {
-    code: record.code,
-    userId: options.userId,
-    planId: options.planId || record.planId,
-    redeemedAt: now.toISOString(),
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const record = await getPromoCode(options.code)
+    if (!record) return { applied: false }
+    const redemptionKey = promoRedemptionKey(options.userId, record.code)
+    const existing = await db.setting.findUnique({ where: { key: redemptionKey } })
+    if (existing) return { applied: false }
+    const now = options.now ?? new Date()
+    const redemption: PromoRedemption = {
+      code: record.code,
+      userId: options.userId,
+      planId: options.planId || record.planId,
+      redeemedAt: now.toISOString(),
+    }
+    const next: PromoCodeRecord = {
+      ...record,
+      createdAt: record.createdAt || new Date().toISOString(),
+      usedCount: record.usedCount + 1,
+      lastUsedAt: now.toISOString(),
+    }
+    try {
+      const updated = await db.setting.updateMany({
+        where: { key: promoKey(record.code), value: JSON.stringify({ ...record, createdAt: next.createdAt }) },
+        data: { value: JSON.stringify(next) },
+      })
+      if (updated.count !== 1) continue
+      await db.setting.upsert({
+        where: { key: redemptionKey },
+        create: {
+          key: redemptionKey,
+          value: JSON.stringify(redemption),
+          category: 'promo-redemption',
+        },
+        update: { value: JSON.stringify(redemption) },
+      })
+      return { applied: true, record: next }
+    } catch {
+      continue
+    }
   }
-  await db.setting.upsert({
-    where: { key: redemptionKey },
-    create: {
-      key: redemptionKey,
-      value: JSON.stringify(redemption),
-      category: 'promo-redemption',
-    },
-    update: { value: JSON.stringify(redemption) },
-  })
-  const next: PromoCodeRecord = {
-    ...record,
-    usedCount: record.usedCount + 1,
-    lastUsedAt: now.toISOString(),
-  }
-  await db.setting.update({
-    where: { key: promoKey(record.code) },
-    data: { value: JSON.stringify(next) },
-  })
-  return { applied: true, record: next }
+  return { applied: false }
 }

@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   settingFindMany: vi.fn(),
   settingCreate: vi.fn(),
   settingUpdate: vi.fn(),
+  settingUpdateMany: vi.fn(),
   settingUpsert: vi.fn(),
 }))
 
@@ -15,6 +16,7 @@ vi.mock('@/lib/db', () => ({
       findMany: mocks.settingFindMany,
       create: mocks.settingCreate,
       update: mocks.settingUpdate,
+      updateMany: mocks.settingUpdateMany,
       upsert: mocks.settingUpsert,
     },
   },
@@ -148,6 +150,7 @@ describe('promo codes', () => {
       .mockResolvedValueOnce(null)
     mocks.settingUpsert.mockResolvedValue({})
     mocks.settingUpdate.mockResolvedValue({})
+    mocks.settingUpdateMany.mockResolvedValue({ count: 1 })
     const redeemed = await redeemPromoCode({ code: 'launch20', userId: 'u1', planId: 'pro', now })
     expect(redeemed).toMatchObject({
       ok: true,
@@ -159,8 +162,8 @@ describe('promo codes', () => {
       create: expect.objectContaining({ category: 'promo-redemption' }),
       update: expect.any(Object),
     })
-    expect(mocks.settingUpdate).toHaveBeenCalledWith({
-      where: { key: `${PROMO_KEY_PREFIX}LAUNCH20` },
+    expect(mocks.settingUpdateMany).toHaveBeenCalledWith({
+      where: { key: `${PROMO_KEY_PREFIX}LAUNCH20`, value: expect.stringContaining('"usedCount":0') },
       data: { value: expect.stringContaining('"usedCount":1') },
     })
 
@@ -197,6 +200,7 @@ describe('promo codes', () => {
       .mockResolvedValueOnce(null)
     mocks.settingUpsert.mockResolvedValue({})
     mocks.settingUpdate.mockResolvedValue({})
+    mocks.settingUpdateMany.mockResolvedValue({ count: 1 })
     const first = await applyPromoUsage({ code: 'launch20', userId: 'u1', planId: 'pro' })
     expect(first.applied).toBe(true)
     expect(first.record?.usedCount).toBe(1)
@@ -206,6 +210,36 @@ describe('promo codes', () => {
       .mockResolvedValueOnce({ value: '{}' })
     const second = await applyPromoUsage({ code: 'launch20', userId: 'u1', planId: 'pro' })
     expect(second.applied).toBe(false)
-    expect(mocks.settingUpdate).toHaveBeenCalledTimes(1)
+    expect(mocks.settingUpdateMany).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not exceed maxUses under concurrent redemption races', async () => {
+    const record = promoRecord({ maxUses: 1, usedCount: 0 })
+    let stored = JSON.stringify(record)
+    let winner = ''
+    mocks.settingFindUnique.mockImplementation(async ({ where }: { where: { key: string } }) => {
+      if (where.key.startsWith(PROMO_REDEMPTION_KEY_PREFIX)) return null
+      return { value: stored }
+    })
+    mocks.settingUpdateMany.mockImplementation(async ({ where, data }: {
+      where: { key: string; value: string }; data: { value: string }
+    }) => {
+      if (where.key === `${PROMO_KEY_PREFIX}LAUNCH20` && where.value === JSON.stringify({ ...JSON.parse(stored), createdAt: JSON.parse(stored).createdAt, disabled: false })) {
+        stored = data.value
+        winner = JSON.parse(data.value).lastUsedAt
+        return { count: 1 }
+      }
+      return { count: 0 }
+    })
+    mocks.settingUpsert.mockImplementation(async () => ({}))
+
+    const [first, second] = await Promise.all([
+      redeemPromoCode({ code: 'launch20', userId: 'u1' }),
+      redeemPromoCode({ code: 'launch20', userId: 'u2' }),
+    ])
+
+    expect([first.ok, second.ok].filter(Boolean)).toHaveLength(1)
+    expect(JSON.parse(stored).usedCount).toBe(1)
+    expect(winner).toBeTruthy()
   })
 })
