@@ -18,6 +18,7 @@ import { PluginMarketSection } from '@/components/settings/plugin-market-section
 import { CircuitBreakerSection } from '@/components/settings/circuit-breaker-section'
 import { AuditLogSection } from '@/components/settings/audit-log-section'
 import { BillingSection } from '@/components/settings/billing-section'
+import { PaymentSetupSection } from '@/components/settings/payment-setup-section'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -2549,7 +2550,7 @@ function ModelPricingSection() {
 // ============ 主组件 ============
 export function SettingsView() {
   const { theme, setTheme } = useTheme()
-  const [settingsTab, setSettingsTab] = useState<'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit' | 'billing'>('system')
+  const [settingsTab, setSettingsTab] = useState<'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit' | 'billing' | 'payment-setup'>('system')
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -2691,7 +2692,7 @@ export function SettingsView() {
       </div>
 
       {/* 子标签切换：系统设置 / 插件市场 / 平台配置 */}
-      <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as 'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit' | 'billing')}>
+      <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as 'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit' | 'billing' | 'payment-setup')}>
         <TabsList>
           <TabsTrigger value="system">系统设置</TabsTrigger>
           <TabsTrigger value="plugins">插件市场</TabsTrigger>
@@ -2699,6 +2700,7 @@ export function SettingsView() {
           <TabsTrigger value="circuit-breaker">工具熔断</TabsTrigger>
           <TabsTrigger value="audit">审计日志</TabsTrigger>
           <TabsTrigger value="billing">套餐账单</TabsTrigger>
+          <TabsTrigger value="payment-setup">支付上线向导</TabsTrigger>
         </TabsList>
 
       <TabsContent value="system" className="space-y-5">
@@ -3015,6 +3017,9 @@ export function SettingsView() {
 
       <TabsContent value="billing" className="space-y-5">
         <BillingSection />
+      </TabsContent>
+      <TabsContent value="payment-setup" className="space-y-5">
+        <PaymentSetupSection />
       </TabsContent>
       </Tabs>
 

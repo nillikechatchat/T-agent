@@ -1,0 +1,66 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { NextRequest } from 'next/server'
+
+const mocks = vi.hoisted(() => ({
+  requireSession: vi.fn(),
+  getBillingPlans: vi.fn(),
+  listPaymentChannels: vi.fn(),
+}))
+
+vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
+vi.mock('@/lib/billing', () => ({ getBillingPlans: mocks.getBillingPlans }))
+vi.mock('@/lib/payments', () => ({ listPaymentChannels: mocks.listPaymentChannels }))
+
+import { GET } from '@/app/api/admin/payment-setup/route'
+
+const ORIGINAL_ENV = { ...process.env }
+
+describe('admin payment setup route', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.requireSession.mockResolvedValue({ ok: true, userId: 'admin-1', role: 'admin' })
+    mocks.getBillingPlans.mockReturnValue([
+      { id: 'pro', name: '专业版', stripePriceId: 'price_pro', priceCny: 99 },
+    ])
+    mocks.listPaymentChannels.mockReturnValue([
+      { id: 'stripe', label: 'Stripe 订阅', enabled: false },
+      { id: 'alipay', label: '支付宝当面付', enabled: false },
+      { id: 'wechat', label: '微信支付 Native', enabled: false },
+      { id: 'manual', label: '对公转账 / 人工开通', enabled: true },
+    ])
+    delete process.env.STRIPE_SECRET_KEY
+    delete process.env.STRIPE_WEBHOOK_SECRET
+    delete process.env.ALIPAY_APP_ID
+    delete process.env.ALIPAY_PRIVATE_KEY
+    delete process.env.ALIPAY_PUBLIC_KEY
+    delete process.env.APP_URL
+    delete process.env.ALIPAY_NOTIFY_URL
+    delete process.env.WECHAT_PAY_NOTIFY_URL
+  })
+
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV }
+  })
+
+  it('普通用户返回 403', async () => {
+    mocks.requireSession.mockResolvedValue({ ok: true, userId: 'u1', role: 'user' })
+    const res = await GET(new NextRequest('http://localhost/api/admin/payment-setup'))
+    expect(res.status).toBe(403)
+  })
+
+  it('输出缺失变量与上线检查清单且不泄露密钥', async () => {
+    process.env.STRIPE_SECRET_KEY = 'sk_test_secret'
+    const res = await GET(new NextRequest('http://localhost/api/admin/payment-setup'))
+    expect(res.status).toBe(200)
+    const data = await res.json()
+    expect(data.plansConfigured).toBe(true)
+    expect(data.channels.find((c: { id: string }) => c.id === 'stripe').missing).toEqual(['STRIPE_WEBHOOK_SECRET'])
+    expect(data.channels.find((c: { id: string }) => c.id === 'alipay').missing).toEqual([
+      'ALIPAY_APP_ID',
+      'ALIPAY_PRIVATE_KEY',
+      'ALIPAY_PUBLIC_KEY',
+    ])
+    expect(JSON.stringify(data)).not.toContain('sk_test_secret')
+    expect(data.checklist.find((item: { key: string }) => item.key === 'plans').done).toBe(true)
+  })
+})
