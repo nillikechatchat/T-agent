@@ -5,32 +5,12 @@ import { requireSession } from '@/lib/session-guard'
 import { invalidateModelPricingCache } from '@/lib/models'
 import { withApiMetrics } from '@/lib/api-response-metrics'
 import { readJsonBody } from '@/lib/json-body'
+import { logger } from '@/lib/logger'
+import { normalizeCustomProviderModels, validateCustomProviderInput } from '@/lib/custom-provider-input'
 
 export const dynamic = 'force-dynamic'
 
-// 自定义服务商模型类型（含可选价格字段）
-type CustomModel = { id: string; name: string; inputPrice?: number; outputPrice?: number }
-
-// 规范化 models 数组：确保 id/name 为字符串，价格为数字或 undefined
-function normalizeModels(models: unknown): CustomModel[] {
-  if (!Array.isArray(models)) return []
-  return models
-    .filter((m): m is Record<string, unknown> => !!m && typeof m === 'object')
-    .map((m) => {
-      const item: CustomModel = {
-        id: String(m.id ?? ''),
-        name: String(m.name ?? m.id ?? ''),
-      }
-      if (typeof m.inputPrice === 'number' && !Number.isNaN(m.inputPrice)) {
-        item.inputPrice = m.inputPrice
-      }
-      if (typeof m.outputPrice === 'number' && !Number.isNaN(m.outputPrice)) {
-        item.outputPrice = m.outputPrice
-      }
-      return item
-    })
-    .filter((m) => m.id)
-}
+const normalizeModels = normalizeCustomProviderModels
 
 // GET /api/providers/custom — 列出所有自定义服务商（apiKey 脱敏）
 export async function GET(req: NextRequest) {
@@ -64,23 +44,29 @@ export async function POST(req: NextRequest) {
   try {
     const session = await requireSession(req)
     if (!session.ok) return withApiMetrics(req, session.response)
+    if (session.role !== 'admin') {
+      return withApiMetrics(req, NextResponse.json({ error: '仅管理员可配置自定义服务商' }, { status: 403 }))
+    }
 
     const parsed = await readJsonBody<any>(req)
     if (!parsed.ok) return parsed.response
-    const body = parsed.body
-    const { name, baseUrl, apiKey, models } = body
+    const validated = validateCustomProviderInput(parsed.body)
+    if (!validated.ok) {
+      return withApiMetrics(req, NextResponse.json({ error: validated.error }, { status: 400 }))
+    }
+    const { name, baseUrl, apiKey, models } = validated.value
     if (!name || !baseUrl) {
       return withApiMetrics(req, NextResponse.json({ error: 'name 和 baseUrl 必填' }, { status: 400 }))
     }
     // SSRF 防护：验证 baseUrl 不指向内网
-    if (!isModelProviderUrlSafe(String(baseUrl))) {
+    if (!isModelProviderUrlSafe(baseUrl)) {
       return withApiMetrics(req, NextResponse.json({ error: 'baseUrl 不安全：仅支持 HTTP(S)，且禁止云元数据地址' }, { status: 400 }))
     }
     const provider = await db.customProvider.create({
       data: {
-        name: String(name),
-        baseUrl: String(baseUrl),
-        apiKey: apiKey ? encryptApiKey(String(apiKey)) : '',
+        name,
+        baseUrl,
+        apiKey: apiKey ? encryptApiKey(apiKey) : '',
         models: JSON.stringify(normalizeModels(models)),
         enabled: true,
         createdBy: session.userId,
@@ -99,7 +85,8 @@ export async function POST(req: NextRequest) {
       },
     }, { status: 201 }))
   } catch (e) {
-    return withApiMetrics(req, NextResponse.json({ error: (e as Error).message }, { status: 500 }))
+    logger.error('创建自定义服务商失败', { error: e instanceof Error ? e.message : String(e) })
+    return withApiMetrics(req, NextResponse.json({ error: '创建自定义服务商失败' }, { status: 500 }))
   }
 }
 

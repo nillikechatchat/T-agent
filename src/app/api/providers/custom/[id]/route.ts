@@ -5,32 +5,12 @@ import { requireSession } from '@/lib/session-guard'
 import { invalidateProviderApiKeyCache } from '@/lib/provider-config-cache'
 import { invalidateModelPricingCache } from '@/lib/models'
 import { withApiMetrics } from '@/lib/api-response-metrics'
+import { readJsonBody } from '@/lib/json-body'
+import { normalizeCustomProviderModels, validateCustomProviderInput } from '@/lib/custom-provider-input'
 
 export const dynamic = 'force-dynamic'
 
-// 自定义服务商模型类型（含可选价格字段）
-type CustomModel = { id: string; name: string; inputPrice?: number; outputPrice?: number }
-
-// 规范化 models 数组：确保 id/name 为字符串，价格为数字或 undefined
-function normalizeModels(models: unknown): CustomModel[] {
-  if (!Array.isArray(models)) return []
-  return models
-    .filter((m): m is Record<string, unknown> => !!m && typeof m === 'object')
-    .map((m) => {
-      const item: CustomModel = {
-        id: String(m.id ?? ''),
-        name: String(m.name ?? m.id ?? ''),
-      }
-      if (typeof m.inputPrice === 'number' && !Number.isNaN(m.inputPrice)) {
-        item.inputPrice = m.inputPrice
-      }
-      if (typeof m.outputPrice === 'number' && !Number.isNaN(m.outputPrice)) {
-        item.outputPrice = m.outputPrice
-      }
-      return item
-    })
-    .filter((m) => m.id)
-}
+const normalizeModels = normalizeCustomProviderModels
 
 function maskKey(key: string): string {
   if (key.length <= 8) return '••••'
@@ -72,7 +52,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!session.ok) return withApiMetrics(req, session.response)
 
   const { id } = await params
-  const body = await req.json()
+  const parsed = await readJsonBody<unknown>(req)
+  if (!parsed.ok) return withApiMetrics(req, parsed.response)
+  const validated = validateCustomProviderInput(parsed.body)
+  if (!validated.ok) return withApiMetrics(req, NextResponse.json({ error: validated.error }, { status: 400 }))
+  const body = validated.value
   const existing = await db.customProvider.findUnique({ where: { id } })
   if (!existing) return withApiMetrics(req, NextResponse.json({ error: '未找到' }, { status: 404 }))
   if (session.role !== 'admin' && existing.createdBy !== session.userId) {
@@ -80,14 +64,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   const data: Record<string, unknown> = {}
-  if (body.name !== undefined) data.name = String(body.name)
+  if (body.name !== undefined) data.name = body.name
   if (body.baseUrl !== undefined) {
-    if (!isModelProviderUrlSafe(String(body.baseUrl))) {
+    if (!body.baseUrl || !isModelProviderUrlSafe(body.baseUrl)) {
       return withApiMetrics(req, NextResponse.json({ error: 'baseUrl 不安全：仅支持 HTTP(S)，且禁止云元数据地址' }, { status: 400 }))
     }
-    data.baseUrl = String(body.baseUrl)
+    data.baseUrl = body.baseUrl
   }
-  if (body.enabled !== undefined) data.enabled = Boolean(body.enabled)
+  if (body.enabled !== undefined) data.enabled = body.enabled
   if (body.models !== undefined) data.models = JSON.stringify(normalizeModels(body.models))
   if (body.apiKey !== undefined) {
     if (body.apiKey === '') {
@@ -95,7 +79,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     } else if (body.apiKey === '__CLEAR__') {
       data.apiKey = ''
     } else {
-      data.apiKey = encryptApiKey(String(body.apiKey))
+      data.apiKey = encryptApiKey(body.apiKey)
     }
   }
 
