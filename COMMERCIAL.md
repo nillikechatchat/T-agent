@@ -32,6 +32,14 @@ REGISTRATION_REQUIRE_INVITE=true
 4. 也可通过 `GET /api/auth/invite?code=XXXXXXXX` 做只读校验（限流，不暴露创建者与备注）。
 5. 若希望开放注册而不限制邀请码，设置 `REGISTRATION_REQUIRE_INVITE=false`。
 
+**一键初始化演示邀请码**：完成首次登录（确保管理员已创建）后运行：
+
+```bash
+npm run commercial:setup
+```
+
+脚本幂等复用已有有效邀请码，并打印预填注册链接，适合交付演示或客户培训现场快速发码。
+
 ## 3. 开通正式套餐与在线收款
 
 配置 `BILLING_PLANS`（JSON 数组），例如：

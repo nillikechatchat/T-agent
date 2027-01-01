@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **演示邀请码一键初始化**：新增 `npm run commercial:setup`（`scripts/commercial-setup.ts` + `src/lib/commercial-setup.ts`），幂等复用或生成管理员邀请码并打印带 `?invite=` 的预填注册链接，便于客户交付与培训现场快速发码；关闭自助注册时安全跳过。新增 3 项单测，全量 201 个测试文件 / 1386 项通过。
 - **商业化配置示例与 Docker 路径对齐**：新增 `.env.commercial.example`（邀请制 + 体验版 + 可选正式套餐/支付宝/微信/Stripe 与 AIHOT 授权开关，已加入 `.gitignore` 白名单可直接 `cp`），并修正 `COMMERCIAL.md` 在 Docker Compose 下的 `DATABASE_URL=file:/app/data/prod.db` 持久化路径，避免交付时把数据库指到容器临时目录。
 - **全渠道支付漏斗埋点收口**：支付宝/微信下单创建订单时统一上报 `checkout_started`，到账幂等开通 `applyPaidPlan` 时上报 `checkout_completed`（与 Stripe 一致），经营概览的「发起结算 → 支付完成」不再漏计非 Stripe 渠道；同时补充 `plan_viewed` 漏斗回归测试。全量 200 个测试文件 / 1383 项通过。
 - **经营漏斗接通套餐页浏览**：`/plans` 已在会话首次浏览时上报 `plan_viewed`，经营概览与 `GET /api/admin/business-metrics` 的漏斗指标、`checkoutStartRate` 现按真实埋点聚合，不再恒为 0；补充 `plan_viewed` 漏斗回归测试，全量 200 个测试文件 / 1383 项通过。
