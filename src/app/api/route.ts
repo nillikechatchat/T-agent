@@ -23,5 +23,11 @@ export async function GET(req: NextRequest) {
       skills: '/api/skills',
       settings: '/api/settings',
     },
+    apiTokens: {
+      list: '/api/account/api-tokens',
+      create: '/api/account/api-tokens',
+      revoke: '/api/account/api-tokens/{id}',
+      auth: 'Authorization: Bearer <token>',
+    },
   })
 }

@@ -11,7 +11,7 @@ export const openapiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'T-agent API',
-    description: 'T-agent 智能体管理平台 API 文档\n\n## 认证\n除登录前流程（/api/auth/login、/api/auth/otp、/api/auth/status）、健康检查与外部回调外，所有 API 都需要携带 session cookie。\n\n## CSRF 防护\n写操作（POST/PUT/PATCH/DELETE）必须在 header 中携带 X-CSRF-Token，且与 cookie t-agent-csrf 一致；缺失或不匹配返回 403（code=CSRF_INVALID）。\n\n## 速率限制\n- 登录：每 IP 15 分钟 5 次\n- OTP：每用户每分钟 5 次\n- 高危接口：每 IP 每分钟 60 次',
+    description: 'T-agent 智能体管理平台 API 文档\n\n## 认证\n两种方式（二选一）：\n1. 浏览器会话：登录后自动携带 session cookie（t-agent-session）。\n2. 个人 API Token：在「设置 → 账号安全 → API 访问令牌」创建，请求头携带 `Authorization: Bearer tagt_...`。支持只读 / 读写权限与有效期；明文仅创建时返回一次。携带 Bearer 时只按令牌鉴权，不回落 cookie，也不需要 CSRF；`viewer` 角色保持只读。\n\n除登录前流程（/api/auth/login、/api/auth/otp、/api/auth/status）、健康检查、公开定价与外部回调外，所有 API 都需要上述任一凭据。\n\n## CSRF 防护\n仅使用 cookie 会话时，写操作（POST/PUT/PATCH/DELETE）必须在 header 中携带 X-CSRF-Token，且与 cookie t-agent-csrf 一致；缺失或不匹配返回 403（code=CSRF_INVALID）。Bearer 请求无需 CSRF。\n\n## 速率限制\n- 登录：每 IP 15 分钟 5 次\n- OTP：每用户每分钟 5 次\n- API Token 创建：每用户每分钟 10 次\n- 高危接口：每 IP 每分钟 60 次',
     version: PLATFORM_VERSION,
     contact: {
       name: 'T-agent',
@@ -26,6 +26,7 @@ export const openapiSpec = {
   ],
   tags: [
     { name: '认证', description: '用户登录/登出/OTP' },
+    { name: 'API 令牌', description: '个人 API 访问令牌的创建、列表与吊销' },
     { name: '智能体', description: 'Agent CRUD 和管理' },
     { name: '对话', description: '会话和消息管理' },
     { name: '任务', description: '任务管理和定时调度' },
@@ -42,6 +43,12 @@ export const openapiSpec = {
         in: 'cookie',
         name: 't-agent-session',
         description: 'Session cookie（登录后自动设置）',
+      },
+      bearerAuth: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'tagt_...',
+        description: '个人 API 访问令牌（设置 → 账号安全 → API 访问令牌）；只读令牌不能执行写操作',
       },
       csrfAuth: {
         type: 'apiKey',
@@ -209,7 +216,7 @@ export const openapiSpec = {
       get: {
         tags: ['认证'],
         summary: '获取当前用户信息',
-        security: [{ sessionAuth: [] }],
+        security: [{ sessionAuth: [], bearerAuth: [] }],
         responses: {
           '200': { description: '用户信息' },
           '401': { description: '未登录' },
@@ -220,7 +227,7 @@ export const openapiSpec = {
       get: {
         tags: ['认证'],
         summary: '获取/刷新 CSRF token',
-        security: [{ sessionAuth: [] }],
+        security: [{ sessionAuth: [], bearerAuth: [] }],
         responses: {
           '200': {
             description: 'CSRF token',
@@ -243,7 +250,7 @@ export const openapiSpec = {
       get: {
         tags: ['智能体'],
         summary: '获取智能体列表',
-        security: [{ sessionAuth: [] }],
+        security: [{ sessionAuth: [], bearerAuth: [] }],
         responses: {
           '200': {
             description: '智能体列表',
@@ -282,7 +289,7 @@ export const openapiSpec = {
       get: {
         tags: ['智能体'],
         summary: '获取智能体详情',
-        security: [{ sessionAuth: [] }],
+        security: [{ sessionAuth: [], bearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
         ],
@@ -318,7 +325,7 @@ export const openapiSpec = {
       get: {
         tags: ['对话'],
         summary: '获取会话列表',
-        security: [{ sessionAuth: [] }],
+        security: [{ sessionAuth: [], bearerAuth: [] }],
         parameters: [
           { name: 'agentId', in: 'query', schema: { type: 'string' } },
         ],
@@ -337,7 +344,7 @@ export const openapiSpec = {
         tags: ['对话'],
         summary: '发送消息（SSE 流式）',
         description: '发送用户消息，通过 SSE 流式返回 LLM 回复。Content-Type: text/event-stream',
-        security: [{ sessionAuth: [] }],
+        security: [{ sessionAuth: [], bearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
         ],
@@ -374,7 +381,7 @@ export const openapiSpec = {
         tags: ['任务'],
         summary: '获取任务列表',
         description: '支持分页：添加 page/pageSize 参数启用分页',
-        security: [{ sessionAuth: [] }],
+        security: [{ sessionAuth: [], bearerAuth: [] }],
         parameters: [
           { name: 'agentId', in: 'query', schema: { type: 'string' } },
           { name: 'status', in: 'query', schema: { type: 'string' } },
@@ -417,7 +424,7 @@ export const openapiSpec = {
         tags: ['系统'],
         summary: '应用指标',
         description: '请求计数、响应时间、错误率、内存使用等',
-        security: [{ sessionAuth: [] }],
+        security: [{ sessionAuth: [], bearerAuth: [] }],
         responses: { '200': { description: '指标数据' } },
       },
     },
@@ -425,7 +432,7 @@ export const openapiSpec = {
       get: {
         tags: ['系统'],
         summary: '获取设置',
-        security: [{ sessionAuth: [] }],
+        security: [{ sessionAuth: [], bearerAuth: [] }],
         responses: { '200': { description: '设置列表' } },
       },
       put: {
@@ -434,6 +441,64 @@ export const openapiSpec = {
         security: [{ sessionAuth: [], csrfAuth: [] }],
         requestBody: { required: true, content: { 'application/json': { schema: { type: 'object' } } } },
         responses: { '200': { description: '更新成功' } },
+      },
+    },
+    // ====================================================
+    // 个人 API 访问令牌
+    // ====================================================
+    '/account/api-tokens': {
+      get: {
+        tags: ['API 令牌'],
+        summary: '列出我的 API Token',
+        description: '仅返回前缀、权限、最近使用与到期时间，不返回任何摘要或明文。',
+        security: [{ sessionAuth: [], bearerAuth: [] }],
+        responses: { '200': { description: '令牌列表' } },
+      },
+      post: {
+        tags: ['API 令牌'],
+        summary: '创建 API Token',
+        description: '明文仅在响应中返回一次，服务端只保存 SHA-256 摘要；单用户最多 10 个。',
+        security: [{ sessionAuth: [], csrfAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string', description: '令牌名称', example: '同步脚本' },
+                  scopes: {
+                    type: 'array',
+                    items: { type: 'string', enum: ['read', 'write'] },
+                    description: '只读或读写（默认 read + write）',
+                  },
+                  expiresInDays: {
+                    type: 'integer',
+                    nullable: true,
+                    minimum: 1,
+                    maximum: 365,
+                    description: '有效期天数；null 表示长期有效',
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: '创建成功，返回一次性明文 token 与 tokenView' },
+          '400': { description: '参数不合法或超过数量上限' },
+          '429': { description: '创建过于频繁' },
+        },
+      },
+    },
+    '/account/api-tokens/{id}': {
+      delete: {
+        tags: ['API 令牌'],
+        summary: '吊销 API Token',
+        description: '仅限当前用户自己的令牌；吊销后立即失效。',
+        security: [{ sessionAuth: [], csrfAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: '吊销成功' }, '404': { description: '令牌不存在' } },
       },
     },
   },
