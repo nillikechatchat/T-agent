@@ -27,30 +27,54 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ code: 'FAIL', message: '签名校验失败' }, { status: 400 })
   }
 
-  let payload: { resource?: { ciphertext?: string } }
+  let payload: {
+    resource?: {
+      ciphertext?: string | {
+        ciphertext?: string
+        nonce?: string
+        associated_data?: string
+      }
+    }
+  }
   try {
-    payload = JSON.parse(body) as { resource?: { ciphertext?: string } }
+    payload = JSON.parse(body) as typeof payload
   } catch {
     return NextResponse.json({ code: 'FAIL', message: '报文解析失败' }, { status: 400 })
   }
-  if (!payload.resource?.ciphertext) {
+  const encrypted = payload.resource?.ciphertext
+  if (!encrypted) {
     return NextResponse.json({ code: 'FAIL', message: '缺少 resource' }, { status: 400 })
   }
-  // 解密需要 APIv3 密钥做 AES-256-GCM；此部署默认由独立网关解密后转发明文资源，
-  // 若配置 WECHAT_PAY_API_V3_KEY 则尝试解密。
   let resource: WechatNotifyResource | null = null
   try {
     const crypto = await import('node:crypto')
     const key = Buffer.from(process.env.WECHAT_PAY_API_V3_KEY as string, 'utf8')
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(payload.resource.ciphertext.slice(0, 12), 'base64'))
-    decipher.setAuthTag(Buffer.from(payload.resource.ciphertext.slice(-16), 'base64'))
+    const cipherText =
+      typeof encrypted === 'string'
+        ? encrypted
+        : (encrypted.ciphertext || '')
+    const wechatNonce =
+      typeof encrypted === 'string'
+        ? ''
+        : (encrypted.nonce || '')
+    const wechatAad =
+      typeof encrypted === 'string'
+        ? 'transaction'
+        : (encrypted.associated_data || 'transaction')
+    if (!cipherText || cipherText.length < 28) {
+      throw new Error('invalid ciphertext')
+    }
+    const rawCipher = Buffer.from(cipherText, 'base64')
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(wechatNonce, 'base64'))
+    decipher.setAuthTag(rawCipher.subarray(-16))
+    decipher.setAAD(Buffer.from(wechatAad, 'utf8'))
     const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(payload.resource.ciphertext.slice(12, -16), 'base64')),
+      decipher.update(rawCipher.subarray(0, -16)),
       decipher.final(),
     ])
     resource = JSON.parse(decrypted.toString('utf8')) as WechatNotifyResource
-  } catch {
-    logger.warn('微信支付回调解密失败，请确认 WECHAT_PAY_API_V3_KEY 与密文格式')
+    } catch {
+    logger.warn('微信支付回调解密失败，请确认 WECHAT_PAY_API_V3_KEY、nonce 与 associated_data')
     return NextResponse.json({ code: 'FAIL', message: '解密失败' }, { status: 400 })
   }
   if (!resource) return NextResponse.json({ code: 'FAIL', message: '解密失败' }, { status: 400 })
