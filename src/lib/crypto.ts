@@ -4,13 +4,23 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypt
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || ''
 const SALT = 't-agent-salt-v1'
 const KEY_LENGTH = 32
+const DEV_FALLBACK_KEY = 't-agent-default-key-change-in-production'
+const PLACEHOLDER_KEYS = new Set([
+  'change-this-to-a-random-secret',
+  DEV_FALLBACK_KEY,
+])
+
+export function isEncryptionKeySafe(value: string | undefined = ENCRYPTION_KEY): boolean {
+  const key = value?.trim() || ''
+  return key.length >= 32 && !PLACEHOLDER_KEYS.has(key)
+}
 
 function getEncryptionKey(): string {
-  if (!ENCRYPTION_KEY) {
+  if (!isEncryptionKeySafe(ENCRYPTION_KEY)) {
     if (process.env.NODE_ENV === 'production') {
-      throw new Error('[Security] 生产环境必须设置 ENCRYPTION_KEY 环境变量')
+      throw new Error('[Security] 生产环境必须设置至少 32 位随机 ENCRYPTION_KEY，且不能使用示例占位值')
     }
-    return 't-agent-default-key-change-in-production'
+    return DEV_FALLBACK_KEY
   }
   return ENCRYPTION_KEY
 }

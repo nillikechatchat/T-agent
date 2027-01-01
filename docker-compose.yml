@@ -13,6 +13,17 @@ services:
       # SQLite 文件持久化到宿主机 ./data
       - ./data:/app/data
     restart: unless-stopped
+    command: >
+      sh -c '
+        if [ -z "$ENCRYPTION_KEY" ] || [ "$ENCRYPTION_KEY" = "change-this-to-a-random-secret" ]; then
+          if [ ! -f /app/data/encryption.key ]; then
+            head -c 48 /dev/urandom | od -An -tx1 | tr -d " \n" > /app/data/encryption.key
+            chmod 600 /app/data/encryption.key
+          fi
+          export ENCRYPTION_KEY="$(cat /app/data/encryption.key)"
+        fi
+        bunx prisma db push --skip-generate && exec bun server.js
+      '
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://localhost:3000/api/health').then(r=>r.ok?process.exit(0):process.exit(1)).catch(()=>process.exit(1))"]
       interval: 30s

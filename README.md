@@ -214,6 +214,8 @@ npm run dev
 docker compose up -d
 ```
 
+Compose 会在未配置 `ENCRYPTION_KEY` 时自动生成 48 字节随机密钥，并持久化到 `./data/encryption.key`，避免生产启动失败或误用示例密钥。直接部署时仍建议显式配置该变量。
+
 ---
 
 ## 📂 目录结构
