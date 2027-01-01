@@ -99,6 +99,25 @@ export async function getSubscription(userId: string): Promise<SubscriptionRecor
   }
 }
 
+/** 列出全部订阅记录（管理员经营指标 / 巡检使用），损坏记录自动跳过。 */
+export async function listSubscriptionRecords(): Promise<SubscriptionRecord[]> {
+  const rows = await db.setting.findMany({
+    where: { category: 'subscription', key: { startsWith: SUBSCRIPTION_KEY_PREFIX } },
+    orderBy: { updatedAt: 'desc' },
+  })
+  if (!Array.isArray(rows)) return []
+  const records: SubscriptionRecord[] = []
+  for (const row of rows) {
+    try {
+      const record = JSON.parse(row.value) as SubscriptionRecord
+      if (record?.userId) records.push(record)
+    } catch {
+      continue
+    }
+  }
+  return records
+}
+
 export async function saveSubscription(record: SubscriptionRecord): Promise<void> {
   const value = JSON.stringify({ ...record, updatedAt: new Date().toISOString() })
   await db.setting.upsert({

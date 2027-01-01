@@ -39,6 +39,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { BillingInvoicesPanel } from '@/components/views/billing-invoices-panel'
+import { BusinessMetricsPanel } from '@/components/views/business-metrics-panel'
 
 interface PaymentRecord {
   id: string
@@ -246,6 +247,8 @@ export function BillingView() {
           </Button>
         </div>
       </div>
+
+      {isAdmin && <BusinessMetricsPanel />}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Card className="border-border/60">
