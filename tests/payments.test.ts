@@ -36,6 +36,7 @@ import {
   isPaymentsEnabled,
   isAlipayEnabled,
   isPlanPurchasable,
+  listTrialConversionAlerts,
   listSubscriptionReminders,
   markPaymentOrderPaid,
   paymentOrderKey,
@@ -384,6 +385,48 @@ describe('payments helpers', () => {
     const reminders = await listSubscriptionReminders(new Date('2027-01-01T00:00:00.000Z'), 7)
     expect(reminders).toHaveLength(1)
     expect(reminders[0].userId).toBe('u1')
+  })
+
+  it('试用结束前与刚结束时生成转化提醒', async () => {
+    mocks.settingFindMany.mockResolvedValue([
+      {
+        key: 'subscription:u1',
+        value: JSON.stringify({
+          userId: 'u1',
+          planId: 'pro',
+          status: 'trialing',
+          currentPeriodEnd: '2027-01-03T00:00:00.000Z',
+        }),
+      },
+      {
+        key: 'subscription:u2',
+        value: JSON.stringify({
+          userId: 'u2',
+          planId: 'pro',
+          status: 'trialing',
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+      {
+        key: 'subscription:u3',
+        value: JSON.stringify({
+          userId: 'u3',
+          planId: 'pro',
+          status: 'active',
+          currentPeriodEnd: '2027-01-02T00:00:00.000Z',
+        }),
+      },
+    ])
+    const alerts = await listTrialConversionAlerts(new Date('2027-01-01T00:00:00.000Z'), 3)
+    expect(alerts).toHaveLength(2)
+    expect(alerts.find((item) => item.userId === 'u1')).toMatchObject({
+      daysLeft: 2,
+      isExpired: false,
+    })
+    expect(alerts.find((item) => item.userId === 'u2')).toMatchObject({
+      daysLeft: 0,
+      isExpired: true,
+    })
   })
 
   it('支付宝渠道可用性取决于密钥配置与套餐金额', () => {

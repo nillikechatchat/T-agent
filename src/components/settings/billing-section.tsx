@@ -34,15 +34,6 @@ interface BillingPlan {
   trialDays?: number
 }
 
-interface SubscriptionRecord {
-  planId: string
-  status: string
-  currentPeriodEnd: string | null
-  cancelAtPeriodEnd?: boolean
-  canceledAt?: string | null
-  updatedAt: string
-}
-
 interface PaymentRecord {
   id: string
   provider: string
@@ -87,6 +78,15 @@ interface TrialStatus {
   eligible: boolean
   planId: string | null
   days: number
+}
+
+interface SubscriptionRecord {
+  planId: string
+  status: string
+  currentPeriodEnd: string | null
+  cancelAtPeriodEnd?: boolean
+  canceledAt?: string | null
+  updatedAt: string
 }
 
 function formatLimit(value: number): string {
@@ -210,10 +210,14 @@ export function BillingSection() {
     const status = new URLSearchParams(window.location.search).get('billing')
     if (status === 'success') {
       toast.success('支付完成，套餐已更新')
+      void load()
+      void loadMyPayments()
+      window.history.replaceState({}, '', '/')
     } else if (status === 'cancel') {
       toast.info('已取消支付')
+      window.history.replaceState({}, '', '/')
     }
-  }, [])
+  }, [load, loadMyPayments])
 
   const currentPlan = summary?.plan
   const trialPlan = plans.find((plan) => plan.id === trial?.planId)

@@ -396,6 +396,53 @@ export function resolvePaymentOrderStatus(
   return 'pending'
 }
 
+export interface TrialConversionAlert {
+  id: string
+  userId: string
+  planId: string
+  daysLeft: number
+  isExpired: boolean
+  trialEndsAt: string
+}
+
+/**
+ * 试用结束前转化提醒：已过期但尚未被订阅巡检降级时也立即提示。
+ */
+export async function listTrialConversionAlerts(
+  now: Date = new Date(),
+  remindDays: number = Number(process.env.TRIAL_REMIND_DAYS || 3)
+): Promise<TrialConversionAlert[]> {
+  const remindMs = Math.max(0, remindDays) * 24 * 60 * 60 * 1000
+  const rows = await db.setting.findMany({
+    where: { category: 'subscription', key: { startsWith: SUBSCRIPTION_KEY_PREFIX } },
+  })
+  const alerts: TrialConversionAlert[] = []
+  if (!Array.isArray(rows)) return alerts
+  for (const row of rows) {
+    let record: SubscriptionRecord
+    try {
+      record = JSON.parse(row.value) as SubscriptionRecord
+    } catch {
+      continue
+    }
+    if (!record?.userId || record.status !== 'trialing' || !record.currentPeriodEnd) continue
+    const end = new Date(record.currentPeriodEnd).getTime()
+    if (!Number.isFinite(end)) continue
+    const diff = end - now.getTime()
+    const isExpired = diff <= 0
+    if (!isExpired && diff > remindMs) continue
+    alerts.push({
+      id: `trial-conversion-${record.userId}-${record.currentPeriodEnd.slice(0, 10)}`,
+      userId: record.userId,
+      planId: record.planId,
+      daysLeft: isExpired ? 0 : Math.max(0, Math.ceil(diff / (24 * 60 * 60 * 1000))),
+      isExpired,
+      trialEndsAt: record.currentPeriodEnd,
+    })
+  }
+  return alerts
+}
+
 export async function markPaymentOrderPaid(options: {
   outTradeNo?: string
   tradeNo: string

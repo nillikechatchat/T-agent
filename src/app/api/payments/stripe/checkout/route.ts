@@ -35,8 +35,8 @@ export async function POST(req: NextRequest) {
     const checkout = await stripe.checkout.sessions.create({
       mode: 'subscription',
       line_items: [{ price: plan.stripePriceId, quantity: 1 }],
-      success_url: `${appUrl}/?view=settings&billing=success`,
-      cancel_url: `${appUrl}/?view=settings&billing=cancel`,
+      success_url: `${appUrl}/?view=plans&billing=success`,
+      cancel_url: `${appUrl}/?view=plans&billing=cancel`,
       client_reference_id: session.userId,
       metadata: { userId: session.userId, planId: plan.id },
       subscription_data: {

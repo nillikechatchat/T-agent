@@ -2,7 +2,7 @@ import { db } from '@/lib/db'
 import { NextRequest } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getDismissedNotifications, getNotificationPreferences, notificationAgentFilter } from '@/lib/notifications'
-import { listSubscriptionReminders } from '@/lib/payments'
+import { listSubscriptionReminders, listTrialConversionAlerts } from '@/lib/payments'
 import { getBillingPlans } from '@/lib/billing'
 import { buildQuotaWarnings, checkUsageQuota } from '@/lib/usage-quota'
 
@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
           const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
           const fiveMinAgo = new Date(now.getTime() - 5 * 60 * 1000)
 
-          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount, preferences, reminders, quotaCheck, quotaPausedLoop] = await Promise.all([
+          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount, preferences, reminders, trialAlerts, quotaCheck, quotaPausedLoop] = await Promise.all([
             db.task.findMany({
               where: { updatedAt: { gte: dayAgo }, ...agentFilter },
               orderBy: { updatedAt: 'desc' },
@@ -69,7 +69,8 @@ export async function GET(req: NextRequest) {
             db.agentRun.count({ where: { createdAt: { gte: dayAgo }, ...agentFilter } }),
             db.agentRun.count({ where: { createdAt: { gte: fiveMinAgo }, ...agentFilter } }),
             getNotificationPreferences(),
-            listSubscriptionReminders(now),
+            listSubscriptionReminders(now, 7).catch(() => []),
+            listTrialConversionAlerts(now, 30).catch(() => []),
             checkUsageQuota(session.userId, session.role, now).catch(() => null),
             db.taskLoop.findFirst({
               where: {
@@ -170,20 +171,36 @@ export async function GET(req: NextRequest) {
           }
 
           const planNames = new Map(getBillingPlans().map((p) => [p.id, p.name]))
-          for (const reminder of reminders) {
-            if (reminder.userId !== session.userId) continue
+          const billingConversionReminders = reminders.filter(
+            (reminder) => reminder.userId === session.userId && !reminder.isTrial
+          )
+          for (const reminder of billingConversionReminders) {
             const planName = planNames.get(reminder.planId) ?? reminder.planId
             notifications.push({
               id: reminder.id,
               type: 'billing',
-              title: reminder.isTrial
-                ? `免费试用即将结束 · ${planName}`
-                : `套餐即将到期 · ${planName}`,
-              desc: reminder.isTrial
-                ? `试用还剩 ${reminder.daysLeft} 天，结束后将自动回到默认套餐`
-                : `还有 ${reminder.daysLeft} 天到期（${reminder.currentPeriodEnd.slice(0, 10)}）`,
+              title: `套餐即将到期 · ${planName}`,
+              desc: `还有 ${reminder.daysLeft} 天到期（${reminder.currentPeriodEnd.slice(0, 10)}）`,
               time: now.toISOString(),
               severity: 'warning',
+              actionView: 'plans',
+            })
+          }
+
+          for (const alert of trialAlerts) {
+            if (alert.userId !== session.userId) continue
+            const planName = planNames.get(alert.planId) ?? alert.planId
+            notifications.push({
+              id: alert.id,
+              type: 'billing',
+              title: alert.isExpired
+                ? `免费试用已结束 · ${planName}`
+                : `免费试用即将结束 · ${planName}`,
+              desc: alert.isExpired
+                ? `试用已到期，升级套餐可立即恢复更高额度与主动推进能力`
+                : `试用还剩 ${alert.daysLeft} 天，结束后将自动回到默认套餐`,
+              time: now.toISOString(),
+              severity: alert.isExpired ? 'error' : 'warning',
               actionView: 'plans',
             })
           }

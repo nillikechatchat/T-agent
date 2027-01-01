@@ -21,6 +21,7 @@ describe('notification isolation', () => {
     vi.mocked(db.task.count).mockResolvedValue(0)
     vi.mocked(db.agentRun.count).mockResolvedValue(0)
     vi.mocked(db.taskLoop.findFirst).mockResolvedValue(null)
+    vi.mocked(db.setting.findMany).mockResolvedValue([])
   })
 
   it('requires a session and scopes every aggregate to the user agents', async () => {
@@ -80,5 +81,39 @@ describe('notification isolation', () => {
       title: '任务已因额度不足暂停',
       actionView: 'plans',
     }))
+  })
+
+  it('surfaces trial conversion alerts for the current user', async () => {
+    vi.mocked(db.setting.findMany).mockResolvedValue([
+      {
+        key: 'subscription:u1',
+        value: JSON.stringify({
+          userId: 'user-1',
+          planId: 'pro',
+          status: 'trialing',
+          currentPeriodEnd: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        }),
+      },
+      {
+        key: 'subscription:u2',
+        value: JSON.stringify({
+          userId: 'u2',
+          planId: 'pro',
+          status: 'trialing',
+          currentPeriodEnd: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+        }),
+      },
+    ] as never)
+
+    const response = await GET(new NextRequest('http://localhost/api/notifications'))
+    expect(response.status).toBe(200)
+    const body = await response.json()
+
+    expect(body.notifications).toContainEqual(expect.objectContaining({
+      type: 'billing',
+      title: '免费试用即将结束 · pro',
+      actionView: 'plans',
+    }))
+    expect(body.notifications.filter((item: { id: string }) => item.id.startsWith('trial-conversion-u2'))).toHaveLength(0)
   })
 })
