@@ -2,9 +2,8 @@
 
 import { useAppStore, ViewKey } from '@/lib/store'
 import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Search, Command, Plus, Activity, Menu, Sparkles } from 'lucide-react'
+import { Search, Command, Activity, Menu, Sparkles, CreditCard } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NotificationsPopover } from '@/components/app/notifications-popover'
 
@@ -79,6 +78,16 @@ export function Header() {
           <Activity className="h-3.5 w-3.5 text-emerald-500" />
           <span className="text-xs font-mono text-muted-foreground">{time}</span>
         </div>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-9 gap-1.5 text-xs"
+          onClick={() => setView('plans')}
+        >
+          <CreditCard className="h-3.5 w-3.5 text-emerald-500" />
+          <span className="hidden sm:inline">套餐</span>
+        </Button>
 
         <NotificationsPopover />
 

@@ -31,10 +31,12 @@ describe('proxy 路由分层', () => {
     expect(res.status).toBe(401)
   })
 
-  it('页面缺少 session cookie 重定向到登录页', () => {
+  it('页面缺少 session cookie 重定向到公开定价页并携带来源', () => {
     const res = proxy(request('/', { cookies: '' }))
     expect(res.status).toBe(307)
-    expect(res.headers.get('location')).toContain('/login')
+    const location = res.headers.get('location') || ''
+    expect(location).toContain('/pricing')
+    expect(location).toContain('from=%2F')
   })
 
   it('外部回调入口不要求 session（自带签名/密钥鉴权）', () => {

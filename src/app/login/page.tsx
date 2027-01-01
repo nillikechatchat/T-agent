@@ -26,6 +26,13 @@ export default function LoginPage() {
   const [registerEmail, setRegisterEmail] = useState('')
   const [inviteCode, setInviteCode] = useState('')
 
+  const nextTarget = (): string => {
+    if (typeof window === 'undefined') return '/'
+    const raw = new URLSearchParams(window.location.search).get('next')
+    if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return '/'
+    return raw
+  }
+
   useEffect(() => {
     let active = true
     const wantsRegister =
@@ -62,7 +69,7 @@ export default function LoginPage() {
         setError(data.error || '注册失败')
         return
       }
-      window.location.href = '/'
+      window.location.href = nextTarget()
     } catch {
       setError('网络错误')
     } finally {
@@ -90,7 +97,7 @@ export default function LoginPage() {
         setStep('otp')
       } else {
         // 登录成功，使用 window.location 确保完整刷新（携带新 cookie）
-        window.location.href = '/'
+        window.location.href = nextTarget()
       }
     } catch (e) {
       setError('网络错误')
@@ -120,7 +127,7 @@ export default function LoginPage() {
         return false
       }
       // OTP 验证成功，使用 window.location 确保完整刷新（携带新 cookie）
-      window.location.href = '/'
+      window.location.href = nextTarget()
       return true
     } catch (e) {
       setError('网络错误')
@@ -150,7 +157,7 @@ export default function LoginPage() {
         return
       }
       // 恢复码验证成功，使用 window.location 确保完整刷新（携带新 cookie）
-      window.location.href = '/'
+      window.location.href = nextTarget()
     } catch (e) {
       setError('网络错误')
     } finally {

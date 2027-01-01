@@ -212,11 +212,13 @@ export function proxy(req: NextRequest) {
       )
     }
   } else {
-    // 非 API 页面路由：无 cookie 重定向到登录页
+    // 非 API 页面路由：未登录访客先进入公开定价页（营销优先），
+    // 携带 from 参数，登录后可回到原目标页面。
     const sessionToken = req.cookies.get(SESSION_COOKIE)?.value
     if (!sessionToken) {
-      const loginUrl = new URL('/login', req.url)
-      return NextResponse.redirect(loginUrl)
+      const pricingUrl = new URL('/pricing', req.url)
+      pricingUrl.searchParams.set('from', pathname)
+      return NextResponse.redirect(pricingUrl)
     }
   }
 
