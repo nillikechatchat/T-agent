@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import { useAppStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
+import { buildViewDeepLink } from '@/lib/workspace-deep-links'
 
 interface ActivationStatus {
   completed: boolean
@@ -120,13 +121,24 @@ export function ActivationCard() {
     if (typeof window !== 'undefined') {
       try {
         const url = new URL(window.location.href)
+        url.search = buildViewDeepLink(url.search, 'settings')
         url.searchParams.set('tab', 'models')
-        window.history.replaceState(window.history.state, '', url.toString())
+        window.history.pushState({ view: 'settings' }, '', url.toString())
       } catch {
         // 地址栏不可写时仍可进入设置页
       }
     }
     setView('settings')
+  }
+
+  const openRecommended = (key: 'conversation' | 'personal' | 'provider') => {
+    void api('/api/onboarding/activation', {
+      method: 'POST',
+      body: JSON.stringify({ step: key }),
+    }).catch(() => {})
+    if (key === 'conversation') void openChat()
+    else if (key === 'personal') void openPersonal()
+    else openProvider()
   }
 
   const items = [
@@ -165,6 +177,7 @@ export function ActivationCard() {
   ]
 
   const completedCount = items.filter((item) => item.done).length
+  const nextStep = items.find((item) => !item.done)
 
   if (!status) return null
 
@@ -239,6 +252,21 @@ export function ActivationCard() {
       </div>
 
       <div className="mt-4 grid gap-2.5 md:grid-cols-3">
+        {nextStep && (
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-[11px]">
+            <span className="text-emerald-800 dark:text-emerald-300">
+              下一步建议：<span className="font-semibold">{nextStep.title}</span> · {nextStep.desc}
+            </span>
+            <Button
+              size="sm"
+              className="h-7 rounded-lg px-3 text-[11px]"
+              onClick={() => openRecommended(nextStep.key)}
+            >
+              立即开始
+              <ArrowRight className="ml-1 h-3 w-3" />
+            </Button>
+          </div>
+        )}
         {items.map((item) => {
           const Icon = item.icon
           return (
@@ -274,7 +302,7 @@ export function ActivationCard() {
                 size="sm"
                 variant={item.done ? 'ghost' : 'outline'}
                 className="mt-3 h-8 w-full justify-between rounded-lg text-[11px]"
-                onClick={item.action}
+                onClick={() => item.done ? item.action() : openRecommended(item.key)}
               >
                 <span>{item.done ? '已完成 · 再次打开' : item.actionLabel}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
