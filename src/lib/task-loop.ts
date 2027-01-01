@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { createNamedLogger } from '@/lib/logger'
 import { classifyLlmError } from '@/lib/llm-retry'
+import { checkUsageQuotaForUser } from '@/lib/usage-quota'
 
 const logger = createNamedLogger('task-loop')
 
@@ -135,6 +136,19 @@ async function executeLoop(id: string, runtime: LoopRuntime): Promise<void> {
 
   try {
     while (currentTurn < turnLimit && !runtime.abort) {
+      const quota = await checkUsageQuotaForUser(loop.createdBy || undefined).catch(() => null)
+      if (quota && !quota.ok) {
+        await db.taskLoop.update({
+          where: { id },
+          data: {
+            status: 'paused',
+            currentTurn,
+            result: `${finalResult}\n\n[配额不足，已暂停] ${quota.message}`.slice(-30_000),
+            completedAt: null,
+          },
+        })
+        return
+      }
       const result = await hermesChat(
         [{ role: 'user', content: currentInput.slice(0, 30_000) }],
         {

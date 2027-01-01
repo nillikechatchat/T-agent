@@ -20,6 +20,11 @@ const OnboardingWizard = dynamic(
   { ssr: false }
 )
 
+const QuotaUpgradeDialog = dynamic(
+  () => import('@/components/app/quota-upgrade-dialog').then((m) => ({ default: m.QuotaUpgradeDialog })),
+  { ssr: false }
+)
+
 const MobileNav = dynamic(
   () => import('@/components/app/mobile-nav').then((m) => ({ default: m.MobileNav })),
   { ssr: false }
@@ -111,6 +116,7 @@ export default function Home() {
     <ErrorBoundary>
       <div className="flex h-screen overflow-hidden bg-background">
         <OnboardingWizard />
+        <QuotaUpgradeDialog />
         <CommandPalette />
         <KeyboardShortcutsHelp />
         <MobileNav />

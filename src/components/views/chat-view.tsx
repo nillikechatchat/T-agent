@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api, apiFetch } from '@/lib/api'
+import { dispatchQuotaExceeded, type QuotaSnapshot } from '@/lib/quota-events'
 import { consumeSse, parseSseJson } from '@/lib/sse-client'
 import { useAppStore } from '@/lib/store'
 import { Button } from '@/components/ui/button'
@@ -468,6 +469,7 @@ export function ChatView() {
   const handleSend = async (overrideContent?: string, overrideConvId?: string, attempt = 0) => {
     let content = (overrideContent ?? input).trim()
     if (!content || sending) return
+    const originalContent = content
 
     if (!overrideConvId && /^\/new$/i.test(content)) {
       setInput('')
@@ -489,6 +491,31 @@ export function ChatView() {
       setSelectedConversationId(recent.id)
     }
     if (!convId && currentAgent) {
+      try {
+        const quotaRes = await fetch('/api/usage/quota', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        })
+        if (quotaRes.status === 429) {
+          const quotaBody = await quotaRes.json().catch(() => null) as {
+            error?: string
+            code?: string
+            quota?: QuotaSnapshot
+            exceeded?: boolean
+          } | null
+          if (quotaBody?.code === 'USAGE_QUOTA_EXCEEDED' || (quotaBody?.exceeded && quotaBody?.quota)) {
+            setInput(originalContent)
+            dispatchQuotaExceeded({
+              message: quotaBody.error || '当前套餐额度已用尽',
+              quota: quotaBody.quota,
+              source: 'chat',
+            })
+            return
+          }
+        }
+      } catch {
+        // 预检查失败不阻塞发送，服务端仍会做最终配额校验。
+      }
       try {
         const title = content.length > 32 ? `${content.slice(0, 32)}…` : content
         const res = await api<{ conversation: Conversation }>('/api/conversations', {
@@ -569,7 +596,20 @@ export function ChatView() {
         const errorBody = await res.json().catch(() => null) as {
           error?: string
           retryAfter?: number
+          code?: string
+          quota?: QuotaSnapshot
+          exceeded?: boolean
         } | null
+        if (errorBody?.code === 'USAGE_QUOTA_EXCEEDED' || (errorBody?.exceeded && errorBody?.quota)) {
+          setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id && m.id !== optimisticAssistant.id))
+          setInput(originalContent)
+          dispatchQuotaExceeded({
+            message: errorBody.error || '当前套餐额度已用尽',
+            quota: errorBody.quota,
+            source: 'chat',
+          })
+          return
+        }
         const retryAfterSeconds = Number(res.headers.get('Retry-After')) || Number(errorBody?.retryAfter) || 0
         // 429 限流：短等待内自动重试（最多 2 次），保留占位消息并展示倒计时。
         if (res.status === 429 && attempt < 2 && retryAfterSeconds > 0 && retryAfterSeconds <= 30) {

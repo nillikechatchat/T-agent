@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { canAccessTaskLoop, isTaskLoopRunning, startTaskLoop } from '@/lib/task-loop'
 import { db } from '@/lib/db'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,6 +24,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (loop.status === 'completed' || loop.status === 'aborted') {
       return NextResponse.json({ error: '任务循环已结束，无法恢复' }, { status: 409 })
     }
+    const quotaGate = await enforceUsageQuota(session)
+    if (!quotaGate.ok) return quotaGate.response
     const body = await req.json().catch(() => null)
     const input = typeof body?.message === 'string' ? body.message.trim() : undefined
     await startTaskLoop(id, input || undefined)

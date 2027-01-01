@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { createTaskLoop, startTaskLoop } from '@/lib/task-loop'
 import { requireAgentAccess } from '@/lib/agent-access'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 
@@ -50,6 +51,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '无权关联该会话' }, { status: 403 })
     }
   }
+
+  const quotaGate = await enforceUsageQuota(session)
+  if (!quotaGate.ok) return quotaGate.response
 
   const id = await createTaskLoop({
     agentId,

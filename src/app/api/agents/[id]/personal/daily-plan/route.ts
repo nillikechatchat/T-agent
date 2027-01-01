@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { pushDailyPlanForAgent } from '@/lib/personal-daily-plan'
 import { readMetadata } from '@/lib/personal-inbox'
 import { requireSession } from '@/lib/session-guard'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 
@@ -119,6 +120,8 @@ export async function POST(
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
+  const quotaGate = await enforceUsageQuota(session)
+  if (!quotaGate.ok) return quotaGate.response
   const result = await pushDailyPlanForAgent(id, new Date(), true)
   return NextResponse.json(result, { status: result.delivered ? 201 : 200 })
 }

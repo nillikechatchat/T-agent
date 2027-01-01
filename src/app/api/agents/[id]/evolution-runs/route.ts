@@ -5,6 +5,7 @@ import { createEvolutionRun } from '@/lib/evolution/orchestrator'
 import { executeEvolutionRun } from '@/lib/evolution/run-executor'
 import { parseEvolutionBudget } from '@/lib/evolution/types'
 import { requireSession } from '@/lib/session-guard'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,6 +37,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const budget = parseEvolutionBudget(body.budget)
   const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.slice(0, 128) : ''
   const model = typeof body.model === 'string' ? body.model.slice(0, 200) : ''
+  if (body.execute === true) {
+    const quotaGate = await enforceUsageQuota(session)
+    if (!quotaGate.ok) return quotaGate.response
+  }
   const result = await createEvolutionRun(id, 'manual', budget, session.userId, idempotencyKey, model)
   if (!result.run) {
     return NextResponse.json({

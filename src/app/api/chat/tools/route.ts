@@ -3,7 +3,7 @@ import { fetchAihotItems } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
 import { TIMEOUT } from '@/lib/constants'
 import { readJsonBody } from '@/lib/json-body'
-import { checkUsageQuota } from '@/lib/usage-quota'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -18,10 +18,8 @@ export async function POST(req: NextRequest) {
     if (!parsed.ok) return parsed.response
     const body = parsed.body
     const { action, params } = body
-    const quota = await checkUsageQuota(session.userId, session.role)
-    if (!quota.ok) {
-      return NextResponse.json({ error: quota.message, quota: quota.status }, { status: 429 })
-    }
+    const quotaGate = await enforceUsageQuota(session)
+    if (!quotaGate.ok) return quotaGate.response
 
     // 快捷指令列表
     if (action === 'quick_commands') {

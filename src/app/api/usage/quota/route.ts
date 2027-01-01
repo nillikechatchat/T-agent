@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { checkUsageQuota } from '@/lib/usage-quota'
+import { quotaExceededResponse } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,10 +12,7 @@ export async function GET(req: NextRequest) {
 
   const result = await checkUsageQuota(session.userId, session.role)
   if (!result.ok) {
-    return NextResponse.json(
-      { error: result.message, quota: result.status, exceeded: true },
-      { status: 429 }
-    )
+    return quotaExceededResponse(result.status, result.message)
   }
   return NextResponse.json({ quota: result.status, exceeded: false })
 }

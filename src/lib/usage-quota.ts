@@ -229,3 +229,21 @@ export async function checkUsageQuota(
   }
   return { ok: true, status }
 }
+
+/**
+ * 后台任务/循环没有请求会话，按任务归属用户解析角色后再检查配额。
+ * 无归属用户（系统任务）返回 null，由调用方按系统任务处理。
+ */
+export async function checkUsageQuotaForUser(
+  userId?: string | null,
+  now: Date = new Date(),
+  env: NodeJS.ProcessEnv = process.env
+): Promise<UsageQuotaCheck | null> {
+  if (!userId) return null
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { id: true, role: true },
+  })
+  if (!user) return null
+  return checkUsageQuota(user.id, user.role, now, env)
+}

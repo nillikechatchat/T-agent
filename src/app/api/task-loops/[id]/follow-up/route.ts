@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { canAccessTaskLoop, enqueueTaskLoopMessage, startTaskLoop } from '@/lib/task-loop'
 import { db } from '@/lib/db'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,6 +22,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   try {
     const wasTerminal = ['completed', 'aborted', 'failed'].includes(loop.status)
+    if (wasTerminal) {
+      const quotaGate = await enforceUsageQuota(session)
+      if (!quotaGate.ok) return quotaGate.response
+    }
     await enqueueTaskLoopMessage(id, 'follow_up', message)
     if (wasTerminal) await startTaskLoop(id, message)
     return NextResponse.json({ ok: true })

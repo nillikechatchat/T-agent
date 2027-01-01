@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { OPTIMIZATION_DIRECTIONS } from '@/lib/agents'
 import { readFile, writeFile } from '@/lib/workspace'
 import { resolveModel, chatCompletion } from '@/lib/llm'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +17,8 @@ export async function POST(req: NextRequest) {
   if (!session.ok) return session.response
 
   try {
+    const quotaGate = await enforceUsageQuota(session)
+    if (!quotaGate.ok) return quotaGate.response
     const { agentId, directions } = await req.json()
     if (!agentId || !Array.isArray(directions) || directions.length === 0) {
       return NextResponse.json({ error: 'agentId 和 directions 必填' }, { status: 400 })

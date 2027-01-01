@@ -6,6 +6,7 @@ import {
   type MemoryCurationSuggestion,
 } from '@/lib/personal-memory-curation'
 import { requireSession } from '@/lib/session-guard'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -17,6 +18,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!await requireAgentAccess(id, session)) {
     return NextResponse.json({ error: '未找到' }, { status: 404 })
   }
+  const quotaGate = await enforceUsageQuota(session)
+  if (!quotaGate.ok) return quotaGate.response
   const result = await suggestMemoryCuration(id)
   return NextResponse.json(result)
 }

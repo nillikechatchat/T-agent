@@ -4,6 +4,8 @@
 // 自动处理 401（跳转登录）和 429（速率限制提示）
 // ====================================================
 
+import { dispatchQuotaExceeded, type QuotaSnapshot } from '@/lib/quota-events'
+
 // 从 cookie 中读取指定名称的值
 function getCookie(name: string): string | null {
   if (typeof document === 'undefined') return null
@@ -91,11 +93,23 @@ export async function api<T>(
   // 429：速率限制
   if (res.status === 429) {
     const retryAfter = res.headers.get('Retry-After')
-    const body = (await res.clone().json().catch(() => null)) as { error?: string } | null
+    const body = (await res.clone().json().catch(() => null)) as {
+      error?: string
+      code?: string
+      quota?: QuotaSnapshot
+      exceeded?: boolean
+    } | null
     const msg = body?.error
       || (retryAfter
       ? `请求过于频繁，请在 ${retryAfter} 秒后重试`
       : '请求过于频繁，请稍后再试')
+    if (body?.code === 'USAGE_QUOTA_EXCEEDED' || (body?.exceeded && body?.quota)) {
+      dispatchQuotaExceeded({
+        message: msg,
+        quota: body.quota,
+        source: 'api',
+      })
+    }
     throw new Error(msg)
   }
 

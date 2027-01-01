@@ -10,6 +10,7 @@ import { fetchAihotItems } from '@/lib/llm'
 import { createKnowledge } from '@/lib/knowledge'
 import { createNamedLogger } from '@/lib/logger'
 import { findDueIntentions, fireIntention, expireStaleIntentions } from '@/lib/prospective-memory'
+import { checkUsageQuotaForUser } from '@/lib/usage-quota'
 
 const logger = createNamedLogger('scheduler')
 
@@ -225,6 +226,18 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
   }
   if (task.status === 'in_progress') {
     return { success: false, reply: '', error: '任务正在执行，请勿重复触发' }
+  }
+  const quota = await checkUsageQuotaForUser(task.createdBy || undefined).catch(() => null)
+  if (quota && !quota.ok) {
+    await db.task.update({
+      where: { id: taskId },
+      data: {
+        result: `[配额不足] ${quota.message}`,
+        status: 'failed',
+        progress: 0,
+      },
+    }).catch(() => {})
+    return { success: false, reply: '', error: quota.message }
   }
   let prompt = task.prompt || task.title
   const claimed = await db.task.updateMany({

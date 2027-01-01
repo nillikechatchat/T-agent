@@ -3,6 +3,7 @@ import { requireAgentWriteAccess } from '@/lib/agent-access'
 import { db } from '@/lib/db'
 import { executePersonalAction } from '@/lib/personal-actions'
 import { requireSession } from '@/lib/session-guard'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +17,8 @@ export async function POST(
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
+  const quotaGate = await enforceUsageQuota(session)
+  if (!quotaGate.ok) return quotaGate.response
   const body = await req.json().catch(() => ({})) as Record<string, unknown>
   const actionId = typeof body.actionId === 'string' ? body.actionId.trim() : ''
   if (!actionId) {

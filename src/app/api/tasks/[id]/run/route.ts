@@ -4,6 +4,7 @@ import { executeScheduledTask } from '@/lib/scheduler'
 import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { rateLimit } from '@/lib/rate-limit'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 // 手动触发可能耗时较长（LLM 调用），放宽超时
@@ -25,6 +26,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       !await requireAgentAccess(task.agentId, session)) {
     return NextResponse.json({ error: '无权执行该任务' }, { status: 403 })
   }
+
+  const quotaGate = await enforceUsageQuota(session)
+  if (!quotaGate.ok) return quotaGate.response
 
   const result = await executeScheduledTask(id)
   if (!result.success) {

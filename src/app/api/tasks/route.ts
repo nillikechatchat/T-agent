@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { calculateNextRun, executeScheduledTask, initScheduler, validateCronExpression } from '@/lib/scheduler'
+import { enforceUsageQuota } from '@/lib/quota-response'
 import { parsePagination, buildPaginatedResponse } from '@/lib/pagination'
 import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess } from '@/lib/agent-access'
@@ -82,6 +83,11 @@ export async function POST(req: NextRequest) {
   const scheduleEnabled = !!body.scheduleEnabled
   const prompt = (body.prompt as string) || ''
   const autoExecute = body.autoExecute === true && !scheduleEnabled
+
+  if (autoExecute) {
+    const quotaGate = await enforceUsageQuota(session)
+    if (!quotaGate.ok) return quotaGate.response
+  }
 
   // 校验 cron 表达式
   if (scheduleEnabled && scheduleType === 'cron') {

@@ -5,7 +5,7 @@ import { resolveModel } from '@/lib/llm'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { requireSession } from '@/lib/session-guard'
 import { isAuthorizationAllowedForRole, parseChatExecutionPolicy } from '@/lib/chat-execution-policy'
-import { checkUsageQuota } from '@/lib/usage-quota'
+import { enforceUsageQuota } from '@/lib/quota-response'
 import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
@@ -49,10 +49,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       { status: 403 }
     )
   }
-  const quota = await checkUsageQuota(session.userId, session.role)
-  if (!quota.ok) {
-    return NextResponse.json({ error: quota.message, quota: quota.status }, { status: 429 })
-  }
+  const quotaGate = await enforceUsageQuota(session)
+  if (!quotaGate.ok) return quotaGate.response
 
   const conversation = await db.conversation.findUnique({
     where: { id },

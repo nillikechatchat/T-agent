@@ -3,6 +3,7 @@ import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { runEvaluationReplay } from '@/lib/evolution/replay-runner'
 import { hermesChat } from '@/lib/hermes'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,6 +16,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!await requireAgentAccess(id, session)) {
     return NextResponse.json({ error: '未找到' }, { status: 404 })
   }
+  const quotaGate = await enforceUsageQuota(session)
+  if (!quotaGate.ok) return quotaGate.response
   const body = await req.json().catch(() => ({}))
   const category = typeof body.category === 'string' ? body.category : undefined
   const limit = typeof body.limit === 'number' ? Math.min(body.limit, 50) : 20

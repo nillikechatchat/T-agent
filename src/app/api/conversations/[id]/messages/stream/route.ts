@@ -13,7 +13,7 @@ import { getHITLManager } from '@/lib/hitl-manager'
 import { createTraceContext, injectTraceHeaders, withTraceContext } from '@/lib/trace-context'
 import { assessConversationComplexity } from '@/lib/memory-growth'
 import { classifyLlmError } from '@/lib/llm-retry'
-import { checkUsageQuota } from '@/lib/usage-quota'
+import { enforceUsageQuota } from '@/lib/quota-response'
 import { readJsonBody } from '@/lib/json-body'
 
 const logger = createNamedLogger('chat-stream')
@@ -46,10 +46,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       { status: 403 }
     )
   }
-  const quota = await checkUsageQuota(session.userId, session.role)
-  if (!quota.ok) {
-    return NextResponse.json({ error: quota.message, quota: quota.status }, { status: 429 })
-  }
+  const quotaGate = await enforceUsageQuota(session)
+  if (!quotaGate.ok) return quotaGate.response
   const executionPolicy = parsedPolicy.policy
   const traceContext = createTraceContext(req.headers.get('traceparent'))
 
