@@ -2,6 +2,8 @@
 // 审计日志 CSV 导出（含 UTF-8 BOM，Excel 可直接打开）
 // ====================================================
 
+import { escapeCsvCell } from '@/lib/csv'
+
 export interface AuditLogCsvRow {
   createdAt: string | Date
   action: string
@@ -21,18 +23,8 @@ export const AUDIT_FAILURE_ACTIONS = [
   'auth.otp.failed',
 ] as const
 
-const FORMULA_PREFIX = /^[=+\-@\t\r]/
-
-function csvCell(value: string | null | undefined): string {
-  let text = value === null || value === undefined ? '' : String(value)
-  // 防止表格软件把用户可控内容当公式执行（CSV 注入）
-  if (FORMULA_PREFIX.test(text)) text = `'${text}`
-  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`
-  return text
-}
-
 function row(cells: Array<string | null | undefined>): string {
-  return cells.map(csvCell).join(',')
+  return cells.map(escapeCsvCell).join(',')
 }
 
 function actionGroup(action: string): string {

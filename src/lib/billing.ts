@@ -12,6 +12,7 @@
 // ====================================================
 
 import { db } from '@/lib/db'
+import { escapeCsvCell } from '@/lib/csv'
 import { getUsageQuotaConfig, type UsageQuotaConfig } from '@/lib/usage-quota'
 import { getStarterPreviewPlan } from '@/lib/public-pricing'
 
@@ -221,19 +222,13 @@ export async function getBillingSummary(
   }
 }
 
-function csvCell(value: string | number): string {
-  const text = String(value)
-  if (/[",\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`
-  return text
-}
-
 export function billingSummaryToCsv(summary: BillingSummary): string {
   const lines = [
     ['date', 'runs', 'tokens', 'cost_cny'].join(','),
     ...summary.daily.map((row) =>
-      [row.date, row.runs, row.tokens, row.cost.toFixed(4)].map(csvCell).join(',')
+      [row.date, row.runs, row.tokens, row.cost.toFixed(4)].map(escapeCsvCell).join(',')
     ),
-    ['total', summary.runs, summary.totalTokens, summary.cost.toFixed(4)].map(csvCell).join(','),
+    ['total', summary.runs, summary.totalTokens, summary.cost.toFixed(4)].map(escapeCsvCell).join(','),
   ]
   return lines.join('\n')
 }

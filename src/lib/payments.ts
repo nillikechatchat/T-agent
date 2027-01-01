@@ -12,6 +12,7 @@
 // ====================================================
 
 import { db } from '@/lib/db'
+import { escapeCsvCell } from '@/lib/csv'
 import { getBillingPlans, setUserPlan, type BillingPlan } from '@/lib/billing'
 import { recordFunnelEvent } from '@/lib/funnel-events'
 import { createNamedLogger } from '@/lib/logger'
@@ -748,10 +749,6 @@ export async function listUserPaymentRecords(userId: string, limit = 50): Promis
 
 /** 支付流水 CSV（供用户对账 / 财务导出） */
 export function paymentRecordsToCsv(records: PaymentRecord[]): string {
-  const cell = (value: unknown) => {
-    const text = String(value ?? '')
-    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
-  }
   const lines = [
     ['id', 'provider', 'trade_no', 'out_trade_no', 'plan_id', 'amount_cny', 'status', 'created_at', 'updated_at', 'note'].join(','),
     ...records.map((record) => [
@@ -765,14 +762,9 @@ export function paymentRecordsToCsv(records: PaymentRecord[]): string {
       record.createdAt,
       record.updatedAt || '',
       record.note || '',
-    ].map(cell).join(',')),
+    ].map(escapeCsvCell).join(',')),
   ]
   return `\uFEFF${lines.join('\n')}`
-}
-
-function csvCell(value: unknown): string {
-  const text = String(value ?? '')
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
 /** 生成单笔订单收据 CSV（仅包含该笔订单的合规字段，供客户对账与报销） */
@@ -788,7 +780,7 @@ export function paymentReceiptToCsv(record: PaymentRecord): string {
     ['status', record.status],
     ['note', record.note || ''],
   ]
-  return `\uFEFF${fields.map(([key, value]) => [key, csvCell(value)].join(',')).join('\n')}`
+  return `\uFEFF${fields.map(([key, value]) => [key, escapeCsvCell(value)].join(',')).join('\n')}`
 }
 
 export type PaymentRecordStatus = 'paid' | 'refunded' | 'closed'

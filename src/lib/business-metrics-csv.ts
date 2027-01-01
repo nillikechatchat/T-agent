@@ -3,15 +3,10 @@
 // ====================================================
 
 import type { BusinessMetrics } from '@/lib/business-metrics'
-
-function csvCell(value: string | number | null | undefined): string {
-  const text = value === null || value === undefined ? '' : String(value)
-  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`
-  return text
-}
+import { escapeCsvCell } from '@/lib/csv'
 
 function row(cells: Array<string | number | null | undefined>): string {
-  return cells.map(csvCell).join(',')
+  return cells.map(escapeCsvCell).join(',')
 }
 
 export function businessMetricsToCsv(metrics: BusinessMetrics): string {
