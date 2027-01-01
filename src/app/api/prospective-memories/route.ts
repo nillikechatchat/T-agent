@@ -40,22 +40,46 @@ export async function POST(req: NextRequest) {
   if (!session.ok) return session.response
 
   const body = await req.json().catch(() => null)
-  if (!body?.agentId || !body?.intention) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+  }
+  if (typeof body.agentId !== 'string' || !body.agentId.trim() ||
+      typeof body.intention !== 'string' || !body.intention.trim()) {
     return NextResponse.json({ error: 'agentId 与 intention 为必填' }, { status: 400 })
+  }
+  const rawTriggerType = body.triggerType ?? 'time'
+  if (typeof rawTriggerType !== 'string' || !['time', 'context', 'manual'].includes(rawTriggerType)) {
+    return NextResponse.json({ error: 'triggerType 非法' }, { status: 400 })
+  }
+  const triggerType = rawTriggerType as 'time' | 'context' | 'manual'
+  let triggerAt: Date | undefined
+  if (body.triggerAt !== undefined && body.triggerAt !== null && body.triggerAt !== '') {
+    if (typeof body.triggerAt !== 'string') {
+      return NextResponse.json({ error: 'triggerAt 必须是 ISO 时间字符串' }, { status: 400 })
+    }
+    const parsed = new Date(body.triggerAt)
+    if (Number.isNaN(parsed.getTime())) {
+      return NextResponse.json({ error: 'triggerAt 不是有效时间' }, { status: 400 })
+    }
+    triggerAt = parsed
+  }
+  const source = body.source ?? 'manual'
+  if (typeof source !== 'string' || source.length > 64) {
+    return NextResponse.json({ error: 'source 必须是长度不超过 64 的字符串' }, { status: 400 })
   }
   try {
     if (!await requireAgentAccess(String(body.agentId), session)) {
       return NextResponse.json({ error: '无权使用该智能体' }, { status: 403 })
     }
     const record = await registerIntention({
-      agentId: String(body.agentId),
-      intention: String(body.intention),
-      conversationId: body.conversationId ? String(body.conversationId) : undefined,
-      triggerType: body.triggerType ?? 'time',
-      triggerAt: body.triggerAt ? new Date(body.triggerAt) : undefined,
+      agentId: body.agentId.trim(),
+      intention: body.intention.trim(),
+      conversationId: typeof body.conversationId === 'string' ? body.conversationId : undefined,
+      triggerType,
+      triggerAt,
       contextTags: Array.isArray(body.contextTags) ? body.contextTags.map(String) : undefined,
       importance: typeof body.importance === 'number' ? body.importance : undefined,
-      source: body.source ?? 'manual',
+      source,
       createdBy: session.userId,
     })
     return NextResponse.json(record, { status: 201 })
@@ -70,7 +94,9 @@ export async function PATCH(req: NextRequest) {
   if (!session.ok) return session.response
 
   const body = await req.json().catch(() => null)
-  if (!body?.id || !['cancel', 'fire'].includes(body?.action)) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) ||
+      typeof body.id !== 'string' || !body.id.trim() ||
+      typeof body.action !== 'string' || !['cancel', 'fire'].includes(body.action)) {
     return NextResponse.json({ error: 'id 与 action（cancel/fire）为必填' }, { status: 400 })
   }
   const record = await db.prospectiveMemory.findUnique({ where: { id: body.id } })
