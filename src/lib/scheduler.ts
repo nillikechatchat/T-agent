@@ -498,6 +498,16 @@ async function tick() {
         const { listSubscriptionReminders } = await import('@/lib/payments')
         const reminders = await listSubscriptionReminders(now)
         if (reminders.length > 0) logger.info('订阅到期提醒巡检完成', { users: reminders.length })
+        const { notifyBillingLifecyclePushes } = await import('@/lib/billing-lifecycle-push')
+        const pushed = await notifyBillingLifecyclePushes(now)
+        if (pushed.attempted > 0) {
+          logger.info('订阅生命周期外部触达完成', {
+            attempted: pushed.attempted,
+            delivered: pushed.delivered,
+            failed: pushed.failed,
+            skipped: pushed.skipped,
+          })
+        }
       } catch (error) {
         logger.warn('订阅到期巡检失败', { error: (error as Error).message })
       }

@@ -306,6 +306,7 @@ const PUSH_EVENT_LABELS: Array<{ key: string; label: string }> = [
   { key: 'inbox_priority', label: '高优收件' },
   { key: 'triage_result', label: '分诊结果' },
   { key: 'inbox_patrol', label: '巡检摘要' },
+  { key: 'billing_reminder', label: '订阅提醒' },
 ]
 
 interface MemoryRevision {

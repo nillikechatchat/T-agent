@@ -29,6 +29,7 @@ import {
   createPersonalPushChannel,
   deletePersonalPushChannel,
   dispatchPersonalPush,
+  dispatchUserPush,
   listChannelPushDeliveries,
   listPersonalPushChannels,
   parsePushChannels,
@@ -201,6 +202,38 @@ describe('personal push channels', () => {
     expect(result).toEqual({ delivered: 0, failed: 0, skipped: 1 })
     expect(fetchMock).not.toHaveBeenCalled()
     expect(created.secret.startsWith('pwhsec_')).toBe(true)
+  })
+
+  it('dispatches platform pushes by user without agent lookup or quiet hours', async () => {
+    await createPersonalPushChannel('user-1', {
+      url: 'https://hooks.example.com/billing',
+      events: ['billing_reminder'],
+    })
+    const [stored] = savedChannels()
+    mockStored([stored])
+    mocks.isQuietHours.mockReturnValue(true)
+    mocks.agentFindUnique.mockClear()
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await dispatchUserPush(
+      'user-1',
+      'billing_reminder',
+      'renewal:user-1:2026-12-31',
+      { kind: 'billing_reminder', reason: 'subscription_renewal' },
+      NOW
+    )
+
+    expect(result).toEqual({ delivered: 1, failed: 0, skipped: 0 })
+    expect(mocks.agentFindUnique).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init.headers['x-tagent-event']).toBe('billing_reminder')
+    expect(JSON.parse(init.body).data).toEqual(expect.objectContaining({
+      kind: 'billing_reminder',
+      reason: 'subscription_renewal',
+    }))
+    expect(savedChannels()[0].sentKeys).toEqual(['billing_reminder:renewal:user-1:2026-12-31'])
   })
 
   it('records delivery failures on the channel without throwing', async () => {

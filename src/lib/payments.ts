@@ -599,21 +599,27 @@ export async function recordStripePaymentFailure(options: {
   return alert
 }
 
-export async function listOpenBillingAlerts(userId: string): Promise<BillingAlert[]> {
+export async function listAllOpenBillingAlerts(): Promise<BillingAlert[]> {
   const rows = await db.setting.findMany({
-    where: { category: 'billing-alert', key: { startsWith: `billing-alert:${userId}:` } },
+    where: { category: 'billing-alert', key: { startsWith: 'billing-alert:' } },
   })
   if (!Array.isArray(rows)) return []
   const alerts: BillingAlert[] = []
   for (const row of rows) {
     try {
       const alert = JSON.parse(row.value) as BillingAlert
-      if (alert?.userId === userId && alert.status === 'open') alerts.push(alert)
+      if (alert?.userId && alert.status === 'open') alerts.push(alert)
     } catch {
       continue
     }
   }
   return alerts.sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime())
+}
+
+export async function listOpenBillingAlerts(userId: string): Promise<BillingAlert[]> {
+  if (!userId) return []
+  const alerts = await listAllOpenBillingAlerts()
+  return alerts.filter((alert) => alert.userId === userId)
 }
 
 export async function clearBillingAlerts(userId: string, subscriptionId?: string): Promise<number> {

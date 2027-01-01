@@ -12,6 +12,7 @@ export const PERSONAL_PUSH_EVENTS = [
   'inbox_priority',
   'triage_result',
   'inbox_patrol',
+  'billing_reminder',
 ] as const
 export type PersonalPushEvent = (typeof PERSONAL_PUSH_EVENTS)[number]
 export const PERSONAL_PUSH_MAX_CHANNELS = 10
@@ -391,6 +392,79 @@ async function deliverToChannel(
   }
 }
 
+async function dispatchToChannels(
+  userId: string,
+  channels: StoredPushChannel[],
+  event: PersonalPushEvent,
+  dedupeKey: string,
+  body: Record<string, unknown>,
+  now: Date
+): Promise<PersonalPushDispatchResult> {
+  const key = `${event}:${dedupeKey}`.slice(0, 200)
+  let delivered = 0
+  let failed = 0
+  let skipped = 0
+  let changed = false
+  for (const channel of channels) {
+    if (!channel.enabled || !channel.events.includes(event)) {
+      skipped += 1
+      continue
+    }
+    if (channel.sentKeys.includes(key)) {
+      skipped += 1
+      continue
+    }
+    if (channel.pending.some((item) => item.event === event && item.dedupeKey === dedupeKey)) {
+      skipped += 1
+      continue
+    }
+    const result = await deliverToChannel(channel, event, body, now)
+    changed = true
+    if (result.ok) {
+      delivered += 1
+      channel.lastDeliveryAt = now.toISOString()
+      channel.lastError = ''
+      channel.sentKeys = [...channel.sentKeys, key].slice(-PERSONAL_PUSH_MAX_SENT_KEYS)
+      channel.history = [...channel.history, {
+        id: result.deliveryId,
+        event,
+        dedupeKey,
+        status: 'delivered' as const,
+        attempts: 1,
+        error: '',
+        at: now.toISOString(),
+        payload: body,
+      }].slice(-PERSONAL_PUSH_MAX_HISTORY)
+    } else {
+      failed += 1
+      const error = (result.error || '推送失败').slice(0, 300)
+      channel.lastError = error
+      channel.history = [...channel.history, {
+        id: result.deliveryId,
+        event,
+        dedupeKey,
+        status: 'failed' as const,
+        attempts: 1,
+        error,
+        at: now.toISOString(),
+        payload: body,
+      }].slice(-PERSONAL_PUSH_MAX_HISTORY)
+      channel.pending = [...channel.pending, {
+        id: result.deliveryId,
+        event,
+        dedupeKey,
+        payload: body,
+        attempts: 1,
+        nextAttemptAt: new Date(now.getTime() + personalPushRetryDelayMs(1)).toISOString(),
+        createdAt: now.toISOString(),
+        lastError: error,
+      }].slice(-PERSONAL_PUSH_MAX_PENDING)
+    }
+  }
+  if (changed) await savePushChannels(userId, channels).catch(() => {})
+  return { delivered, failed, skipped }
+}
+
 /**
  * 把 Personal 事件主动推送到用户配置的外部通道：
  * 只在非免打扰时段发送、按 event+dedupeKey 幂等去重，失败不影响主流程。
@@ -412,70 +486,29 @@ export async function dispatchPersonalPush(
     if (quietHours && isQuietHours(now, quietHours)) {
       return { delivered: 0, failed: 0, skipped: channels.length }
     }
-    const key = `${event}:${dedupeKey}`.slice(0, 200)
-    const body = { agentId, ...payload }
-    let delivered = 0
-    let failed = 0
-    let skipped = 0
-    let changed = false
-    for (const channel of channels) {
-      if (!channel.enabled || !channel.events.includes(event)) {
-        skipped += 1
-        continue
-      }
-      if (channel.sentKeys.includes(key)) {
-        skipped += 1
-        continue
-      }
-      if (channel.pending.some((item) => item.event === event && item.dedupeKey === dedupeKey)) {
-        skipped += 1
-        continue
-      }
-      const result = await deliverToChannel(channel, event, body, now)
-      changed = true
-      if (result.ok) {
-        delivered += 1
-        channel.lastDeliveryAt = now.toISOString()
-        channel.lastError = ''
-        channel.sentKeys = [...channel.sentKeys, key].slice(-PERSONAL_PUSH_MAX_SENT_KEYS)
-        channel.history = [...channel.history, {
-          id: result.deliveryId,
-          event,
-          dedupeKey,
-          status: 'delivered' as const,
-          attempts: 1,
-          error: '',
-          at: now.toISOString(),
-          payload: body,
-        }].slice(-PERSONAL_PUSH_MAX_HISTORY)
-      } else {
-        failed += 1
-        const error = (result.error || '推送失败').slice(0, 300)
-        channel.lastError = error
-        channel.history = [...channel.history, {
-          id: result.deliveryId,
-          event,
-          dedupeKey,
-          status: 'failed' as const,
-          attempts: 1,
-          error,
-          at: now.toISOString(),
-          payload: body,
-        }].slice(-PERSONAL_PUSH_MAX_HISTORY)
-        channel.pending = [...channel.pending, {
-          id: result.deliveryId,
-          event,
-          dedupeKey,
-          payload: body,
-          attempts: 1,
-          nextAttemptAt: new Date(now.getTime() + personalPushRetryDelayMs(1)).toISOString(),
-          createdAt: now.toISOString(),
-          lastError: error,
-        }].slice(-PERSONAL_PUSH_MAX_PENDING)
-      }
-    }
-    if (changed) await savePushChannels(userId, channels).catch(() => {})
-    return { delivered, failed, skipped }
+    return await dispatchToChannels(userId, channels, event, dedupeKey, { agentId, ...payload }, now)
+  } catch {
+    return empty
+  }
+}
+
+/**
+ * 平台级事件（如订阅到期、续费失败）直接推送到用户已配置的外部通道。
+ * 不受单个智能体免打扰时段约束，按 event+dedupeKey 幂等去重，失败不影响主流程。
+ */
+export async function dispatchUserPush(
+  userId: string,
+  event: PersonalPushEvent,
+  dedupeKey: string,
+  payload: Record<string, unknown>,
+  now = new Date()
+): Promise<PersonalPushDispatchResult> {
+  const empty = { delivered: 0, failed: 0, skipped: 0 }
+  try {
+    if (!userId) return empty
+    const channels = await loadPushChannels(userId)
+    if (channels.length === 0) return empty
+    return await dispatchToChannels(userId, channels, event, dedupeKey, payload, now)
   } catch {
     return empty
   }

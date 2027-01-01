@@ -298,7 +298,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 ### 26. 主动推送通道
 
 - 用户偏好键 `personal.pushChannels` 保存最多 10 个外部推送通道：`{ id, name, url, secretEnc, events, enabled, createdAt, lastDeliveryAt, lastError, sentKeys, pending, history }`，URL 必须通过 SSRF 校验，签名密钥用 AES-GCM 加密存储，列表只返回去掉查询串的地址。
-- 支持七类事件：`daily_plan`（每日计划）、`briefing`（今日简报）、`weekly_review`（周复盘）、`reminder`（静音收件箱唤醒）、`inbox_priority`（高优先级收件箱事件）、`triage_result`（分诊结果）、`inbox_patrol`（每日巡检待确认摘要）；未指定事件时默认订阅全部，已有通道可在工作台勾选新增事件。
+- 支持八类事件：`daily_plan`（每日计划）、`briefing`（今日简报）、`weekly_review`（周复盘）、`reminder`（静音收件箱唤醒）、`inbox_priority`（高优先级收件箱事件）、`triage_result`（分诊结果）、`inbox_patrol`（每日巡检待确认摘要）、`billing_reminder`（订阅到期 / 试用结束 / 续费失败，由调度器每小时扫描）；未指定事件时默认订阅全部，已有通道可在工作台勾选新增事件。
 - 投递时向通道 POST JSON `{ id, event, sentAt, data }`，请求头携带 `X-Tagent-Event`、`X-Tagent-Delivery` 与 `X-Tagent-Signature: sha256=<HMAC-SHA256(secret, body)>`，10 秒超时、禁止重定向；每次尝试都会写入 `history`（保留最近 20 条，列表接口返回最近 5 条）。
 - 投递遵守免打扰时段，并按 `event:dedupeKey` 幂等去重（每通道保留最近 50 个已投递键），调度器重入或手动重复触发不会重复推送。
 - 投递失败会写入 `pending` 队列（最多 20 条/通道，保存载荷快照）并标记 `nextRetryAt`；调度器每 5 分钟扫描一次，重试到期且未超过 5 次的条目，退避 5 分钟起步、每次翻倍、最长 6 小时；重试成功后补入 `sentKeys` 并清空 `pending`。
@@ -321,7 +321,7 @@ Personal Agent 不是一次性问答入口，而是持续维护用户上下文�
 - 推送载荷为 `{ kind: "inbox_priority", count, items: [{ id, title, priority, source, reason, score }] }`，单次最多 5 条；`reason` 取值 `urgent` / `escalated` / `due_soon` / `high_priority`，去重键由本次选中的 `id:priority` 集合哈希生成。
 - `triage_result` 事件在单条分诊与批量分诊建议生成后触发：由 MoonBit 组件 `selectPersonalTriagePushResults()` 仅挑选优先级为 `high`/`urgent`、动作类型为 `reply`/`task`/`schedule` 且非重复项的建议，归档/合并类或低优先级建议不会打扰用户。
 - 推送载荷为 `{ kind: "triage_result", count, items: [{ itemId, title, priority, actionType, reason, score }] }`，单次最多 3 条；`reason` 取值 `reply_suggested` / `task_suggested` / `schedule_suggested`，去重键由 `itemId:actionType:priority` 集合哈希生成，重复分诊得到相同结论时不会重复推送。
-- 工作台“主动推送”卡片与投递历史过滤新增“高优收件”“分诊结果”“巡检摘要”事件；新建通道默认订阅全部七类事件。
+- 工作台“主动推送”卡片与投递历史过滤新增“高优收件”“分诊结果”“巡检摘要”“订阅提醒”事件；新建通道默认订阅全部八类事件。
 
 ### 28. 每日主动巡检与待确认分诊摘要
 
