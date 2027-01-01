@@ -38,6 +38,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { BillingInvoicesPanel } from '@/components/views/billing-invoices-panel'
 
 interface PaymentRecord {
   id: string
@@ -614,6 +615,7 @@ export function BillingView() {
           )}
         </CardContent>
       </Card>
+      <BillingInvoicesPanel />
     </div>
   )
 }

@@ -1,12 +1,21 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Ban, Download, RefreshCw, RotateCcw, Wallet } from 'lucide-react'
+import { Ban, Download, FileText, RefreshCw, RotateCcw, Wallet } from 'lucide-react'
 import { Receipt } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { toast } from 'sonner'
 import { useCurrentUser } from '@/lib/use-current-user-role'
 
@@ -46,6 +55,21 @@ interface PaymentRecord {
   note?: string
 }
 
+interface InvoiceRecord {
+  id: string
+  paymentId: string
+  tradeNo: string
+  amount: number
+  titleType: 'personal' | 'company'
+  title: string
+  taxNo?: string
+  email: string
+  status: 'pending' | 'issued' | 'rejected'
+  note?: string
+  createdAt: string
+  issuedAt?: string
+}
+
 interface BillingSummary {
   plan: BillingPlan | null
   month: string
@@ -82,6 +106,15 @@ export function BillingSection() {
   const [updatingPayment, setUpdatingPayment] = useState('')
   const [cancelingSubscription, setCancelingSubscription] = useState(false)
   const [reactivatingSubscription, setReactivatingSubscription] = useState(false)
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>([])
+  const [invoicePayment, setInvoicePayment] = useState<PaymentRecord | null>(null)
+  const [invoiceForm, setInvoiceForm] = useState({
+    titleType: 'personal',
+    title: '',
+    taxNo: '',
+    email: '',
+  })
+  const [submittingInvoice, setSubmittingInvoice] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -130,6 +163,15 @@ export function BillingSection() {
     }
   }, [])
 
+  const loadMyInvoices = useCallback(async () => {
+    try {
+      const data = await api<{ invoices: InvoiceRecord[] }>('/api/billing/invoices')
+      setInvoices(data.invoices || [])
+    } catch {
+      setInvoices([])
+    }
+  }, [])
+
   useEffect(() => {
     void load()
   }, [load])
@@ -141,6 +183,10 @@ export function BillingSection() {
   useEffect(() => {
     void loadMyPayments()
   }, [loadMyPayments])
+
+  useEffect(() => {
+    void loadMyInvoices()
+  }, [loadMyInvoices])
 
   useEffect(() => {
     const status = new URLSearchParams(window.location.search).get('billing')
@@ -265,6 +311,29 @@ export function BillingSection() {
       setError((e as Error).message || '恢复订阅失败')
     } finally {
       setReactivatingSubscription(false)
+    }
+  }
+
+  const openInvoiceDialog = (payment: PaymentRecord) => {
+    setInvoicePayment(payment)
+    setInvoiceForm({ titleType: 'personal', title: '', taxNo: '', email: '' })
+  }
+
+  const submitInvoice = async () => {
+    if (!invoicePayment) return
+    setSubmittingInvoice(true)
+    try {
+      await api('/api/billing/invoices', {
+        method: 'POST',
+        body: JSON.stringify({ paymentId: invoicePayment.id, ...invoiceForm }),
+      })
+      toast.success('开票申请已提交')
+      setInvoicePayment(null)
+      await loadMyInvoices()
+    } catch (e) {
+      toast.error('提交开票申请失败', { description: (e as Error).message })
+    } finally {
+      setSubmittingInvoice(false)
     }
   }
 
@@ -517,6 +586,54 @@ export function BillingSection() {
                               <Receipt className="h-3 w-3" /> 收据
                             </a>
                           </Button>
+                          {payment.status === 'paid' && !invoices.some((invoice) => invoice.paymentId === payment.id) && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-1.5 text-[10px]"
+                              onClick={() => openInvoiceDialog(payment)}
+                            >
+                              <FileText className="h-3 w-3" /> 开票
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {invoices.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-medium">我的发票申请</div>
+                <div className="overflow-hidden rounded-lg border border-border/60">
+                  {invoices.map((invoice, index) => (
+                    <div
+                      key={invoice.id}
+                      className={
+                        index === 0
+                          ? 'flex items-start justify-between gap-2 px-3 py-2 text-[11px]'
+                          : 'flex items-start justify-between gap-2 border-t border-border/60 px-3 py-2 text-[11px]'
+                      }
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">{invoice.title}</div>
+                        <div className="truncate text-muted-foreground">
+                          {invoice.tradeNo} · {invoice.email}
+                        </div>
+                        {invoice.note && <div className="mt-0.5 text-muted-foreground">备注：{invoice.note}</div>}
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="font-semibold">¥{invoice.amount.toFixed(2)}</div>
+                        <div className={
+                          invoice.status === 'issued'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : invoice.status === 'rejected'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                        }>
+                          {invoice.status === 'issued' ? '已开票' : invoice.status === 'rejected' ? '已驳回' : '待处理'}
                         </div>
                       </div>
                     </div>
@@ -610,6 +727,72 @@ export function BillingSection() {
               <p className="text-[11px] text-muted-foreground">订单号：{qrDialog.outTradeNo}</p>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(invoicePayment)} onOpenChange={(open) => { if (!open) setInvoicePayment(null) }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>申请开票</DialogTitle>
+            <DialogDescription>
+              订单 {invoicePayment?.tradeNo} · 金额 ¥{invoicePayment?.amount.toFixed(2)}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-2">
+              <Label>抬头类型</Label>
+              <Select
+                value={invoiceForm.titleType}
+                onValueChange={(value) => setInvoiceForm((form) => ({ ...form, titleType: value }))}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="personal">个人</SelectItem>
+                  <SelectItem value="company">企业</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="invoice-title">发票抬头</Label>
+              <Input
+                id="invoice-title"
+                value={invoiceForm.title}
+                onChange={(event) => setInvoiceForm((form) => ({ ...form, title: event.target.value }))}
+                placeholder={invoiceForm.titleType === 'company' ? '公司全称' : '个人姓名'}
+              />
+            </div>
+            {invoiceForm.titleType === 'company' && (
+              <div className="space-y-2">
+                <Label htmlFor="invoice-tax-no">税号</Label>
+                <Input
+                  id="invoice-tax-no"
+                  value={invoiceForm.taxNo}
+                  onChange={(event) => setInvoiceForm((form) => ({ ...form, taxNo: event.target.value }))}
+                  placeholder="统一社会信用代码 / 纳税人识别号"
+                />
+              </div>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="invoice-email">接收邮箱</Label>
+              <Input
+                id="invoice-email"
+                type="email"
+                value={invoiceForm.email}
+                onChange={(event) => setInvoiceForm((form) => ({ ...form, email: event.target.value }))}
+                placeholder="finance@example.com"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setInvoicePayment(null)} disabled={submittingInvoice}>
+              取消
+            </Button>
+            <Button onClick={() => void submitInvoice()} disabled={submittingInvoice}>
+              {submittingInvoice ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
+              提交申请
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </Card>
