@@ -33,6 +33,9 @@ docker compose up -d
 - 默认 SQLite 数据库为 `/app/data/prod.db`，并持久化到宿主机 `./data`；如在 `.env` 中覆盖 `DATABASE_URL`，请同步调整持久化配置。
 - 容器启动时自动执行 `prisma db push --skip-generate` 同步表结构；PostgreSQL 也可通过覆盖 `DATABASE_URL` 使用。
 - 容器内置 `/api/health` 健康检查
+- 容器内置 `/api/health` 健康检查；默认仅返回聚合状态、版本、运行时间与内存占用，不暴露数据库原始错误。
+- 排查故障时，管理员登录后可访问 `GET /api/health?detail=1` 查看数据库诊断详情；未登录或非管理员请求该参数不会返回敏感细节。
+- 备份文件保存在宿主机 `./data/backups/`（随 `./data` 一并持久化）。仅管理员可通过「系统 → 备份」创建/下载/恢复；恢复需显式传 `confirm: true`，且会先自动生成恢复前安全备份。
 
 ### 带 Nginx 反向代理（80/443）
 
