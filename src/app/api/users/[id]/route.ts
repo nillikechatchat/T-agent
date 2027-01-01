@@ -148,6 +148,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   // 邮箱（admin 或本人可改）
   if (body.email !== undefined) {
+    if (typeof body.email !== 'string') {
+      return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 })
+    }
     const finalEmail = (body.email || '').trim()
     if (finalEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(finalEmail)) {
       return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 })
@@ -157,6 +160,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   // 密码（admin 或本人可改）
   if (body.password !== undefined) {
+    if (typeof body.password !== 'string') {
+      return NextResponse.json({ error: '密码格式不正确' }, { status: 400 })
+    }
     const strengthError = validatePasswordStrength(body.password, target.username)
     if (strengthError) {
       return NextResponse.json({ error: strengthError }, { status: 400 })

@@ -127,6 +127,12 @@ export async function POST(req: NextRequest) {
   if (strengthError) {
     return NextResponse.json({ error: strengthError }, { status: 400 })
   }
+  if (email !== undefined && typeof email !== 'string') {
+    return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 })
+  }
+  if (role !== undefined && typeof role !== 'string') {
+    return NextResponse.json({ error: '角色非法，可选：admin / user / viewer' }, { status: 400 })
+  }
   const finalRole = role || 'user'
   if (!VALID_ROLES.has(finalRole)) {
     return NextResponse.json({ error: '角色非法，可选：admin / user / viewer' }, { status: 400 })
