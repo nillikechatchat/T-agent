@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **用量配额预警**：通知中心与 SSE 在日 token / 日费用 / 月 token 用量达到 80% 时推送 warning、达到 100% 时推送 error（`buildQuotaWarnings`），点击跳转设置页套餐账单，避免用户到限流时才发现。
 - **计费审计与订单对账**：新增审计动作 `billing.plan_changed` / `billing.trial_started` / `payment.status_changed`；管理员调整套餐、用户开启试用自动写审计。新增 `PATCH /api/admin/payments`，管理员可人工标记流水为 `paid` / `refunded` / `closed`（仅本地对账状态，不调用渠道退款接口），设置页支付流水提供「退款」「关闭」操作。
 - **套餐试用期**：套餐可配置 `trialDays`，新增 `POST /api/billing/trial`（每个账号仅可试用一次，写入 `Setting('trial:used:<userId>')` 与 `trialing` 订阅，到期由巡检自动降级），设置页套餐卡片显示「试用 N 天」按钮。
 - **微信支付 Native 渠道**：新增 `POST /api/payments/wechat/checkout`（微信支付 v3 Native 下单，返回 `codeUrl`，RSA-SHA256 请求签名）与 `POST /api/payments/wechat/notify`（回调验签 + AES-256-GCM 解密 + 交易号幂等开通）；`GET /api/billing` 增加 `wechatPurchasable`，设置页套餐卡片在配置后显示「微信」扫码按钮，支付流水写入 `Setting(category='payment')`。

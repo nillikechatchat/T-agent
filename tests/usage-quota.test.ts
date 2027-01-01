@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getQuotaWindow, getUsageQuotaConfig } from '@/lib/usage-quota'
+import { buildQuotaWarnings, getQuotaWindow, getUsageQuotaConfig, type UsageQuotaStatus } from '@/lib/usage-quota'
 
 describe('usage quota config', () => {
   it('未配置时默认为不限制', () => {
@@ -34,5 +34,32 @@ describe('usage quota config', () => {
     const { start, end } = getQuotaWindow(now, 480)
     expect(start.toISOString()).toBe('2026-12-31T16:00:00.000Z')
     expect(end.toISOString()).toBe('2027-01-01T16:00:00.000Z')
+  })
+})
+
+describe('quota warnings', () => {
+  const base: UsageQuotaStatus = {
+    enabled: true,
+    unlimited: false,
+    tokensUsed: 850,
+    tokensLimit: 1000,
+    costUsed: 4,
+    costLimit: 10,
+    resetAt: '2027-01-02T16:00:00.000Z',
+    monthlyTokensUsed: 1200,
+    monthlyTokenLimit: 1000,
+  }
+
+  it('80% 触发 warning，100% 触发 error', () => {
+    const warnings = buildQuotaWarnings(base)
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0]).toMatchObject({ id: 'quota:month-token:2027-01', severity: 'error' })
+    expect(warnings[1]).toMatchObject({ id: 'quota:day-token:2027-01-02', severity: 'warning' })
+  })
+
+  it('未启用或不限量时不产生预警', () => {
+    expect(buildQuotaWarnings({ ...base, enabled: false })).toEqual([])
+    expect(buildQuotaWarnings({ ...base, unlimited: true })).toEqual([])
+    expect(buildQuotaWarnings({ ...base, tokensUsed: 100, monthlyTokensUsed: 100 })).toEqual([])
   })
 })

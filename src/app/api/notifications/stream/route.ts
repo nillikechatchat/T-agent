@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/session-guard'
 import { getDismissedNotifications, getNotificationPreferences, notificationAgentFilter } from '@/lib/notifications'
 import { listSubscriptionReminders } from '@/lib/payments'
 import { getBillingPlans } from '@/lib/billing'
+import { buildQuotaWarnings, checkUsageQuota } from '@/lib/usage-quota'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest) {
           const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
           const fiveMinAgo = new Date(now.getTime() - 5 * 60 * 1000)
 
-          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount, preferences, reminders] = await Promise.all([
+          const [recentTasks, failedRuns, recentConversations, agentCount, taskCount, runCount, recentRunsCount, preferences, reminders, quotaCheck] = await Promise.all([
             db.task.findMany({
               where: { updatedAt: { gte: dayAgo }, ...agentFilter },
               orderBy: { updatedAt: 'desc' },
@@ -69,6 +70,7 @@ export async function GET(req: NextRequest) {
             db.agentRun.count({ where: { createdAt: { gte: fiveMinAgo }, ...agentFilter } }),
             getNotificationPreferences(),
             listSubscriptionReminders(now),
+            checkUsageQuota(session.userId, session.role, now).catch(() => null),
           ])
 
           // await 完成后再次检查 closed（流可能在查询期间被关闭）
@@ -171,6 +173,20 @@ export async function GET(req: NextRequest) {
               severity: 'warning',
               actionView: 'settings',
             })
+          }
+
+          if (quotaCheck) {
+            for (const warning of buildQuotaWarnings(quotaCheck.status)) {
+              notifications.push({
+                id: warning.id,
+                type: 'billing',
+                title: warning.title,
+                desc: warning.desc,
+                time: now.toISOString(),
+                severity: warning.severity,
+                actionView: 'settings',
+              })
+            }
           }
 
           notifications.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())

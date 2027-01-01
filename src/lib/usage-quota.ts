@@ -39,6 +39,49 @@ export type UsageQuotaCheck =
   | { ok: true; status: UsageQuotaStatus }
   | { ok: false; status: UsageQuotaStatus; message: string }
 
+export interface QuotaWarning {
+  id: string
+  severity: 'warning' | 'error'
+  title: string
+  desc: string
+  ratio: number
+}
+
+const QUOTA_WARN_RATIO = 0.8
+
+function quotaWarning(
+  id: string,
+  used: number,
+  limit: number,
+  title: string,
+  unit: string,
+  resetAt?: string
+): QuotaWarning | null {
+  if (limit <= 0) return null
+  const ratio = used / limit
+  if (ratio < QUOTA_WARN_RATIO) return null
+  const percent = Math.min(100, Math.round(ratio * 100))
+  return {
+    id,
+    severity: ratio >= 1 ? 'error' : 'warning',
+    title,
+    desc: `已用 ${used.toLocaleString()} / ${limit.toLocaleString()}${unit}（${percent}%）${resetAt ? `，${new Date(resetAt).toLocaleString()} 重置` : ''}`,
+    ratio,
+  }
+}
+
+/** 将配额状态转换为通知中心可用的预警（80% 提醒，100% 告警） */
+export function buildQuotaWarnings(status: UsageQuotaStatus): QuotaWarning[] {
+  if (!status.enabled || status.unlimited) return []
+  const dayKey = status.resetAt.slice(0, 10)
+  const warnings = [
+    quotaWarning(`quota:day-token:${dayKey}`, status.tokensUsed, status.tokensLimit, '今日 token 用量接近上限', ' token', status.resetAt),
+    quotaWarning(`quota:day-cost:${dayKey}`, status.costUsed, status.costLimit, '今日费用接近上限', ' 元', status.resetAt),
+    quotaWarning(`quota:month-token:${dayKey.slice(0, 7)}`, status.monthlyTokensUsed ?? 0, status.monthlyTokenLimit ?? 0, '本月 token 用量接近上限', ' token'),
+  ].filter((item): item is QuotaWarning => item !== null)
+  return warnings.sort((left, right) => right.ratio - left.ratio)
+}
+
 function readPositiveNumber(raw: string | undefined, fallback: number): number {
   const parsed = Number(raw)
   if (!Number.isFinite(parsed) || parsed < 0) return fallback
