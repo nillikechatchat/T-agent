@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { BillingSection } from '@/components/settings/billing-section'
+import { trackFunnelEvent } from '@/lib/funnel-client'
 
 interface QuotaStatus {
   enabled: boolean
@@ -56,6 +57,7 @@ export function PlansView() {
         throw new Error(data.error || '加载套餐用量失败')
       }
       setQuota(data.quota || null)
+      trackFunnelEvent('plan_viewed', { onceKey: 'session' })
     } catch (e) {
       setError((e as Error).message || '加载套餐用量失败')
     } finally {

@@ -29,6 +29,16 @@ interface Metrics {
   atRiskMrrCny: number
   trial: { started: number; converted: number; conversionRate: number }
   promos: { codes: number; activeCodes: number; redemptions: number; redemptionRate: number }
+  funnel: {
+    upgradeHintImpressions: number
+    upgradeHintClicks: number
+    planViewed: number
+    checkoutStarted: number
+    checkoutCompleted: number
+    clickThroughRate: number
+    checkoutStartRate: number
+    checkoutCompletionRate: number
+  }
   planBreakdown: Array<{ planId: string; name: string; subscribers: number; mrrCny: number }>
   dailyRevenue: Array<{ date: string; amountCny: number; orders: number }>
 }
@@ -239,6 +249,40 @@ export function BusinessMetricsPanel() {
               <span className={metrics.subscriptions.pastDue > 0 ? 'font-medium text-rose-600 dark:text-rose-400' : 'text-muted-foreground'}>
                 欠费 {metrics.subscriptions.pastDue} · 流失 {metrics.subscriptions.canceledInWindow}
               </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-border/60 p-4">
+          <div className="mb-2 flex items-center justify-between text-xs font-medium">
+            <span className="flex items-center gap-1.5">
+              <BadgePercent className="h-3.5 w-3.5 text-muted-foreground" />
+              升级引导转化
+            </span>
+            <span className="text-[10px] font-normal text-muted-foreground">
+              提示 → 套餐页 → 结算 → 支付完成
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div className="rounded-lg bg-muted/40 px-3 py-2">
+              <div className="text-[10px] text-muted-foreground">提示曝光</div>
+              <div className="text-lg font-semibold tabular-nums">{metrics.funnel.upgradeHintImpressions}</div>
+            </div>
+            <div className="rounded-lg bg-muted/40 px-3 py-2">
+              <div className="text-[10px] text-muted-foreground">点击率</div>
+              <div className="text-lg font-semibold tabular-nums">{formatPercent(metrics.funnel.clickThroughRate)}</div>
+            </div>
+            <div className="rounded-lg bg-muted/40 px-3 py-2">
+              <div className="text-[10px] text-muted-foreground">套餐页浏览</div>
+              <div className="text-lg font-semibold tabular-nums">{metrics.funnel.planViewed}</div>
+            </div>
+            <div className="rounded-lg bg-muted/40 px-3 py-2">
+              <div className="text-[10px] text-muted-foreground">发起结算</div>
+              <div className="text-lg font-semibold tabular-nums">{metrics.funnel.checkoutStarted}</div>
+            </div>
+            <div className="rounded-lg bg-muted/40 px-3 py-2">
+              <div className="text-[10px] text-muted-foreground">支付完成</div>
+              <div className="text-lg font-semibold tabular-nums">{metrics.funnel.checkoutCompleted}</div>
             </div>
           </div>
         </div>

@@ -89,6 +89,12 @@ function input(overrides: Partial<BusinessMetricsInput> = {}): BusinessMetricsIn
       { code: 'LAUNCH20', userId: 'u1', redeemedAt: '2027-02-01T00:00:00.000Z' },
       { code: 'LAUNCH20', userId: 'u2', redeemedAt: '2027-02-03T00:00:00.000Z' },
     ],
+    funnelEvents: [
+      { date: '2027-02-05', kind: 'upgrade_hint_impression', count: 40 },
+      { date: '2027-02-05', kind: 'upgrade_hint_click', count: 10 },
+      { date: '2027-02-06', kind: 'checkout_started', count: 6 },
+      { date: '2027-02-07', kind: 'checkout_completed', count: 3 },
+    ],
     trialStartedCount: 4,
     plans: [
       { id: 'pro', name: '专业版', dailyTokenLimit: 0, dailyCostLimit: 0, monthlyTokenLimit: 0, priceCny: 99 },
@@ -122,6 +128,16 @@ describe('computeBusinessMetrics', () => {
     ])
     expect(metrics.trial).toEqual({ started: 4, converted: 3, conversionRate: 0.75 })
     expect(metrics.promos).toEqual({ codes: 3, activeCodes: 1, redemptions: 2, redemptionRate: 0.125 })
+    expect(metrics.funnel).toEqual({
+      upgradeHintImpressions: 40,
+      upgradeHintClicks: 10,
+      planViewed: 0,
+      checkoutStarted: 6,
+      checkoutCompleted: 3,
+      clickThroughRate: 0.25,
+      checkoutStartRate: 0.6,
+      checkoutCompletionRate: 0.5,
+    })
   })
 
   it('fills the daily revenue series and clamps window days', () => {

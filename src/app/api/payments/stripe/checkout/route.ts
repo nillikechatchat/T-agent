@@ -3,6 +3,7 @@ import { requireSession } from '@/lib/session-guard'
 import { getBillingPlans } from '@/lib/billing'
 import { getStripeClient, isPaymentsEnabled } from '@/lib/payments'
 import { getPromoCode, isPromoUsable, isStripeNativePromo } from '@/lib/promo-codes'
+import { recordFunnelEvent } from '@/lib/funnel-events'
 import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
@@ -80,6 +81,7 @@ export async function POST(req: NextRequest) {
       },
       ...(discounts ? { discounts } : {}),
     })
+    void recordFunnelEvent('checkout_started').catch(() => {})
     return NextResponse.json({ url: checkout.url, sessionId: checkout.id })
   } catch (error) {
     return NextResponse.json(

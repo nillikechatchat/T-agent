@@ -12,11 +12,13 @@ const mocks = vi.hoisted(() => ({
   clearBillingAlerts: vi.fn(),
   findSubscriptionByStripeReference: vi.fn(),
   applyPromoUsage: vi.fn(),
+  recordFunnelEvent: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
 vi.mock('@/lib/json-body', () => ({ readJsonBody: mocks.readJsonBody }))
 vi.mock('@/lib/promo-codes', () => ({ applyPromoUsage: mocks.applyPromoUsage }))
+vi.mock('@/lib/funnel-events', () => ({ recordFunnelEvent: mocks.recordFunnelEvent }))
 vi.mock('@/lib/payments', () => ({
   getStripeClient: mocks.getStripeClient,
   isPaymentsEnabled: mocks.isPaymentsEnabled,
@@ -40,6 +42,7 @@ describe('Stripe checkout', () => {
     mocks.requireSession.mockResolvedValue({ ok: true, userId: 'u1', role: 'user' })
     mocks.isPaymentsEnabled.mockReturnValue(true)
     mocks.readJsonBody.mockResolvedValue({ ok: true, body: { planId: 'pro' } })
+    mocks.recordFunnelEvent.mockResolvedValue(true)
   })
 
   it('未配置支付渠道返回 503', async () => {
@@ -69,6 +72,7 @@ describe('Stripe checkout', () => {
       line_items: [{ price: 'price_pro', quantity: 1 }],
       client_reference_id: 'u1',
     }))
+    expect(mocks.recordFunnelEvent).toHaveBeenCalledWith('checkout_started')
   })
 })
 
@@ -80,6 +84,7 @@ describe('Stripe webhook', () => {
     mocks.findSubscriptionByStripeReference.mockResolvedValue(null)
     mocks.recordStripePaymentFailure.mockResolvedValue({})
     mocks.applyPromoUsage.mockResolvedValue({ applied: true })
+    mocks.recordFunnelEvent.mockResolvedValue(true)
   })
 
   it('缺少签名返回 400', async () => {
@@ -133,6 +138,7 @@ describe('Stripe webhook', () => {
       paymentIntentId: 'pi_1',
     })
     expect(mocks.clearBillingAlerts).toHaveBeenCalledWith('u1', 'sub_1')
+    expect(mocks.recordFunnelEvent).toHaveBeenCalledWith('checkout_completed')
   })
 
   it('订阅删除事件回退套餐', async () => {

@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **升级漏斗事件追踪**：新增 `POST /api/billing/funnel-event`（会话校验 + 60 次/分钟限流）上报客户端事件（升级提示曝光 / 点击、套餐页浏览），结算发起与支付完成由 Stripe Checkout 与 Webhook 服务端记录。事件按天聚合到 `Setting(category='funnel')`（无 schema 变更、写入失败不影响主流程），经营概览新增「升级引导转化」条带展示曝光 → 点击率 → 套餐页 → 发起结算 → 支付完成及各环节转化率。
 - **升级引导闭环**：新增 `GET /api/billing/upgrade-hint`，把额度耗尽 / 接近上限、试用到期 / 即将结束、免费版未付费等信号收敛为单个最高优先级升级建议，并推荐“高于当前档位的最低价套餐”（已是最高档则回落到当前套餐入口）。聊天输入区新增可关闭的升级横幅，用户会期内关闭后不重复打扰，窗口聚焦自动刷新。解析逻辑为纯函数 `resolveUpgradeHint`，支持确定性单测。
 - **经营指标面板**：新增 `GET /api/admin/business-metrics?days=7|30|90`，输出付费转化漏斗（注册 → 试用 → 付费）、窗口收入与退款、ARPU / ARPPU、MRR / ARR、欠费风险 MRR、试用转化率、优惠码兑换率、套餐 MRR 结构与每日收入序列；计费流水页顶部新增「经营概览」面板，支持 7/30/90 天窗口切换。指标计算拆分为纯函数 `computeBusinessMetrics`，便于确定性回放与单测。
 - **优惠码 / 促销折扣**：新增 `GET/POST/PATCH /api/admin/promos` 管理优惠码（百分比或固定金额、可选绑定套餐、次数上限、有效天数、备注、停用/恢复），用户可通过 `POST /api/billing/promo` 校验或兑换，`GET /api/billing/promo` 查看本人兑换记录；用户不可兑换自己创建的优惠码。百分比优惠码在 Stripe Checkout 中通过 `percent_off`、固定金额通过 `amount_off`（CNY）一次性 Coupon 原生生效，支付完成后由 Webhook 按 [用户, 优惠码] 幂等核销使用次数。

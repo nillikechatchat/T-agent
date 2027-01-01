@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, ArrowUpRight, Sparkles, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { trackFunnelEvent } from '@/lib/funnel-client'
 
 interface UpgradeHint {
   id: string
@@ -68,6 +69,11 @@ export function UpgradeHintBanner({ refreshKey }: { refreshKey?: string | number
     return () => window.removeEventListener('focus', onFocus)
   }, [load])
 
+  useEffect(() => {
+    if (!hint || dismissed) return
+    trackFunnelEvent('upgrade_hint_impression', { onceKey: hint.id })
+  }, [hint, dismissed])
+
   if (!hint || dismissed) return null
   const style = STYLE[hint.tone]
 
@@ -84,7 +90,10 @@ export function UpgradeHintBanner({ refreshKey }: { refreshKey?: string | number
         size="sm"
         variant="outline"
         className="h-7 shrink-0 rounded-lg bg-background/70 px-2 text-[10px]"
-        onClick={() => window.location.assign('/?view=plans')}
+        onClick={() => {
+          trackFunnelEvent('upgrade_hint_click', { onceKey: hint.id })
+          window.location.assign('/?view=plans')
+        }}
       >
         {hint.cta}
         <ArrowUpRight className="ml-0.5 h-3 w-3" />

@@ -9,6 +9,7 @@ import {
   recordStripePaymentFailure,
 } from '@/lib/payments'
 import { applyPromoUsage } from '@/lib/promo-codes'
+import { recordFunnelEvent } from '@/lib/funnel-events'
 import { getBillingPlans } from '@/lib/billing'
 import { createNamedLogger } from '@/lib/logger'
 
@@ -136,6 +137,7 @@ export async function POST(req: NextRequest) {
             paymentIntentId: objectId(session.payment_intent),
           })
           await clearBillingAlerts(userId, session.subscription || undefined)
+          void recordFunnelEvent('checkout_completed').catch(() => {})
           const promoCode = session.metadata?.promoCode
           if (promoCode) {
             try {

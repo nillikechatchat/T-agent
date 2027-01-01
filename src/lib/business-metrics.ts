@@ -11,6 +11,7 @@ import {
   type PaymentRecord,
   type SubscriptionRecord,
 } from '@/lib/payments'
+import { listFunnelEvents, summarizeFunnel, type FunnelDayEvent, type FunnelSummary } from '@/lib/funnel-events'
 
 export interface UserRecordLite {
   id: string
@@ -29,6 +30,7 @@ export interface BusinessMetricsInput {
   payments: PaymentRecord[]
   promoCodes: Array<{ code: string; usedCount: number; maxUses: number; disabled?: boolean }>
   promoRedemptions: PromoRedemptionLite[]
+  funnelEvents: FunnelDayEvent[]
   trialStartedCount: number
   plans: BillingPlan[]
   now: Date
@@ -71,6 +73,7 @@ export interface BusinessMetrics {
     redemptions: number
     redemptionRate: number
   }
+  funnel: FunnelSummary
   planBreakdown: Array<{
     planId: string
     name: string
@@ -200,6 +203,7 @@ export function computeBusinessMetrics(input: BusinessMetricsInput): BusinessMet
       redemptions: promoRedemptions,
       redemptionRate: totalMaxUses > 0 ? round4(promoRedemptions / totalMaxUses) : 0,
     },
+    funnel: summarizeFunnel(input.funnelEvents),
     planBreakdown: Array.from(planMrr.entries())
       .map(([planId, entry]) => ({
         planId,
@@ -220,7 +224,7 @@ export async function getBusinessMetrics(
   const now = options.now ?? new Date()
   const windowDays = Math.min(365, Math.max(1, Math.trunc(options.windowDays ?? 30)))
 
-  const [users, subscriptions, payments, promoRows, redemptionRows, trialRows] = await Promise.all([
+  const [users, subscriptions, payments, promoRows, redemptionRows, trialRows, funnelEvents] = await Promise.all([
     db.user.findMany({ select: { id: true, createdAt: true } }),
     listSubscriptionRecords(),
     listPaymentRecords(2000),
@@ -233,6 +237,7 @@ export async function getBusinessMetrics(
     db.setting.findMany({
       where: { key: { startsWith: 'trial:used:' }, category: 'trial' },
     }),
+    listFunnelEvents({ days: windowDays, now }).catch(() => [] as FunnelDayEvent[]),
   ])
 
   const promoCodes = promoRows.flatMap((row) => {
@@ -275,6 +280,7 @@ export async function getBusinessMetrics(
     payments,
     promoCodes,
     promoRedemptions,
+    funnelEvents: Array.isArray(funnelEvents) ? funnelEvents : [],
     trialStartedCount: Array.isArray(trialRows) ? trialRows.length : 0,
     plans: getBillingPlans(),
     now,
