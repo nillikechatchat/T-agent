@@ -40,8 +40,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const body = await req.json()
     const { status, result } = body
 
-    if (!['idle', 'running', 'paused', 'aborted', 'completed', 'failed'].includes(status)) {
+    if (typeof status !== 'string' || !['idle', 'running', 'paused', 'aborted', 'completed', 'failed'].includes(status)) {
       return NextResponse.json({ error: 'status 必填' }, { status: 400 })
+    }
+    if (result !== undefined && typeof result !== 'string') {
+      return NextResponse.json({ error: 'result 必须是字符串' }, { status: 400 })
+    }
+    // 终态不允许被手动改回运行态，避免绕过中止/完成语义重复执行任务
+    if (['aborted', 'completed'].includes(existing.status) && ['idle', 'running', 'paused'].includes(status)) {
+      return NextResponse.json({ error: '已结束的任务循环不能重新激活，请使用后续追问' }, { status: 409 })
     }
 
     await updateTaskLoopStatus(id, status as TaskLoopStatus, result ? String(result) : undefined)
