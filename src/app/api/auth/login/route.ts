@@ -18,22 +18,25 @@ import {
   getLoginLockout,
   recordLoginFailure,
 } from '@/lib/login-lockout'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(req: NextRequest) {
   await ensureDefaultAdmin()
-  let body: { username?: string; password?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-  }
+  const parsed = await readJsonBody<{ username?: unknown; password?: unknown }>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const { username, password } = body
 
-  if (!username || !password) {
+  if (typeof username !== 'string' || typeof password !== 'string' ||
+      !username.trim() || !password) {
     return NextResponse.json({ error: '用户名和密码必填' }, { status: 400 })
   }
+  if (username.length > 32 || password.length > 512) {
+    return NextResponse.json({ error: '用户名或密码无效' }, { status: 400 })
+  }
+  const trimmedUsername = username.trim()
 
   // 限流检查：默认不信任 X-Forwarded-For（可被客户端伪造以绕过限流）
   // 部署在可信反向代理之后时，设置 TRUST_PROXY=true 再采信代理头
@@ -43,22 +46,22 @@ export async function POST(req: NextRequest) {
   if (!rateCheck.allowed) {
     await recordAudit({
       action: 'auth.login.rate_limited',
-      resource: `user:${username}`,
-      details: { username },
+      resource: `user:${trimmedUsername}`,
+      details: { username: trimmedUsername },
       ipAddress: clientIP,
       userAgent,
     })
     return NextResponse.json({ error: '登录尝试过多，请 15 分钟后再试' }, { status: 429 })
   }
 
-  const lockoutKey = `account:${username.toLowerCase()}`
+  const lockoutKey = `account:${trimmedUsername.toLowerCase()}`
   const lockout = getLoginLockout(lockoutKey)
   if (lockout.locked) {
     const retryAfterSec = Math.ceil(lockout.retryAfterMs / 1000)
     await recordAudit({
       action: 'auth.login.locked',
-      resource: `user:${username}`,
-      details: { username, failures: lockout.failures },
+      resource: `user:${trimmedUsername}`,
+      details: { username: trimmedUsername, failures: lockout.failures },
       ipAddress: clientIP,
       userAgent,
     })
@@ -68,7 +71,7 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  const user = await db.user.findUnique({ where: { username } })
+  const user = await db.user.findUnique({ where: { username: trimmedUsername } })
   // 用户不存在时也执行一次哈希比对，避免通过响应耗时枚举用户名
   const passwordOk = user
     ? await verifyPassword(password, user.passwordHash)
@@ -80,8 +83,8 @@ export async function POST(req: NextRequest) {
       const retryAfterSec = Math.ceil(failure.retryAfterMs / 1000)
       await recordAudit({
         action: 'auth.login.locked',
-        resource: `user:${username}`,
-        details: { username, failures: failure.failures },
+        resource: `user:${trimmedUsername}`,
+        details: { username: trimmedUsername, failures: failure.failures },
         ipAddress: clientIP,
         userAgent,
       })
@@ -92,8 +95,8 @@ export async function POST(req: NextRequest) {
     }
     await recordAudit({
       action: 'auth.login.failed',
-      resource: `user:${username}`,
-      details: { username, reason: user ? 'bad_password' : 'unknown_user' },
+      resource: `user:${trimmedUsername}`,
+      details: { username: trimmedUsername, reason: user ? 'bad_password' : 'unknown_user' },
       ipAddress: clientIP,
       userAgent,
     })

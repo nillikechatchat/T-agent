@@ -7,6 +7,7 @@ import { resolveClientIp } from '@/lib/client-ip'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { consumeInviteCode } from '@/lib/invites'
 import { validatePasswordStrength } from '@/lib/password-policy'
+import { validateUsername } from '@/lib/username'
 import { rateLimit } from '@/lib/rate-limit'
 import { readJsonBody } from '@/lib/json-body'
 import { getDefaultBillingPlan, setUserPlan } from '@/lib/billing'
@@ -39,20 +40,19 @@ export async function POST(req: NextRequest) {
   if (!parsed.ok) return parsed.response
   const { username, password, email, inviteCode } = parsed.body
 
-  if (!username || typeof username !== 'string' || !username.trim()) {
-    return NextResponse.json({ error: '用户名必填' }, { status: 400 })
-  }
   if (!password || typeof password !== 'string') {
     return NextResponse.json({ error: '密码必填' }, { status: 400 })
   }
-  const trimmedUsername = username.trim()
-  if (trimmedUsername.length < 2 || trimmedUsername.length > 32) {
-    return NextResponse.json({ error: '用户名长度需在 2-32 之间' }, { status: 400 })
-  }
+  const usernameResult = validateUsername(username)
+  if (!usernameResult.ok) return NextResponse.json({ error: usernameResult.error }, { status: 400 })
+  const trimmedUsername = usernameResult.value!
   const strengthError = validatePasswordStrength(password, trimmedUsername)
   if (strengthError) return NextResponse.json({ error: strengthError }, { status: 400 })
 
   const finalEmail = (email || '').trim()
+  if (finalEmail.length > 254) {
+    return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 })
+  }
   if (finalEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(finalEmail)) {
     return NextResponse.json({ error: '邮箱格式不正确' }, { status: 400 })
   }
