@@ -314,8 +314,10 @@ let lastDailyPlanAttemptAt = 0
 let lastConnectorHistoryPruneAt = 0
 let lastUploadCleanupAt = 0
 let lastCheckpointCleanupAt = 0
+let lastSubscriptionExpireAt = 0
 const UPLOAD_CLEANUP_INTERVAL_MS = 60 * 60_000
 const CHECKPOINT_CLEANUP_INTERVAL_MS = 6 * 60 * 60_000
+const SUBSCRIPTION_EXPIRE_INTERVAL_MS = 60 * 60_000
 let lastPushRetryAt = 0
 const FLYWHEEL_INTERVAL_MS = 5 * 60_000
 const GOAL_REVIEW_INTERVAL_MS = 60_000
@@ -472,6 +474,16 @@ async function tick() {
         await cleanupAllStaleCheckpoints()
       } catch (error) {
         logger.warn('记忆检查点清理失败', { error: (error as Error).message })
+      }
+    }
+    if (now.getTime() - lastSubscriptionExpireAt >= SUBSCRIPTION_EXPIRE_INTERVAL_MS) {
+      lastSubscriptionExpireAt = now.getTime()
+      try {
+        const { expireOverdueSubscriptions } = await import('@/lib/payments')
+        const count = await expireOverdueSubscriptions(now)
+        if (count > 0) logger.info('订阅到期巡检完成', { expired: count })
+      } catch (error) {
+        logger.warn('订阅到期巡检失败', { error: (error as Error).message })
       }
     }
     if (now.getTime() - lastInboxRulesAt >= 5 * 60_000) {

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   settingFindUnique: vi.fn(),
   settingUpsert: vi.fn(),
+  settingFindMany: vi.fn(),
   setUserPlan: vi.fn(),
 }))
 
@@ -11,6 +12,7 @@ vi.mock('@/lib/db', () => ({
     setting: {
       findUnique: mocks.settingFindUnique,
       upsert: mocks.settingUpsert,
+      findMany: mocks.settingFindMany,
     },
   },
 }))
@@ -22,6 +24,7 @@ vi.mock('@/lib/billing', async (importOriginal) => {
 
 import {
   applySubscriptionStatus,
+  expireOverdueSubscriptions,
   findPlanByStripePrice,
   getSubscription,
   isPaymentsEnabled,
@@ -108,6 +111,57 @@ describe('payments helpers', () => {
   it('active 但套餐不存在时跳过', async () => {
     const result = await applySubscriptionStatus({ userId: 'u1', planId: 'ghost', status: 'active' })
     expect(result).toBeNull()
+    expect(mocks.setUserPlan).not.toHaveBeenCalled()
+  })
+
+  it('订阅到期超过宽限期后回退默认套餐', async () => {
+    mocks.settingFindMany.mockResolvedValue([
+      {
+        key: 'subscription:u1',
+        value: JSON.stringify({
+          userId: 'u1',
+          planId: 'pro',
+          stripeCustomerId: 'cus_1',
+          stripeSubscriptionId: 'sub_1',
+          status: 'active',
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        }),
+      },
+    ])
+    mocks.settingUpsert.mockResolvedValue({})
+    const count = await expireOverdueSubscriptions(new Date('2027-01-10T00:00:00.000Z'), 3)
+    expect(count).toBe(1)
+    expect(mocks.setUserPlan).toHaveBeenCalledWith('u1', 'free')
+    expect(mocks.settingUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { key: 'subscription:u1' },
+      update: { value: expect.stringContaining('"status":"expired"') },
+    }))
+  })
+
+  it('宽限期内或已取消的订阅不改动', async () => {
+    mocks.settingFindMany.mockResolvedValue([
+      {
+        key: 'subscription:u2',
+        value: JSON.stringify({
+          userId: 'u2',
+          planId: 'pro',
+          status: 'active',
+          currentPeriodEnd: '2027-01-09T00:00:00.000Z',
+        }),
+      },
+      {
+        key: 'subscription:u3',
+        value: JSON.stringify({
+          userId: 'u3',
+          planId: 'pro',
+          status: 'canceled',
+          currentPeriodEnd: '2026-01-01T00:00:00.000Z',
+        }),
+      },
+    ])
+    const count = await expireOverdueSubscriptions(new Date('2027-01-10T00:00:00.000Z'), 3)
+    expect(count).toBe(0)
     expect(mocks.setUserPlan).not.toHaveBeenCalled()
   })
 })

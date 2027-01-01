@@ -115,3 +115,41 @@ export async function applySubscriptionStatus(options: {
   })
   return { planId: targetPlanId, active }
 }
+
+/**
+ * 订阅到期巡检：status=active/trialing 但 currentPeriodEnd 已过期超过宽限期，
+ * 则回退默认套餐并标记为 expired。返回被处理的用户数。
+ */
+export async function expireOverdueSubscriptions(
+  now: Date = new Date(),
+  graceDays: number = Number(process.env.SUBSCRIPTION_GRACE_DAYS || 3)
+): Promise<number> {
+  const graceMs = Math.max(0, graceDays) * 24 * 60 * 60 * 1000
+  const rows = await db.setting.findMany({
+    where: { category: 'subscription', key: { startsWith: SUBSCRIPTION_KEY_PREFIX } },
+  })
+  let expired = 0
+  for (const row of rows) {
+    let record: SubscriptionRecord
+    try {
+      record = JSON.parse(row.value) as SubscriptionRecord
+    } catch {
+      continue
+    }
+    if (!record?.userId || !record.currentPeriodEnd) continue
+    if (record.status !== 'active' && record.status !== 'trialing') continue
+    const end = new Date(record.currentPeriodEnd).getTime()
+    if (!Number.isFinite(end) || now.getTime() <= end + graceMs) continue
+    const defaultPlanId = process.env.BILLING_DEFAULT_PLAN || getBillingPlans()[0]?.id || ''
+    if (defaultPlanId) await setUserPlan(record.userId, defaultPlanId)
+    await saveSubscription({
+      ...record,
+      planId: defaultPlanId,
+      status: 'expired',
+      updatedAt: new Date().toISOString(),
+    })
+    expired += 1
+    logger.warn('订阅已过期，回退默认套餐', { userId: record.userId, planId: record.planId })
+  }
+  return expired
+}
