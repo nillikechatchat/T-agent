@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CreditCard,
   Download,
+  FileDown,
   RefreshCw,
   RotateCcw,
   Search,
@@ -470,6 +471,21 @@ export function BillingView() {
                         </TableCell>
                         <TableCell className="pr-4 text-right">
                           <div className="flex justify-end gap-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-[10px]"
+                              asChild
+                            >
+                              <a
+                                href={`/api/admin/payments/${encodeURIComponent(payment.id)}/receipt`}
+                                download
+                                title="下载单笔订单收据"
+                              >
+                                <FileDown className="h-3 w-3" />
+                                收据
+                              </a>
+                            </Button>
                             {payment.status === 'paid' && (
                               <>
                                 <Button
@@ -541,6 +557,20 @@ export function BillingView() {
                       <span className="text-right">{formatDate(payment.createdAt)}</span>
                     </div>
                     <div className="flex justify-end gap-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[10px]"
+                        asChild
+                      >
+                        <a
+                          href={`/api/admin/payments/${encodeURIComponent(payment.id)}/receipt`}
+                          download
+                        >
+                          <FileDown className="h-3 w-3" />
+                          收据
+                        </a>
+                      </Button>
                       {payment.status === 'paid' ? (
                         <>
                           <Button

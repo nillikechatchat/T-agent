@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { Ban, Download, RefreshCw, RotateCcw, Wallet } from 'lucide-react'
+import { Receipt } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -509,6 +510,13 @@ export function BillingSection() {
                         <div className="text-muted-foreground">
                           {payment.status === 'paid' ? '已支付' : payment.status === 'refunded' ? '已退款' : payment.status === 'closed' ? '已关闭' : payment.status}
                           {' · '}{new Date(payment.createdAt).toLocaleDateString()}
+                        </div>
+                        <div className="mt-1">
+                          <Button size="sm" variant="ghost" className="h-6 px-1.5 text-[10px]" asChild>
+                            <a href={`/api/billing/payments/${encodeURIComponent(payment.id)}/receipt`} download>
+                              <Receipt className="h-3 w-3" /> 收据
+                            </a>
+                          </Button>
                         </div>
                       </div>
                     </div>

@@ -380,6 +380,26 @@ export function paymentRecordsToCsv(records: PaymentRecord[]): string {
   return `\uFEFF${lines.join('\n')}`
 }
 
+function csvCell(value: unknown): string {
+  const text = String(value ?? '')
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+/** 生成单笔订单收据 CSV（仅包含该笔订单的合规字段，供客户对账与报销） */
+export function paymentReceiptToCsv(record: PaymentRecord): string {
+  const fields: Array<[string, unknown]> = [
+    ['receipt_no', record.tradeNo],
+    ['order_id', record.id],
+    ['transaction_time', record.createdAt],
+    ['provider', record.provider],
+    ['plan_id', record.planId],
+    ['amount_cny', Number(record.amount || 0).toFixed(2)],
+    ['status', record.status],
+    ['note', record.note || ''],
+  ]
+  return `\uFEFF${fields.map(([key, value]) => [key, csvCell(value)].join(',')).join('\n')}`
+}
+
 export type PaymentRecordStatus = 'paid' | 'refunded' | 'closed'
 
 /** 人工对账：更新本地支付流水状态（不调用支付渠道退款接口） */
