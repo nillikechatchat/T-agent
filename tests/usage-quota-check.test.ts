@@ -99,4 +99,19 @@ describe('checkUsageQuota', () => {
     expect(result.status.planId).toBe('free')
     expect(result.status.tokensLimit).toBe(1000)
   })
+
+  it('月度 token 上限生效', async () => {
+    mocks.agentRunAggregate
+      .mockResolvedValueOnce({ _sum: { inputTokens: 10, outputTokens: 10, cost: 0 } })
+      .mockResolvedValueOnce({ _sum: { inputTokens: 5000, outputTokens: 5000 } })
+    const result = await checkUsageQuota('u1', 'user', NOW, {
+      BILLING_PLANS: JSON.stringify([
+        { id: 'pro', name: '专业版', dailyTokenLimit: 0, dailyCostLimit: 0, monthlyTokenLimit: 10000 },
+      ]),
+    } as unknown as NodeJS.ProcessEnv)
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.message).toContain('本月 token 用量已达上限')
+    expect(result.status.monthlyTokensUsed).toBe(10000)
+    expect(result.status.monthlyTokenLimit).toBe(10000)
+  })
 })

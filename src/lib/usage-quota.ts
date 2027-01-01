@@ -31,6 +31,8 @@ export interface UsageQuotaStatus {
   resetAt: string
   planId?: string | null
   planName?: string | null
+  monthlyTokensUsed?: number
+  monthlyTokenLimit?: number
 }
 
 export type UsageQuotaCheck =
@@ -77,6 +79,15 @@ function emptyStatus(config: UsageQuotaConfig, unlimited: boolean, resetAt: Date
   }
 }
 
+function monthWindow(now: Date, tzOffsetMinutes: number): { start: Date; end: Date } {
+  const offsetMs = tzOffsetMinutes * 60_000
+  const local = new Date(now.getTime() + offsetMs)
+  const startLocal = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1)
+  const start = new Date(startLocal - offsetMs)
+  const nextMonthLocal = Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 1)
+  return { start, end: new Date(nextMonthLocal - offsetMs) }
+}
+
 /**
  * 查询用户当日用量并判断是否超限。
  * 未配置任何上限时直接返回 enabled=false，不产生数据库查询。
@@ -91,13 +102,15 @@ export async function checkUsageQuota(
   const config = resolveQuotaConfigForPlan(plan, env)
   const { start, end } = getQuotaWindow(now, config.tzOffsetMinutes)
 
-  if (config.dailyTokenLimit <= 0 && config.dailyCostLimit <= 0) {
+  const monthlyLimit = plan?.monthlyTokenLimit ?? 0
+  if (config.dailyTokenLimit <= 0 && config.dailyCostLimit <= 0 && monthlyLimit <= 0) {
     return {
       ok: true,
       status: {
         ...emptyStatus(config, true, end),
         planId: plan?.id ?? null,
         planName: plan?.name ?? null,
+        monthlyTokenLimit: monthlyLimit,
       },
     }
   }
@@ -108,6 +121,7 @@ export async function checkUsageQuota(
         ...emptyStatus(config, true, end),
         planId: plan?.id ?? null,
         planName: plan?.name ?? null,
+        monthlyTokenLimit: monthlyLimit,
       },
     }
   }
@@ -122,6 +136,19 @@ export async function checkUsageQuota(
   const tokensUsed = (agg._sum?.inputTokens ?? 0) + (agg._sum?.outputTokens ?? 0)
   const costUsed = agg._sum?.cost ?? 0
 
+  let monthlyTokensUsed: number | undefined
+  if (monthlyLimit > 0) {
+    const { start: monthStart, end: monthEnd } = monthWindow(now, config.tzOffsetMinutes)
+    const monthAgg = await db.agentRun.aggregate({
+      where: {
+        createdAt: { gte: monthStart, lt: monthEnd },
+        agent: { createdBy: userId },
+      },
+      _sum: { inputTokens: true, outputTokens: true },
+    })
+    monthlyTokensUsed = (monthAgg._sum?.inputTokens ?? 0) + (monthAgg._sum?.outputTokens ?? 0)
+  }
+
   const status: UsageQuotaStatus = {
     enabled: true,
     unlimited: false,
@@ -132,8 +159,17 @@ export async function checkUsageQuota(
     resetAt: end.toISOString(),
     planId: plan?.id ?? null,
     planName: plan?.name ?? null,
+    monthlyTokensUsed,
+    monthlyTokenLimit: monthlyLimit,
   }
 
+  if (monthlyLimit > 0 && (monthlyTokensUsed ?? 0) >= monthlyLimit) {
+    return {
+      ok: false,
+      status,
+      message: `本月 token 用量已达上限（${monthlyTokensUsed}/${monthlyLimit}）`,
+    }
+  }
   if (config.dailyTokenLimit > 0 && tokensUsed >= config.dailyTokenLimit) {
     return {
       ok: false,
