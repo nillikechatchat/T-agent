@@ -16,9 +16,13 @@ export async function POST(req: NextRequest) {
   const parsed = await readJsonBody<{ planId?: string }>(req)
   if (!parsed.ok) return parsed.response
   const { planId } = parsed.body
-  if (!planId) return NextResponse.json({ error: 'planId 必填' }, { status: 400 })
-  if (!getBillingPlans().some((plan) => plan.id === planId)) {
+  if (!planId || typeof planId !== 'string') return NextResponse.json({ error: 'planId 必填' }, { status: 400 })
+  const plan = getBillingPlans().find((item) => item.id === planId)
+  if (!plan) {
     return NextResponse.json({ error: `未知套餐: ${planId}` }, { status: 400 })
+  }
+  if ((plan.trialDays ?? 0) <= 0) {
+    return NextResponse.json({ error: '该套餐不支持试用' }, { status: 400 })
   }
 
   const result = await startPlanTrial(session.userId, planId)

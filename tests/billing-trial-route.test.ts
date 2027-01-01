@@ -63,4 +63,15 @@ describe('POST /api/billing/trial', () => {
     expect(res.status).toBe(400)
     expect(mocks.startPlanTrial).not.toHaveBeenCalled()
   })
+
+  it('不支持试用的套餐返回 400', async () => {
+    process.env.BILLING_PLANS = JSON.stringify([
+      { id: 'pro', name: '专业版', trialDays: 7 },
+      { id: 'teams', name: '团队版', priceCny: 299 },
+    ]) as unknown as string
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { planId: 'teams' } })
+    const res = await POST(postRequest())
+    expect(res.status).toBe(400)
+    expect(mocks.startPlanTrial).not.toHaveBeenCalled()
+  })
 })
