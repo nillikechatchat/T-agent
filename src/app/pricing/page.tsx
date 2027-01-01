@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { getBillingPlans, getDefaultBillingPlan } from '@/lib/billing'
 import { formatTokenQuota, toPublicPlans } from '@/lib/public-pricing'
+import { getRegistrationCtaLabel, getRegistrationPolicy } from '@/lib/registration-policy'
 import { PLATFORM_VERSION } from '@/lib/version'
 import { cn } from '@/lib/utils'
 
@@ -77,7 +78,8 @@ export default async function PricingPage({
   const defaultPlan = getDefaultBillingPlan()
   const plansConfigured = plans.length > 0
   const publicPlans = toPublicPlans(plans, { defaultPlanId: defaultPlan?.id ?? null })
-  const registrationEnabled = process.env.ALLOW_SELF_REGISTRATION === 'true'
+  const registration = getRegistrationPolicy()
+  const registrationEnabled = registration.enabled
   const params = (await searchParams) ?? {}
   const nextTarget = safeNextTarget(params.from)
   const loginParams = new URLSearchParams()
@@ -88,7 +90,7 @@ export default async function PricingPage({
   const plainLoginHref = nextTarget
     ? `/login?next=${encodeURIComponent(nextTarget)}`
     : '/login'
-  const ctaLabel = registrationEnabled ? '免费开始使用' : '登录使用'
+  const ctaLabel = getRegistrationCtaLabel(registration)
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-background via-background to-emerald-500/5">

@@ -9,9 +9,9 @@ const source = readFileSync(
 
 describe('welcome page public CTA', () => {
   it('reads the registration switch before offering account creation', () => {
-    expect(source).toContain("process.env.ALLOW_SELF_REGISTRATION === 'true'")
+    expect(source).toContain('getRegistrationPolicy()')
     expect(source).toContain('const primaryCtaHref = registrationEnabled ? registerHref : loginHref')
-    expect(source).toContain("const primaryCtaLabel = registrationEnabled ? '免费开始' : '登录使用'")
+    expect(source).toContain('getRegistrationCtaLabel(registration)')
   })
 
   it('guards register-only links with the registration switch', () => {

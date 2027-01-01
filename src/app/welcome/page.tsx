@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { getBillingPlans } from '@/lib/billing'
 import { toPublicPlans } from '@/lib/public-pricing'
+import { getRegistrationCtaLabel, getRegistrationPolicy } from '@/lib/registration-policy'
 import { PLATFORM_VERSION } from '@/lib/version'
 import { cn } from '@/lib/utils'
 
@@ -128,7 +129,8 @@ async function WelcomeContent({
 }) {
   const params = (await searchParams) ?? {}
   const from = safeFrom(params.from)
-  const registrationEnabled = process.env.ALLOW_SELF_REGISTRATION === 'true'
+  const registration = getRegistrationPolicy()
+  const registrationEnabled = registration.enabled
   const loginQuery = new URLSearchParams()
   if (from) loginQuery.set('next', from)
   const loginHref = loginQuery.toString() ? `/login?${loginQuery.toString()}` : '/login'
@@ -136,7 +138,9 @@ async function WelcomeContent({
   registerQuery.set('mode', 'register')
   const registerHref = `/login?${registerQuery.toString()}`
   const primaryCtaHref = registrationEnabled ? registerHref : loginHref
-  const primaryCtaLabel = registrationEnabled ? '免费开始' : '登录使用'
+  const primaryCtaLabel = registration.requiresInvite && registrationEnabled
+    ? '使用邀请码开始'
+    : getRegistrationCtaLabel(registration)
   const pricingHref = from ? `/pricing?from=${encodeURIComponent(from)}` : '/pricing'
 
   const plans = toPublicPlans(getBillingPlans())
@@ -207,7 +211,7 @@ async function WelcomeContent({
                   href={primaryCtaHref}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-5 py-2.5 text-sm font-medium text-white shadow-lg shadow-emerald-500/20 transition-opacity hover:opacity-90"
                 >
-                  {registrationEnabled ? '免费开始使用' : '登录使用'}
+                  {getRegistrationCtaLabel(registration)}
                   <ArrowRight className="h-4 w-4" />
                 </Link>
                 <Link

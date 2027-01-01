@@ -11,24 +11,18 @@ import { rateLimit } from '@/lib/rate-limit'
 import { readJsonBody } from '@/lib/json-body'
 import { getDefaultBillingPlan, setUserPlan } from '@/lib/billing'
 import { getStarterPreviewPlan } from '@/lib/public-pricing'
+import { getRegistrationPolicy } from '@/lib/registration-policy'
 
 export const dynamic = 'force-dynamic'
 
-function isSelfRegistrationEnabled(): boolean {
-  return process.env.ALLOW_SELF_REGISTRATION === 'true'
-}
-
 // GET /api/auth/register — 是否开放自助注册
 export async function GET() {
-  return NextResponse.json({
-    enabled: isSelfRegistrationEnabled(),
-    requiresInvite: process.env.REGISTRATION_REQUIRE_INVITE !== 'false',
-  })
+  return NextResponse.json(getRegistrationPolicy())
 }
 
 // POST /api/auth/register — 自助注册（默认需邀请码；开启 ALLOW_SELF_REGISTRATION 才可用）
 export async function POST(req: NextRequest) {
-  if (!isSelfRegistrationEnabled()) {
+  if (!getRegistrationPolicy().enabled) {
     return NextResponse.json({ error: '当前未开放自助注册，请联系管理员' }, { status: 403 })
   }
 
@@ -66,7 +60,7 @@ export async function POST(req: NextRequest) {
   const existing = await db.user.findUnique({ where: { username: trimmedUsername } })
   if (existing) return NextResponse.json({ error: '用户名已存在' }, { status: 409 })
 
-  const requiresInvite = process.env.REGISTRATION_REQUIRE_INVITE !== 'false'
+  const requiresInvite = getRegistrationPolicy().requiresInvite
   if (requiresInvite) {
     if (!inviteCode || typeof inviteCode !== 'string') {
       return NextResponse.json({ error: '需要邀请码才能注册' }, { status: 400 })
