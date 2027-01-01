@@ -299,8 +299,15 @@ export interface PaymentRecord {
   note?: string
 }
 
-async function fetchPaymentRecords(limit: number, userId?: string): Promise<PaymentRecord[]> {
-  const take = userId
+export interface PaymentRecordFilter {
+  userId?: string
+  status?: string
+  provider?: string
+}
+
+async function fetchPaymentRecords(limit: number, filter: PaymentRecordFilter = {}): Promise<PaymentRecord[]> {
+  const hasFilter = Boolean(filter.userId || filter.status || filter.provider)
+  const take = hasFilter
     ? Math.min(2000, Math.max(200, Math.trunc(limit) * 20))
     : Math.min(200, Math.max(1, Math.trunc(limit)))
   const rows = await db.setting.findMany({
@@ -314,7 +321,9 @@ async function fetchPaymentRecords(limit: number, userId?: string): Promise<Paym
     try {
       const parsed = JSON.parse(row.value) as Partial<PaymentRecord>
       if (!parsed || !parsed.tradeNo || !parsed.userId) continue
-      if (userId && parsed.userId !== userId) continue
+      if (filter.userId && parsed.userId !== filter.userId) continue
+      if (filter.status && (parsed.status || 'paid') !== filter.status) continue
+      if (filter.provider && (parsed.provider || '') !== filter.provider) continue
       records.push({
         id: parsed.id || row.key,
         provider: parsed.provider || (row.key.startsWith('alipay:') ? 'alipay' : 'stripe'),
@@ -336,13 +345,16 @@ async function fetchPaymentRecords(limit: number, userId?: string): Promise<Paym
 }
 
 /** 管理员查询全站支付流水（按时间倒序） */
-export async function listPaymentRecords(limit = 50): Promise<PaymentRecord[]> {
-  return fetchPaymentRecords(limit)
+export async function listPaymentRecords(
+  limit = 50,
+  filter: PaymentRecordFilter = {}
+): Promise<PaymentRecord[]> {
+  return fetchPaymentRecords(limit, filter)
 }
 
 /** 用户查询自己的支付流水（按时间倒序） */
 export async function listUserPaymentRecords(userId: string, limit = 50): Promise<PaymentRecord[]> {
-  return fetchPaymentRecords(limit, userId)
+  return fetchPaymentRecords(limit, { userId })
 }
 
 /** 支付流水 CSV（供用户对账 / 财务导出） */

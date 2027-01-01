@@ -4,6 +4,7 @@ import { NextRequest } from 'next/server'
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   listPaymentRecords: vi.fn(),
+  paymentRecordsToCsv: vi.fn(),
   updatePaymentRecordStatus: vi.fn(),
   readJsonBody: vi.fn(),
   recordAudit: vi.fn(),
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
 vi.mock('@/lib/payments', () => ({
   listPaymentRecords: mocks.listPaymentRecords,
+  paymentRecordsToCsv: mocks.paymentRecordsToCsv,
   updatePaymentRecordStatus: mocks.updatePaymentRecordStatus,
 }))
 vi.mock('@/lib/json-body', () => ({ readJsonBody: mocks.readJsonBody }))
@@ -19,6 +21,7 @@ vi.mock('@/lib/protocol-stack/audit-log', () => ({ recordAudit: mocks.recordAudi
 vi.mock('@/lib/client-ip', () => ({ resolveClientIp: () => '127.0.0.1' }))
 
 import { GET, PATCH } from '@/app/api/admin/payments/route'
+import { GET as EXPORT } from '@/app/api/admin/payments/export/route'
 
 function patchRequest() {
   return new NextRequest('http://localhost/api/admin/payments', {
@@ -38,6 +41,7 @@ describe('admin payments route', () => {
     mocks.updatePaymentRecordStatus.mockResolvedValue(null)
     mocks.readJsonBody.mockResolvedValue({ ok: true, body: {} })
     mocks.recordAudit.mockResolvedValue(undefined)
+    mocks.paymentRecordsToCsv.mockReturnValue('\uFEFFheader\nrow')
   })
 
   it('普通用户返回 403', async () => {
@@ -50,10 +54,18 @@ describe('admin payments route', () => {
   it('管理员只统计已支付金额并透传 limit', async () => {
     const res = await GET(new NextRequest('http://localhost/api/admin/payments?limit=20'))
     expect(res.status).toBe(200)
-    expect(mocks.listPaymentRecords).toHaveBeenCalledWith(20)
+    expect(mocks.listPaymentRecords).toHaveBeenCalledWith(20, { userId: undefined, status: undefined, provider: undefined })
     const data = await res.json()
     expect(data.summary).toEqual({ count: 2, totalAmount: 39 })
     expect(data.payments).toHaveLength(2)
+  })
+
+  it('管理员按条件导出流水 CSV', async () => {
+    const res = await EXPORT(new NextRequest('http://localhost/api/admin/payments/export?status=paid&provider=alipay&userId=u1'))
+    expect(res.status).toBe(200)
+    expect(mocks.listPaymentRecords).toHaveBeenCalledWith(1000, { userId: 'u1', status: 'paid', provider: 'alipay' })
+    expect(res.headers.get('Content-Disposition')).toContain('t-agent-admin-payments-')
+    expect(await res.text()).toContain('header')
   })
 
   it('PATCH 校验状态并写审计', async () => {

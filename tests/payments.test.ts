@@ -34,6 +34,7 @@ import {
   isAlipayEnabled,
   isPlanPurchasable,
   listSubscriptionReminders,
+  listPaymentRecords,
   listUserPaymentRecords,
   paymentRecordsToCsv,
   reactivateSubscription,
@@ -438,6 +439,9 @@ describe('payments helpers', () => {
     const records = await listUserPaymentRecords('u1', 10)
     expect(records).toHaveLength(1)
     expect(records[0].tradeNo).toBe('1')
+    const filtered = await listPaymentRecords(10, { status: 'paid', provider: 'stripe' })
+    expect(filtered).toHaveLength(1)
+    expect(filtered[0].userId).toBe('u1')
     const csv = paymentRecordsToCsv(records)
     expect(csv.startsWith('\uFEFF')).toBe(true)
     expect(csv).toContain('"a,b"')

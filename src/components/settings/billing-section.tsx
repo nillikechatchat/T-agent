@@ -519,7 +519,14 @@ export function BillingSection() {
 
             {isAdmin && payments.length > 0 && (
               <div className="space-y-2">
-                <div className="text-xs font-medium">最近支付流水</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-medium">最近支付流水</div>
+                  <Button size="sm" variant="outline" asChild>
+                    <a href="/api/admin/payments/export" download>
+                      <Download className="h-3.5 w-3.5" /> 导出全站流水
+                    </a>
+                  </Button>
+                </div>
                 <div className="overflow-hidden rounded-lg border border-border/60">
                   {payments.map((payment, index) => (
                     <div

@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **管理员流水筛选与导出**：`GET /api/admin/payments` 支持 `userId` / `status` / `provider` 筛选；新增 `GET /api/admin/payments/export` 导出全站流水 CSV（同样支持筛选），设置页管理员流水区提供导出按钮。
 - **恢复自动续费**：新增 `POST /api/billing/reactivate`，周期末取消后、订阅尚未结束时用户可恢复续费；Stripe 同步 `cancel_at_period_end=false`，本地清除取消标记并写审计 `billing.subscription_reactivated`，设置页显示「恢复续费」按钮。
 - **用户支付订单**：新增 `GET /api/billing/payments`（仅返回当前用户订单与已支付总额）与 `GET /api/billing/payments/export`（CSV 对账，含 BOM 兼容 Excel）；设置页所有用户可查看「我的支付订单」并导出。
 - **周期末取消订阅**：新增 `POST /api/billing/cancel`，用户可自助关闭自动续费；Stripe 订阅同步调用 `cancel_at_period_end`，本地渠道写入 `cancelAtPeriodEnd` / `canceledAt` 并保留当前周期权益。Stripe Webhook 同步取消标记，操作写审计 `billing.subscription_canceled`，设置页显示「周期末取消」按钮与状态。
