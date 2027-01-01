@@ -13,6 +13,11 @@ import { setSessionCookie } from '@/lib/cookie-utils'
 import { resolveClientIp } from '@/lib/client-ip'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { issueLoginChallenge } from '@/lib/login-challenge'
+import {
+  clearLoginFailures,
+  getLoginLockout,
+  recordLoginFailure,
+} from '@/lib/login-lockout'
 
 export const dynamic = 'force-dynamic'
 
@@ -46,6 +51,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '登录尝试过多，请 15 分钟后再试' }, { status: 429 })
   }
 
+  const lockoutKey = `account:${username.toLowerCase()}`
+  const lockout = getLoginLockout(lockoutKey)
+  if (lockout.locked) {
+    const retryAfterSec = Math.ceil(lockout.retryAfterMs / 1000)
+    await recordAudit({
+      action: 'auth.login.locked',
+      resource: `user:${username}`,
+      details: { username, failures: lockout.failures },
+      ipAddress: clientIP,
+      userAgent,
+    })
+    return NextResponse.json(
+      { error: `账号连续登录失败过多，请 ${Math.ceil(retryAfterSec / 60)} 分钟后再试` },
+      { status: 429, headers: { 'Retry-After': String(retryAfterSec) } }
+    )
+  }
+
   const user = await db.user.findUnique({ where: { username } })
   // 用户不存在时也执行一次哈希比对，避免通过响应耗时枚举用户名
   const passwordOk = user
@@ -53,6 +75,21 @@ export async function POST(req: NextRequest) {
     : await verifyPassword(password, DUMMY_PASSWORD_HASH)
   if (!user || !passwordOk) {
     recordLoginAttempt(clientIP, false)
+    const failure = recordLoginFailure(lockoutKey)
+    if (failure.locked) {
+      const retryAfterSec = Math.ceil(failure.retryAfterMs / 1000)
+      await recordAudit({
+        action: 'auth.login.locked',
+        resource: `user:${username}`,
+        details: { username, failures: failure.failures },
+        ipAddress: clientIP,
+        userAgent,
+      })
+      return NextResponse.json(
+        { error: `账号连续登录失败过多，请 ${Math.ceil(retryAfterSec / 60)} 分钟后再试` },
+        { status: 429, headers: { 'Retry-After': String(retryAfterSec) } }
+      )
+    }
     await recordAudit({
       action: 'auth.login.failed',
       resource: `user:${username}`,
@@ -78,6 +115,7 @@ export async function POST(req: NextRequest) {
   }
 
   recordLoginAttempt(clientIP, true)
+  clearLoginFailures(lockoutKey)
   // 记录最后登录时间（用户管理页「最后登录」列此前永远显示为空）
   await db.user.update({
     where: { id: user.id },

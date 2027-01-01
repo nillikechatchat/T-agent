@@ -76,7 +76,7 @@ export const AUDIT_ACTIONS = [
   'provider.add', 'provider.update', 'provider.delete',
   'route.add', 'route.update', 'route.delete',
   // 认证与账号安全
-  'auth.login.success', 'auth.login.failed', 'auth.login.rate_limited',
+  'auth.login.success', 'auth.login.failed', 'auth.login.rate_limited', 'auth.login.locked',
   'auth.logout', 'auth.otp.enabled', 'auth.otp.disabled', 'auth.otp.failed',
   'auth.recovery.used', 'auth.password.changed',
   // 用户与权限管理
