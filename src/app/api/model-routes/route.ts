@@ -9,7 +9,7 @@ import {
   getRoutingLoadAnalytics,
   type LoadBalanceStrategy,
 } from '@/lib/protocol-stack/route-engine'
-import { parseModelRouteData } from '@/lib/protocol-stack/types'
+import { parseModelRouteData, TASK_TYPES } from '@/lib/protocol-stack/types'
 import { withApiMetrics } from '@/lib/api-response-metrics'
 
 export const dynamic = 'force-dynamic'
@@ -50,8 +50,35 @@ export async function PATCH(req: NextRequest) {
   if (!session.ok) return withApiMetrics(req, session.response)
   if (session.role !== 'admin') return withApiMetrics(req, NextResponse.json({ error: '需要管理员权限' }, { status: 403 }))
   const body = await req.json().catch(() => ({}))
-  const { id, ...data } = body as { id?: string } & Record<string, unknown>
-  if (!id) return withApiMetrics(req, NextResponse.json({ error: '缺少 id' }, { status: 400 }))
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return withApiMetrics(req, NextResponse.json({ error: '请求体格式错误' }, { status: 400 }))
+  }
+  const { id, ...data } = body as { id?: unknown } & Record<string, unknown>
+  if (typeof id !== 'string' || !id.trim()) {
+    return withApiMetrics(req, NextResponse.json({ error: '缺少 id' }, { status: 400 }))
+  }
+  const allowed = ['name', 'taskType', 'providerId', 'modelName', 'priority', 'maxTokens', 'temperature'] as const
+  const numericFields: readonly string[] = ['priority', 'maxTokens', 'temperature']
+  for (const [key, value] of Object.entries(data)) {
+    if (!(allowed as readonly string[]).includes(key)) {
+      return withApiMetrics(req, NextResponse.json({ error: `不允许更新字段: ${key}` }, { status: 400 }))
+    }
+    if (numericFields.includes(key)) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        return withApiMetrics(req, NextResponse.json({ error: `字段 ${key} 必须是有限数字` }, { status: 400 }))
+      }
+      continue
+    }
+    if (key === 'taskType') {
+      if (typeof value !== 'string' || !(TASK_TYPES as readonly string[]).includes(value)) {
+        return withApiMetrics(req, NextResponse.json({ error: '无效的 taskType' }, { status: 400 }))
+      }
+      continue
+    }
+    if (typeof value !== 'string' || !value.trim()) {
+      return withApiMetrics(req, NextResponse.json({ error: `字段 ${key} 类型非法` }, { status: 400 }))
+    }
+  }
   const route = await updateRoute(id, data)
   return withApiMetrics(req, NextResponse.json({ route }))
 }
@@ -62,26 +89,27 @@ export async function PUT(req: NextRequest) {
   if (!session.ok) return withApiMetrics(req, session.response)
   if (session.role !== 'admin') return withApiMetrics(req, NextResponse.json({ error: '需要管理员权限' }, { status: 403 }))
   const body = await req.json().catch(() => ({}))
-  const strategy = body.strategy as LoadBalanceStrategy | undefined
+  const strategy = body?.strategy as unknown
   if (
-    !strategy ||
+    typeof strategy !== 'string' ||
     !['weighted_score', 'latency_first', 'cost_first', 'round_robin'].includes(
       strategy
     )
   ) {
     return withApiMetrics(req, NextResponse.json({ error: '无效的路由负载策略' }, { status: 400 }))
   }
+  const validStrategy = strategy as LoadBalanceStrategy
   await db.setting.upsert({
     where: { key: 'routing.strategy' },
-    update: { value: strategy, category: 'model' },
+    update: { value: validStrategy, category: 'model' },
     create: {
       key: 'routing.strategy',
-      value: strategy,
+      value: validStrategy,
       category: 'model',
       secret: false,
     },
   })
-  return withApiMetrics(req, NextResponse.json({ ok: true, strategy }))
+  return withApiMetrics(req, NextResponse.json({ ok: true, strategy: validStrategy }))
 }
 
 // DELETE - delete route
