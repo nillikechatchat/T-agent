@@ -72,7 +72,7 @@ export async function DELETE(
       userAgent: req.headers.get('user-agent') || '',
     })
     return NextResponse.json({ ok: true })
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  } catch {
+    return NextResponse.json({ error: '删除备份失败' }, { status: 500 })
   }
 }

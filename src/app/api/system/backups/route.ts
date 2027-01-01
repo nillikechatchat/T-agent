@@ -18,8 +18,8 @@ export async function GET(req: NextRequest) {
   try {
     const backups = await listBackups()
     return NextResponse.json({ backups })
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  } catch {
+    return NextResponse.json({ error: '获取备份列表失败' }, { status: 500 })
   }
 }
 
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
       userAgent: req.headers.get('user-agent') || '',
     })
     return NextResponse.json({ backup: result }, { status: 201 })
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  } catch {
+    return NextResponse.json({ error: '创建备份失败' }, { status: 500 })
   }
 }
