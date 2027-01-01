@@ -168,6 +168,19 @@ describe('resolveUpgradeHint', () => {
     expect(hint?.desc).toContain('联系管理员')
   })
 
+  it('offers trial CTA when online payment is disabled but the target plan has a trial', () => {
+    const trialPlans: BillingPlan[] = plans.map((plan) =>
+      plan.id === 'pro' ? { ...plan, trialDays: 7 } : plan,
+    )
+    const hint = resolveUpgradeHint(input({ plans: trialPlans, purchasablePlanIds: [] }))
+    expect(hint).toMatchObject({
+      id: 'trial-available:pro',
+      cta: '查看套餐',
+      planId: 'pro',
+    })
+    expect(hint?.desc).toContain('7 天免费试用')
+  })
+
   it('still surfaces the current plan when it is already the top tier', () => {
     const hint = resolveUpgradeHint(input({
       quota: quota({ planId: 'teams', tokensUsed: 100000, tokensLimit: 100000 }),

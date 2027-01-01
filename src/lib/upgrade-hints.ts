@@ -75,20 +75,23 @@ export function resolveUpgradeHint(input: UpgradeHintInput): UpgradeHint | null 
 
   const purchasableIds = input.purchasablePlanIds
   const canPurchase = purchasableIds == null || purchasableIds.includes(target.id)
+  const canTrial = (target.trialDays ?? 0) > 0
   const base = {
     planId: target.id,
     planName: target.name,
     priceCny: target.priceCny ?? 0,
-    cta: canPurchase ? '查看套餐' : '联系管理员',
+    cta: canPurchase || canTrial ? '查看套餐' : '联系管理员',
   }
 
   if (!canPurchase) {
     return {
       ...base,
-      id: `billing-unavailable:${target.id}`,
+      id: canTrial ? `trial-available:${target.id}` : `billing-unavailable:${target.id}`,
       tone: 'info',
-      title: '管理员尚未开通自助升级',
-      desc: `当前部署未配置可用支付渠道或「${target.name}」的购买参数，请联系管理员开通后升级。`,
+      title: canTrial ? `可免费试用「${target.name}」` : '管理员尚未开通自助升级',
+      desc: canTrial
+        ? `当前部署尚未启用在线支付，但「${target.name}」提供 ${target.trialDays} 天免费试用，点击即可前往套餐中心开启。`
+        : `当前部署未配置可用支付渠道或「${target.name}」的购买参数，请联系管理员开通后升级。`,
     }
   }
 
