@@ -2875,9 +2875,63 @@ function ModelPricingSection() {
 }
 
 // ============ 主组件 ============
+const SETTINGS_TABS = [
+  'system',
+  'plugins',
+  'platform',
+  'circuit-breaker',
+  'audit',
+  'billing',
+  'payment-setup',
+] as const
+
+type SettingsTab = (typeof SETTINGS_TABS)[number]
+
+function isSettingsTab(value: string | null): value is SettingsTab {
+  return value !== null && (SETTINGS_TABS as readonly string[]).includes(value)
+}
+
+function readInitialSettingsTab(): SettingsTab {
+  if (typeof window === 'undefined') return 'system'
+  try {
+    const tab = new URLSearchParams(window.location.search).get('tab')
+    return isSettingsTab(tab) ? tab : 'system'
+  } catch {
+    return 'system'
+  }
+}
+
 export function SettingsView() {
   const { theme, setTheme } = useTheme()
-  const [settingsTab, setSettingsTab] = useState<'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit' | 'billing' | 'payment-setup'>('system')
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(readInitialSettingsTab)
+
+  // 支持 /?view=settings&tab=audit 这类深链直达具体设置分区
+  useEffect(() => {
+    const syncTabFromLocation = () => {
+      try {
+        const tab = new URLSearchParams(window.location.search).get('tab')
+        if (isSettingsTab(tab)) setSettingsTab(tab)
+      } catch {
+        // 忽略地址栏解析失败
+      }
+    }
+    window.addEventListener('popstate', syncTabFromLocation)
+    return () => window.removeEventListener('popstate', syncTabFromLocation)
+  }, [])
+
+  const handleSettingsTabChange = (next: string) => {
+    if (!isSettingsTab(next)) return
+    setSettingsTab(next)
+    if (typeof window === 'undefined') return
+    try {
+      const url = new URL(window.location.href)
+      if (next === 'system') url.searchParams.delete('tab')
+      else url.searchParams.set('tab', next)
+      window.history.replaceState(null, '', url.toString())
+    } catch {
+      // 地址栏不可写时仅切换本地状态
+    }
+  }
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -3019,7 +3073,7 @@ export function SettingsView() {
       </div>
 
       {/* 子标签切换：系统设置 / 插件市场 / 平台配置 */}
-      <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as 'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit' | 'billing' | 'payment-setup')}>
+      <Tabs value={settingsTab} onValueChange={handleSettingsTabChange}>
         <TabsList>
           <TabsTrigger value="system">系统设置</TabsTrigger>
           <TabsTrigger value="plugins">插件市场</TabsTrigger>
