@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   listPaymentRecords: vi.fn(),
   listPaymentChannels: vi.fn(),
+  getStripeClient: vi.fn(),
   paymentRecordsToCsv: vi.fn(),
   updatePaymentRecordStatus: vi.fn(),
   readJsonBody: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
 vi.mock('@/lib/payments', () => ({
   listPaymentRecords: mocks.listPaymentRecords,
   listPaymentChannels: mocks.listPaymentChannels,
+  getStripeClient: mocks.getStripeClient,
   paymentRecordsToCsv: mocks.paymentRecordsToCsv,
   updatePaymentRecordStatus: mocks.updatePaymentRecordStatus,
 }))
@@ -44,6 +46,7 @@ describe('admin payments route', () => {
       { id: 'stripe', label: 'Stripe 订阅', enabled: true },
       { id: 'alipay', label: '支付宝当面付', enabled: false },
     ])
+    mocks.getStripeClient.mockResolvedValue(null)
     mocks.updatePaymentRecordStatus.mockResolvedValue(null)
     mocks.readJsonBody.mockResolvedValue({ ok: true, body: {} })
     mocks.recordAudit.mockResolvedValue(undefined)
@@ -98,6 +101,44 @@ describe('admin payments route', () => {
 
     mocks.readJsonBody.mockResolvedValue({ ok: true, body: { id: 'x', status: 'closed' } })
     expect((await PATCH(patchRequest())).status).toBe(404)
+    expect(mocks.recordAudit).not.toHaveBeenCalled()
+  })
+
+  it('Stripe 订阅退款调用真实退款接口并幂等', async () => {
+    const stripeRefundCreate = vi.fn().mockResolvedValue({ id: 're_1' })
+    const stripeRefundList = vi.fn().mockResolvedValue({ data: [] })
+    mocks.getStripeClient.mockResolvedValue({
+      refunds: { create: stripeRefundCreate, list: stripeRefundList },
+    })
+    mocks.updatePaymentRecordStatus.mockResolvedValue({
+      id: 'stripe:paid:sub_1', provider: 'stripe', userId: 'u1', planId: 'pro', amount: 39, tradeNo: 'sub_1', status: 'refunded', createdAt: '2026-12-30T00:00:00.000Z',
+    })
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { id: 'stripe:paid:sub_1', status: 'refunded' } })
+    const res = await PATCH(patchRequest())
+    expect(res.status).toBe(200)
+    expect(stripeRefundCreate).toHaveBeenCalledWith({ charge: 'sub_1', reason: 'requested_by_customer' })
+    expect((await res.json()).stripeRefund).toBe('re_1')
+
+    stripeRefundList.mockResolvedValue({ data: [{ id: 're_existing' }] })
+    const again = await PATCH(patchRequest())
+    expect((await again.json()).stripeRefund).toBe('re_existing')
+    expect(stripeRefundCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('Stripe 退款失败时回滚本地流水状态', async () => {
+    mocks.getStripeClient.mockResolvedValue({
+      refunds: {
+        create: vi.fn().mockRejectedValue(new Error('insufficient funds')),
+        list: vi.fn().mockResolvedValue({ data: [] }),
+      },
+    })
+    mocks.updatePaymentRecordStatus.mockResolvedValue({
+      id: 'stripe:paid:sub_1', provider: 'stripe', userId: 'u1', planId: 'pro', amount: 39, tradeNo: 'sub_1', status: 'refunded', createdAt: '2026-12-30T00:00:00.000Z',
+    })
+    mocks.readJsonBody.mockResolvedValue({ ok: true, body: { id: 'stripe:paid:sub_1', status: 'refunded' } })
+    const res = await PATCH(patchRequest())
+    expect(res.status).toBe(502)
+    expect(mocks.updatePaymentRecordStatus).toHaveBeenLastCalledWith('stripe:paid:sub_1', 'paid', undefined)
     expect(mocks.recordAudit).not.toHaveBeenCalled()
   })
 })

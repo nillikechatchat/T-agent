@@ -42,7 +42,6 @@ export async function POST(req: NextRequest) {
     attach: JSON.stringify({ userId: session.userId, planId: plan.id, months }),
   })
 
-  const host = (process.env.WECHAT_PAY_NOTIFY_URL || `${req.nextUrl.origin}/api/payments/wechat/notify`).replace(/^https?:\/\//, '')
   const urlPath = '/v3/pay/transactions/native'
   const timestamp = Math.floor(Date.now() / 1000).toString()
   const nonce = Math.random().toString(36).slice(2, 14)
@@ -64,7 +63,6 @@ export async function POST(req: NextRequest) {
         Accept: 'application/json',
         Authorization: authorization,
         'User-Agent': process.env.WECHAT_PAY_USER_AGENT || 'T-agent/1.0',
-        Host: host,
       },
       body,
     })
