@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { isProviderConfigured } from '@/lib/llm'
+import { getBillingPlans } from '@/lib/billing'
+import { getSubscription, listTrialConversionAlerts } from '@/lib/payments'
+import { resolveUpgradeHint } from '@/lib/upgrade-hints'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,7 +12,7 @@ const ACTIVATION_KEY = 'onboarding.activation'
 const ACTIVATION_STEPS_KEY = 'onboarding.activationSteps'
 
 async function readActivationState(userId: string) {
-  const [pref, conversation, personalAgent] = await Promise.all([
+  const [pref, conversation, personalAgent, providerConfigured, plans, subscription, trialAlerts, quotaPref] = await Promise.all([
     db.userPreference.findUnique({
       where: { userId_key: { userId, key: ACTIVATION_KEY } },
     }),
@@ -18,19 +21,37 @@ async function readActivationState(userId: string) {
       select: { id: true },
     }),
     db.agent.findFirst({
-      where: { createdBy: userId, type: 'personal' },
+      where: { type: 'personal', OR: [{ createdBy: userId }, { createdBy: '' }] },
       select: { id: true },
     }),
+    isProviderConfigured('custom').catch(() => false),
+    Promise.resolve().then(() => getBillingPlans()).catch(() => []),
+    getSubscription(userId).catch(() => null),
+    listTrialConversionAlerts().catch(() => []),
+    db.userPreference.findUnique({
+      where: { userId_key: { userId, key: 'billing.plan' } },
+    }).catch(() => null),
   ])
   const dismissed = pref?.value === 'dismissed'
   const completed = pref?.value === 'completed'
 
-  const providerConfigured = await isProviderConfigured('custom').catch(() => false)
+  const hint = resolveUpgradeHint({
+    role: 'user',
+    quota: null,
+    subscription,
+    plans,
+    trialExpired: trialAlerts.some((alert) => alert.userId === userId && alert.isExpired),
+    trialEndsAt: trialAlerts.find((alert) => alert.userId === userId)?.trialEndsAt ?? null,
+  })
+  const currentPlanId = quotaPref?.value || subscription?.planId
+  const hasPaidPlan = plans.some((plan) =>
+    (plan.priceCny ?? 0) > 0 && plan.id === currentPlanId
+  )
 
   const steps = {
     conversation: Boolean(conversation),
     personal: Boolean(personalAgent),
-    provider: providerConfigured,
+    provider: providerConfigured || Boolean(hint) || hasPaidPlan,
   }
   return {
     completed,

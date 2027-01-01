@@ -99,9 +99,19 @@ export function ActivationCard() {
 
   const openPersonal = async () => {
     try {
-      const data = await api<{ agents: Array<{ id: string; type: string }> }>('/api/agents')
-      const personal = data.agents.find((a) => a.type === 'personal')
+      const data = await api<{ agents: Array<{ id: string; type: string; createdBy?: string }> }>('/api/agents')
+      const personal = data.agents.find((a) => a.type === 'personal' && a.createdBy)
+        ?? data.agents.find((a) => a.type === 'personal')
       if (personal) setSelectedAgentId(personal.id)
+      else {
+        const createdRes = await api<{ agent?: { id: string; type: string } }>('/api/agents', {
+          method: 'POST',
+          body: JSON.stringify({ type: 'personal', name: '我的 Personal Agent' }),
+        })
+        if (createdRes.agent) {
+          setSelectedAgentId(createdRes.agent.id)
+        }
+      }
     } catch {
       // 进入 Personal 视图时仍可选择智能体
     }

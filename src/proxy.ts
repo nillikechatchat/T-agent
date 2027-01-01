@@ -16,6 +16,8 @@ import { resolveClientIp } from '@/lib/client-ip'
 
 const PUBLIC_PATHS = [
   '/login',
+  '/pricing',
+  '/api/public/plans',
   '/api/matrix/incoming',
   '/api/health',
   '/api/api-docs',

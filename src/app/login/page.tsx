@@ -28,12 +28,16 @@ export default function LoginPage() {
 
   useEffect(() => {
     let active = true
+    const wantsRegister =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('mode') === 'register'
     fetch('/api/auth/register', { credentials: 'same-origin', cache: 'no-store' })
       .then((res) => res.json())
       .then((data: { enabled?: boolean; requiresInvite?: boolean }) => {
         if (!active) return
         setRegistrationEnabled(Boolean(data.enabled))
         setRegistrationInviteRequired(data.requiresInvite !== false)
+        if (wantsRegister && data.enabled) setStep('register')
       })
       .catch(() => {})
     return () => { active = false }
@@ -345,6 +349,11 @@ export default function LoginPage() {
 
         <p className="text-center text-[10px] text-muted-foreground mt-4">
           T-agent © 2025 · 多运行时智能体管理平台
+        </p>
+        <p className="mt-1.5 text-center text-[11px]">
+          <a href="/pricing" className="text-emerald-600 hover:underline dark:text-emerald-400">
+            查看套餐与定价
+          </a>
         </p>
       </div>
     </div>

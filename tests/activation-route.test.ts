@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
   conversationFindFirst: vi.fn(),
   agentFindFirst: vi.fn(),
   upsert: vi.fn(),
+  getBillingPlans: vi.fn(),
+  getSubscription: vi.fn(),
+  listTrialConversionAlerts: vi.fn(),
+  resolveUpgradeHint: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({
@@ -17,6 +21,13 @@ vi.mock('@/lib/session-guard', () => ({
 vi.mock('@/lib/llm', () => ({
   isProviderConfigured: mocks.isProviderConfigured,
 }))
+
+vi.mock('@/lib/billing', () => ({ getBillingPlans: mocks.getBillingPlans }))
+vi.mock('@/lib/payments', () => ({
+  getSubscription: mocks.getSubscription,
+  listTrialConversionAlerts: mocks.listTrialConversionAlerts,
+}))
+vi.mock('@/lib/upgrade-hints', () => ({ resolveUpgradeHint: mocks.resolveUpgradeHint }))
 
 vi.mock('@/lib/db', () => ({
   db: {
@@ -47,6 +58,10 @@ describe('/api/onboarding/activation', () => {
     mocks.conversationFindFirst.mockReset().mockResolvedValue(null)
     mocks.agentFindFirst.mockReset().mockResolvedValue(null)
     mocks.upsert.mockReset().mockResolvedValue(null)
+    mocks.getBillingPlans.mockReset().mockReturnValue([])
+    mocks.getSubscription.mockReset().mockResolvedValue(null)
+    mocks.listTrialConversionAlerts.mockReset().mockResolvedValue([])
+    mocks.resolveUpgradeHint.mockReset().mockReturnValue(null)
   })
 
   it('新用户返回未完成的三步状态', async () => {
@@ -98,5 +113,28 @@ describe('/api/onboarding/activation', () => {
     const res = await POST(request({ step: 'unknown' }))
     expect(res.status).toBe(400)
     expect(mocks.upsert).not.toHaveBeenCalled()
+  })
+
+  it('已订阅付费套餐时模型接入步骤视为完成', async () => {
+    mocks.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ value: 'pro' })
+    mocks.getBillingPlans.mockReturnValue([
+      { id: 'free', name: '免费版', dailyTokenLimit: 0, dailyCostLimit: 0, monthlyTokenLimit: 0, priceCny: 0 },
+      { id: 'pro', name: '专业版', dailyTokenLimit: 0, dailyCostLimit: 0, monthlyTokenLimit: 0, priceCny: 99 },
+    ])
+    const res = await GET(request())
+    const body = await res.json()
+    expect(body.activation.steps.provider).toBe(true)
+  })
+
+  it('存在升级建议时模型接入步骤视为完成', async () => {
+    mocks.resolveUpgradeHint.mockReturnValue({
+      id: 'free-plan', tone: 'info', title: 't', desc: 'd',
+      planId: 'pro', planName: '专业版', priceCny: 99, cta: '查看套餐',
+    })
+    const res = await GET(request())
+    const body = await res.json()
+    expect(body.activation.steps.provider).toBe(true)
   })
 })
