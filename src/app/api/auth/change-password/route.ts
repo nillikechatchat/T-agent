@@ -8,22 +8,9 @@ import {
 import { requireSession } from '@/lib/session-guard'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
+import { validatePasswordStrength } from '@/lib/password-policy'
 
 export const dynamic = 'force-dynamic'
-
-// 密码强度校验：≥8 位，含字母+数字，不允许与用户名相同
-function validatePasswordStrength(newPassword: string, username: string): string | null {
-  if (!newPassword || newPassword.length < 8) {
-    return '新密码至少 8 位'
-  }
-  if (!/[a-zA-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
-    return '新密码必须同时包含字母和数字'
-  }
-  if (newPassword === username) {
-    return '新密码不能与用户名相同'
-  }
-  return null
-}
 
 // POST /api/auth/change-password — 修改密码
 // 请求体：{ currentPassword, newPassword }
@@ -42,7 +29,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
   }
   const { currentPassword, newPassword } = body
-  if (!currentPassword || !newPassword) {
+  if (
+    typeof currentPassword !== 'string' ||
+    typeof newPassword !== 'string' ||
+    !currentPassword ||
+    !newPassword
+  ) {
     return NextResponse.json({ error: '当前密码和新密码必填' }, { status: 400 })
   }
 
@@ -61,7 +53,7 @@ export async function POST(req: NextRequest) {
   // 5. 校验新密码强度
   const strengthError = validatePasswordStrength(newPassword, user.username)
   if (strengthError) {
-    return NextResponse.json({ error: strengthError }, { status: 400 })
+    return NextResponse.json({ error: strengthError.replace(/^密码/, '新密码') }, { status: 400 })
   }
 
   // 6. 新密码不能与旧密码相同
