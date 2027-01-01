@@ -19,6 +19,7 @@ interface BillingPlan {
   purchasable?: boolean
   stripePurchasable?: boolean
   alipayPurchasable?: boolean
+  wechatPurchasable?: boolean
   alipayAmount?: number
 }
 
@@ -63,10 +64,11 @@ export function BillingSection() {
   const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null)
   const [paymentsEnabled, setPaymentsEnabled] = useState(false)
   const [alipayEnabled, setAlipayEnabled] = useState(false)
+  const [wechatEnabled, setWechatEnabled] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busyPlan, setBusyPlan] = useState('')
-  const [alipay, setAlipay] = useState<{ planName: string; amount: number; qrImage: string; outTradeNo: string } | null>(null)
+  const [qrDialog, setQrDialog] = useState<{ planName: string; amount: number; qrImage: string; outTradeNo: string } | null>(null)
   const currentUser = useCurrentUser()
   const isAdmin = currentUser?.role === 'admin'
   const [payments, setPayments] = useState<PaymentRecord[]>([])
@@ -87,6 +89,7 @@ export function BillingSection() {
       setSubscription(data.subscription ?? null)
       setPaymentsEnabled(Boolean(data.paymentsEnabled))
       setAlipayEnabled(Boolean(data.channels?.find((c) => c.id === 'alipay')?.enabled))
+      setWechatEnabled(Boolean(data.channels?.find((c) => c.id === 'wechat')?.enabled))
     } catch (e) {
       setError((e as Error).message || '加载账单失败')
     } finally {
@@ -150,9 +153,28 @@ export function BillingSection() {
       if (!data.qrCode) throw new Error('未返回支付二维码')
       const QRCode = (await import('qrcode')).default
       const qrImage = await QRCode.toDataURL(data.qrCode, { width: 240, margin: 1 })
-      setAlipay({ planName: plan.name, amount: data.amount ?? 0, qrImage, outTradeNo: data.outTradeNo ?? '' })
+      setQrDialog({ planName: plan.name, amount: data.amount ?? 0, qrImage, outTradeNo: data.outTradeNo ?? '' })
     } catch (e) {
       setError((e as Error).message || '创建支付宝订单失败')
+    } finally {
+      setBusyPlan('')
+    }
+  }
+
+  const payWithWechat = async (plan: BillingPlan) => {
+    setBusyPlan(plan.id)
+    setError('')
+    try {
+      const data = await api<{ codeUrl?: string; outTradeNo?: string; amount?: number }>(
+        '/api/payments/wechat/checkout',
+        { method: 'POST', body: JSON.stringify({ planId: plan.id, months: 1 }) }
+      )
+      if (!data.codeUrl) throw new Error('未返回支付二维码')
+      const QRCode = (await import('qrcode')).default
+      const qrImage = await QRCode.toDataURL(data.codeUrl, { width: 240, margin: 1 })
+      setQrDialog({ planName: plan.name, amount: data.amount ?? 0, qrImage, outTradeNo: data.outTradeNo ?? '' })
+    } catch (e) {
+      setError((e as Error).message || '创建微信订单失败')
     } finally {
       setBusyPlan('')
     }
@@ -306,6 +328,16 @@ export function BillingSection() {
                               {busyPlan === plan.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '支付宝'}
                             </Button>
                           )}
+                          {wechatEnabled && plan.wechatPurchasable && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busyPlan === plan.id}
+                              onClick={() => void payWithWechat(plan)}
+                            >
+                              {busyPlan === plan.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '微信'}
+                            </Button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -360,18 +392,18 @@ export function BillingSection() {
           <div className="h-24 animate-pulse rounded-xl bg-muted/40" />
         )}
       </CardContent>
-      <Dialog open={Boolean(alipay)} onOpenChange={(open) => { if (!open) setAlipay(null) }}>
+      <Dialog open={Boolean(qrDialog)} onOpenChange={(open) => { if (!open) setQrDialog(null) }}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>支付宝扫码支付 · {alipay?.planName}</DialogTitle>
+            <DialogTitle>扫码支付 · {qrDialog?.planName}</DialogTitle>
             <DialogDescription>
-              应付 ¥{alipay?.amount.toFixed(2)}，请使用支付宝扫码完成支付，支付成功后自动开通。
+              应付 ¥{qrDialog?.amount.toFixed(2)}，请扫码完成支付，支付成功后自动开通。
             </DialogDescription>
           </DialogHeader>
-          {alipay && (
+          {qrDialog && (
             <div className="flex flex-col items-center gap-3 py-2">
-              <img src={alipay.qrImage} alt="支付宝支付二维码" className="h-56 w-56 rounded-lg border border-border" />
-              <p className="text-[11px] text-muted-foreground">订单号：{alipay.outTradeNo}</p>
+              <img src={qrDialog.qrImage} alt="支付二维码" className="h-56 w-56 rounded-lg border border-border" />
+              <p className="text-[11px] text-muted-foreground">订单号：{qrDialog.outTradeNo}</p>
             </div>
           )}
         </DialogContent>

@@ -37,9 +37,10 @@ export async function GET(req: NextRequest) {
       dailyCostLimit: plan.dailyCostLimit,
       monthlyTokenLimit: plan.monthlyTokenLimit,
       priceCny: plan.priceCny ?? 0,
-      purchasable: isPlanPurchasable(plan, 'stripe') || isPlanPurchasable(plan, 'alipay'),
+      purchasable: isPlanPurchasable(plan, 'stripe') || isPlanPurchasable(plan, 'alipay') || isPlanPurchasable(plan, 'wechat'),
       stripePurchasable: isPlanPurchasable(plan, 'stripe'),
       alipayPurchasable: isPlanPurchasable(plan, 'alipay'),
+      wechatPurchasable: isPlanPurchasable(plan, 'wechat'),
       alipayAmount: plan.alipayAmount ?? plan.priceCny ?? 0,
     })),
   })

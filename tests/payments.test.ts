@@ -32,13 +32,16 @@ import {
   isPlanPurchasable,
   listSubscriptionReminders,
   resolveAlipayAmount,
+  resolveWechatAmount,
   signAlipayParams,
   verifyAlipaySign,
+  verifyWechatSignature,
+  signWechatRequest,
   resolvePlanForSubscription,
   saveSubscription,
   subscriptionKey,
 } from '@/lib/payments'
-import { generateKeyPairSync } from 'node:crypto'
+import { createSign, generateKeyPairSync } from 'node:crypto'
 
 const PLANS_ENV = {
   BILLING_PLANS: JSON.stringify([
@@ -265,5 +268,25 @@ describe('payments helpers', () => {
     expect(sign.length).toBeGreaterThan(20)
     expect(verifyAlipaySign({ ...params, sign }, publicKey)).toBe(true)
     expect(verifyAlipaySign({ ...params, sign }, publicKey.replace('A', 'B'))).toBe(false)
+  })
+
+  it('微信支付金额按分取整且回调验签依赖平台证书', async () => {
+    expect(resolveWechatAmount({ id: 'pro', name: '专业版', dailyTokenLimit: 0, dailyCostLimit: 0, monthlyTokenLimit: 0, priceCny: 39.9 })).toBe(3990)
+    expect(resolveWechatAmount({ id: 'free', name: '免费版', dailyTokenLimit: 0, dailyCostLimit: 0, monthlyTokenLimit: 0 })).toBeNull()
+
+    const pair = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const publicKey = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+    const privateKey = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+    const originalEnv = process.env
+    process.env = { ...originalEnv, WECHAT_PAY_PUBLIC_KEY: publicKey, WECHAT_PAY_PRIVATE_KEY: privateKey } as NodeJS.ProcessEnv
+    // 自签自验：签名用私钥，验签用同一对公钥
+    try {
+      const signature = createSign('RSA-SHA256').update('1\nn\n{}\n', 'utf8').sign(privateKey, 'base64')
+      expect(verifyWechatSignature({ timestamp: '1', nonce: 'n', body: '{}', signature, serial: 'serial' })).toBe(true)
+      expect(verifyWechatSignature({ timestamp: '1', nonce: 'n', body: '{"x":1}', signature, serial: 'serial' })).toBe(false)
+      expect(signWechatRequest({ method: 'POST', url: '/v3/pay/transactions/native', timestamp: '1', nonce: 'n', body: '{}' }).length).toBeGreaterThan(20)
+    } finally {
+      process.env = originalEnv
+    }
   })
 })

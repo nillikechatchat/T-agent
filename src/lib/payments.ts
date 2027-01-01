@@ -236,7 +236,7 @@ export async function recordStripePayment(options: {
 // 支付渠道抽象（Stripe / 支付宝当面付 / 人工对公）
 // ====================================================
 
-export type PaymentProviderId = 'stripe' | 'alipay' | 'manual'
+export type PaymentProviderId = 'stripe' | 'alipay' | 'wechat' | 'manual'
 
 export interface PaymentChannelInfo {
   id: PaymentProviderId
@@ -248,12 +248,22 @@ export function isAlipayEnabled(): boolean {
   return Boolean(process.env.ALIPAY_APP_ID && process.env.ALIPAY_PRIVATE_KEY)
 }
 
+export function isWechatPayEnabled(): boolean {
+  return Boolean(process.env.WECHAT_PAY_MCH_ID && process.env.WECHAT_PAY_API_V3_KEY)
+}
+
 export function listPaymentChannels(): PaymentChannelInfo[] {
   return [
     { id: 'stripe', label: 'Stripe 订阅', enabled: isPaymentsEnabled() },
     { id: 'alipay', label: '支付宝当面付', enabled: isAlipayEnabled() },
+    { id: 'wechat', label: '微信支付 Native', enabled: isWechatPayEnabled() },
     { id: 'manual', label: '对公转账 / 人工开通', enabled: true },
   ]
+}
+
+export function resolveWechatAmount(plan: BillingPlan): number | null {
+  const amount = plan.alipayAmount && plan.alipayAmount > 0 ? plan.alipayAmount : (plan.priceCny ?? 0)
+  return amount > 0 ? Math.round(amount * 100) : null
 }
 
 export function resolveAlipayAmount(plan: BillingPlan): number | null {
@@ -265,7 +275,41 @@ export function resolveAlipayAmount(plan: BillingPlan): number | null {
 export function isPlanPurchasable(plan: BillingPlan, channel: PaymentProviderId): boolean {
   if (channel === 'stripe') return Boolean(plan.stripePriceId) && isPaymentsEnabled()
   if (channel === 'alipay') return isAlipayEnabled() && resolveAlipayAmount(plan) !== null
+  if (channel === 'wechat') return isWechatPayEnabled() && resolveWechatAmount(plan) !== null
   return false
+}
+
+/** 微信支付 v3：请求体签名（SHA256-RSA，不含证书序列号字段） */
+export function signWechatRequest(params: {
+  method: string
+  url: string
+  timestamp: string
+  nonce: string
+  body: string
+}): string {
+  const message = `${params.method}\n${params.url}\n${params.timestamp}\n${params.nonce}\n${params.body}\n`
+  const privateKey = normalizePemKey(process.env.WECHAT_PAY_PRIVATE_KEY || '', 'PRIVATE KEY')
+  return createSign('RSA-SHA256').update(message, 'utf8').sign(privateKey, 'base64')
+}
+
+/** 微信支付 v3：应答/回调验签（Wechatpay-Signature），平台证书需单独管理 */
+export function verifyWechatSignature(params: {
+  timestamp: string
+  nonce: string
+  body: string
+  signature: string
+  serial: string
+}): boolean {
+  const platformKey = process.env.WECHAT_PAY_PUBLIC_KEY || ''
+  if (!platformKey) return false
+  // 平台证书或公钥均可；已含 PEM 头时原样使用，避免 normalizePemKey 破坏头尾。
+  const publicKey = platformKey.includes('-----BEGIN') ? platformKey : normalizePemKey(platformKey, 'PUBLIC KEY')
+  const message = `${params.timestamp}\n${params.nonce}\n${params.body}\n`
+  try {
+    return createVerify('RSA-SHA256').update(message, 'utf8').verify(publicKey, params.signature, 'base64')
+  } catch {
+    return false
+  }
 }
 
 function normalizePemKey(key: string, label: 'PRIVATE KEY' | 'PUBLIC KEY'): string {
@@ -305,7 +349,6 @@ export function alipayGateway(): string {
   return process.env.ALIPAY_GATEWAY || 'https://openapi.alipay.com/gateway.do'
 }
 
-/** 支付宝交易号幂等键：同一交易号只应用一次套餐变更 */
 export async function applyAlipayPayment(options: {
   userId: string
   planId: string
@@ -314,7 +357,50 @@ export async function applyAlipayPayment(options: {
   months?: number
   amount?: number
 }): Promise<{ planId: string; applied: boolean }> {
-  const markerKey = `alipay:paid:${options.tradeNo}`
+  const record = await applyPaidPlan({
+    userId: options.userId,
+    planId: options.planId,
+    tradeNo: options.tradeNo,
+    months: options.months,
+    amount: options.amount ?? 0,
+    provider: 'alipay',
+    paidAt: options.paidAt,
+    tradeSource: 'alipay',
+  })
+  return record
+}
+
+export async function applyWechatPayment(options: {
+  userId: string
+  planId: string
+  tradeNo: string
+  paidAt?: string
+  months?: number
+  amount?: number
+}): Promise<{ planId: string; applied: boolean }> {
+  return applyPaidPlan({
+    userId: options.userId,
+    planId: options.planId,
+    tradeNo: options.tradeNo,
+    months: options.months,
+    amount: options.amount ?? 0,
+    provider: 'wechat',
+    paidAt: options.paidAt,
+    tradeSource: 'wechat',
+  })
+}
+
+async function applyPaidPlan(options: {
+  userId: string
+  planId: string
+  tradeNo: string
+  months?: number
+  amount: number
+  provider: PaymentProviderId
+  paidAt?: string
+  tradeSource: 'alipay' | 'wechat'
+}): Promise<{ planId: string; applied: boolean }> {
+  const markerKey = `${options.tradeSource}:paid:${options.tradeNo}`
   const existing = await db.setting.findUnique({ where: { key: markerKey } })
   if (existing) {
     logger.info('支付宝交易已处理，跳过重复应用', { tradeNo: options.tradeNo })
@@ -342,10 +428,10 @@ export async function applyAlipayPayment(options: {
       key: markerKey,
       value: JSON.stringify({
         id: markerKey,
-        provider: 'alipay',
+        provider: options.provider,
         userId: options.userId,
         planId: plan.id,
-        amount: options.amount ?? 0,
+        amount: options.amount,
         tradeNo: options.tradeNo,
         status: 'paid',
         createdAt: new Date().toISOString(),
@@ -355,10 +441,10 @@ export async function applyAlipayPayment(options: {
     update: {
       value: JSON.stringify({
         id: markerKey,
-        provider: 'alipay',
+        provider: options.provider,
         userId: options.userId,
         planId: plan.id,
-        amount: options.amount ?? 0,
+        amount: options.amount,
         tradeNo: options.tradeNo,
         status: 'paid',
         createdAt: new Date().toISOString(),
