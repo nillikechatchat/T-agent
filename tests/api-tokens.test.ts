@@ -193,4 +193,10 @@ describe('api tokens', () => {
     expect(isApiTokenExpired({ expiresAt: '2027-03-02T00:00:00.000Z' }, NOW)).toBe(false)
     expect(isApiTokenExpired({ expiresAt: '2027-02-28T00:00:00.000Z' }, NOW)).toBe(true)
   })
+
+  it('rejects non-string token names', async () => {
+    const result = await createApiToken('user-1', { name: 123 as unknown as string }, NOW)
+    expect(result).toEqual({ ok: false, reason: 'Token 名称必须为字符串' })
+    expect(mocks.settingCreate).not.toHaveBeenCalled()
+  })
 })

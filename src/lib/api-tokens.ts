@@ -143,7 +143,9 @@ export async function createApiToken(
   if (existing.length >= API_TOKEN_MAX_PER_USER) {
     return { ok: false, reason: `最多创建 ${API_TOKEN_MAX_PER_USER} 个 API Token` }
   }
-  const name = (input.name ?? '').trim().slice(0, API_TOKEN_MAX_NAME_LENGTH) || '未命名 Token'
+  const rawName = input.name ?? ''
+  if (typeof rawName !== 'string') return { ok: false, reason: 'Token 名称必须为字符串' }
+  const name = rawName.trim().slice(0, API_TOKEN_MAX_NAME_LENGTH) || '未命名 Token'
   const scopes = normalizeApiTokenScopes(input.scopes)
   let expiresAt: string | null = null
   if (input.expiresInDays !== undefined && input.expiresInDays !== null) {
