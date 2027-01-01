@@ -15,8 +15,11 @@ import { resolveClientIp } from '@/lib/client-ip'
 // ====================================================
 
 const PUBLIC_PATHS = [
+  '/welcome',
   '/login',
   '/pricing',
+  '/robots.txt',
+  '/sitemap.xml',
   '/api/public/plans',
   '/api/matrix/incoming',
   '/api/health',
@@ -212,13 +215,15 @@ export function proxy(req: NextRequest) {
       )
     }
   } else {
-    // 非 API 页面路由：未登录访客先进入公开定价页（营销优先），
+    // 非 API 页面路由：未登录访客先进入公开落地页（营销优先），
     // 携带 from 参数，登录后可回到原目标页面。
     const sessionToken = req.cookies.get(SESSION_COOKIE)?.value
     if (!sessionToken) {
-      const pricingUrl = new URL('/pricing', req.url)
-      pricingUrl.searchParams.set('from', pathname)
-      return NextResponse.redirect(pricingUrl)
+      const welcomeUrl = new URL('/welcome', req.url)
+      // 保留路径与查询参数（单页工作台使用 /?view=settings 这类深层链接）
+      const from = `${pathname}${req.nextUrl.search}`
+      if (from !== '/') welcomeUrl.searchParams.set('from', from)
+      return NextResponse.redirect(welcomeUrl)
     }
   }
 

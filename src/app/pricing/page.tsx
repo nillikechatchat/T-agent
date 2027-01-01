@@ -92,13 +92,19 @@ export default async function PricingPage({
   return (
     <div className="min-h-screen bg-gradient-to-b from-background via-background to-emerald-500/5">
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between px-5 py-5">
-        <Link href="/" className="flex items-center gap-2.5">
+        <Link href="/welcome" className="flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/20">
             <Sparkles className="h-4.5 w-4.5" />
           </span>
           <span className="text-sm font-semibold tracking-tight">T-agent</span>
         </Link>
         <nav className="flex items-center gap-2">
+          <Link
+            href="/welcome"
+            className="hidden rounded-lg px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
+          >
+            产品首页
+          </Link>
           <Link
             href={plainLoginHref}
             className="rounded-lg px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"

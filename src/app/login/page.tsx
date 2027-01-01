@@ -357,7 +357,10 @@ export default function LoginPage() {
         <p className="text-center text-[10px] text-muted-foreground mt-4">
           T-agent © 2025 · 多运行时智能体管理平台
         </p>
-        <p className="mt-1.5 text-center text-[11px]">
+        <p className="mt-1.5 flex items-center justify-center gap-3 text-center text-[11px]">
+          <a href="/welcome" className="text-muted-foreground hover:text-foreground hover:underline">
+            产品首页
+          </a>
           <a href="/pricing" className="text-emerald-600 hover:underline dark:text-emerald-400">
             查看套餐与定价
           </a>

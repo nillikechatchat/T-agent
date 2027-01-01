@@ -21,7 +21,10 @@ function request(
 
 describe('proxy 路由分层', () => {
   it('公开路径无需登录', () => {
+    expect(proxy(request('/welcome', { cookies: '' })).status).toBe(200)
     expect(proxy(request('/login', { cookies: '' })).status).toBe(200)
+    expect(proxy(request('/robots.txt', { cookies: '' })).status).toBe(200)
+    expect(proxy(request('/sitemap.xml', { cookies: '' })).status).toBe(200)
     expect(proxy(request('/api/health', { cookies: '' })).status).toBe(200)
     expect(proxy(request('/api/openapi.json', { cookies: '' })).status).toBe(200)
   })
@@ -31,12 +34,19 @@ describe('proxy 路由分层', () => {
     expect(res.status).toBe(401)
   })
 
-  it('页面缺少 session cookie 重定向到公开定价页并携带来源', () => {
+  it('页面缺少 session cookie 重定向到公开落地页', () => {
     const res = proxy(request('/', { cookies: '' }))
     expect(res.status).toBe(307)
     const location = res.headers.get('location') || ''
-    expect(location).toContain('/pricing')
-    expect(location).toContain('from=%2F')
+    expect(location).toContain('/welcome')
+    expect(location).not.toContain('from=')
+  })
+
+  it('深层链接缺少 session cookie 时落地页携带来源', () => {
+    const res = proxy(request('/?view=settings', { cookies: '' }))
+    const location = res.headers.get('location') || ''
+    expect(location).toContain('/welcome')
+    expect(location).toContain('from=%2F%3Fview%3Dsettings')
   })
 
   it('外部回调入口不要求 session（自带签名/密钥鉴权）', () => {
