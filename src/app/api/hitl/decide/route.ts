@@ -16,18 +16,24 @@ export async function POST(req: NextRequest) {
     const body = parsed.body
     const { snapshotId, decision, modifiedArgs, allowAllForSession } = body
 
-    if (!snapshotId || !decision) {
+    if (typeof snapshotId !== 'string' || !snapshotId.trim() || typeof decision !== 'string') {
       return NextResponse.json(
         { error: 'snapshotId and decision are required' },
         { status: 400 }
       )
     }
 
-    if (!['approved', 'rejected'].includes(decision)) {
+    if (decision !== 'approved' && decision !== 'rejected') {
       return NextResponse.json(
         { error: 'decision must be "approved" or "rejected"' },
         { status: 400 }
       )
+    }
+    if (modifiedArgs !== undefined && (typeof modifiedArgs !== 'object' || modifiedArgs === null || Array.isArray(modifiedArgs))) {
+      return NextResponse.json({ error: 'modifiedArgs must be an object' }, { status: 400 })
+    }
+    if (allowAllForSession !== undefined && typeof allowAllForSession !== 'boolean') {
+      return NextResponse.json({ error: 'allowAllForSession must be a boolean' }, { status: 400 })
     }
 
     const hitlManager = getHITLManager()
