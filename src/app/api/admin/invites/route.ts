@@ -82,7 +82,7 @@ export async function PATCH(req: NextRequest) {
   const invite = await setInviteCodeDisabled(normalizeRedeemCode(code), disabled)
   if (!invite) return NextResponse.json({ error: '邀请码不存在' }, { status: 404 })
   await recordAudit({
-    action: 'user.update',
+    action: 'billing.invite_updated',
     userId: session.userId,
     resource: `invite:${invite.code}`,
     details: { disabled, usedCount: invite.usedCount, maxUses: invite.maxUses },

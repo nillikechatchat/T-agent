@@ -14,12 +14,17 @@ const mocks = vi.hoisted(() => ({
   getSubscription: vi.fn(),
   applyPromoUsage: vi.fn(),
   recordFunnelEvent: vi.fn(),
+  loggerError: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
 vi.mock('@/lib/json-body', () => ({ readJsonBody: mocks.readJsonBody }))
 vi.mock('@/lib/promo-codes', () => ({ applyPromoUsage: mocks.applyPromoUsage }))
 vi.mock('@/lib/funnel-events', () => ({ recordFunnelEvent: mocks.recordFunnelEvent }))
+vi.mock('@/lib/logger', () => ({
+  logger: { error: mocks.loggerError },
+  createNamedLogger: () => ({ error: mocks.loggerError, warn: vi.fn(), info: vi.fn() }),
+}))
 vi.mock('@/lib/payments', () => ({
   getStripeClient: mocks.getStripeClient,
   isPaymentsEnabled: mocks.isPaymentsEnabled,
@@ -75,6 +80,19 @@ describe('Stripe checkout', () => {
       client_reference_id: 'u1',
     }))
     expect(mocks.recordFunnelEvent).toHaveBeenCalledWith('checkout_started')
+  })
+
+  it('上游异常不回显内部错误详情', async () => {
+    process.env.BILLING_PLANS = JSON.stringify([{ id: 'pro', name: '专业版', stripePriceId: 'price_pro' }])
+    mocks.getStripeClient.mockResolvedValue({
+      checkout: { sessions: { create: vi.fn().mockRejectedValue(new Error('sk_live_secret leaked')) } },
+    })
+    const res = await checkoutPost(postRequest('http://localhost/api/payments/stripe/checkout'))
+    expect(res.status).toBe(500)
+    const body = await res.json()
+    expect(body.error).toBe('创建支付会话失败，请稍后重试')
+    expect(JSON.stringify(body)).not.toContain('sk_live_secret')
+    expect(mocks.loggerError).toHaveBeenCalled()
   })
 })
 

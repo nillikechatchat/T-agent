@@ -5,6 +5,7 @@ import { getStripeClient, isPaymentsEnabled } from '@/lib/payments'
 import { getPromoCode, isPromoUsable, isStripeNativePromo } from '@/lib/promo-codes'
 import { recordFunnelEvent } from '@/lib/funnel-events'
 import { readJsonBody } from '@/lib/json-body'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -84,8 +85,9 @@ export async function POST(req: NextRequest) {
     void recordFunnelEvent('checkout_started').catch(() => {})
     return NextResponse.json({ url: checkout.url, sessionId: checkout.id })
   } catch (error) {
+    logger.error('创建支付会话失败', { userId: session.userId, planId, error: error instanceof Error ? error.message : String(error) })
     return NextResponse.json(
-      { error: `创建支付会话失败: ${error instanceof Error ? error.message : '未知错误'}` },
+      { error: '创建支付会话失败，请稍后重试' },
       { status: 500 }
     )
   }

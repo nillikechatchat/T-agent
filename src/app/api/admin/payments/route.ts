@@ -10,6 +10,7 @@ import {
 import { readJsonBody } from '@/lib/json-body'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -127,8 +128,9 @@ export async function PATCH(req: NextRequest) {
       }
     } catch (error) {
       await updatePaymentRecordStatus(id, 'paid', note)
+      logger.error('Stripe 退款失败', { paymentId: id, error: error instanceof Error ? error.message : String(error) })
       return NextResponse.json(
-        { error: `Stripe 退款失败，流水状态已恢复：${error instanceof Error ? error.message : '未知错误'}` },
+        { error: 'Stripe 退款失败，流水状态已恢复，请稍后重试' },
         { status: 502 }
       )
     }

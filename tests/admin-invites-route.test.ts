@@ -66,7 +66,7 @@ describe('admin invites route', () => {
     expect(res.status).toBe(200)
     expect(mocks.setInviteCodeDisabled).toHaveBeenCalledWith('DISABLED1', false)
     expect(mocks.recordAudit).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'user.update',
+      action: 'billing.invite_updated',
       resource: 'invite:DISABLED1',
     }))
   })

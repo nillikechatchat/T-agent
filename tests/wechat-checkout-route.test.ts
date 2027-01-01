@@ -9,10 +9,12 @@ const mocks = vi.hoisted(() => ({
   signWechatRequest: vi.fn(),
   createPaymentOrder: vi.fn(),
   fetch: vi.fn(),
+  loggerError: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
 vi.mock('@/lib/json-body', () => ({ readJsonBody: mocks.readJsonBody }))
+vi.mock('@/lib/logger', () => ({ logger: { error: mocks.loggerError } }))
 vi.mock('@/lib/payments', () => ({
   isWechatPayEnabled: mocks.isWechatPayEnabled,
   resolveWechatAmount: mocks.resolveWechatAmount,
@@ -61,5 +63,15 @@ describe('WeChat Native checkout', () => {
       amount: 99,
       months: 1,
     }))
+  })
+
+  it('上游异常不回显内部错误详情', async () => {
+    mocks.fetch.mockRejectedValue(new Error('PRIVATE_KEY_SECRET leaked: sk_test_123'))
+    const res = await POST(new NextRequest('http://localhost/api/payments/wechat/checkout', { method: 'POST' }))
+    expect(res.status).toBe(500)
+    const body = await res.json()
+    expect(body.error).toBe('创建微信订单失败，请稍后重试')
+    expect(JSON.stringify(body)).not.toContain('sk_test_123')
+    expect(mocks.loggerError).toHaveBeenCalled()
   })
 })

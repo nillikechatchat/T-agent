@@ -3,6 +3,7 @@ import { requireSession } from '@/lib/session-guard'
 import { getBillingPlans } from '@/lib/billing'
 import { createPaymentOrder, isWechatPayEnabled, resolveWechatAmount, signWechatRequest } from '@/lib/payments'
 import { readJsonBody } from '@/lib/json-body'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -80,8 +81,9 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json({ codeUrl: data.code_url, outTradeNo, amount: totalAmount, months })
   } catch (error) {
+    logger.error('创建微信订单失败', { userId: session.userId, planId, error: error instanceof Error ? error.message : String(error) })
     return NextResponse.json(
-      { error: `创建微信订单失败: ${error instanceof Error ? error.message : '未知错误'}` },
+      { error: '创建微信订单失败，请稍后重试' },
       { status: 500 }
     )
   }
