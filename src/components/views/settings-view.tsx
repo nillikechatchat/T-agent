@@ -10,10 +10,10 @@ import { api } from '@/lib/api'
 import { useCurrentUser } from '@/lib/use-current-user-role'
 import { toast } from 'sonner'
 import {
-  isSettingsTab,
   readInitialSettingsTab,
   readSettingsTab,
   updateSettingsTabSearch,
+  normalizeSettingsTab,
   type SettingsTab,
 } from '@/lib/settings-tabs'
 import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
@@ -2896,12 +2896,13 @@ export function SettingsView() {
   }, [])
 
   const handleSettingsTabChange = (next: string) => {
-    if (!isSettingsTab(next)) return
-    setSettingsTab(next)
+    const tab = normalizeSettingsTab(next)
+    if (!tab) return
+    setSettingsTab(tab)
     if (typeof window === 'undefined') return
     try {
       const url = new URL(window.location.href)
-      url.search = updateSettingsTabSearch(url.search, next)
+      url.search = updateSettingsTabSearch(url.search, tab)
       window.history.replaceState(null, '', url.toString())
     } catch {
       // 地址栏不可写时仅切换本地状态
@@ -3051,6 +3052,7 @@ export function SettingsView() {
       <Tabs value={settingsTab} onValueChange={handleSettingsTabChange}>
         <TabsList>
           <TabsTrigger value="system">系统设置</TabsTrigger>
+          <TabsTrigger value="models">模型接入</TabsTrigger>
           <TabsTrigger value="plugins">插件市场</TabsTrigger>
           <TabsTrigger value="platform">平台配置</TabsTrigger>
           <TabsTrigger value="circuit-breaker">工具熔断</TabsTrigger>
@@ -3139,15 +3141,6 @@ export function SettingsView() {
 
       {/* 账号安全（密码 + OTP 二次验证）— 在通用设置之后、厂商配置之前 */}
       <AccountSecuritySection />
-
-      {/* 自定义 OpenAI 兼容服务商 */}
-      <CustomProvidersSection />
-
-      {/* MoonBit 智能路由与负载均衡 */}
-      <SmartModelRoutingSection />
-
-      {/* 2.5.1 模型价格配置（DB 自定义价格，优先于内置） */}
-      <ModelPricingSection />
 
       {/* 2.6 运行时管理（CLI 健康检查 + 测试调用） */}
       <RuntimesSection />
@@ -3349,6 +3342,13 @@ export function SettingsView() {
 
       {/* 数据备份与恢复（管理员） */}
       <BackupSection />
+      </TabsContent>
+
+      {/* 模型接入：服务商、智能路由与价格 */}
+      <TabsContent value="models" className="space-y-5">
+        <CustomProvidersSection />
+        <SmartModelRoutingSection />
+        <ModelPricingSection />
       </TabsContent>
 
       {/* 插件市场标签：官方技能 / MCP / 模板 / 工作流一键安装 */}

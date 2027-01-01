@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   conversationFindFirst: vi.fn(),
   agentFindFirst: vi.fn(),
+  providerFindFirst: vi.fn(),
   upsert: vi.fn(),
   getBillingPlans: vi.fn(),
   getSubscription: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock('@/lib/db', () => ({
     },
     conversation: { findFirst: mocks.conversationFindFirst },
     agent: { findFirst: mocks.agentFindFirst },
+    customProvider: { findFirst: mocks.providerFindFirst },
   },
 }))
 
@@ -59,6 +61,7 @@ describe('/api/onboarding/activation', () => {
     mocks.findUnique.mockReset().mockResolvedValue(null)
     mocks.conversationFindFirst.mockReset().mockResolvedValue(null)
     mocks.agentFindFirst.mockReset().mockResolvedValue(null)
+    mocks.providerFindFirst.mockReset().mockResolvedValue(null)
     mocks.upsert.mockReset().mockResolvedValue(null)
     mocks.getBillingPlans.mockReset().mockReturnValue([])
     mocks.getSubscription.mockReset().mockResolvedValue(null)
@@ -101,6 +104,26 @@ describe('/api/onboarding/activation', () => {
     expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ value: 'dismissed' }),
     }))
+  })
+
+  it('restore 恢复引导并清空 dismissed 状态', async () => {
+    mocks.findUnique.mockResolvedValue(null)
+    const res = await POST(request({ action: 'restore' }))
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.activation.dismissed).toBe(false)
+    expect(body.activation.completed).toBe(false)
+    expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ value: 'active' }),
+      update: expect.objectContaining({ value: 'active' }),
+    }))
+  })
+
+  it('返回已启用的模型服务商名称用于引导文案', async () => {
+    mocks.providerFindFirst.mockResolvedValue({ name: 'DeepSeek' })
+    const res = await GET(request())
+    const body = await res.json()
+    expect(body.activation.modelProviderName).toBe('DeepSeek')
   })
 
   it('三步全部完成后标记 completed', async () => {

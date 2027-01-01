@@ -1,5 +1,6 @@
 export const SETTINGS_TABS = [
   'system',
+  'models',
   'plugins',
   'platform',
   'circuit-breaker',
@@ -10,6 +11,18 @@ export const SETTINGS_TABS = [
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
 
+const SETTINGS_TAB_ALIASES: Record<string, SettingsTab> = {
+  provider: 'models',
+  providers: 'models',
+  model: 'models',
+}
+
+export function normalizeSettingsTab(value: string | null): SettingsTab | null {
+  if (!value) return null
+  if (isSettingsTab(value)) return value
+  return SETTINGS_TAB_ALIASES[value] ?? null
+}
+
 export function isSettingsTab(value: string | null): value is SettingsTab {
   return value !== null && (SETTINGS_TABS as readonly string[]).includes(value)
 }
@@ -17,7 +30,7 @@ export function isSettingsTab(value: string | null): value is SettingsTab {
 export function readSettingsTab(search: string): SettingsTab {
   try {
     const tab = new URLSearchParams(search).get('tab')
-    return isSettingsTab(tab) ? tab : 'system'
+    return normalizeSettingsTab(tab) ?? 'system'
   } catch {
     return 'system'
   }

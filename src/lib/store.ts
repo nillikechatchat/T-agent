@@ -90,6 +90,8 @@ interface AppState {
   setOnboardingCompleted: (v: boolean) => void
   onboardingStep: number
   setOnboardingStep: (s: number) => void
+  activationGuideDismissed: boolean
+  setActivationGuideDismissed: (v: boolean) => void
   // Collab mode
   collabMode: CollabMode
   setCollabMode: (m: CollabMode) => void
@@ -143,6 +145,14 @@ export const useAppStore = create<AppState>((set) => ({
   },
   onboardingStep: 0,
   setOnboardingStep: (s) => set({ onboardingStep: s }),
+  activationGuideDismissed:
+    typeof window !== 'undefined' && localStorage.getItem('activation-guide-dismissed') === 'true',
+  setActivationGuideDismissed: (v) => {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('activation-guide-dismissed', String(v))
+    }
+    set({ activationGuideDismissed: v })
+  },
   // Collab mode
   collabMode: 'on_exception',
   setCollabMode: (m) => set({ collabMode: m }),

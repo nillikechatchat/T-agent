@@ -13,7 +13,7 @@ const ACTIVATION_KEY = 'onboarding.activation'
 const ACTIVATION_STEPS_KEY = 'onboarding.activationSteps'
 
 async function readActivationState(userId: string, role: string) {
-  const [pref, conversation, personalAgent, providerConfigured, plans, subscription, trialAlerts, quotaPref, quotaCheck] = await Promise.all([
+  const [pref, conversation, personalAgent, providerConfigured, providerRecord, plans, subscription, trialAlerts, quotaPref, quotaCheck] = await Promise.all([
     db.userPreference.findUnique({
       where: { userId_key: { userId, key: ACTIVATION_KEY } },
     }),
@@ -26,6 +26,11 @@ async function readActivationState(userId: string, role: string) {
       select: { id: true },
     }),
     isProviderConfigured('custom').catch(() => false),
+    db.customProvider.findFirst({
+      where: { enabled: true },
+      orderBy: { createdAt: 'desc' },
+      select: { name: true },
+    }).catch(() => null),
     Promise.resolve().then(() => getBillingPlans()).catch(() => []),
     getSubscription(userId).catch(() => null),
     listTrialConversionAlerts().catch(() => []),
@@ -69,6 +74,7 @@ async function readActivationState(userId: string, role: string) {
     hasConversation: steps.conversation,
     hasPersonalAgent: steps.personal,
     hasModelProvider: steps.provider,
+    modelProviderName: providerRecord?.name ?? null,
     steps,
   }
 }
@@ -88,11 +94,12 @@ export async function POST(req: NextRequest) {
     step?: string
   } | null
 
-  if (body?.action === 'dismiss') {
+  if (body?.action === 'dismiss' || body?.action === 'restore') {
+    const nextValue = body.action === 'dismiss' ? 'dismissed' : 'active'
     await db.userPreference.upsert({
       where: { userId_key: { userId: session.userId, key: ACTIVATION_KEY } },
-      create: { userId: session.userId, key: ACTIVATION_KEY, value: 'dismissed' },
-      update: { value: 'dismissed' },
+      create: { userId: session.userId, key: ACTIVATION_KEY, value: nextValue },
+      update: { value: nextValue },
     })
     const activation = await readActivationState(session.userId, session.role)
     return NextResponse.json({ activation })

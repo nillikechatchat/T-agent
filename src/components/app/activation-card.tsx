@@ -7,6 +7,7 @@ import {
   Circle,
   Compass,
   MessageSquare,
+  RotateCcw,
   Sparkles,
   UserRound,
   X,
@@ -22,6 +23,7 @@ interface ActivationStatus {
   hasConversation: boolean
   hasPersonalAgent: boolean
   hasModelProvider: boolean
+  modelProviderName?: string | null
   steps: {
     conversation: boolean
     personal: boolean
@@ -30,9 +32,14 @@ interface ActivationStatus {
 }
 
 export function ActivationCard() {
-  const { setView, setSelectedAgentId } = useAppStore()
+  const {
+    setView,
+    setSelectedAgentId,
+    setSelectedConversationId,
+    activationGuideDismissed,
+    setActivationGuideDismissed,
+  } = useAppStore()
   const [status, setStatus] = useState<ActivationStatus | null>(null)
-  const [busy, setBusy] = useState('')
 
   const loadStatus = useCallback(async () => {
     try {
@@ -55,22 +62,8 @@ export function ActivationCard() {
     return () => window.removeEventListener('focus', refresh)
   }, [loadStatus])
 
-  const completeStep = async (step: 'conversation' | 'personal' | 'provider') => {
-    setBusy(step)
-    try {
-      await api('/api/onboarding/activation', {
-        method: 'POST',
-        body: JSON.stringify({ step }),
-      })
-      await loadStatus()
-    } catch {
-      // 标记失败不阻断进入下一步，后续会重新读取真实状态
-    } finally {
-      setBusy('')
-    }
-  }
-
   const dismiss = async () => {
+    setActivationGuideDismissed(true)
     setStatus((prev) => prev ? { ...prev, dismissed: true } : prev)
     try {
       await api('/api/onboarding/activation', {
@@ -90,10 +83,15 @@ export function ActivationCard() {
         ?? data.agents.find((a) => a.status === 'active')
         ?? data.agents[0]
       if (preferred) setSelectedAgentId(preferred.id)
+      const conversationRes = await api<{ conversations: Array<{ id: string }> }>(
+        `/api/conversations${preferred ? `?agentId=${encodeURIComponent(preferred.id)}` : ''}`
+      ).catch(() => ({ conversations: [] }))
+      if (conversationRes.conversations[0]?.id) {
+        setSelectedConversationId(conversationRes.conversations[0].id)
+      }
     } catch {
       // 智能体加载失败时直接进入聊天页自行选择
     }
-    void completeStep('conversation')
     setView('chat')
   }
 
@@ -115,17 +113,20 @@ export function ActivationCard() {
     } catch {
       // 进入 Personal 视图时仍可选择智能体
     }
-    void completeStep('personal')
     setView('personal')
   }
 
   const openProvider = () => {
-    void completeStep('provider')
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href)
+        url.searchParams.set('tab', 'models')
+        window.history.replaceState(window.history.state, '', url.toString())
+      } catch {
+        // 地址栏不可写时仍可进入设置页
+      }
+    }
     setView('settings')
-  }
-
-  if (!status || status.completed || status.dismissed || status.steps.conversation && status.steps.personal && status.steps.provider) {
-    return null
   }
 
   const items = [
@@ -135,7 +136,7 @@ export function ActivationCard() {
       desc: '选一个智能体发送首条消息，立即体验流式回复与工具执行',
       icon: MessageSquare,
       gradient: 'from-emerald-500 to-teal-600',
-      done: status.steps.conversation,
+      done: Boolean(status?.steps.conversation),
       action: openChat,
       actionLabel: '开始对话',
     },
@@ -145,23 +146,66 @@ export function ActivationCard() {
       desc: '获取今日简报、长期目标推进与主动提醒，把助手变成工作台',
       icon: UserRound,
       gradient: 'from-violet-500 to-purple-600',
-      done: status.steps.personal,
+      done: Boolean(status?.steps.personal),
       action: openPersonal,
       actionLabel: '打开 Personal',
     },
     {
       key: 'provider' as const,
       title: '配置模型服务商',
-      desc: '接入自有 API Key 或本地 Ollama，获得稳定且可控的模型额度',
+      desc: status?.modelProviderName
+        ? `当前已接入 ${status.modelProviderName}，可继续添加备用通道`
+        : '接入自有 API Key 或本地 Ollama，获得稳定且可控的模型额度',
       icon: Sparkles,
       gradient: 'from-amber-500 to-orange-600',
-      done: status.steps.provider,
+      done: Boolean(status?.steps.provider),
       action: openProvider,
-      actionLabel: '去配置',
+      actionLabel: status?.steps.provider ? '管理模型' : '去配置',
     },
   ]
 
   const completedCount = items.filter((item) => item.done).length
+
+  if (!status) return null
+
+  const visible = !status.completed && !status.dismissed && !activationGuideDismissed
+
+  if (!visible) {
+    const hasPending = items.some((item) => !item.done)
+    if (!hasPending) return null
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-card/50 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2.5 text-xs text-muted-foreground">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">
+            <CheckCircle2 className="h-4 w-4" />
+          </span>
+          <span className="truncate">
+            工作台已就绪 · 还可继续完善 {items.filter((item) => !item.done).length} 项设置
+          </span>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-8 rounded-lg text-xs"
+          onClick={async () => {
+            setActivationGuideDismissed(false)
+            try {
+              await api('/api/onboarding/activation', {
+                method: 'POST',
+                body: JSON.stringify({ action: 'restore' }),
+              })
+            } catch {
+              // 恢复失败时仍展示本地引导
+            }
+            setStatus((prev) => prev ? { ...prev, dismissed: false, completed: false } : prev)
+          }}
+        >
+          <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+          重新显示引导
+        </Button>
+      </div>
+    )
+  }
 
   return (
     <section className="relative overflow-hidden rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/10 via-background to-violet-500/5 p-5">
@@ -230,7 +274,6 @@ export function ActivationCard() {
                 size="sm"
                 variant={item.done ? 'ghost' : 'outline'}
                 className="mt-3 h-8 w-full justify-between rounded-lg text-[11px]"
-                disabled={busy === item.key}
                 onClick={item.action}
               >
                 <span>{item.done ? '已完成 · 再次打开' : item.actionLabel}</span>
