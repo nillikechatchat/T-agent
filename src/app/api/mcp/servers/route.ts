@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { readJsonBody } from '@/lib/json-body'
 import { getAllMcpServers, parseMcpDefForDb } from '@/lib/mcp-catalog'
+import { validateMcpServerInput } from '@/lib/mcp-server-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,7 +54,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ servers })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    return NextResponse.json({ error: '操作失败' }, { status: 500 })
   }
 }
 
@@ -68,24 +69,13 @@ export async function POST(req: NextRequest) {
   try {
     const parsed = await readJsonBody<any>(req)
     if (!parsed.ok) return parsed.response
-    const body = parsed.body
-    const { name, description, transport, command, args, url, env, enabled, autoConnect } = body
-
-    if (!name || typeof name !== 'string') {
-      return NextResponse.json({ error: 'name 必填' }, { status: 400 })
-    }
+    const validated = validateMcpServerInput(parsed.body)
+    if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 })
 
     const server = await db.mcpServer.create({
-      data: {
-        name,
-        description: String(description || ''),
-        transport: String(transport || 'stdio'),
-        command: String(command || ''),
-        args: typeof args === 'string' ? args : JSON.stringify(args ?? []),
-        url: String(url || ''),
-        env: typeof env === 'string' ? env : JSON.stringify(env ?? {}),
-        enabled: enabled !== undefined ? Boolean(enabled) : true,
-        autoConnect: Boolean(autoConnect || false),
+      data: validated.value as {
+        name: string; description: string; transport: string; command: string
+        args: string; url: string; env: string; enabled: boolean; autoConnect: boolean
       },
     })
     return NextResponse.json({ server }, { status: 201 })
@@ -94,6 +84,6 @@ export async function POST(req: NextRequest) {
     if ((e as Error).message?.includes('Unique constraint')) {
       return NextResponse.json({ error: '服务器名已存在' }, { status: 409 })
     }
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    return NextResponse.json({ error: '操作失败' }, { status: 500 })
   }
 }

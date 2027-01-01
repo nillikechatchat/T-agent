@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { mcpClientManager } from '@/lib/mcp-client'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,11 +15,11 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json()
-    const { id } = body as { id?: string }
-
-    if (!id) {
-      return NextResponse.json({ error: 'id 必填' }, { status: 400 })
+    const parsed = await readJsonBody<{ id?: unknown }>(req)
+    if (!parsed.ok) return parsed.response
+    const { id } = parsed.body
+    if (typeof id !== 'string' || !id.trim() || id.length > 200) {
+      return NextResponse.json({ error: 'id 必填且不超过 200 字符' }, { status: 400 })
     }
 
     await mcpClientManager.disconnect(id)
@@ -27,6 +28,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    return NextResponse.json({ error: '操作失败' }, { status: 500 })
   }
 }

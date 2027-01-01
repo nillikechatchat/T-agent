@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { mcpClientManager } from '@/lib/mcp-client'
+import { readJsonBody } from '@/lib/json-body'
+import { validateMcpServerForConnection } from '@/lib/mcp-server-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,15 +17,17 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json()
-    const { id } = body as { id?: string }
-
-    if (!id) {
-      return NextResponse.json({ error: 'id 必填' }, { status: 400 })
+    const parsed = await readJsonBody<{ id?: unknown }>(req)
+    if (!parsed.ok) return parsed.response
+    const { id } = parsed.body
+    if (typeof id !== 'string' || !id.trim() || id.length > 200) {
+      return NextResponse.json({ error: 'id 必填且不超过 200 字符' }, { status: 400 })
     }
 
     const server = await db.mcpServer.findUnique({ where: { id } })
     if (!server) return NextResponse.json({ error: '未找到 MCP 服务器' }, { status: 404 })
+    const checked = validateMcpServerForConnection(server)
+    if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 })
     // 种子化服务器默认 enabled=false，用户点击"连接"即视为按需启用（系统之美·单一职责）
     if (!server.enabled) {
       await db.mcpServer.update({ where: { id }, data: { enabled: true } })
@@ -31,34 +35,11 @@ export async function POST(req: NextRequest) {
 
     let ok = false
     if (server.transport === 'stdio') {
-      // 解析 args 列表
-      let args: string[] = []
-      try {
-        const parsed = JSON.parse(server.args)
-        if (Array.isArray(parsed)) args = parsed.map((a) => String(a))
-      } catch {
-        args = []
-      }
-      // 解析 env 对象
-      let env: Record<string, string> | undefined
-      try {
-        const parsed = JSON.parse(server.env)
-        if (parsed && typeof parsed === 'object') env = parsed as Record<string, string>
-      } catch {
-        env = undefined
-      }
-
-      if (!server.command) {
-        return NextResponse.json({ error: 'stdio 模式缺少 command' }, { status: 400 })
-      }
-      ok = await mcpClientManager.connectStdio(server.id, server.name, server.command, args, env)
+      ok = await mcpClientManager.connectStdio(
+        server.id, server.name, server.command!, checked.value.args, checked.value.env,
+      )
     } else if (server.transport === 'http' || server.transport === 'sse' || server.transport === 'streamable-http') {
-      if (!server.url) {
-        return NextResponse.json({ error: `${server.transport} 模式缺少 url` }, { status: 400 })
-      }
-      ok = await mcpClientManager.connectHttp(server.id, server.name, server.url)
-    } else {
-      return NextResponse.json({ error: `不支持的传输方式: ${server.transport}` }, { status: 400 })
+      ok = await mcpClientManager.connectHttp(server.id, server.name, checked.value.url!)
     }
 
     // 同步连接状态到 DB
@@ -71,6 +52,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, connection: mcpClientManager.getConnection(server.id) })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    return NextResponse.json({ error: '连接失败' }, { status: 500 })
   }
 }

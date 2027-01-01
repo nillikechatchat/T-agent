@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
+import { validateMcpServerInput } from '@/lib/mcp-server-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,22 +19,35 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const existing = await db.mcpServer.findUnique({ where: { id } })
     if (!existing) return NextResponse.json({ error: '未找到' }, { status: 404 })
 
-    const body = await req.json()
-    const data: Record<string, unknown> = {}
-    if (body.name !== undefined) data.name = String(body.name)
-    if (body.description !== undefined) data.description = String(body.description)
-    if (body.transport !== undefined) data.transport = String(body.transport)
-    if (body.command !== undefined) data.command = String(body.command)
-    if (body.args !== undefined) data.args = typeof body.args === 'string' ? body.args : JSON.stringify(body.args ?? [])
-    if (body.url !== undefined) data.url = String(body.url)
-    if (body.env !== undefined) data.env = typeof body.env === 'string' ? body.env : JSON.stringify(body.env ?? {})
-    if (body.enabled !== undefined) data.enabled = Boolean(body.enabled)
-    if (body.autoConnect !== undefined) data.autoConnect = Boolean(body.autoConnect)
+    const parsed = await readJsonBody(req)
+    if (!parsed.ok) return parsed.response
+    const partial = validateMcpServerInput(parsed.body, { partial: true })
+    if (!partial.ok) return NextResponse.json({ error: partial.error }, { status: 400 })
+
+    const merged = {
+      ...existing,
+      ...partial.value,
+    }
+    const validated = validateMcpServerInput(merged)
+    if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 })
+
+    // 仅写入白名单字段
+    const data = {
+      name: validated.value.name!,
+      description: validated.value.description ?? '',
+      transport: validated.value.transport!,
+      command: validated.value.command ?? '',
+      args: validated.value.args ?? '[]',
+      url: validated.value.url ?? '',
+      env: validated.value.env ?? '{}',
+      enabled: validated.value.enabled ?? existing.enabled,
+      autoConnect: validated.value.autoConnect ?? existing.autoConnect,
+    }
 
     const server = await db.mcpServer.update({ where: { id }, data })
     return NextResponse.json({ server })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    return NextResponse.json({ error: '操作失败' }, { status: 500 })
   }
 }
 
@@ -52,6 +67,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     await db.mcpServer.delete({ where: { id } })
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    return NextResponse.json({ error: '操作失败' }, { status: 500 })
   }
 }

@@ -129,7 +129,7 @@ describe('route authorization and isolation', () => {
     toolGuard.getDefaultToolGuard.mockResolvedValue(guard)
 
     const mcpResponse = await mcpPost(request('/api/mcp/servers', {
-      method: 'POST', body: JSON.stringify({ name: 'shared' }),
+      method: 'POST', body: JSON.stringify({ name: 'shared', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem'] }),
     }))
     const ruleResponse = await toolGuardPost(request('/api/tool-guard/rules', {
       method: 'POST',
