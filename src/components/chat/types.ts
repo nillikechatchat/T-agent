@@ -20,6 +20,7 @@ export interface Conversation {
   updatedAt: string
   agent?: Agent
   _count?: { messages: number }
+  messages?: Array<{ id: string; role: string; content: string; createdAt: string }>
 }
 
 export interface Message {

@@ -12,6 +12,7 @@ export async function GET(req: NextRequest) {
   if (!session.ok) return session.response
 
   const agentId = req.nextUrl.searchParams.get('agentId')
+  const query = (req.nextUrl.searchParams.get('q') || '').trim().slice(0, 100)
 
   // admin 可见所有，普通用户只能看自己的 + 系统默认的（createdBy 为空字符串）
   const createdByFilter = session.role === 'admin'
@@ -22,9 +23,26 @@ export async function GET(req: NextRequest) {
     where: {
       ...(agentId ? { agentId } : {}),
       ...createdByFilter,
+      ...(query
+        ? {
+            OR: [
+              ...(createdByFilter.OR ? createdByFilter.OR : [{}]),
+              { title: { contains: query } },
+              { messages: { some: { content: { contains: query } } } },
+            ],
+          }
+        : {}),
     },
     orderBy: [{ pinned: 'desc' }, { updatedAt: 'desc' }],
-    include: { agent: true, _count: { select: { messages: true } } },
+    include: {
+      agent: true,
+      _count: { select: { messages: true } },
+      messages: {
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        select: { id: true, role: true, content: true, createdAt: true },
+      },
+    },
     take: 50,
   })
   return NextResponse.json({ conversations })

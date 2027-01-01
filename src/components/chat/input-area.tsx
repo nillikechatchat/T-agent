@@ -25,6 +25,8 @@ export interface InputAreaProps {
   uploadedFile: UploadedFile | null
   onFileUpload: (e: React.ChangeEvent<HTMLInputElement>) => void
   onClearUploadedFile: () => void
+  onDropFile?: (file: File) => void
+  uploadHint?: string | null
   onQuickCommand: (prompt: string) => void
   slashCommands: SlashCommand[]
   slashCommandIndex: number
@@ -55,6 +57,8 @@ export function InputArea({
   uploadedFile,
   onFileUpload,
   onClearUploadedFile,
+  onDropFile,
+  uploadHint,
   onQuickCommand,
   slashCommands,
   slashCommandIndex,
@@ -85,6 +89,8 @@ export function InputArea({
       uploadedFile={uploadedFile}
       onFileUpload={onFileUpload}
       onClearUploadedFile={onClearUploadedFile}
+      onDropFile={onDropFile}
+      uploadHint={uploadHint}
       onQuickCommand={onQuickCommand}
       slashCommands={slashCommands}
       slashCommandIndex={slashCommandIndex}

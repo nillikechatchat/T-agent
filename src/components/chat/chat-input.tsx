@@ -23,6 +23,7 @@ import {
   FileImage,
   Sparkles,
   Square,
+  Upload,
 } from 'lucide-react'
 import type { Agent, GroupConversation, MentionCandidate, UploadedFile } from './types'
 
@@ -49,6 +50,9 @@ export interface ChatInputProps {
   uploadedFile: UploadedFile | null
   onFileUpload: (e: React.ChangeEvent<HTMLInputElement>) => void
   onClearUploadedFile: () => void
+  onDropFile?: (file: File) => void
+  dragActive?: boolean
+  uploadHint?: string | null
   // 快捷指令（仅单聊）
   onQuickCommand: (cmd: string) => void
   slashCommands: SlashCommand[]
@@ -80,6 +84,9 @@ export function ChatInput({
   uploadedFile,
   onFileUpload,
   onClearUploadedFile,
+  onDropFile,
+  dragActive = false,
+  uploadHint,
   onQuickCommand,
   slashCommands,
   slashCommandIndex,
@@ -91,6 +98,9 @@ export function ChatInput({
 }: ChatInputProps) {
   const [mobileFullscreen, setMobileFullscreen] = useState(false)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
+  const dragDepthRef = useRef(0)
+  const [localDragActive, setLocalDragActive] = useState(false)
+  const showDragOverlay = Boolean(onDropFile && (dragActive || localDragActive)) && !groupMode
 
   // 自适应输入框高度：内容越多越高，达到上限后内部滚动。
   useEffect(() => {
@@ -123,6 +133,16 @@ export function ChatInput({
 
       <div className={cn('mx-auto flex w-full flex-1 flex-col', mobileFullscreen ? 'max-w-none' : 'max-w-4xl')}>
         {!groupMode && <UpgradeHintBanner refreshKey={sending ? 'sending' : 'idle'} />}
+
+        {uploadHint && !groupMode && (
+          <div
+            role="status"
+            className="mb-2 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200"
+          >
+            <Upload className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">{uploadHint}</span>
+          </div>
+        )}
 
         {!groupMode && uploadedFile && (
           <div className="mb-2 flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
@@ -183,6 +203,15 @@ export function ChatInput({
         )}
 
         <div className="relative">
+          {showDragOverlay && (
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500/70 bg-emerald-500/10 backdrop-blur-[1px]">
+              <div className="flex flex-col items-center gap-1 rounded-xl bg-background/90 px-4 py-3 text-center shadow-sm">
+                <Upload className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                <span className="text-xs font-medium">松手添加附件</span>
+                <span className="text-[10px] text-muted-foreground">支持文档、代码与图片（最大 5MB）</span>
+              </div>
+            </div>
+          )}
           {slashCommands.length > 0 && (
             <div
               id="chat-slash-command-menu"
@@ -290,6 +319,31 @@ export function ChatInput({
               'focus-within:border-emerald-500/40 focus-within:shadow-[0_14px_44px_-22px_rgba(16,185,129,0.35)]',
               mobileFullscreen && 'flex-1'
             )}
+            onDragEnter={onDropFile && !groupMode ? (event) => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault()
+              dragDepthRef.current += 1
+              setLocalDragActive(true)
+            } : undefined}
+            onDragOver={onDropFile && !groupMode ? (event) => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault()
+              event.dataTransfer.dropEffect = 'copy'
+            } : undefined}
+            onDragLeave={onDropFile && !groupMode ? (event) => {
+              if (!event.dataTransfer.types.includes('Files')) return
+              event.preventDefault()
+              dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+              if (dragDepthRef.current === 0) setLocalDragActive(false)
+            } : undefined}
+            onDrop={onDropFile && !groupMode ? (event) => {
+              const file = event.dataTransfer.files?.[0]
+              if (!file) return
+              event.preventDefault()
+              dragDepthRef.current = 0
+              setLocalDragActive(false)
+              onDropFile(file)
+            } : undefined}
           >
             <Textarea
               ref={textareaRef}

@@ -224,6 +224,7 @@ export function ChatView() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const [uploadedFile, setUploadedFile] = useState<UploadedFile | null>(null)
+  const [uploadHint, setUploadHint] = useState<string | null>(null)
   // 群聊模式（持久化）
   const [groupMode, setGroupMode] = useState(() => readChatGroupMode())
   const [groupConversations, setGroupConversations] = useState<GroupConversation[]>([])
@@ -440,12 +441,14 @@ export function ChatView() {
       .catch(() => {})
   }, [])
 
-  // 智能体变化时，加载该智能体的会话列表
-  const loadConversations = useCallback(async (agentId: string): Promise<Conversation[]> => {
+  // 智能体变化时，加载该智能体的会话列表（支持标题与消息内容检索）
+  const loadConversations = useCallback(async (agentId: string, query = ''): Promise<Conversation[]> => {
     setLoadingConvs(true)
     try {
+      const params = new URLSearchParams({ agentId })
+      if (query.trim()) params.set('q', query.trim())
       const res = await api<{ conversations: Conversation[] }>(
-        `/api/conversations?agentId=${encodeURIComponent(agentId)}`
+        `/api/conversations?${params.toString()}`
       )
       const sorted = sortConversationsForRestore(res.conversations)
       setConversations(sorted)
@@ -1415,11 +1418,10 @@ export function ChatView() {
     })
   }, [])
 
-  // 文件上传
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+  // 文件上传（按钮选择与拖拽共用同一校验与提示链路）
+  const uploadChatFile = async (file: File) => {
     try {
+      setUploadHint(null)
       const formData = new FormData()
       formData.append('file', file)
       const res = await apiFetch('/api/chat/upload', { method: 'POST', body: formData })
@@ -1432,11 +1434,21 @@ export function ChatView() {
         })
         toast.success(data.message)
       } else {
-        toast.error(data.error || '上传失败')
+        const reason = data.error || '上传失败'
+        setUploadHint(reason)
+        toast.error(reason)
       }
     } catch (err) {
-      toast.error('上传失败', { description: (err as Error).message })
+      const reason = (err as Error).message
+      setUploadHint(`上传失败：${reason}`)
+      toast.error('上传失败', { description: reason })
     }
+  }
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    await uploadChatFile(file)
     // 重置 input 以便重复上传同一文件
     e.target.value = ''
   }
@@ -2212,6 +2224,8 @@ export function ChatView() {
           uploadedFile={uploadedFile}
           onFileUpload={handleFileUpload}
           onClearUploadedFile={() => setUploadedFile(null)}
+          onDropFile={(file) => void uploadChatFile(file)}
+          uploadHint={uploadHint}
           onQuickCommand={handleQuickCommand}
           currentAgent={currentAgent}
           currentGroupConv={currentGroupConv}
@@ -2258,6 +2272,9 @@ export function ChatView() {
                   setHistoryOpen(false)
                   setPersonalDockOpen(true)
                 }
+              }}
+              onSearch={(query) => {
+                if (currentAgent) void loadConversations(currentAgent.id, query)
               }}
               overlay
               onModeChange={changeMode}

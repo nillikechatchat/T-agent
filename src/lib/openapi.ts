@@ -407,8 +407,18 @@ export const openapiSpec = {
         security: [{ sessionAuth: [], bearerAuth: [] }],
         parameters: [
           { name: 'agentId', in: 'query', schema: { type: 'string' } },
+          {
+            name: 'q',
+            in: 'query',
+            description: '按会话标题与消息正文检索（普通用户仅命中自己的会话）',
+            schema: { type: 'string', maxLength: 100 },
+          },
         ],
-        responses: { '200': { description: '会话列表' } },
+        responses: {
+          '200': {
+            description: '会话列表；带 q 时按标题与消息正文匹配，并返回每条会话最后一条消息用于预览',
+          },
+        },
       },
       post: {
         tags: ['对话'],

@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { getAgentTypeInfo } from '@/lib/agents'
 import { Button } from '@/components/ui/button'
@@ -44,6 +44,7 @@ export interface ChatSidebarProps {
   onDeleteGroupConversation: (id: string) => void
   onManageGroup: (conversation: GroupConversation) => void
   onOpenPersonal: () => void
+  onSearch?: (query: string) => void
   onModeChange?: (groupMode: boolean) => void
   /** 覆盖式历史抽屉模式：不做侧栏边框，由 ChatView 统一处理遮罩 */
   overlay?: boolean
@@ -71,6 +72,7 @@ export function ChatSidebar({
   onDeleteGroupConversation,
   onManageGroup,
   onOpenPersonal,
+  onSearch,
   onModeChange,
   overlay,
   width,
@@ -78,6 +80,11 @@ export function ChatSidebar({
   onCollapse,
 }: ChatSidebarProps) {
   const [query, setQuery] = useState('')
+  const [showSearchHint, setShowSearchHint] = useState(false)
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+  }, [])
   const [editingConversationId, setEditingConversationId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
   const [renamingId, setRenamingId] = useState<string | null>(null)
@@ -91,7 +98,9 @@ export function ChatSidebar({
     const keyword = query.trim().toLowerCase()
     if (!keyword) return conversations
     return conversations.filter((conversation) =>
-      conversation.title.toLowerCase().includes(keyword)
+      `${conversation.title} ${conversation.messages?.[0]?.content ?? ''}`
+        .toLowerCase()
+        .includes(keyword)
     )
   }, [conversations, query])
 
@@ -205,12 +214,37 @@ export function ChatSidebar({
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value
+              setQuery(next)
+              if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+              if (!onSearch || groupMode) return
+              searchTimerRef.current = setTimeout(() => onSearch(next.trim()), 220)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && onSearch && !groupMode) {
+                event.preventDefault()
+                if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+                onSearch(query.trim())
+              }
+            }}
             placeholder={groupMode ? '搜索群聊…' : '搜索会话…'}
             aria-label={groupMode ? '搜索群聊' : '搜索会话'}
             className="h-8 rounded-xl border-transparent bg-muted/50 pl-8 text-xs shadow-none focus-visible:border-emerald-500/40"
           />
         </div>
+        {onSearch && !groupMode && query.trim().length > 0 && (
+          <button
+            type="button"
+            onClick={() => onSearch(query.trim())}
+            onMouseEnter={() => setShowSearchHint(true)}
+            onMouseLeave={() => setShowSearchHint(false)}
+            className="mt-1 flex w-full items-center justify-between rounded-lg px-1 text-[10px] text-muted-foreground hover:text-emerald-600 dark:hover:text-emerald-400"
+          >
+            <span>搜索标题与消息内容</span>
+            <span>{showSearchHint ? '点击重新检索' : '已同步服务端结果'}</span>
+          </button>
+        )}
       </div>
 
       {onModeChange && (
@@ -455,6 +489,11 @@ export function ChatSidebar({
                           <Hash className="h-2.5 w-2.5" />
                           {conversation._count?.messages ?? 0}
                         </span>
+                        {conversation.messages?.[0] && (
+                          <span className="min-w-0 flex-1 truncate">
+                            {conversation.messages[0].content}
+                          </span>
+                        )}
                         <span className="inline-flex items-center gap-0.5">
                           <Clock3 className="h-2.5 w-2.5" />
                           {formatTime(conversation.updatedAt)}
