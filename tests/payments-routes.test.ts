@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   getStripeClient: vi.fn(),
   isPaymentsEnabled: vi.fn(),
   applySubscriptionStatus: vi.fn(),
+  recordStripePayment: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
@@ -15,6 +16,7 @@ vi.mock('@/lib/payments', () => ({
   getStripeClient: mocks.getStripeClient,
   isPaymentsEnabled: mocks.isPaymentsEnabled,
   applySubscriptionStatus: mocks.applySubscriptionStatus,
+  recordStripePayment: mocks.recordStripePayment,
 }))
 
 import { POST as checkoutPost } from '@/app/api/payments/stripe/checkout/route'
@@ -94,6 +96,7 @@ describe('Stripe webhook', () => {
       },
     })
     mocks.applySubscriptionStatus.mockResolvedValue({ planId: 'pro', active: true })
+    mocks.recordStripePayment.mockResolvedValue(undefined)
     const res = await webhookPost(postRequest('http://localhost/api/payments/stripe/webhook', { 'stripe-signature': 'sig' }))
     expect(res.status).toBe(200)
     expect(mocks.applySubscriptionStatus).toHaveBeenCalledWith(expect.objectContaining({

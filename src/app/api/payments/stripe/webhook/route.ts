@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getStripeClient, applySubscriptionStatus, isPaymentsEnabled } from '@/lib/payments'
+import { getStripeClient, applySubscriptionStatus, isPaymentsEnabled, recordStripePayment } from '@/lib/payments'
+import { getBillingPlans } from '@/lib/billing'
 import { createNamedLogger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
@@ -46,6 +47,7 @@ export async function POST(req: NextRequest) {
     switch (event.type) {
       case 'checkout.session.completed': {
         const session = event.data.object as {
+          id?: string | null
           client_reference_id?: string | null
           customer?: string | null
           subscription?: string | null
@@ -54,12 +56,19 @@ export async function POST(req: NextRequest) {
         const userId = session.metadata?.userId || session.client_reference_id || ''
         const planId = session.metadata?.planId
         if (userId) {
+          const plan = planId ? getBillingPlans().find((item) => item.id === planId) : null
           await applySubscriptionStatus({
             userId,
             planId,
             status: 'active',
             stripeCustomerId: session.customer || '',
             stripeSubscriptionId: session.subscription || '',
+          })
+          await recordStripePayment({
+            userId,
+            planId: planId || '',
+            tradeNo: session.subscription || session.id || '',
+            amount: plan?.priceCny ?? 0,
           })
         }
         break

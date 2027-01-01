@@ -51,6 +51,7 @@ export async function POST(req: NextRequest) {
       tradeNo,
       paidAt: params.gmt_payment,
       months: Number(context.months ?? 1),
+      amount: Number(params.total_amount ?? 0),
     })
     logger.info('支付宝订单已处理', { userId, planId, tradeNo, applied: result.applied })
     return new Response('success')

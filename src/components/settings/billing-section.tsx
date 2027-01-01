@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { toast } from 'sonner'
+import { useCurrentUser } from '@/lib/use-current-user-role'
 
 interface BillingPlan {
   id: string
@@ -26,6 +27,17 @@ interface SubscriptionRecord {
   status: string
   currentPeriodEnd: string | null
   updatedAt: string
+}
+
+interface PaymentRecord {
+  id: string
+  provider: string
+  userId: string
+  planId: string
+  amount: number
+  tradeNo: string
+  status: string
+  createdAt: string
 }
 
 interface BillingSummary {
@@ -55,6 +67,9 @@ export function BillingSection() {
   const [error, setError] = useState('')
   const [busyPlan, setBusyPlan] = useState('')
   const [alipay, setAlipay] = useState<{ planName: string; amount: number; qrImage: string; outTradeNo: string } | null>(null)
+  const currentUser = useCurrentUser()
+  const isAdmin = currentUser?.role === 'admin'
+  const [payments, setPayments] = useState<PaymentRecord[]>([])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -79,9 +94,23 @@ export function BillingSection() {
     }
   }, [])
 
+  const loadPayments = useCallback(async () => {
+    if (!isAdmin) return
+    try {
+      const data = await api<{ payments: PaymentRecord[] }>('/api/admin/payments?limit=20')
+      setPayments(data.payments || [])
+    } catch {
+      setPayments([])
+    }
+  }, [isAdmin])
+
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    void loadPayments()
+  }, [loadPayments])
 
   useEffect(() => {
     const status = new URLSearchParams(window.location.search).get('billing')
@@ -291,6 +320,37 @@ export function BillingSection() {
                 {subscription.currentPeriodEnd
                   ? ` · 当前周期至 ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
                   : ''}
+              </div>
+            )}
+
+            {isAdmin && payments.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-medium">最近支付流水</div>
+                <div className="overflow-hidden rounded-lg border border-border/60">
+                  {payments.map((payment, index) => (
+                    <div
+                      key={payment.id}
+                      className={
+                        index === 0
+                          ? 'flex items-center justify-between gap-2 px-3 py-2 text-[11px]'
+                          : 'flex items-center justify-between gap-2 border-t border-border/60 px-3 py-2 text-[11px]'
+                      }
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">
+                          {payment.provider === 'alipay' ? '支付宝' : payment.provider === 'stripe' ? 'Stripe' : payment.provider} · {payment.planId || '未指定套餐'}
+                        </div>
+                        <div className="truncate text-muted-foreground">
+                          {payment.userId} · {payment.tradeNo}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="font-semibold">¥{payment.amount.toFixed(2)}</div>
+                        <div className="text-muted-foreground">{new Date(payment.createdAt).toLocaleDateString()}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </>

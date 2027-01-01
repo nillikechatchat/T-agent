@@ -163,6 +163,75 @@ export interface SubscriptionReminder {
   currentPeriodEnd: string
 }
 
+export interface PaymentRecord {
+  id: string
+  provider: PaymentProviderId
+  userId: string
+  planId: string
+  amount: number
+  tradeNo: string
+  status: string
+  createdAt: string
+}
+
+/** 管理员查询支付流水（按时间倒序） */
+export async function listPaymentRecords(limit = 50): Promise<PaymentRecord[]> {
+  const rows = await db.setting.findMany({
+    where: { category: 'payment' },
+    orderBy: { updatedAt: 'desc' },
+    take: Math.min(200, Math.max(1, Math.trunc(limit))),
+  })
+  if (!Array.isArray(rows)) return []
+  const records: PaymentRecord[] = []
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.value) as Partial<PaymentRecord>
+      if (!parsed || !parsed.tradeNo || !parsed.userId) continue
+      records.push({
+        id: parsed.id || row.key,
+        provider: parsed.provider || (row.key.startsWith('alipay:') ? 'alipay' : 'stripe'),
+        userId: parsed.userId,
+        planId: parsed.planId || '',
+        amount: Number(parsed.amount ?? 0),
+        tradeNo: parsed.tradeNo,
+        status: parsed.status || 'paid',
+        createdAt: parsed.createdAt || row.updatedAt?.toISOString?.() || new Date().toISOString(),
+      })
+    } catch {
+      // 忽略损坏的流水记录
+    }
+  }
+  return records
+}
+
+/** 记录 Stripe 支付成功流水（按订阅号幂等） */
+export async function recordStripePayment(options: {
+  userId: string
+  planId: string
+  tradeNo: string
+  amount: number
+}): Promise<void> {
+  if (!options.tradeNo) return
+  const key = `stripe:paid:${options.tradeNo}`
+  const existing = await db.setting.findUnique({ where: { key } })
+  if (existing) return
+  const value = JSON.stringify({
+    id: key,
+    provider: 'stripe',
+    userId: options.userId,
+    planId: options.planId,
+    amount: options.amount,
+    tradeNo: options.tradeNo,
+    status: 'paid',
+    createdAt: new Date().toISOString(),
+  })
+  await db.setting.upsert({
+    where: { key },
+    create: { key, value, category: 'payment' },
+    update: { value },
+  })
+}
+
 // ====================================================
 // 支付渠道抽象（Stripe / 支付宝当面付 / 人工对公）
 // ====================================================
@@ -243,6 +312,7 @@ export async function applyAlipayPayment(options: {
   tradeNo: string
   paidAt?: string
   months?: number
+  amount?: number
 }): Promise<{ planId: string; applied: boolean }> {
   const markerKey = `alipay:paid:${options.tradeNo}`
   const existing = await db.setting.findUnique({ where: { key: markerKey } })
@@ -268,8 +338,32 @@ export async function applyAlipayPayment(options: {
   })
   await db.setting.upsert({
     where: { key: markerKey },
-    create: { key: markerKey, value: JSON.stringify({ userId: options.userId, planId: plan.id, tradeNo: options.tradeNo }), category: 'payment' },
-    update: { value: JSON.stringify({ userId: options.userId, planId: plan.id, tradeNo: options.tradeNo }) },
+    create: {
+      key: markerKey,
+      value: JSON.stringify({
+        id: markerKey,
+        provider: 'alipay',
+        userId: options.userId,
+        planId: plan.id,
+        amount: options.amount ?? 0,
+        tradeNo: options.tradeNo,
+        status: 'paid',
+        createdAt: new Date().toISOString(),
+      }),
+      category: 'payment',
+    },
+    update: {
+      value: JSON.stringify({
+        id: markerKey,
+        provider: 'alipay',
+        userId: options.userId,
+        planId: plan.id,
+        amount: options.amount ?? 0,
+        tradeNo: options.tradeNo,
+        status: 'paid',
+        createdAt: new Date().toISOString(),
+      }),
+    },
   })
   return { planId: plan.id, applied: true }
 }
