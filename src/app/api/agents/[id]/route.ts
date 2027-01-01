@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { readJsonBody } from '@/lib/json-body'
+import { validateAgentInput } from '@/lib/agent-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,6 +35,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
+  try {
   const { id } = await params
 
   // 校验所有权：admin 可改任何智能体，普通用户只能改自己创建的
@@ -45,7 +47,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   const parsed = await readJsonBody<any>(req)
   if (!parsed.ok) return parsed.response
-  const body = parsed.body
+  const validated = validateAgentInput(parsed.body, { partial: true })
+  if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 })
+  const body = validated.value
 
   // 配置字段变更时，先保存当前配置为版本快照
   const configFields = ['name', 'description', 'systemPrompt', 'model', 'temperature', 'capabilities', 'tags']
@@ -101,12 +105,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       ...(body.temperature !== undefined && { temperature: body.temperature }),
       ...(body.status !== undefined && { status: body.status }),
       ...(body.runtime !== undefined && { runtime: body.runtime }),
-      ...(body.runtimeConfig !== undefined && { runtimeConfig: typeof body.runtimeConfig === 'string' ? body.runtimeConfig : JSON.stringify(body.runtimeConfig) }),
+      ...(body.runtimeConfig !== undefined && { runtimeConfig: body.runtimeConfig }),
       ...(body.capabilities !== undefined && { capabilities: body.capabilities }),
       ...(body.tags !== undefined && { tags: body.tags }),
     },
   })
   return NextResponse.json({ agent })
+  } catch {
+    return NextResponse.json({ error: '操作失败' }, { status: 500 })
+  }
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

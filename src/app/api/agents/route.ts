@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { DEFAULT_SYSTEM_PROMPTS, AGENT_TYPES } from '@/lib/agents'
+import { DEFAULT_SYSTEM_PROMPTS } from '@/lib/agents'
 import { requireSession } from '@/lib/session-guard'
 import { getDefaultModel, resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
 import { readJsonBody } from '@/lib/json-body'
+import { validateAgentInput } from '@/lib/agent-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -266,28 +267,25 @@ export async function POST(req: NextRequest) {
   try {
     const parsed = await readJsonBody<any>(req)
     if (!parsed.ok) return parsed.response
-    const body = parsed.body
-    const { name, description, type = 'assistant', systemPrompt, temperature, capabilities, tags, model, runtime, runtimeConfig } = body
-
-    if (!name || !description) {
-      return NextResponse.json({ error: 'name 和 description 必填' }, { status: 400 })
-    }
+    const validated = validateAgentInput({ type: 'assistant', ...parsed.body })
+    if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 })
+    const input = validated.value
 
     // 模型解析：用户传了就用，没传读平台默认（门禁规则：用 resolveModel 而非 || FALLBACK_MODEL）
-    const resolvedModel = await resolveModel(model)
+    const resolvedModel = await resolveModel(input.model)
 
     const agent = await db.agent.create({
       data: {
-        name,
-        description,
-        type,
-        systemPrompt: systemPrompt || DEFAULT_SYSTEM_PROMPTS[type as keyof typeof DEFAULT_SYSTEM_PROMPTS] || '你是一个智能助手。',
+        name: input.name!,
+        description: input.description!,
+        type: input.type!,
+        systemPrompt: input.systemPrompt || DEFAULT_SYSTEM_PROMPTS[input.type as keyof typeof DEFAULT_SYSTEM_PROMPTS] || '你是一个智能助手。',
         model: resolvedModel,
-        temperature: typeof temperature === 'number' ? temperature : 0.7,
-        runtime: runtime || 'built-in',
-        runtimeConfig: runtimeConfig ? (typeof runtimeConfig === 'string' ? runtimeConfig : JSON.stringify(runtimeConfig)) : '{}',
-        capabilities: capabilities || '',
-        tags: tags || '',
+        temperature: input.temperature ?? 0.7,
+        runtime: input.runtime || 'built-in',
+        runtimeConfig: input.runtimeConfig || '{}',
+        capabilities: input.capabilities || '',
+        tags: input.tags || '',
         status: 'active',
         successRate: 95.0,
         totalRuns: 0,
@@ -295,7 +293,7 @@ export async function POST(req: NextRequest) {
       },
     })
     return NextResponse.json({ agent })
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  } catch {
+    return NextResponse.json({ error: '操作失败' }, { status: 500 })
   }
 }
