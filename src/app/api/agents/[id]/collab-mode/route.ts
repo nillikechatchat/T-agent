@@ -28,13 +28,20 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!await requireAgentAccess(id, session)) {
     return NextResponse.json({ error: '无权访问该智能体' }, { status: 404 })
   }
-  const body = await req.json()
-  const mode = body.mode as ChatAuthorizationMode
-
-  if (!VALID_MODES.includes(mode)) {
+  let body: { mode?: unknown }
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+  }
+  const mode = body.mode
+  if (typeof mode !== 'string' || !VALID_MODES.includes(mode as ChatAuthorizationMode)) {
     return NextResponse.json({ error: `无效的协作模式，可选值: ${VALID_MODES.join(', ')}` }, { status: 400 })
   }
 
-  await setCollabMode(id, mode)
+  await setCollabMode(id, mode as ChatAuthorizationMode)
   return NextResponse.json({ mode })
 }
