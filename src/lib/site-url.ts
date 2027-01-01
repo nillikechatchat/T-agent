@@ -6,7 +6,7 @@
 const FALLBACK_SITE_URL = 'http://localhost:3000'
 
 export function getSiteUrl(env: Record<string, string | undefined> = process.env): string {
-  const raw = env.NEXT_PUBLIC_SITE_URL || env.SITE_URL
+  const raw = env.NEXT_PUBLIC_SITE_URL || env.SITE_URL || env.APP_URL
   if (!raw) return FALLBACK_SITE_URL
   try {
     const url = new URL(raw)
