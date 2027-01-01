@@ -4,6 +4,7 @@ import { isModelProviderUrlSafe, encryptApiKey, decryptApiKey } from '@/lib/cryp
 import { requireSession } from '@/lib/session-guard'
 import { invalidateModelPricingCache } from '@/lib/models'
 import { withApiMetrics } from '@/lib/api-response-metrics'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -64,7 +65,9 @@ export async function POST(req: NextRequest) {
     const session = await requireSession(req)
     if (!session.ok) return withApiMetrics(req, session.response)
 
-    const body = await req.json()
+    const parsed = await readJsonBody<any>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { name, baseUrl, apiKey, models } = body
     if (!name || !baseUrl) {
       return withApiMetrics(req, NextResponse.json({ error: 'name 和 baseUrl 必填' }, { status: 400 }))

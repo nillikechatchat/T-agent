@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { calculateNextRun, validateCronExpression } from '@/lib/scheduler'
 import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess } from '@/lib/agent-access'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,7 +13,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!session.ok) return session.response
 
   const { id } = await params
-  const body = await req.json()
+  const parsed = await readJsonBody<any>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
 
   // 先读取当前任务，用于合并调度配置后重算 nextRunAt
   const current = await db.task.findUnique({ where: { id } })

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,7 +43,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ error: '无权操作' }, { status: 403 })
   }
 
-  const body = await req.json()
+  const parsed = await readJsonBody<any>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
 
   // 配置字段变更时，先保存当前配置为版本快照
   const configFields = ['name', 'description', 'systemPrompt', 'model', 'temperature', 'capabilities', 'tags']

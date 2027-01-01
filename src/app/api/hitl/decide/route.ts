@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getHITLManager } from '@/lib/hitl-manager'
 import { db } from '@/lib/db'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,7 +11,9 @@ export async function POST(req: NextRequest) {
   if (!session.ok) return session.response
 
   try {
-    const body = await req.json()
+    const parsed = await readJsonBody<any>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { snapshotId, decision, modifiedArgs, allowAllForSession } = body
 
     if (!snapshotId || !decision) {

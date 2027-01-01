@@ -4,6 +4,7 @@ import { calculateNextRun, executeScheduledTask, initScheduler, validateCronExpr
 import { parsePagination, buildPaginatedResponse } from '@/lib/pagination'
 import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess } from '@/lib/agent-access'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -65,7 +66,9 @@ export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
-  const body = await req.json()
+  const parsed = await readJsonBody<any>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const { agentId, title, description, priority, dueDate } = body
   if (!agentId || !title) return NextResponse.json({ error: 'agentId 和 title 必填' }, { status: 400 })
   if (!await requireAgentAccess(agentId, session)) {

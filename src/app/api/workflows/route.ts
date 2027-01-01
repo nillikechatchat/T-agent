@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -50,7 +51,9 @@ export async function POST(req: NextRequest) {
   if (!session.ok) return session.response
 
   try {
-    const body = await req.json()
+    const parsed = await readJsonBody<any>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { name, description, nodes = [], edges = [] } = body
     const agentIds: string[] = Array.from(new Set<string>(nodes.map((node: { agentId: string }) => node.agentId)))
     if (agentIds.length > 0 && session.role !== 'admin') {

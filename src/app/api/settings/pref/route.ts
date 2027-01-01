@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,7 +23,9 @@ export async function PUT(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
-  const body = await req.json()
+  const parsed = await readJsonBody<{ key?: string; value?: unknown }>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const { key, value } = body
 
   if (!key || value === undefined) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -73,7 +74,9 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: '只有管理员可以修改系统设置' }, { status: 403 })
     }
 
-    const body = await req.json()
+    const parsed = await readJsonBody<any>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { settings } = body as { settings: Record<string, string> }
     if (!settings || typeof settings !== 'object') {
       return NextResponse.json({ error: 'settings 对象必填' }, { status: 400 })

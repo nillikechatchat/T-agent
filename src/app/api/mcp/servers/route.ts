@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
 import { getAllMcpServers, parseMcpDefForDb } from '@/lib/mcp-catalog'
 
 export const dynamic = 'force-dynamic'
@@ -65,7 +66,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json()
+    const parsed = await readJsonBody<any>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { name, description, transport, command, args, url, env, enabled, autoConnect } = body
 
     if (!name || typeof name !== 'string') {

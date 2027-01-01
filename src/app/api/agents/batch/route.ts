@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,7 +12,9 @@ export async function POST(req: NextRequest) {
     const session = await requireSession(req)
     if (!session.ok) return session.response
 
-    const body = await req.json()
+    const parsed = await readJsonBody<any>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { ids, action } = body as { ids: string[]; action: string }
 
     if (!Array.isArray(ids) || ids.length === 0) {

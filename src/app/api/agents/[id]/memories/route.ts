@@ -3,6 +3,7 @@ import { localRuntime, type MemoryType } from '@/lib/local-runtime'
 import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { db } from '@/lib/db'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,7 +36,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const { id } = await params
   if (!await requireAgentAccess(id, session)) return NextResponse.json({ error: '未找到' }, { status: 404 })
-  const body = await req.json()
+  const parsed = await readJsonBody<any>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   try {
     // pre_memory_write Hook：敏感信息过滤（密码/密钥等）
     try {
@@ -87,7 +90,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const memoryId = url.searchParams.get('memoryId')
   if (!memoryId) return NextResponse.json({ error: 'memoryId 查询参数必填' }, { status: 400 })
 
-  const body = await req.json()
+  const parsed = await readJsonBody<any>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
 
   try {
     // pre_memory_write Hook：敏感信息过滤

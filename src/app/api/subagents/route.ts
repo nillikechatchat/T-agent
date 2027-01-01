@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { createSubagent, executeSubagentTask } from '@/lib/subagent'
 import { requireAgentAccess } from '@/lib/agent-access'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -47,7 +48,9 @@ export async function POST(req: NextRequest) {
   if (!session.ok) return session.response
 
   try {
-    const body = await req.json()
+    const parsed = await readJsonBody<any>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { parentAgentId, subagentType, task, autoExecute = true } = body
 
     // 参数校验

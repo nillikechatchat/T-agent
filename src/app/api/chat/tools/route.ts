@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { fetchAihotItems } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
 import { TIMEOUT } from '@/lib/constants'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -12,7 +13,9 @@ export async function POST(req: NextRequest) {
     const session = await requireSession(req)
     if (!session.ok) return session.response
 
-    const body = await req.json()
+    const parsed = await readJsonBody<any>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { action, params } = body
 
     // 快捷指令列表

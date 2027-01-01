@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
 import { listKnowledge, createKnowledge } from '@/lib/knowledge'
 import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
 import { requireAgentAccess } from '@/lib/agent-access'
@@ -57,7 +58,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json()
+    const parsed = await readJsonBody<any>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { title, description, category, tags, content, source, sourceUrl, agentId } = body || {}
 
     // 参数校验

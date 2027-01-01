@@ -4,6 +4,7 @@ import { DEFAULT_SYSTEM_PROMPTS, AGENT_TYPES } from '@/lib/agents'
 import { requireSession } from '@/lib/session-guard'
 import { getDefaultModel, resolveModel } from '@/lib/llm'
 import { FALLBACK_MODEL } from '@/lib/constants'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -263,7 +264,9 @@ export async function POST(req: NextRequest) {
   if (!session.ok) return session.response
 
   try {
-    const body = await req.json()
+    const parsed = await readJsonBody<any>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { name, description, type = 'assistant', systemPrompt, temperature, capabilities, tags, model, runtime, runtimeConfig } = body
 
     if (!name || !description) {
