@@ -81,6 +81,8 @@ export async function POST(req: NextRequest) {
           status?: string
           metadata?: Record<string, string> | null
           current_period_end?: number
+          cancel_at_period_end?: boolean
+          canceled_at?: number | null
           items?: { data?: Array<{ price?: { id?: string } }> }
         }
         const userId = sub.metadata?.userId || ''
@@ -96,6 +98,8 @@ export async function POST(req: NextRequest) {
             stripeCustomerId: sub.customer || '',
             stripeSubscriptionId: sub.id || '',
             currentPeriodEnd: toIsoDate(sub.current_period_end),
+            cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
+            canceledAt: toIsoDate(sub.canceled_at),
           })
         } else {
           logger.warn('订阅事件缺少 userId 元数据，跳过处理', { eventType: event.type, subscriptionId: sub.id })

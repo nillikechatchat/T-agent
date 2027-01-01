@@ -28,6 +28,8 @@ interface SubscriptionRecord {
   planId: string
   status: string
   currentPeriodEnd: string | null
+  cancelAtPeriodEnd?: boolean
+  canceledAt?: string | null
   updatedAt: string
 }
 
@@ -75,6 +77,7 @@ export function BillingSection() {
   const isAdmin = currentUser?.role === 'admin'
   const [payments, setPayments] = useState<PaymentRecord[]>([])
   const [updatingPayment, setUpdatingPayment] = useState('')
+  const [cancelingSubscription, setCancelingSubscription] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -211,6 +214,20 @@ export function BillingSection() {
       setError((e as Error).message || '更新订单状态失败')
     } finally {
       setUpdatingPayment('')
+    }
+  }
+
+  const cancelSubscription = async () => {
+    setCancelingSubscription(true)
+    setError('')
+    try {
+      await api('/api/billing/cancel', { method: 'POST' })
+      toast.success('已设置周期末取消，当前周期内仍可使用')
+      await load()
+    } catch (e) {
+      setError((e as Error).message || '取消订阅失败')
+    } finally {
+      setCancelingSubscription(false)
     }
   }
 
@@ -391,11 +408,24 @@ export function BillingSection() {
             )}
 
             {subscription && (
-              <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
-                订阅状态：{subscription.status}
-                {subscription.currentPeriodEnd
-                  ? ` · 当前周期至 ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
-                  : ''}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
+                <span>
+                  订阅状态：{subscription.status}
+                  {subscription.currentPeriodEnd
+                    ? ` · 当前周期至 ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
+                    : ''}
+                  {subscription.cancelAtPeriodEnd ? ' · 已设置周期末取消，不再自动续费' : ''}
+                </span>
+                {(subscription.status === 'active' || subscription.status === 'trialing') && !subscription.cancelAtPeriodEnd && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={cancelingSubscription}
+                    onClick={() => void cancelSubscription()}
+                  >
+                    {cancelingSubscription ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '周期末取消'}
+                  </Button>
+                )}
               </div>
             )}
 

@@ -27,6 +27,8 @@ export interface SubscriptionRecord {
   stripeSubscriptionId: string
   status: string
   currentPeriodEnd: string | null
+  cancelAtPeriodEnd?: boolean
+  canceledAt?: string | null
   updatedAt: string
 }
 
@@ -96,6 +98,8 @@ export async function applySubscriptionStatus(options: {
   stripeCustomerId?: string
   stripeSubscriptionId?: string
   currentPeriodEnd?: string | null
+  cancelAtPeriodEnd?: boolean
+  canceledAt?: string | null
 }): Promise<{ planId: string; active: boolean } | null> {
   const active = options.status === 'active' || options.status === 'trialing'
   const plan = resolvePlanForSubscription(options.planId, options.priceId)
@@ -112,9 +116,52 @@ export async function applySubscriptionStatus(options: {
     stripeSubscriptionId: options.stripeSubscriptionId || '',
     status: options.status,
     currentPeriodEnd: options.currentPeriodEnd ?? null,
+    cancelAtPeriodEnd: options.cancelAtPeriodEnd ?? false,
+    canceledAt: options.canceledAt ?? null,
     updatedAt: new Date().toISOString(),
   })
   return { planId: targetPlanId, active }
+}
+
+/** 周期末取消订阅（Stripe 同步设置 cancel_at_period_end；本地订阅仅记录不再续费） */
+export async function cancelSubscriptionAtPeriodEnd(
+  userId: string,
+  now: Date = new Date()
+): Promise<{ ok: true; currentPeriodEnd: string | null; stripeSynced: boolean } | { ok: false; reason: string }> {
+  const record = await getSubscription(userId)
+  if (!record) return { ok: false, reason: '当前没有可取消的订阅' }
+  if (record.status !== 'active' && record.status !== 'trialing') {
+    return { ok: false, reason: `订阅状态为 ${record.status}，无需取消` }
+  }
+  if (record.cancelAtPeriodEnd) {
+    return { ok: true, currentPeriodEnd: record.currentPeriodEnd, stripeSynced: false }
+  }
+
+  let stripeSynced = false
+  if (record.stripeSubscriptionId && isPaymentsEnabled()) {
+    const stripe = await getStripeClient()
+    if (stripe) {
+      try {
+        await stripe.subscriptions.update(record.stripeSubscriptionId, { cancel_at_period_end: true })
+        stripeSynced = true
+      } catch (error) {
+        logger.warn('Stripe 订阅取消失败', {
+          userId,
+          subscriptionId: record.stripeSubscriptionId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return { ok: false, reason: '支付渠道取消失败，请稍后重试或联系客服' }
+      }
+    }
+  }
+
+  await saveSubscription({
+    ...record,
+    cancelAtPeriodEnd: true,
+    canceledAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+  })
+  return { ok: true, currentPeriodEnd: record.currentPeriodEnd, stripeSynced }
 }
 
 /**
