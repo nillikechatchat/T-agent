@@ -22,16 +22,19 @@ export async function GET(req: NextRequest) {
   const conversations = await db.conversation.findMany({
     where: {
       ...(agentId ? { agentId } : {}),
-      ...createdByFilter,
       ...(query
         ? {
-            OR: [
-              ...(createdByFilter.OR ? createdByFilter.OR : [{}]),
-              { title: { contains: query } },
-              { messages: { some: { content: { contains: query } } } },
+            AND: [
+              ...(session.role === 'admin' ? [] : [createdByFilter]),
+              {
+                OR: [
+                  { title: { contains: query } },
+                  { messages: { some: { content: { contains: query } } } },
+                ],
+              },
             ],
           }
-        : {}),
+        : createdByFilter),
     },
     orderBy: [{ pinned: 'desc' }, { updatedAt: 'desc' }],
     include: {

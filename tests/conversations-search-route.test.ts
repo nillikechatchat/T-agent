@@ -50,11 +50,14 @@ describe('GET /api/conversations search', () => {
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         agentId: 'agent-1',
-        OR: expect.arrayContaining([
-          { createdBy: 'u1' },
-          { createdBy: '' },
-          { title: { contains: '调研' } },
-          { messages: { some: { content: { contains: '调研' } } } },
+        AND: expect.arrayContaining([
+          { OR: [{ createdBy: 'u1' }, { createdBy: '' }] },
+          {
+            OR: [
+              { title: { contains: '调研' } },
+              { messages: { some: { content: { contains: '调研' } } } },
+            ],
+          },
         ]),
       }),
     }))
@@ -63,6 +66,11 @@ describe('GET /api/conversations search', () => {
   it('clamps overly long queries', async () => {
     await GET(request(`?q=${'x'.repeat(300)}`))
     const where = mocks.findMany.mock.calls[0][0].where
-    expect(where.OR).toContainEqual({ title: { contains: 'x'.repeat(100) } })
+    expect(where.AND).toContainEqual({
+      OR: [
+        { title: { contains: 'x'.repeat(100) } },
+        { messages: { some: { content: { contains: 'x'.repeat(100) } } } },
+      ],
+    })
   })
 })
