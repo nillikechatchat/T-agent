@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   if (!policy.enabled || !policy.requiresInvite) {
     return NextResponse.json({ valid: false, reason: '当前无需邀请码' })
   }
-  const limited = await rateLimit(`invite-check:${resolveClientIp(req)}`, { max: 30, windowMs: 60_000 })
+  const limited = await rateLimit(`invite-check:${resolveClientIp(req)}`, { max: 120, windowMs: 60_000 })
   if (limited) return limited
 
   const code = (req.nextUrl.searchParams.get('code') || '').trim().toUpperCase()

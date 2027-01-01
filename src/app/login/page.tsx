@@ -70,6 +70,10 @@ export default function LoginPage() {
       setInviteStatus(null)
       return
     }
+    if (inviteCode.length < 8) {
+      setInviteStatus(null)
+      return
+    }
     let active = true
     const controller = new AbortController()
     const timer = setTimeout(() => {
@@ -78,9 +82,13 @@ export default function LoginPage() {
         cache: 'no-store',
         signal: controller.signal,
       })
-      .then((res) => res.json())
-      .then((data: { valid?: boolean; reason?: string }) => {
+      .then(async (res) => {
+        const data = await res.json() as { valid?: boolean; reason?: string }
         if (!active) return
+        if (res.status === 429) {
+          setInviteStatus('校验过于频繁，请稍候再试')
+          return
+        }
         setInviteStatus(data.valid === true ? 'valid' : data.reason || '邀请码不可用')
       })
       .catch(() => {})

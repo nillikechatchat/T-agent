@@ -9,7 +9,7 @@ import { api, apiFetch } from '@/lib/api'
 import { copyMarkdownToClipboard } from '@/lib/clipboard'
 import { dispatchQuotaExceeded, type QuotaSnapshot } from '@/lib/quota-events'
 import { consumeSse, parseSseJson } from '@/lib/sse-client'
-import { useAppStore } from '@/lib/store'
+import { rememberConversationId, useAppStore } from '@/lib/store'
 import {
   buildConversationDeepLink,
   buildViewDeepLink,
@@ -334,6 +334,7 @@ export function ChatView() {
       const withView = buildViewDeepLink(url.search, 'chat')
       url.search = buildConversationDeepLink(withView, currentConv?.id ?? null)
       window.history.replaceState(null, '', url.toString())
+      rememberConversationId(currentConv?.id ?? null)
     } catch {
       // 地址栏不可写时不影响聊天
     }
@@ -546,7 +547,11 @@ export function ChatView() {
         history,
         cached: cached?.agentId === currentAgentIdRef.current ? cached : null,
       })
-      setMessages(restored.messages)
+      if (restored.hasUnfinishedTask) {
+        setMessages(restored.messages)
+      } else {
+        setMessages((prev) => (prev.length > history.length ? prev : history))
+      }
       if (shouldShowResumableTask(restored)) {
         setResumableTask({
           conversationId: convId,
@@ -587,6 +592,7 @@ export function ChatView() {
     }
     setSending(false)
     if (selectedConversationId) {
+      rememberConversationId(selectedConversationId)
       if (skipNextConversationLoadRef.current === selectedConversationId) {
         skipNextConversationLoadRef.current = null
       } else {
@@ -598,6 +604,21 @@ export function ChatView() {
       setResumableTask(null)
     }
   }, [selectedConversationId, loadConversation])
+
+  // 首次进入聊天页时，如果 URL/本地记忆指向的会话属于其他智能体，先切到该智能体再恢复任务
+  useEffect(() => {
+    const targetId = useAppStore.getState().selectedConversationId
+    if (!targetId || loadingAgents || agents.length === 0) return
+    if (currentAgent?.id) return
+    api<{ conversation: { agentId: string } }>(`/api/conversations/${targetId}`)
+      .then((res) => {
+        const owner = agents.find((a) => a.id === res.conversation.agentId)
+        if (owner && useAppStore.getState().selectedConversationId === targetId) {
+          setSelectedAgentId(owner.id)
+        }
+      })
+      .catch(() => {})
+  }, [agents, loadingAgents, currentAgent?.id, setSelectedAgentId])
 
   useEffect(() => {
     if (groupMode || !currentConv?.id || sending) return

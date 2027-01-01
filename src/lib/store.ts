@@ -61,6 +61,32 @@ function resolveInitialView(): ViewKey {
   return resolveViewFromSearch(window.location.search)
 }
 
+const LAST_CONVERSATION_KEY = 'tagent:chat:last-conversation-id'
+
+function readLastConversationId(): string | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return window.localStorage.getItem(LAST_CONVERSATION_KEY) || null
+  } catch {
+    return null
+  }
+}
+
+export function rememberConversationId(id: string | null): void {
+  if (typeof window === 'undefined') return
+  try {
+    if (id) window.localStorage.setItem(LAST_CONVERSATION_KEY, id)
+    else window.localStorage.removeItem(LAST_CONVERSATION_KEY)
+  } catch {
+    // 忽略本地存储不可用
+  }
+}
+
+function resolveInitialConversationId(): string | null {
+  if (typeof window === 'undefined') return null
+  return readConversationDeepLink(window.location.search) ?? readLastConversationId()
+}
+
 export function isViewKey(value: string | null): value is ViewKey {
   return value !== null && (VIEW_KEYS as string[]).includes(value)
 }
@@ -116,10 +142,7 @@ export const useAppStore = create<AppState>((set) => ({
   },
   selectedAgentId: null,
   setSelectedAgentId: (id) => set({ selectedAgentId: id }),
-  selectedConversationId:
-    typeof window === 'undefined'
-      ? null
-      : readConversationDeepLink(window.location.search),
+  selectedConversationId: resolveInitialConversationId(),
   setSelectedConversationId: (id) => set({ selectedConversationId: id }),
   pendingChatPrompt: null,
   setPendingChatPrompt: (prompt) => set({ pendingChatPrompt: prompt }),
@@ -168,9 +191,7 @@ function syncViewFromLocation() {
   useAppStore.setState({
     view: resolveViewFromSearch(window.location.search),
     mobileSidebarOpen: false,
-    ...(conversationId !== null || current !== null
-      ? { selectedConversationId: conversationId }
-      : {}),
+    selectedConversationId: conversationId ?? current ?? readLastConversationId(),
   })
 }
 
