@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getBillingPlans, getDefaultBillingPlan } from '@/lib/billing'
-import { STARTER_PREVIEW_PLAN, toPublicPlans } from '@/lib/public-pricing'
+import { toPublicPlans } from '@/lib/public-pricing'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,7 +10,7 @@ export async function GET() {
   const defaultPlan = getDefaultBillingPlan()
   return NextResponse.json({
     plans: toPublicPlans(plans, { defaultPlanId: defaultPlan?.id ?? null }),
-    defaultPlanId: defaultPlan?.id ?? (plans.length === 0 ? STARTER_PREVIEW_PLAN.id : null),
+    defaultPlanId: defaultPlan?.id ?? toPublicPlans(plans)[0]?.id ?? null,
     registrationEnabled: process.env.ALLOW_SELF_REGISTRATION === 'true',
     requiresInvite: process.env.REGISTRATION_REQUIRE_INVITE !== 'false',
   })

@@ -20,11 +20,13 @@ describe('checkUsageQuota', () => {
     mocks.agentRunAggregate.mockReset()
   })
 
-  it('未配置上限时不查库且放行', async () => {
+  it('默认体验版按 200K/日配额生效', async () => {
+    mocks.agentRunAggregate.mockResolvedValue({ _sum: {} })
     const result = await checkUsageQuota('u1', 'user', NOW, {} as NodeJS.ProcessEnv)
     expect(result.ok).toBe(true)
-    expect(result.status.enabled).toBe(false)
-    expect(mocks.agentRunAggregate).not.toHaveBeenCalled()
+    expect(result.status.enabled).toBe(true)
+    expect(result.status.tokensLimit).toBe(200_000)
+    expect(result.status.planId).toBe('starter-preview')
   })
 
   it('管理员不受配额限制', async () => {

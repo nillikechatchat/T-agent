@@ -6,13 +6,14 @@
 //     [{"id":"free","name":"免费版","dailyTokenLimit":200000,"dailyCostLimit":0,"monthlyTokenLimit":0},
 //      {"id":"pro","name":"专业版","dailyTokenLimit":0,"dailyCostLimit":0,"monthlyTokenLimit":50000000}]
 //   用户套餐存在 UserPreference（key = 'billing.plan'），未设置时使用 BILLING_DEFAULT_PLAN
-//   或第一个套餐；完全没有配置套餐时回退到 USAGE_DAILY_* 环境变量。
+//   或第一个套餐；完全没有配置套餐时回退到内置「体验版」套餐（200K tokens/日）。
 //
 // 账单按自然月聚合 AgentRun，导出 CSV 供财务/对账使用。
 // ====================================================
 
 import { db } from '@/lib/db'
 import { getUsageQuotaConfig, type UsageQuotaConfig } from '@/lib/usage-quota'
+import { getStarterPreviewPlan } from '@/lib/public-pricing'
 
 export const BILLING_PLAN_PREF_KEY = 'billing.plan'
 
@@ -73,13 +74,14 @@ function normalizePlan(raw: unknown): BillingPlan | null {
 
 export function getBillingPlans(env: NodeJS.ProcessEnv = process.env): BillingPlan[] {
   const raw = env.BILLING_PLANS
-  if (!raw) return []
+  if (!raw) return [getStarterPreviewPlan(env)]
   try {
     const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.map(normalizePlan).filter((plan): plan is BillingPlan => plan !== null)
+    if (!Array.isArray(parsed)) return [getStarterPreviewPlan(env)]
+    const plans = parsed.map(normalizePlan).filter((plan): plan is BillingPlan => plan !== null)
+    return plans.length > 0 ? plans : [getStarterPreviewPlan(env)]
   } catch {
-    return []
+    return [getStarterPreviewPlan(env)]
   }
 }
 

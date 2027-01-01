@@ -128,7 +128,7 @@ describe('self registration', () => {
     expect(mocks.setUserPlan).toHaveBeenCalledWith('u1', 'free')
   })
 
-  it('未配置套餐时注册不写入默认套餐', async () => {
+  it('未配置套餐时注册写入体验版套餐', async () => {
     mocks.getDefaultBillingPlan.mockReturnValue(null)
     mocks.readJsonBody.mockResolvedValue({
       ok: true,
@@ -136,6 +136,6 @@ describe('self registration', () => {
     })
     const res = await POST(postRequest())
     expect(res.status).toBe(200)
-    expect(mocks.setUserPlan).not.toHaveBeenCalled()
+    expect(mocks.setUserPlan).toHaveBeenCalledWith('u1', 'starter-preview')
   })
 })

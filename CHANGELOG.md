@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **体验版贯通注册与配额**：内置「体验版」从公开定价展示下沉到真实计费层：`getBillingPlans()` 未配置 `BILLING_PLANS` 时回退体验版，新用户注册即自动落该套餐（200K tokens/日，若已设置 `USAGE_DAILY_TOKEN_LIMIT` / `USAGE_DAILY_COST_LIMIT` 则按管理员环境变量派生），`/api/public/plans`、`/pricing` 与 `checkUsageQuota` 口径一致。消除「免费开始」注册后无套餐、首次对话触发无上限或配额异常的问题。更新计费、注册与配额回归测试，全量 198 个测试文件 / 1374 项通过。
 - **AIHOT 商用合规边界收口**：AIHOT Skill 2.0 实测可用，但其使用条款要求面向外部商业产品/收费服务事先取得书面授权。项目默认仅使用 AITOP JSON 主源，不再默认调用 `aihot.news/api/v1/agent` Skill 接口；如需启用补充源，须设置 `AIHOT_SKILL_COMPLEMENT=true`（`.env.example` 已注明授权要求）。启用时同时发送 `Accept-Encoding: gzip, deflate, br` 避免 406，`web_fetch` 抓取 aihot.news 同步带压缩头与 actor。补充授权开关与压缩头回归测试，全量 198 个测试文件 / 1374 项通过。
 - **公开定价页体验版兜底**：未配置 `BILLING_PLANS` 时，`toPublicPlans`、`/pricing` 与 `/api/public/plans` 统一展示免费「体验版」（默认 200K tokens/日、不可购买），避免新部署出现「套餐即将上线」的转化断点；页面同时提示可通过 `BILLING_PLANS` 配置正式套餐。补充体验版契约测试，全量 198 个测试文件 / 1373 项通过。
 - **全局搜索对齐会话全文检索**：`⌘K / Ctrl+K` 命令面板的全局搜索与聊天历史搜索保持一致，`/api/search` 同步按会话标题、智能体名与消息正文匹配，并返回最后一条消息用于结果预览；资讯结果不再跳错到数据中心，有原文链接时直接打开原文，否则进入最新动态页。补充全局搜索路由测试，全量 198 个测试文件 / 1372 项通过。

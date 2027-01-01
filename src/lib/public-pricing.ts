@@ -25,21 +25,38 @@ export interface PublicPricing {
   requiresInvite: boolean
 }
 
-export const STARTER_PREVIEW_PLAN: BillingPlan = {
-  id: 'starter-preview',
-  name: '体验版',
-  dailyTokenLimit: 200_000,
-  dailyCostLimit: 0,
-  monthlyTokenLimit: 0,
-  priceCny: 0,
-  trialDays: 0,
+export const STARTER_PREVIEW_PLAN_ID = 'starter-preview'
+export const STARTER_PREVIEW_DAILY_TOKEN_LIMIT = 200_000
+
+export function getStarterPreviewPlan(env: NodeJS.ProcessEnv = process.env): BillingPlan {
+  const fallbackToken = Number(env.USAGE_DAILY_TOKEN_LIMIT)
+  const fallbackCost = Number(env.USAGE_DAILY_COST_LIMIT)
+  return {
+    id: STARTER_PREVIEW_PLAN_ID,
+    name: '体验版',
+    dailyTokenLimit: Number.isFinite(fallbackToken) && fallbackToken > 0
+      ? fallbackToken
+      : STARTER_PREVIEW_DAILY_TOKEN_LIMIT,
+    dailyCostLimit: Number.isFinite(fallbackCost) && fallbackCost > 0 ? fallbackCost : 0,
+    monthlyTokenLimit: 0,
+    priceCny: 0,
+    trialDays: 0,
+  }
+}
+
+export function getEffectiveBillingPlans(plans: BillingPlan[]): BillingPlan[] {
+  return plans.length > 0 ? plans : [getStarterPreviewPlan()]
+}
+
+export function getEffectiveDefaultBillingPlan(plans: BillingPlan[], defaultPlan: BillingPlan | null): BillingPlan {
+  return defaultPlan ?? getEffectiveBillingPlans(plans)[0]
 }
 
 export function toPublicPlans(
   plans: BillingPlan[],
   options: { defaultPlanId?: string | null } = {}
 ): PublicPlan[] {
-  const effectivePlans = plans.length > 0 ? plans : [STARTER_PREVIEW_PLAN]
+  const effectivePlans = getEffectiveBillingPlans(plans)
   return effectivePlans
     .map((plan) => {
       const priceCny = Math.max(0, plan.priceCny ?? 0)

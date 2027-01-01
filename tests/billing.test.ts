@@ -53,15 +53,15 @@ describe('billing plans', () => {
       alipayPurchasable: true,
       wechatPurchasable: true,
     })
-    expect(getBillingPlans({ BILLING_PLANS: 'not-json' } as unknown as NodeJS.ProcessEnv)).toEqual([])
-    expect(getBillingPlans({ BILLING_PLANS: '[{"name":"x"}]' } as unknown as NodeJS.ProcessEnv)).toEqual([])
+    expect(getBillingPlans({ BILLING_PLANS: 'not-json' } as unknown as NodeJS.ProcessEnv).map((p) => p.id)).toEqual(['starter-preview'])
+    expect(getBillingPlans({ BILLING_PLANS: '[{"name":"x"}]' } as unknown as NodeJS.ProcessEnv).map((p) => p.id)).toEqual(['starter-preview'])
   })
 
   it('默认套餐与回退规则', () => {
     expect(getDefaultBillingPlan(PLANS_ENV)?.id).toBe('free')
     expect(resolveBillingPlan('pro', PLANS_ENV)?.id).toBe('pro')
     expect(resolveBillingPlan('unknown', PLANS_ENV)?.id).toBe('free')
-    expect(resolveBillingPlan('pro', {} as NodeJS.ProcessEnv)).toBeNull()
+    expect(resolveBillingPlan('pro', {} as NodeJS.ProcessEnv)?.id).toBe('starter-preview')
   })
 
   it('套餐转换为配额配置，未配置套餐时回退全局环境变量', () => {

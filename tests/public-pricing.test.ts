@@ -11,7 +11,7 @@ vi.mock('@/lib/billing', () => ({
   getDefaultBillingPlan: mocks.getDefaultBillingPlan,
 }))
 
-import { formatTokenQuota, STARTER_PREVIEW_PLAN, toPublicPlans } from '@/lib/public-pricing'
+import { formatTokenQuota, getStarterPreviewPlan, toPublicPlans } from '@/lib/public-pricing'
 import { GET } from '@/app/api/public/plans/route'
 
 const plans: BillingPlan[] = [
@@ -51,7 +51,7 @@ describe('public pricing', () => {
     const result = toPublicPlans([], { defaultPlanId: null })
     expect(result).toHaveLength(1)
     expect(result[0]).toMatchObject({
-      id: STARTER_PREVIEW_PLAN.id,
+      id: getStarterPreviewPlan().id,
       name: '体验版',
       priceCny: 0,
       isFree: true,
@@ -89,7 +89,7 @@ describe('GET /api/public/plans', () => {
     const res = await GET()
     const body = await res.json()
     expect(body.plans).toHaveLength(1)
-    expect(body.plans[0].id).toBe(STARTER_PREVIEW_PLAN.id)
-    expect(body.defaultPlanId).toBe(STARTER_PREVIEW_PLAN.id)
+    expect(body.plans[0].id).toBe(getStarterPreviewPlan().id)
+    expect(body.defaultPlanId).toBe(getStarterPreviewPlan().id)
   })
 })
