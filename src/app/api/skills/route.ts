@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { createSkill, rowToSkill, type SkillInput } from '@/lib/skills'
+import { validateSkillInput } from '@/lib/skill-input'
+import { logger } from '@/lib/logger'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,7 +30,8 @@ export async function GET(req: NextRequest) {
     const skills = rows.map(rowToSkill)
     return NextResponse.json({ skills })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('获取技能列表失败', { userId: session.userId, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '获取技能列表失败' }, { status: 500 })
   }
 }
 
@@ -35,20 +39,27 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '仅管理员可创建全局技能' }, { status: 403 })
+  }
 
   try {
-    const body = (await req.json()) as SkillInput
-    if (!body.name || typeof body.name !== 'string') {
+    const parsed = await readJsonBody<unknown>(req)
+    if (!parsed.ok) return parsed.response
+    const validated = validateSkillInput(parsed.body)
+    if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 })
+    if (!validated.value.name) {
       return NextResponse.json({ error: 'name 必填' }, { status: 400 })
     }
 
-    const skill = await createSkill(body)
+    const skill = await createSkill(validated.value as SkillInput)
     return NextResponse.json({ skill }, { status: 201 })
   } catch (e) {
     // 唯一约束冲突（name 重复）
     if ((e as Error).message?.includes('Unique constraint')) {
       return NextResponse.json({ error: '技能名已存在' }, { status: 409 })
     }
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('创建技能失败', { userId: session.userId, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '创建技能失败' }, { status: 500 })
   }
 }

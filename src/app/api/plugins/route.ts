@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getAvailablePlugins, installPlugin, uninstallPlugin } from '@/lib/plugin-market'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,7 +13,8 @@ export async function GET(req: NextRequest) {
     const plugins = await getAvailablePlugins()
     return NextResponse.json({ plugins })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('获取插件列表失败', { userId: session.userId, error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '获取插件列表失败' }, { status: 500 })
   }
 }
 
@@ -43,13 +45,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'action 必须是 install 或 uninstall' }, { status: 400 })
     }
     const normalizedPluginId = pluginId.trim()
+    if (normalizedPluginId.length > 120) {
+      return NextResponse.json({ error: 'pluginId 过长' }, { status: 400 })
+    }
     if (action === 'install') {
       const result = await installPlugin(normalizedPluginId)
       return NextResponse.json({ success: true, result })
     }
     const result = await uninstallPlugin(normalizedPluginId)
       return NextResponse.json({ success: true, result })
-  } catch (e) {
+  } catch {
     return NextResponse.json({ error: '插件操作失败' }, { status: 500 })
   }
 }
