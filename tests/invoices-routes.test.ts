@@ -127,4 +127,13 @@ describe('invoice routes', () => {
   it('普通用户访问管理员接口返回 403', async () => {
     expect((await ADMIN_GET(request('http://localhost/api/admin/invoices'))).status).toBe(403)
   })
+
+  it('拒绝非字符串抬头、税号或邮箱', async () => {
+    mocks.readJsonBody.mockResolvedValue({
+      ok: true,
+      body: { paymentId: PAYMENT.id, titleType: 'company', title: 123, taxNo: 456, email: 789 },
+    })
+    expect((await USER_POST(request('http://localhost/api/billing/invoices', 'POST'))).status).toBe(400)
+    expect(mocks.createInvoiceRequest).not.toHaveBeenCalled()
+  })
 })

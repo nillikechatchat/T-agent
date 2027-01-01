@@ -34,13 +34,13 @@ export async function POST(req: NextRequest) {
   if (titleType !== 'personal' && titleType !== 'company') {
     return NextResponse.json({ error: '发票抬头类型必须为 personal 或 company' }, { status: 400 })
   }
-  if (!title?.trim() || title.trim().length > 120) {
+  if (!title || typeof title !== 'string' || !title.trim() || title.trim().length > 120) {
     return NextResponse.json({ error: '发票抬头必填且不超过 120 字' }, { status: 400 })
   }
-  if (titleType === 'company' && (!taxNo?.trim() || taxNo.trim().length < 6 || taxNo.trim().length > 30)) {
+  if (titleType === 'company' && (!taxNo || typeof taxNo !== 'string' || !taxNo.trim() || taxNo.trim().length < 6 || taxNo.trim().length > 30)) {
     return NextResponse.json({ error: '企业抬头需填写 6-30 位税号' }, { status: 400 })
   }
-  if (!email?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+  if (!email || typeof email !== 'string' || !email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
     return NextResponse.json({ error: '请填写有效的接收邮箱' }, { status: 400 })
   }
 
