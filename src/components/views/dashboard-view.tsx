@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api'
 import { useAppStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
+import { ActivationCard } from '@/components/app/activation-card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -157,6 +158,7 @@ export function DashboardView() {
 
   return (
     <div className="space-y-4">
+      <ActivationCard />
       <section className="relative overflow-hidden rounded-2xl border border-border bg-card/60 p-5">
         <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-emerald-500/12 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 left-1/3 h-48 w-48 rounded-full bg-cyan-500/8 blur-3xl" />

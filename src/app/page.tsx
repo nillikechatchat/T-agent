@@ -15,11 +15,6 @@ const AgentDetailPanel = dynamic(
   { ssr: false }
 )
 
-const OnboardingWizard = dynamic(
-  () => import('@/components/app/onboarding-wizard').then((m) => ({ default: m.OnboardingWizard })),
-  { ssr: false }
-)
-
 const QuotaUpgradeDialog = dynamic(
   () => import('@/components/app/quota-upgrade-dialog').then((m) => ({ default: m.QuotaUpgradeDialog })),
   { ssr: false }
@@ -115,7 +110,6 @@ export default function Home() {
   return (
     <ErrorBoundary>
       <div className="flex h-screen overflow-hidden bg-background">
-        <OnboardingWizard />
         <QuotaUpgradeDialog />
         <CommandPalette />
         <KeyboardShortcutsHelp />
