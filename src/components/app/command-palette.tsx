@@ -28,6 +28,8 @@ import {
   TrendingUp,
   X,
   UserRound,
+  Gauge,
+  CreditCard,
 } from 'lucide-react'
 import {
   CommandDialog,
@@ -63,6 +65,8 @@ const NAV_COMMANDS: CommandItemDef[] = [
   { id: 'nav-feed', label: '最新动态', desc: 'AI 资讯与论文追踪', icon: Newspaper, view: 'feed', keywords: ['feed', '资讯', '论文', '动态', '新闻', 'arxiv', 'news', 'papers'] },
   { id: 'nav-settings', label: '平台设置', desc: '系统配置与平台偏好', icon: Settings, view: 'settings', keywords: ['settings', '设置', '配置', '偏好', 'platform', '平台'] },
   { id: 'nav-users', label: '用户管理', desc: '用户账号与权限管理', icon: Users, view: 'users', keywords: ['users', '用户', '账号', '权限', '角色', 'admin'] },
+  { id: 'nav-plans', label: '套餐与用量', desc: '当前订阅、额度消耗与升级入口', icon: Gauge, view: 'plans', keywords: ['plan', 'quota', 'usage', '套餐', '用量', '额度', '升级', '订阅', '试用'] },
+  { id: 'nav-billing', label: '计费流水', desc: '支付订单、收据与人工对账', icon: CreditCard, view: 'billing', keywords: ['billing', 'payment', 'invoice', '计费', '支付', '订单', '收据', '发票'] },
 ]
 
 const ACTION_COMMANDS: CommandItemDef[] = [

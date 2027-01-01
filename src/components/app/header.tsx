@@ -24,6 +24,7 @@ const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
   settings: { title: '平台设置', subtitle: '系统配置与平台偏好' },
   users: { title: '用户管理', subtitle: '用户账号与权限管理' },
   billing: { title: '计费流水', subtitle: '全站支付订单与人工对账' },
+  plans: { title: '套餐与用量', subtitle: '当前订阅、额度用量与升级入口' },
 }
 
 export function Header() {

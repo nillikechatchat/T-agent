@@ -30,7 +30,7 @@ export function MobileNav() {
   const moreItems: Array<{ key: ViewKey; label: string }> = [
     { key: 'personal', label: 'Personal' },
     { key: 'workflows', label: '工作流' },
-  { key: 'skills',    label: '技能管理' },
+    { key: 'skills', label: '技能管理' },
     { key: 'knowledge', label: '知识库' },
     { key: 'workspace', label: '工作空间' },
     { key: 'memory', label: '记忆' },
@@ -38,6 +38,7 @@ export function MobileNav() {
     { key: 'feed', label: '最新动态' },
     { key: 'settings', label: '设置' },
     { key: 'users', label: '用户管理' },
+    { key: 'plans', label: '套餐用量' },
     { key: 'billing', label: '计费流水' },
   ]
 
