@@ -47,6 +47,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   try {
     const { id } = await params
     const body = await req.json()
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+    }
 
     // 检查条目是否存在
     const existing = await getKnowledge(id)
@@ -62,8 +65,42 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         !await requireAgentAccess(String(body.agentId), session)) {
       return NextResponse.json({ error: '无权绑定该智能体' }, { status: 403 })
     }
+    // 只允许可控字段；createdBy / id / 统计字段不允许从请求体写入
+    const allowedFields = [
+      'title', 'description', 'category', 'tags', 'source', 'sourceUrl', 'status', 'agentId', 'content',
+    ] as const
+    const updateInput: Record<string, unknown> = {}
+    for (const field of allowedFields) {
+      if (body[field] === undefined) continue
+      const value = body[field]
+      if (value === null) {
+        if (field === 'agentId' || field === 'sourceUrl') {
+          updateInput[field] = null
+          continue
+        }
+        return NextResponse.json({ error: `${field} 不能为空` }, { status: 400 })
+      }
+      if (field === 'title' || field === 'description' || field === 'category' ||
+          field === 'source' || field === 'sourceUrl' || field === 'status' || field === 'content') {
+        if (typeof value !== 'string') {
+          return NextResponse.json({ error: `${field} 必须是字符串` }, { status: 400 })
+        }
+      }
+      if (field === 'tags') {
+        if (typeof value !== 'string' && !Array.isArray(value)) {
+          return NextResponse.json({ error: 'tags 必须是字符串或数组' }, { status: 400 })
+        }
+      }
+      if (field === 'agentId' && typeof value !== 'string') {
+        return NextResponse.json({ error: 'agentId 必须是字符串' }, { status: 400 })
+      }
+      if (field === 'status' && !['active', 'archived'].includes(value)) {
+        return NextResponse.json({ error: 'status 非法' }, { status: 400 })
+      }
+      updateInput[field] = value
+    }
 
-    const item = await updateKnowledge(id, body)
+    const item = await updateKnowledge(id, updateInput)
     return NextResponse.json({ item })
   } catch (e) {
     return NextResponse.json(
