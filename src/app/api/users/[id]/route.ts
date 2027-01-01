@@ -4,6 +4,7 @@ import { hashPassword, revokeUserSessions } from '@/lib/auth'
 import { requireSession } from '@/lib/session-guard'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
+import { getBillingPlans, getUserPlan, setUserPlan } from '@/lib/billing'
 
 export const dynamic = 'force-dynamic'
 
@@ -93,7 +94,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!user) {
     return NextResponse.json({ error: '用户不存在' }, { status: 404 })
   }
-  return NextResponse.json({ user: sanitizeUser(user) })
+  const plan = await getUserPlan(id)
+  return NextResponse.json({ user: { ...sanitizeUser(user), planId: plan?.id ?? null } })
 }
 
 // PATCH /api/users/[id] — 更新用户
@@ -119,6 +121,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     password?: string
     role?: string
     status?: string
+    planId?: string
   }
   try {
     body = await req.json()
@@ -135,6 +138,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   // 5. 字段级权限校验：非 admin 试图改 role/status → 拒绝
   if (!isAdmin && (body.role !== undefined || body.status !== undefined)) {
     return NextResponse.json({ error: '仅管理员可修改角色或状态' }, { status: 403 })
+  }
+  if (!isAdmin && body.planId !== undefined) {
+    return NextResponse.json({ error: '仅管理员可修改套餐' }, { status: 403 })
   }
 
   // 6. 组装更新数据
@@ -173,6 +179,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: '状态非法，可选：active / disabled' }, { status: 400 })
     }
     data.status = body.status
+  }
+
+  // 套餐（仅 admin）
+  if (body.planId !== undefined) {
+    const plans = getBillingPlans()
+    if (!plans.some((plan) => plan.id === body.planId)) {
+      return NextResponse.json({ error: `未知套餐: ${body.planId}` }, { status: 400 })
+    }
+    await setUserPlan(id, body.planId)
   }
 
   // 7. 执行更新
@@ -218,7 +233,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       userAgent: req.headers.get('user-agent') || '',
     })
 
-    return NextResponse.json({ user: sanitizeUser(updated) })
+    const plan = await getUserPlan(id)
+    return NextResponse.json({ user: { ...sanitizeUser(updated), planId: plan?.id ?? null } })
   } catch (e) {
     console.error('[users] 更新用户失败:', e)
     return NextResponse.json({ error: '更新用户失败' }, { status: 500 })
