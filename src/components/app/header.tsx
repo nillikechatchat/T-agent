@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Search, Command, Activity, Menu, Sparkles, CreditCard } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NotificationsPopover } from '@/components/app/notifications-popover'
+import { getPwaInstallState, isStandaloneDisplay, type BeforeInstallPromptEvent } from '@/lib/pwa'
+import { cn } from '@/lib/utils'
 
 const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
   dashboard: { title: '仪表盘', subtitle: '平台总览与实时运行状态' },
@@ -30,6 +32,8 @@ export function Header() {
   const { view, setMobileSidebarOpen, setView, setCommandOpen } = useAppStore()
   const info = VIEW_TITLES[view]
   const [time, setTime] = useState('')
+  const [standalone, setStandalone] = useState(false)
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
 
   useEffect(() => {
     const update = () => {
@@ -40,6 +44,36 @@ export function Header() {
     const t = setInterval(update, 1000)
     return () => clearInterval(t)
   }, [])
+
+  useEffect(() => {
+    setStandalone(isStandaloneDisplay())
+    const media = window.matchMedia('(display-mode: standalone)')
+    const onChange = () => setStandalone(isStandaloneDisplay())
+    const onInstallPrompt = (event: Event) => {
+      event.preventDefault()
+      setInstallPrompt(event as BeforeInstallPromptEvent)
+    }
+    const onInstalled = () => {
+      setInstallPrompt(null)
+      setStandalone(true)
+    }
+    media.addEventListener?.('change', onChange)
+    window.addEventListener('beforeinstallprompt', onInstallPrompt)
+    window.addEventListener('appinstalled', onInstalled)
+    return () => {
+      media.removeEventListener?.('change', onChange)
+      window.removeEventListener('beforeinstallprompt', onInstallPrompt)
+      window.removeEventListener('appinstalled', onInstalled)
+    }
+  }, [])
+
+  const installState = getPwaInstallState(Boolean(installPrompt), standalone)
+  const handleInstall = async () => {
+    if (!installPrompt) return
+    await installPrompt.prompt()
+    const choice = await installPrompt.userChoice
+    if (choice.outcome === 'accepted') setInstallPrompt(null)
+  }
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-border bg-background/80 px-4 sm:px-6 backdrop-blur-xl">
@@ -78,6 +112,25 @@ export function Header() {
           <Activity className="h-3.5 w-3.5 text-emerald-500" />
           <span className="text-xs font-mono text-muted-foreground">{time}</span>
         </div>
+
+        {installState === 'installed' && (
+          <span className={cn('hidden items-center gap-1 rounded-lg bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-600 sm:inline-flex dark:text-emerald-400')}>
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            桌面模式
+          </span>
+        )}
+        {installState === 'available' && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 gap-1.5 text-xs"
+            onClick={() => void handleInstall()}
+            title="安装为桌面应用"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+            <span className="hidden sm:inline">安装</span>
+          </Button>
+        )}
 
         <Button
           variant="ghost"

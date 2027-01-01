@@ -27,6 +27,8 @@ describe('proxy 路由分层', () => {
     expect(proxy(request('/api/account/download/file?token=x', { cookies: '' })).status).toBe(200)
     expect(proxy(request('/robots.txt', { cookies: '' })).status).toBe(200)
     expect(proxy(request('/sitemap.xml', { cookies: '' })).status).toBe(200)
+    expect(proxy(request('/manifest.webmanifest', { cookies: '' })).status).toBe(200)
+    expect(proxy(request('/sw.js', { cookies: '' })).status).toBe(200)
     expect(proxy(request('/api/health', { cookies: '' })).status).toBe(200)
     expect(proxy(request('/api/openapi.json', { cookies: '' })).status).toBe(200)
   })

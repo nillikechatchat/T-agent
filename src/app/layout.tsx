@@ -1,8 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ChunkErrorHandler } from "@/components/chunk-error-handler";
+import { PwaRegistration } from "@/components/pwa-registration";
 
 // 系统字体回退 - 避免构建时 Google Fonts 网络请求
 const geistSans = {
@@ -14,13 +15,30 @@ const geistMono = {
 };
 
 export const metadata: Metadata = {
-  title: "T-agent · v8.1.0 (260726-18)",
+  title: "T-agent · 企业级智能体平台",
   description: "一站式 AI 智能体管理平台：多运行时支持、记忆+做梦模块、工作流编排、Markdown 渲染、实时追踪 AI 前沿动态与论文。",
   keywords: ["AI Agent", "智能体平台", "LLM", "多智能体", "Agent Management", "Hermes", "OpenClaw", "记忆模块", "做梦模块"],
   authors: [{ name: "T-agent" }],
   icons: {
-    icon: "https://z-cdn.chatglm.cn/z-ai/static/logo.svg",
+    icon: [
+      { url: "/icon-192.svg", sizes: "192x192", type: "image/svg+xml" },
+      { url: "/icon-512.svg", sizes: "512x512", type: "image/svg+xml" },
+    ],
+    apple: "/icon-192.svg",
   },
+  applicationName: "T-agent",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "T-agent",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#059669",
+  width: "device-width",
+  initialScale: 1,
 };
 
 const CHUNK_ERROR_POLYFILL = `
@@ -64,6 +82,7 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground`}
       >
         <ChunkErrorHandler />
+        <PwaRegistration />
         <ThemeProvider>
           {children}
         </ThemeProvider>

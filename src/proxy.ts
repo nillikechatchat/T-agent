@@ -21,6 +21,8 @@ const PUBLIC_PATHS = [
   '/api/account/download/file',
   '/robots.txt',
   '/sitemap.xml',
+  '/manifest.webmanifest',
+  '/sw.js',
   '/api/public/plans',
   '/api/matrix/incoming',
   '/api/health',
