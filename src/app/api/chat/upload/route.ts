@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { writeFile, mkdir } from 'fs/promises'
 import { existsSync } from 'fs'
 import path from 'path'
+import { randomBytes } from 'crypto'
 import { validateUploadedFile } from '@/lib/security'
 import { requireSession } from '@/lib/session-guard'
 import { TIMEOUT } from '@/lib/constants'
@@ -40,7 +41,8 @@ export async function POST(req: NextRequest) {
     if (!existsSync(uploadDir)) {
       await mkdir(uploadDir, { recursive: true })
     }
-    const filePath = path.join(uploadDir, `${Date.now()}_${fileName}`)
+    // 用「时间戳 + 随机串」命名：同一毫秒内的两次上传此前会互相覆盖
+    const filePath = path.join(uploadDir, `${Date.now()}_${randomBytes(4).toString('hex')}_${fileName}`)
     await writeFile(filePath, buffer)
 
     let textContent = ''
