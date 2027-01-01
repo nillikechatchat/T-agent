@@ -17,6 +17,7 @@ import { BackupSection } from '@/components/settings/backup-section'
 import { PluginMarketSection } from '@/components/settings/plugin-market-section'
 import { CircuitBreakerSection } from '@/components/settings/circuit-breaker-section'
 import { AuditLogSection } from '@/components/settings/audit-log-section'
+import { BillingSection } from '@/components/settings/billing-section'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -2548,7 +2549,7 @@ function ModelPricingSection() {
 // ============ 主组件 ============
 export function SettingsView() {
   const { theme, setTheme } = useTheme()
-  const [settingsTab, setSettingsTab] = useState<'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit'>('system')
+  const [settingsTab, setSettingsTab] = useState<'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit' | 'billing'>('system')
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -2690,13 +2691,14 @@ export function SettingsView() {
       </div>
 
       {/* 子标签切换：系统设置 / 插件市场 / 平台配置 */}
-      <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as 'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit')}>
+      <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v as 'system' | 'platform' | 'plugins' | 'circuit-breaker' | 'audit' | 'billing')}>
         <TabsList>
           <TabsTrigger value="system">系统设置</TabsTrigger>
           <TabsTrigger value="plugins">插件市场</TabsTrigger>
           <TabsTrigger value="platform">平台配置</TabsTrigger>
           <TabsTrigger value="circuit-breaker">工具熔断</TabsTrigger>
           <TabsTrigger value="audit">审计日志</TabsTrigger>
+          <TabsTrigger value="billing">套餐账单</TabsTrigger>
         </TabsList>
 
       <TabsContent value="system" className="space-y-5">
@@ -3009,6 +3011,10 @@ export function SettingsView() {
       {/* 审计日志标签：安全事件留痕（管理员） */}
       <TabsContent value="audit" className="space-y-5">
         <AuditLogSection />
+      </TabsContent>
+
+      <TabsContent value="billing" className="space-y-5">
+        <BillingSection />
       </TabsContent>
       </Tabs>
 
