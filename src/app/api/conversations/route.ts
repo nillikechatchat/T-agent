@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
       ...(agentId ? { agentId } : {}),
       ...createdByFilter,
     },
-    orderBy: { updatedAt: 'desc' },
+    orderBy: [{ pinned: 'desc' }, { updatedAt: 'desc' }],
     include: { agent: true, _count: { select: { messages: true } } },
     take: 50,
   })

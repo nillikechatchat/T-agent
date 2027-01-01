@@ -12,6 +12,7 @@ import { useAppStore } from '@/lib/store'
 import {
   resolveRestoredConversationId,
   shouldResetChatForAgent,
+  sortConversationsForRestore,
 } from '@/lib/chat-conversation-restore'
 import {
   agentNewDraftKey,
@@ -346,8 +347,9 @@ export function ChatView() {
       const res = await api<{ conversations: Conversation[] }>(
         `/api/conversations?agentId=${encodeURIComponent(agentId)}`
       )
-      setConversations(res.conversations)
-      return res.conversations
+      const sorted = sortConversationsForRestore(res.conversations)
+      setConversations(sorted)
+      return sorted
     } catch (e) {
       toast.error('加载会话失败', { description: (e as Error).message })
       return []
@@ -1067,6 +1069,36 @@ export function ChatView() {
         return true
       } catch (e) {
         toast.error('重命名失败', { description: (e as Error).message })
+        return false
+      }
+    },
+    []
+  )
+
+  const handleTogglePinnedConversation = useCallback(
+    async (id: string, pinned: boolean): Promise<boolean> => {
+      try {
+        const res = await api<{ conversation: Conversation }>(
+          `/api/conversations/${id}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ pinned }),
+          }
+        )
+        const updated = res.conversation
+        setConversations((prev) => {
+          const next = prev.map((conversation) =>
+            conversation.id === id ? { ...conversation, ...updated } : conversation
+          )
+          return sortConversationsForRestore(next)
+        })
+        setCurrentConv((prev) =>
+          prev?.id === id ? { ...prev, ...updated } : prev
+        )
+        toast.success(pinned ? '会话已置顶' : '会话已取消置顶')
+        return true
+      } catch (e) {
+        toast.error(pinned ? '置顶失败' : '取消置顶失败', { description: (e as Error).message })
         return false
       }
     },
@@ -1933,6 +1965,7 @@ export function ChatView() {
                 setShowCreateGroup(true)
               }}
               onRenameConversation={handleRenameConversation}
+              onTogglePinnedConversation={handleTogglePinnedConversation}
               onDeleteConversation={setDeleteConvId}
               onDeleteGroupConversation={setDeleteGroupConvId}
               onManageGroup={handleOpenManageGroup}

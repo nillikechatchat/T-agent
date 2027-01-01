@@ -48,18 +48,31 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!session.ok) return session.response
 
   const { id } = await params
-  const parsed = await readJsonBody<{ title?: unknown }>(req)
+  const parsed = await readJsonBody<{ title?: unknown; pinned?: unknown }>(req)
   if (!parsed.ok) return parsed.response
 
-  const title =
-    typeof parsed.body.title === 'string'
-      ? parsed.body.title.replace(/\s+/g, ' ').trim()
-      : ''
-  if (!title) {
-    return NextResponse.json({ error: '会话标题不能为空' }, { status: 400 })
+  const updateData: { title?: string; pinned?: boolean } = {}
+  if (parsed.body.title !== undefined) {
+    const title =
+      typeof parsed.body.title === 'string'
+        ? parsed.body.title.replace(/\s+/g, ' ').trim()
+        : ''
+    if (!title) {
+      return NextResponse.json({ error: '会话标题不能为空' }, { status: 400 })
+    }
+    if (title.length > 120) {
+      return NextResponse.json({ error: '会话标题不能超过 120 个字符' }, { status: 400 })
+    }
+    updateData.title = title
   }
-  if (title.length > 120) {
-    return NextResponse.json({ error: '会话标题不能超过 120 个字符' }, { status: 400 })
+  if (parsed.body.pinned !== undefined) {
+    if (typeof parsed.body.pinned !== 'boolean') {
+      return NextResponse.json({ error: 'pinned 必须为布尔值' }, { status: 400 })
+    }
+    updateData.pinned = parsed.body.pinned
+  }
+  if (Object.keys(updateData).length === 0) {
+    return NextResponse.json({ error: '没有可更新字段' }, { status: 400 })
   }
 
   const existing = await db.conversation.findUnique({
@@ -73,7 +86,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   const conversation = await db.conversation.update({
     where: { id },
-    data: { title },
+    data: updateData,
     include: { agent: true, _count: { select: { messages: true } } },
   })
   return NextResponse.json({ conversation })

@@ -68,6 +68,40 @@ describe('conversation rename route', () => {
     expect((await res.json()).conversation.title).toBe('新任务 标题')
   })
 
+  it('updates pinned state', async () => {
+    mocks.readJsonBody.mockResolvedValueOnce({ ok: true, body: { pinned: true } })
+    mocks.update.mockResolvedValueOnce({
+      id: 'conv-1',
+      title: '新任务 标题',
+      pinned: true,
+      updatedAt: new Date('2027-01-01T00:00:00.000Z'),
+    })
+
+    const res = await PATCH(request(), { params: Promise.resolve({ id: 'conv-1' }) })
+
+    expect(res.status).toBe(200)
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'conv-1' },
+        data: { pinned: true },
+      })
+    )
+    expect((await res.json()).conversation.pinned).toBe(true)
+  })
+
+  it('rejects invalid or empty updates', async () => {
+    mocks.readJsonBody.mockResolvedValueOnce({ ok: true, body: { pinned: 'yes' } })
+    expect(
+      (await PATCH(request(), { params: Promise.resolve({ id: 'conv-1' }) })).status
+    ).toBe(400)
+
+    mocks.readJsonBody.mockResolvedValueOnce({ ok: true, body: {} })
+    expect(
+      (await PATCH(request(), { params: Promise.resolve({ id: 'conv-1' }) })).status
+    ).toBe(400)
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
   it('rejects empty and oversized titles', async () => {
     mocks.readJsonBody.mockResolvedValueOnce({ ok: true, body: { title: '   ' } })
     expect(

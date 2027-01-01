@@ -421,7 +421,7 @@ export const openapiSpec = {
     '/conversations/{id}': {
       patch: {
         tags: ['对话'],
-        summary: '重命名会话',
+        summary: '更新会话（重命名/置顶）',
         security: [{ sessionAuth: [], bearerAuth: [], csrfAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
@@ -435,14 +435,15 @@ export const openapiSpec = {
                 required: ['title'],
                 properties: {
                   title: { type: 'string', maxLength: 120 },
+                  pinned: { type: 'boolean' },
                 },
               },
             },
           },
         },
         responses: {
-          '200': { description: '重命名成功' },
-          '400': { description: '标题为空或超过 120 个字符' },
+          '200': { description: '更新成功' },
+          '400': { description: '字段为空、非法或没有可更新字段' },
           '403': { description: '无权操作该会话' },
           '404': { description: '会话不存在' },
         },

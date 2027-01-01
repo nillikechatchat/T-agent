@@ -15,6 +15,7 @@ export interface Conversation {
   id: string
   title: string
   agentId: string
+  pinned?: boolean
   createdAt: string
   updatedAt: string
   agent?: Agent

@@ -16,6 +16,7 @@ import {
   MoreHorizontal,
   PanelLeftClose,
   Pencil,
+  Pin,
   Search,
   Settings,
   Sparkles,
@@ -38,6 +39,7 @@ export interface ChatSidebarProps {
   onNewConversation: () => void
   onNewGroup: () => void
   onRenameConversation: (id: string, title: string) => Promise<boolean>
+  onTogglePinnedConversation: (id: string, pinned: boolean) => Promise<boolean>
   onDeleteConversation: (id: string) => void
   onDeleteGroupConversation: (id: string) => void
   onManageGroup: (conversation: GroupConversation) => void
@@ -64,6 +66,7 @@ export function ChatSidebar({
   onNewConversation,
   onNewGroup,
   onRenameConversation,
+  onTogglePinnedConversation,
   onDeleteConversation,
   onDeleteGroupConversation,
   onManageGroup,
@@ -78,6 +81,7 @@ export function ChatSidebar({
   const [editingConversationId, setEditingConversationId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
   const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [pinnedId, setPinnedId] = useState<string | null>(null)
   const cancelRenameRef = useRef(false)
   const agentInfo = getAgentTypeInfo(currentAgent.type)
   const AgentIcon = TYPE_ICON_MAP[agentInfo.icon] ?? Bot
@@ -126,6 +130,16 @@ export function ChatSidebar({
       if (ok) cancelRename()
     } finally {
       setRenamingId(null)
+    }
+  }
+
+  const togglePinned = async (conversation: Conversation) => {
+    if (pinnedId) return
+    setPinnedId(conversation.id)
+    try {
+      await onTogglePinnedConversation(conversation.id, !conversation.pinned)
+    } finally {
+      setPinnedId(null)
     }
   }
 
@@ -415,16 +429,26 @@ export function ChatSidebar({
                           className="h-6 w-full rounded-md border border-emerald-500/40 bg-background px-1.5 text-xs font-medium outline-none ring-emerald-500/20 focus:ring-2"
                         />
                       ) : (
-                        <p
-                          className="truncate text-xs font-medium"
-                          title="双击重命名"
-                          onDoubleClick={(event) => {
-                            event.stopPropagation()
-                            startRename(conversation)
-                          }}
-                        >
-                          {conversation.title}
-                        </p>
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          {conversation.pinned && (
+                            <span
+                              className="shrink-0 rounded-md bg-amber-500/10 px-1 py-0.5 text-[9px] font-medium text-amber-700 dark:text-amber-300"
+                              title="已置顶"
+                            >
+                              置顶
+                            </span>
+                          )}
+                          <p
+                            className="truncate text-xs font-medium"
+                            title="双击重命名"
+                            onDoubleClick={(event) => {
+                              event.stopPropagation()
+                              startRename(conversation)
+                            }}
+                          >
+                            {conversation.title}
+                          </p>
+                        </div>
                       )}
                       <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
                         <span className="inline-flex items-center gap-0.5">
@@ -439,6 +463,25 @@ export function ChatSidebar({
                     </div>
                     {editingConversationId !== conversation.id && (
                       <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover:opacity-100">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            void togglePinned(conversation)
+                          }}
+                          disabled={pinnedId === conversation.id}
+                          className={cn(
+                            'rounded-md p-1 hover:bg-background',
+                            conversation.pinned
+                              ? 'text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300'
+                              : 'text-muted-foreground hover:text-foreground',
+                            pinnedId === conversation.id && 'opacity-50'
+                          )}
+                          aria-label={conversation.pinned ? `取消置顶 ${conversation.title}` : `置顶会话 ${conversation.title}`}
+                          title={conversation.pinned ? '取消置顶' : '置顶会话'}
+                        >
+                          <Pin className="h-3 w-3" />
+                        </button>
                         <button
                           type="button"
                           onClick={(event) => {
