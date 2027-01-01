@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
   }
   const rawDays = Number(req.nextUrl.searchParams.get('days') || 30)
-  const days = Number.isFinite(rawDays) ? rawDays : 30
+  const days = Number.isFinite(rawDays) ? Math.min(365, Math.max(1, Math.trunc(rawDays))) : 30
   const metrics = await getBusinessMetrics({ windowDays: days })
   const csv = businessMetricsToCsv(metrics)
   const today = new Date().toISOString().slice(0, 10)
