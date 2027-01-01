@@ -9,6 +9,10 @@ import { api, apiFetch } from '@/lib/api'
 import { dispatchQuotaExceeded, type QuotaSnapshot } from '@/lib/quota-events'
 import { consumeSse, parseSseJson } from '@/lib/sse-client'
 import { useAppStore } from '@/lib/store'
+import {
+  resolveRestoredConversationId,
+  shouldResetChatForAgent,
+} from '@/lib/chat-conversation-restore'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/feedback'
@@ -205,6 +209,7 @@ export function ChatView() {
 
   const abortRef = useRef<AbortController | null>(null)
   const skipNextConversationLoadRef = useRef<string | null>(null)
+  const previousAgentIdRef = useRef<string | null>(null)
 
   // 当前选中的智能体（store 优先，否则取第一个）
   const currentAgent = useMemo(() => {
@@ -287,6 +292,12 @@ export function ChatView() {
   }, [])
 
   useEffect(() => {
+    const previousAgentId = previousAgentIdRef.current
+    const nextAgentId = currentAgent?.id ?? null
+    const agentChanged = shouldResetChatForAgent(previousAgentId, nextAgentId)
+    if (nextAgentId) {
+      previousAgentIdRef.current = nextAgentId
+    }
     // 切换智能体时：终止前一个智能体正在进行的流式请求，避免状态串台
     // （否则 A 的请求仍在后台跑、sending=true，导致 B 界面被守卫拦住且显示 TypingIndicator 气泡）
     if (abortRef.current) {
@@ -300,12 +311,13 @@ export function ChatView() {
     })
     setAgentDefaultAuthorization(DEFAULT_CHAT_EXECUTION_PREFERENCES.authorization)
     let cancelled = false
-    newConversationDraftRef.current = false
-    setNewConversationDraft(false)
     if (currentAgent) {
       void loadConversations(currentAgent.id).then((items) => {
-        if (!cancelled && !newConversationDraftRef.current) {
-          setSelectedConversationId(items[0]?.id ?? null)
+        if (cancelled || newConversationDraftRef.current) return
+        const currentSavedId = useAppStore.getState().selectedConversationId
+        const restoredId = resolveRestoredConversationId(items, currentSavedId)
+        if (restoredId !== currentSavedId) {
+          setSelectedConversationId(restoredId)
         }
       })
       api<{ mode: string }>(`/api/agents/${currentAgent.id}/collab-mode`)
@@ -318,12 +330,16 @@ export function ChatView() {
     } else {
       setConversations([])
     }
-    // 切换智能体时清空当前会话
-    setSelectedConversationId(null)
-    setCurrentConv(null)
-    setMessages([])
-    setPendingApprovals([])
-    setInput('')
+    if (agentChanged) {
+      newConversationDraftRef.current = false
+      setNewConversationDraft(false)
+      setSelectedConversationId(null)
+      setCurrentConv(null)
+      setMessages([])
+      setPendingApprovals([])
+      setInput('')
+      setUploadedFile(null)
+    }
     setHistoryOpen(false)
     return () => {
       cancelled = true

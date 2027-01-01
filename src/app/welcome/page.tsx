@@ -118,11 +118,25 @@ export default async function WelcomePage({
 }: {
   searchParams?: Promise<{ from?: string | string[] }>
 }) {
+  return <WelcomeContent searchParams={searchParams} />
+}
+
+async function WelcomeContent({
+  searchParams,
+}: {
+  searchParams?: Promise<{ from?: string | string[] }>
+}) {
   const params = (await searchParams) ?? {}
   const from = safeFrom(params.from)
-  const nextQuery = from ? `next=${encodeURIComponent(from)}` : ''
-  const loginHref = nextQuery ? `/login?${nextQuery}` : '/login'
-  const registerHref = nextQuery ? `/login?mode=register&${nextQuery}` : '/login?mode=register'
+  const registrationEnabled = process.env.ALLOW_SELF_REGISTRATION === 'true'
+  const loginQuery = new URLSearchParams()
+  if (from) loginQuery.set('next', from)
+  const loginHref = loginQuery.toString() ? `/login?${loginQuery.toString()}` : '/login'
+  const registerQuery = new URLSearchParams(loginQuery)
+  registerQuery.set('mode', 'register')
+  const registerHref = `/login?${registerQuery.toString()}`
+  const primaryCtaHref = registrationEnabled ? registerHref : loginHref
+  const primaryCtaLabel = registrationEnabled ? '免费开始' : '登录使用'
   const pricingHref = from ? `/pricing?from=${encodeURIComponent(from)}` : '/pricing'
 
   const plans = toPublicPlans(getBillingPlans())
@@ -161,10 +175,10 @@ export default async function WelcomePage({
               登录
             </Link>
             <Link
-              href={registerHref}
+              href={primaryCtaHref}
               className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-3.5 py-2 text-xs font-medium text-white shadow-sm shadow-emerald-500/20 transition-opacity hover:opacity-90"
             >
-              免费开始
+              {primaryCtaLabel}
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -190,10 +204,10 @@ export default async function WelcomePage({
               </p>
               <div className="mt-7 flex flex-wrap items-center gap-3">
                 <Link
-                  href={registerHref}
+                  href={primaryCtaHref}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-5 py-2.5 text-sm font-medium text-white shadow-lg shadow-emerald-500/20 transition-opacity hover:opacity-90"
                 >
-                  免费开始使用
+                  {registrationEnabled ? '免费开始使用' : '登录使用'}
                   <ArrowRight className="h-4 w-4" />
                 </Link>
                 <Link
@@ -335,10 +349,12 @@ export default async function WelcomePage({
                 </span>
                 <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">从目标到交付，只需三步</h2>
               </div>
-              <Link href={registerHref} className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400">
-                现在开始第一个任务
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Link>
+              {registrationEnabled && (
+                <Link href={registerHref} className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400">
+                  现在开始第一个任务
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Link>
+              )}
             </div>
             <div className="mt-8 grid gap-3 md:grid-cols-3">
               {STEPS.map((step, index) => {
@@ -417,10 +433,10 @@ export default async function WelcomePage({
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                 <Link
-                  href={registerHref}
+                  href={primaryCtaHref}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-5 py-2.5 text-sm font-medium text-white shadow-lg shadow-emerald-500/20 transition-opacity hover:opacity-90"
                 >
-                  免费开始
+                  {primaryCtaLabel}
                   <ArrowRight className="h-4 w-4" />
                 </Link>
                 <Link
