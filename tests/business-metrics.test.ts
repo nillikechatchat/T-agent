@@ -62,9 +62,9 @@ function payment(overrides: Record<string, unknown> = {}) {
 function input(overrides: Partial<BusinessMetricsInput> = {}): BusinessMetricsInput {
   return {
     users: [
-      { id: 'u1', createdAt: new Date('2027-01-01T00:00:00.000Z') },
-      { id: 'u2', createdAt: new Date('2027-02-08T00:00:00.000Z') },
-      { id: 'u3', createdAt: new Date('2026-06-01T00:00:00.000Z') },
+      { id: 'u1', username: 'alice', createdAt: new Date('2027-01-01T00:00:00.000Z') },
+      { id: 'u2', username: 'bob', createdAt: new Date('2027-02-08T00:00:00.000Z') },
+      { id: 'u3', username: 'carol', createdAt: new Date('2026-06-01T00:00:00.000Z') },
     ],
     subscriptions: [
       subscription({ userId: 'u1', planId: 'pro', status: 'active' }),
@@ -121,6 +121,12 @@ describe('computeBusinessMetrics', () => {
     expect(metrics.mrrCny).toBe(398)
     expect(metrics.arrCny).toBe(4776)
     expect(metrics.atRiskMrrCny).toBe(99)
+    expect(metrics.atRiskSubscriptions).toEqual([
+      {
+        userId: 'u3', username: 'carol', planId: 'pro', planName: '专业版',
+        status: 'past_due', mrrCny: 99, currentPeriodEnd: null,
+      },
+    ])
     expect(metrics.subscriptions).toEqual({ active: 2, trialing: 1, pastDue: 1, canceledInWindow: 1 })
     expect(metrics.planBreakdown).toEqual([
       { planId: 'teams', name: '团队版', subscribers: 1, mrrCny: 299 },

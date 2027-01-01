@@ -16,6 +16,7 @@ import { listFunnelEvents, summarizeFunnel, type FunnelDayEvent, type FunnelSumm
 export interface UserRecordLite {
   id: string
   createdAt: Date
+  username?: string
 }
 
 export interface PromoRedemptionLite {
@@ -62,6 +63,15 @@ export interface BusinessMetrics {
   mrrCny: number
   arrCny: number
   atRiskMrrCny: number
+  atRiskSubscriptions: Array<{
+    userId: string
+    username: string
+    planId: string
+    planName: string
+    status: string
+    mrrCny: number
+    currentPeriodEnd: string | null
+  }>
   trial: {
     started: number
     converted: number
@@ -140,6 +150,18 @@ export function computeBusinessMetrics(input: BusinessMetricsInput): BusinessMet
     (sum, sub) => sum + Math.max(0, planById.get(sub.planId)?.priceCny ?? 0),
     0
   )
+  const usernameById = new Map(input.users.map((user) => [user.id, user.username || user.id]))
+  const atRiskSubscriptions = pastDueSubscriptions
+    .map((sub) => ({
+      userId: sub.userId,
+      username: usernameById.get(sub.userId) ?? sub.userId,
+      planId: sub.planId,
+      planName: planById.get(sub.planId)?.name ?? sub.planId,
+      status: sub.status,
+      mrrCny: round2(Math.max(0, planById.get(sub.planId)?.priceCny ?? 0)),
+      currentPeriodEnd: sub.currentPeriodEnd ?? null,
+    }))
+    .sort((left, right) => right.mrrCny - left.mrrCny)
 
   const trialStarted = input.trialStartedCount
   const trialConverted = new Set(
@@ -192,6 +214,7 @@ export function computeBusinessMetrics(input: BusinessMetricsInput): BusinessMet
     mrrCny: round2(mrrCny),
     arrCny: round2(mrrCny * 12),
     atRiskMrrCny: round2(atRiskMrrCny),
+    atRiskSubscriptions,
     trial: {
       started: trialStarted,
       converted: trialConverted,
@@ -225,7 +248,7 @@ export async function getBusinessMetrics(
   const windowDays = Math.min(365, Math.max(1, Math.trunc(options.windowDays ?? 30)))
 
   const [users, subscriptions, payments, promoRows, redemptionRows, trialRows, funnelEvents] = await Promise.all([
-    db.user.findMany({ select: { id: true, createdAt: true } }),
+    db.user.findMany({ select: { id: true, createdAt: true, username: true } }),
     listSubscriptionRecords(),
     listPaymentRecords(2000),
     db.setting.findMany({

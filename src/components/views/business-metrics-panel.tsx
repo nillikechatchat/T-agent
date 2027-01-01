@@ -6,6 +6,7 @@ import {
   BadgePercent,
   Coins,
   CreditCard,
+  Download,
   RefreshCw,
   TrendingUp,
   Users,
@@ -27,6 +28,15 @@ interface Metrics {
   mrrCny: number
   arrCny: number
   atRiskMrrCny: number
+  atRiskSubscriptions: Array<{
+    userId: string
+    username: string
+    planId: string
+    planName: string
+    status: string
+    mrrCny: number
+    currentPeriodEnd: string | null
+  }>
   trial: { started: number; converted: number; conversionRate: number }
   promos: { codes: number; activeCodes: number; redemptions: number; redemptionRate: number }
   funnel: {
@@ -158,6 +168,16 @@ export function BusinessMetricsPanel() {
             <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
               <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
               刷新
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                window.location.href = `/api/admin/business-metrics/export?days=${windowDays}`
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              导出 CSV
             </Button>
           </div>
         </div>
@@ -305,6 +325,39 @@ export function BusinessMetricsPanel() {
                   </div>
                 )
               })}
+            </div>
+          </div>
+        )}
+
+        {metrics.atRiskSubscriptions.length > 0 && (
+          <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.03] p-4">
+            <div className="mb-2 flex items-center justify-between text-xs font-medium">
+              <span className="text-rose-600 dark:text-rose-400">欠费风险订阅（{metrics.atRiskSubscriptions.length}）</span>
+              <span className="text-[10px] font-normal text-muted-foreground">
+                建议联系用户更新支付方式，避免宽限期后降级
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {metrics.atRiskSubscriptions.slice(0, 10).map((sub) => (
+                <div
+                  key={`${sub.userId}-${sub.planId}`}
+                  className="flex items-center justify-between rounded-lg bg-background/70 px-3 py-1.5 text-[11px]"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-medium">{sub.username}</span>
+                    <span className="text-muted-foreground">{sub.planName}</span>
+                    <span className="rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-600 dark:text-rose-400">
+                      {sub.status === 'unpaid' ? '已欠费' : '扣款失败'}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3 text-muted-foreground">
+                    {sub.currentPeriodEnd && (
+                      <span>周期至 {sub.currentPeriodEnd.slice(0, 10)}</span>
+                    )}
+                    <span className="font-medium tabular-nums text-foreground">{formatCurrency(sub.mrrCny)}</span>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
