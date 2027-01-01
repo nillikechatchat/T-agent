@@ -3,6 +3,8 @@ import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { invalidateModelPricingCache } from '@/lib/models'
 import { withApiMetrics } from '@/lib/api-response-metrics'
+import { readJsonBody } from '@/lib/json-body'
+import { validateModelPricingInput } from '@/lib/model-pricing-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,23 +28,17 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json()
-    const { modelKey, displayName, inputPrice, outputPrice, currency } = body
-
-    if (!modelKey || typeof modelKey !== 'string') {
-      return withApiMetrics(req, NextResponse.json({ error: 'modelKey 必填' }, { status: 400 }))
-    }
-    if (inputPrice === undefined || outputPrice === undefined) {
-      return withApiMetrics(req, NextResponse.json({ error: 'inputPrice 和 outputPrice 必填' }, { status: 400 }))
+    const parsed = await readJsonBody(req)
+    if (!parsed.ok) return withApiMetrics(req, parsed.response)
+    const validated = validateModelPricingInput(parsed.body)
+    if (!validated.ok) {
+      return withApiMetrics(req, NextResponse.json({ error: validated.error }, { status: 400 }))
     }
 
     const pricing = await db.modelPricing.create({
-      data: {
-        modelKey: String(modelKey),
-        displayName: String(displayName || ''),
-        inputPrice: Number(inputPrice) || 0,
-        outputPrice: Number(outputPrice) || 0,
-        currency: String(currency || 'CNY'),
+      data: validated.value as {
+        modelKey: string; displayName: string; inputPrice: number
+        outputPrice: number; currency: string; enabled: boolean
       },
     })
     invalidateModelPricingCache(pricing.modelKey)
@@ -52,6 +48,6 @@ export async function POST(req: NextRequest) {
     if ((e as Error).message?.includes('Unique constraint')) {
       return withApiMetrics(req, NextResponse.json({ error: '该 modelKey 已存在，请使用 PATCH 更新' }, { status: 409 }))
     }
-    return withApiMetrics(req, NextResponse.json({ error: (e as Error).message }, { status: 500 }))
+    return withApiMetrics(req, NextResponse.json({ error: '操作失败' }, { status: 500 }))
   }
 }
