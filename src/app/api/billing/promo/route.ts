@@ -14,6 +14,7 @@ import {
 import { readJsonBody } from '@/lib/json-body'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
+import { isValidRedeemCode, normalizeRedeemCode } from '@/lib/billing-code-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,13 +33,13 @@ export async function POST(req: NextRequest) {
   const parsed = await readJsonBody<{ code?: string; planId?: string; redeem?: boolean }>(req)
   if (!parsed.ok) return parsed.response
   const { code, planId, redeem } = parsed.body
-  if (!code || typeof code !== 'string') {
+  if (!isValidRedeemCode(code)) {
     return NextResponse.json({ error: '优惠码必填' }, { status: 400 })
   }
-  if (planId && !getBillingPlans().some((plan) => plan.id === planId)) {
+  if (planId !== undefined && (typeof planId !== 'string' || !getBillingPlans().some((plan) => plan.id === planId))) {
     return NextResponse.json({ error: `未知套餐: ${planId}` }, { status: 400 })
   }
-  const options = { code, userId: session.userId, planId }
+  const options = { code: normalizeRedeemCode(code), userId: session.userId, planId }
   if (!redeem) {
     const checked = await validatePromoCode(options)
     if (!checked.ok) return NextResponse.json({ error: checked.reason }, { status: 400 })

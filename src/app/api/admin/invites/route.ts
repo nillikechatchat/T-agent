@@ -8,6 +8,7 @@ import {
 import { readJsonBody } from '@/lib/json-body'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
+import { isValidRedeemCode, normalizeRedeemCode } from '@/lib/billing-code-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest) {
   const parsed = await readJsonBody<{ maxUses?: number; expiresInDays?: number; note?: string }>(req)
   if (!parsed.ok) return parsed.response
   const { maxUses, expiresInDays, note } = parsed.body
-  if (maxUses !== undefined && (typeof maxUses !== 'number' || !Number.isFinite(maxUses) || maxUses < 1 || maxUses > 1000)) {
+  if (maxUses !== undefined && (typeof maxUses !== 'number' || !Number.isInteger(maxUses) || maxUses < 1 || maxUses > 1000)) {
     return NextResponse.json({ error: 'maxUses 必须是 1-1000 的整数' }, { status: 400 })
   }
   let expiresAt: Date | null = null
@@ -75,10 +76,10 @@ export async function PATCH(req: NextRequest) {
   const parsed = await readJsonBody<{ code?: string; disabled?: boolean }>(req)
   if (!parsed.ok) return parsed.response
   const { code, disabled } = parsed.body
-  if (!code || typeof disabled !== 'boolean') {
+  if (!isValidRedeemCode(code) || typeof disabled !== 'boolean') {
     return NextResponse.json({ error: 'code 与 disabled 必填' }, { status: 400 })
   }
-  const invite = await setInviteCodeDisabled(code, disabled)
+  const invite = await setInviteCodeDisabled(normalizeRedeemCode(code), disabled)
   if (!invite) return NextResponse.json({ error: '邀请码不存在' }, { status: 404 })
   await recordAudit({
     action: 'user.update',

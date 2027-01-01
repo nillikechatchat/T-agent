@@ -8,6 +8,7 @@ import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { consumeInviteCode } from '@/lib/invites'
 import { validatePasswordStrength } from '@/lib/password-policy'
 import { validateUsername } from '@/lib/username'
+import { isValidRedeemCode, normalizeRedeemCode } from '@/lib/billing-code-input'
 import { rateLimit } from '@/lib/rate-limit'
 import { readJsonBody } from '@/lib/json-body'
 import { getDefaultBillingPlan, setUserPlan } from '@/lib/billing'
@@ -62,10 +63,10 @@ export async function POST(req: NextRequest) {
 
   const requiresInvite = getRegistrationPolicy().requiresInvite
   if (requiresInvite) {
-    if (!inviteCode || typeof inviteCode !== 'string') {
+    if (!isValidRedeemCode(inviteCode)) {
       return NextResponse.json({ error: '需要邀请码才能注册' }, { status: 400 })
     }
-    const consumed = await consumeInviteCode(inviteCode)
+    const consumed = await consumeInviteCode(normalizeRedeemCode(inviteCode))
     if (!consumed.ok) {
       return NextResponse.json({ error: consumed.reason }, { status: 400 })
     }

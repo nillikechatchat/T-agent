@@ -5,6 +5,7 @@ import { getBillingPlans } from '@/lib/billing'
 import { readJsonBody } from '@/lib/json-body'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
+import { isValidRedeemCode, normalizeRedeemCode } from '@/lib/billing-code-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -52,8 +53,8 @@ export async function POST(req: NextRequest) {
   }>(req)
   if (!parsed.ok) return parsed.response
   const { code, type, value, planId, maxUses, expiresInDays, note } = parsed.body
-  if (code !== undefined && typeof code !== 'string') {
-    return NextResponse.json({ error: 'code 必须是字符串' }, { status: 400 })
+  if (code !== undefined && !isValidRedeemCode(code)) {
+    return NextResponse.json({ error: 'code 格式不正确' }, { status: 400 })
   }
   if (note !== undefined && typeof note !== 'string') {
     return NextResponse.json({ error: 'note 必须是字符串' }, { status: 400 })
@@ -108,10 +109,10 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json({ promo }, { status: 201 })
   } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : '创建优惠码失败' },
-      { status: 400 }
-    )
+    // 业务校验错误（如「优惠码已存在」）可安全展示；其余异常一律脱敏，避免泄漏内部细节
+    const message = error instanceof Error ? error.message : ''
+    const safeMessage = /^(优惠码|折扣|套餐)/.test(message) ? message : '创建优惠码失败'
+    return NextResponse.json({ error: safeMessage }, { status: 400 })
   }
 }
 
@@ -125,10 +126,10 @@ export async function PATCH(req: NextRequest) {
   const parsed = await readJsonBody<{ code?: string; disabled?: boolean }>(req)
   if (!parsed.ok) return parsed.response
   const { code, disabled } = parsed.body
-  if (!code || typeof disabled !== 'boolean') {
+  if (!isValidRedeemCode(code) || typeof disabled !== 'boolean') {
     return NextResponse.json({ error: 'code 与 disabled 必填' }, { status: 400 })
   }
-  const promo = await setPromoCodeDisabled(code, disabled)
+  const promo = await setPromoCodeDisabled(normalizeRedeemCode(code), disabled)
   if (!promo) return NextResponse.json({ error: '优惠码不存在' }, { status: 404 })
   await recordAudit({
     action: 'billing.promo_updated',
