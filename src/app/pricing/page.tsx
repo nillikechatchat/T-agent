@@ -21,6 +21,11 @@ import { cn } from '@/lib/utils'
 export const metadata: Metadata = {
   title: '套餐定价 · T-agent',
   description: 'T-agent 个人 Agent 工作台套餐与价格，按需选择适合你的方案。',
+  openGraph: {
+    title: '套餐定价 · T-agent',
+    description: '透明定价、随时升级：从免费体验到长期在线 Personal Agent 工作台。',
+    type: 'website',
+  },
 }
 
 export const dynamic = 'force-dynamic'
