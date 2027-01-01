@@ -27,11 +27,23 @@ export async function GET(req: NextRequest) {
   }
   const plans = getBillingPlans()
   const subscription = await getSubscription(session.userId)
+  const trialUsed = await db.setting.findUnique({
+    where: { key: `trial:used:${session.userId}` },
+    select: { key: true },
+  }).catch(() => null)
+  const trialPlan = plans.find((plan) => (plan.trialDays ?? 0) > 0)
+  const canStartTrial = Boolean(trialPlan) && !trialUsed
   return NextResponse.json({
     summary,
     subscription,
     paymentsEnabled: isPaymentsEnabled(),
     channels: listPaymentChannels(),
+    trial: {
+      used: Boolean(trialUsed),
+      eligible: canStartTrial,
+      planId: canStartTrial ? trialPlan?.id ?? null : null,
+      days: trialPlan?.trialDays ?? 0,
+    },
     plans: plans.map((plan) => ({
       id: plan.id,
       name: plan.name,

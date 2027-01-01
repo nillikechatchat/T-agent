@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Ban, Download, FileText, RefreshCw, RotateCcw, Wallet } from 'lucide-react'
+import { ArrowUpRight, Ban, CheckCircle2, Download, FileText, RefreshCw, RotateCcw, Sparkles, Wallet } from 'lucide-react'
 import { Receipt } from 'lucide-react'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -82,6 +82,13 @@ interface BillingSummary {
   generatedAt: string
 }
 
+interface TrialStatus {
+  used: boolean
+  eligible: boolean
+  planId: string | null
+  days: number
+}
+
 function formatLimit(value: number): string {
   if (value <= 0) return '不限'
   return value.toLocaleString()
@@ -96,6 +103,7 @@ export function BillingSection() {
   const [wechatEnabled, setWechatEnabled] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [trial, setTrial] = useState<TrialStatus | null>(null)
   const [busyPlan, setBusyPlan] = useState('')
   const [qrDialog, setQrDialog] = useState<{ planName: string; amount: number; qrImage: string; outTradeNo: string } | null>(null)
   const currentUser = useCurrentUser()
@@ -126,6 +134,7 @@ export function BillingSection() {
         subscription?: SubscriptionRecord | null
         paymentsEnabled?: boolean
         channels?: Array<{ id: string; enabled: boolean }>
+        trial?: TrialStatus
       }>('/api/billing')
       setSummary(data.summary)
       setPlans(data.plans || [])
@@ -133,6 +142,7 @@ export function BillingSection() {
       setPaymentsEnabled(Boolean(data.paymentsEnabled))
       setAlipayEnabled(Boolean(data.channels?.find((c) => c.id === 'alipay')?.enabled))
       setWechatEnabled(Boolean(data.channels?.find((c) => c.id === 'wechat')?.enabled))
+      setTrial(data.trial ?? null)
     } catch (e) {
       setError((e as Error).message || '加载账单失败')
     } finally {
@@ -198,6 +208,8 @@ export function BillingSection() {
   }, [])
 
   const currentPlan = summary?.plan
+  const trialPlan = plans.find((plan) => plan.id === trial?.planId)
+  const isTrialing = subscription?.status === 'trialing'
 
   const subscribe = async (planId: string) => {
     setBusyPlan(planId)
@@ -375,6 +387,47 @@ export function BillingSection() {
 
         {!error && summary && (
           <>
+            {trial?.eligible && trialPlan && trial.days > 0 && (
+              <div className="relative overflow-hidden rounded-xl border border-emerald-500/30 bg-gradient-to-r from-emerald-500/12 via-teal-500/8 to-background p-4">
+                <div className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full bg-emerald-500/10 blur-2xl" />
+                <div className="relative flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm">
+                      <Sparkles className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold">免费试用「{trialPlan.name}」{trial.days} 天</div>
+                      <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                        解锁更高额度、工具调用与 Personal Agent 主动推进。每个账号可试用一次，无需绑定支付方式。
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    className="shrink-0 bg-gradient-to-r from-emerald-600 to-teal-600 text-white"
+                    disabled={busyPlan === trialPlan.id}
+                    onClick={() => void startTrial(trialPlan)}
+                  >
+                    {busyPlan === trialPlan.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : '立即免费试用'}
+                    <ArrowUpRight className="ml-1 h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {isTrialing && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-800 dark:text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>
+                  正在试用「{currentPlan?.name || subscription?.planId}」，
+                  {subscription?.currentPeriodEnd
+                    ? `将于 ${new Date(subscription.currentPeriodEnd).toLocaleDateString()} 结束`
+                    : '到期后自动回到默认套餐'}
+                  。可随时选择下方套餐正式升级。
+                </span>
+              </div>
+            )}
+
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="rounded-xl border border-border/60 bg-muted/20 p-3">
                 <div className="text-[11px] text-muted-foreground">当前套餐</div>
