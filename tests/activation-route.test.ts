@@ -141,6 +141,34 @@ describe('/api/onboarding/activation', () => {
     expect(mocks.upsert).not.toHaveBeenCalled()
   })
 
+  it('accumulates unique completed steps without overwriting previous ones', async () => {
+    mocks.findUnique.mockImplementation(async ({ where }: { where: { userId_key?: { key: string } } }) => {
+      if (where.userId_key?.key === 'onboarding.activationSteps') {
+        return { value: JSON.stringify(['conversation', 'invalid-step']) }
+      }
+      return null
+    })
+    const res = await POST(request({ step: 'personal' }))
+    expect(res.status).toBe(200)
+    expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({
+        key: 'onboarding.activationSteps',
+        value: JSON.stringify(['conversation', 'personal']),
+      }),
+      update: { value: JSON.stringify(['conversation', 'personal']) },
+    }))
+
+    mocks.findUnique.mockImplementation(async ({ where }: { where: { userId_key?: { key: string } } }) => {
+      if (where.userId_key?.key === 'onboarding.activationSteps') {
+        return { value: JSON.stringify(['conversation', 'personal']) }
+      }
+      return null
+    })
+    mocks.upsert.mockClear()
+    await POST(request({ step: 'personal' }))
+    expect(mocks.upsert).not.toHaveBeenCalled()
+  })
+
   it('已订阅付费套餐时模型接入步骤视为完成', async () => {
     mocks.findUnique
       .mockResolvedValueOnce(null)

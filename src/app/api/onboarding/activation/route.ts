@@ -110,11 +110,31 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'action 或 step 参数无效' }, { status: 400 })
   }
 
-  await db.userPreference.upsert({
+  const stepsPref = await db.userPreference.findUnique({
     where: { userId_key: { userId: session.userId, key: ACTIVATION_STEPS_KEY } },
-    create: { userId: session.userId, key: ACTIVATION_STEPS_KEY, value: JSON.stringify([body.step]) },
-    update: {},
   })
+  let recordedSteps: string[] = []
+  if (stepsPref?.value) {
+    try {
+      const parsed = JSON.parse(stepsPref.value)
+      if (Array.isArray(parsed)) {
+        recordedSteps = parsed.filter((step): step is string =>
+          typeof step === 'string' && (allowedSteps as readonly string[]).includes(step),
+        )
+      }
+    } catch {
+      recordedSteps = []
+    }
+  }
+  if (!recordedSteps.includes(body.step)) recordedSteps.push(body.step)
+  const nextValue = JSON.stringify(recordedSteps)
+  if (stepsPref?.value !== nextValue) {
+    await db.userPreference.upsert({
+      where: { userId_key: { userId: session.userId, key: ACTIVATION_STEPS_KEY } },
+      create: { userId: session.userId, key: ACTIVATION_STEPS_KEY, value: nextValue },
+      update: { value: nextValue },
+    })
+  }
 
   const activation = await readActivationState(session.userId, session.role)
   const allDone = Object.values(activation.steps).every(Boolean)
