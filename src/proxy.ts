@@ -188,6 +188,7 @@ function checkRateLimit(req: NextRequest): boolean {
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl
   const requestStartedAt = Date.now()
+  const hasBearerToken = /^Bearer\s+\S+/i.test(req.headers.get('authorization') || '')
 
   // 1. 公开路径 / 静态资源放行
   if (isPublicPath(pathname) || isStaticAsset(pathname)) {
@@ -197,7 +198,7 @@ export function proxy(req: NextRequest) {
   // 2. API 路由必须携带 session cookie
   //    例外：外部系统回调（自带签名/密钥鉴权）与登录前流程
   if (pathname.startsWith('/api/')) {
-    const skipSession = isExternalAuthPath(pathname) || isPreAuthPath(pathname)
+    const skipSession = isExternalAuthPath(pathname) || isPreAuthPath(pathname) || hasBearerToken
     if (!skipSession) {
       const sessionToken = req.cookies.get(SESSION_COOKIE)?.value
       if (!sessionToken) {
@@ -232,7 +233,9 @@ export function proxy(req: NextRequest) {
   //    强制校验：cookie 与 header 必须同时存在且一致。
   //    缺失 token 时下发新 token 并返回 403，引导前端携带后重试，
   //    避免出现「无 token 即放行」的 CSRF 绕过。
-  if (isCsrfRequired(pathname, req.method) && !isCsrfValid(req)) {
+  // Bearer token 由调用方显式携带，不会被浏览器自动附加，因此不适用 cookie CSRF；
+  // requireSession 在检测到 Bearer 时只按 Token 鉴权，不会回落到 cookie。
+  if (!hasBearerToken && isCsrfRequired(pathname, req.method) && !isCsrfValid(req)) {
     return rejectCsrf(req)
   }
 

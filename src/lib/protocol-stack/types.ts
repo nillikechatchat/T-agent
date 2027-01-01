@@ -79,6 +79,7 @@ export const AUDIT_ACTIONS = [
   'auth.login.success', 'auth.login.failed', 'auth.login.rate_limited', 'auth.login.locked',
   'auth.logout', 'auth.otp.enabled', 'auth.otp.disabled', 'auth.otp.failed',
   'auth.recovery.used', 'auth.password.changed',
+  'account.api_token_created', 'account.api_token_revoked',
   // 用户与权限管理
   'user.create', 'user.update', 'user.delete',
   // 计费与支付

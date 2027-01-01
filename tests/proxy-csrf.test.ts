@@ -7,12 +7,13 @@ const CSRF_COOKIE = 't-agent-csrf=csrf-token'
 
 function request(
   path: string,
-  init: { method?: string; cookies?: string; csrfHeader?: string } = {}
+  init: { method?: string; cookies?: string; csrfHeader?: string; authorization?: string } = {}
 ) {
   const headers = new Headers()
   const cookies = init.cookies ?? SESSION_COOKIE
   if (cookies) headers.set('cookie', cookies)
   if (init.csrfHeader) headers.set('x-csrf-token', init.csrfHeader)
+  if (init.authorization) headers.set('authorization', init.authorization)
   return new NextRequest(`http://localhost${path}`, {
     method: init.method ?? 'GET',
     headers,
@@ -33,6 +34,17 @@ describe('proxy 路由分层', () => {
   it('API 缺少 session cookie 返回 401', () => {
     const res = proxy(request('/api/agents', { cookies: '' }))
     expect(res.status).toBe(401)
+  })
+
+  it('携带 Bearer token 的 API 请求无需 session cookie 与 CSRF', () => {
+    const get = proxy(request('/api/agents', { cookies: '', authorization: 'Bearer tagt_abc' }))
+    expect(get.status).toBe(200)
+    const post = proxy(request('/api/agents', {
+      method: 'POST',
+      cookies: '',
+      authorization: 'Bearer tagt_abc',
+    }))
+    expect(post.status).toBe(200)
   })
 
   it('页面缺少 session cookie 重定向到公开落地页', () => {

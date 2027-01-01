@@ -1350,6 +1350,25 @@ function AccountSecuritySection() {
   const [deleteConfirmText, setDeleteConfirmText] = useState('')
   const [deletingAccount, setDeletingAccount] = useState(false)
 
+  // ===== API 访问令牌 =====
+  const [apiTokens, setApiTokens] = useState<Array<{
+    id: string
+    name: string
+    prefix: string
+    scopes: string[]
+    createdAt: string
+    lastUsedAt: string | null
+    expiresAt: string | null
+    expired: boolean
+  }>>([])
+  const [apiTokensLoading, setApiTokensLoading] = useState(false)
+  const [creatingApiToken, setCreatingApiToken] = useState(false)
+  const [newTokenName, setNewTokenName] = useState('')
+  const [newTokenScope, setNewTokenScope] = useState<'read' | 'write'>('write')
+  const [newTokenExpiry, setNewTokenExpiry] = useState<'30' | '90' | '365' | 'never'>('90')
+  const [createdToken, setCreatedToken] = useState<string | null>(null)
+  const [createdTokenCopied, setCreatedTokenCopied] = useState(false)
+
   // 加载用户信息
   const loadMe = useCallback(async () => {
     setMeLoading(true)
@@ -1373,6 +1392,64 @@ function AccountSecuritySection() {
   useEffect(() => {
     loadMe()
   }, [loadMe])
+
+  const loadApiTokens = useCallback(async () => {
+    setApiTokensLoading(true)
+    try {
+      const data = await api<{ tokens: typeof apiTokens }>('/api/account/api-tokens')
+      setApiTokens(data.tokens || [])
+    } catch {
+      setApiTokens([])
+    } finally {
+      setApiTokensLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadApiTokens()
+  }, [loadApiTokens])
+
+  const handleCreateApiToken = async () => {
+    setCreatingApiToken(true)
+    try {
+      const data = await api<{ ok: true; token: string }>('/api/account/api-tokens', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newTokenName.trim() || '自动化脚本',
+          scopes: newTokenScope === 'write' ? ['read', 'write'] : ['read'],
+          expiresInDays: newTokenExpiry === 'never' ? null : Number(newTokenExpiry),
+        }),
+      })
+      setCreatedToken(data.token)
+      setCreatedTokenCopied(false)
+      setNewTokenName('')
+      toast.success('API Token 已创建', { description: '明文只显示这一次，请立即复制保存。' })
+      await loadApiTokens()
+    } catch (error) {
+      toast.error('创建 API Token 失败', { description: (error as Error).message })
+    } finally {
+      setCreatingApiToken(false)
+    }
+  }
+
+  const handleRevokeApiToken = async (id: string, name: string) => {
+    try {
+      await api(`/api/account/api-tokens/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      toast.success(`已吊销「${name}」`)
+      if (createdToken) setCreatedToken(null)
+      await loadApiTokens()
+    } catch (error) {
+      toast.error('吊销失败', { description: (error as Error).message })
+    }
+  }
+
+  const copyCreatedToken = () => {
+    if (!createdToken) return
+    navigator.clipboard.writeText(createdToken)
+    setCreatedTokenCopied(true)
+    setTimeout(() => setCreatedTokenCopied(false), 2000)
+    toast.success('Token 已复制')
+  }
 
   // ===== 修改密码 =====
   const handleChangePw = async () => {
@@ -2204,6 +2281,136 @@ function AccountSecuritySection() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* ===== API 访问令牌 ===== */}
+      <div className="py-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <Key className="h-4 w-4 text-muted-foreground" />
+            API 访问令牌
+          </div>
+          <Badge variant="outline" className="text-[10px]">
+            Bearer 鉴权
+          </Badge>
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          为外部脚本或自动化创建令牌，请求时携带
+          <code className="mx-1 rounded bg-muted px-1 py-0.5 text-[10px]">Authorization: Bearer &lt;token&gt;</code>
+          即可调用平台 API。令牌只保存摘要，明文仅创建时显示一次；写操作需「读写」权限。
+        </p>
+
+        {createdToken && (
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 space-y-2">
+            <div className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
+              新令牌已生成，请立即复制保存（关闭后无法再次查看）
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-lg bg-background/80 px-2 py-1.5 font-mono text-[11px]">
+                {createdToken}
+              </code>
+              <Button size="sm" variant="outline" className="h-8 shrink-0 text-xs" onClick={copyCreatedToken}>
+                {createdTokenCopied ? <Check className="mr-1 h-3.5 w-3.5" /> : <Copy className="mr-1 h-3.5 w-3.5" />}
+                {createdTokenCopied ? '已复制' : '复制'}
+              </Button>
+              <Button size="sm" variant="ghost" className="h-8 shrink-0 text-xs" onClick={() => setCreatedToken(null)}>
+                收起
+              </Button>
+            </div>
+            <div className="text-[10px] text-muted-foreground">
+              示例：curl -H &quot;Authorization: Bearer $TOKEN&quot; {typeof window !== 'undefined' ? window.location.origin : ''}/api/agents
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2 rounded-xl border border-border/60 bg-muted/20 p-3 sm:flex-row sm:items-end">
+          <div className="min-w-0 flex-1 space-y-1">
+            <Label className="text-[11px]">令牌名称</Label>
+            <Input
+              value={newTokenName}
+              onChange={(event) => setNewTokenName(event.target.value)}
+              placeholder="例如：同步脚本 / CI"
+              maxLength={60}
+              className="h-8 text-xs"
+            />
+          </div>
+          <div className="w-full space-y-1 sm:w-28">
+            <Label className="text-[11px]">权限</Label>
+            <Select value={newTokenScope} onValueChange={(value) => setNewTokenScope(value as 'read' | 'write')}>
+              <SelectTrigger className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="read">只读</SelectItem>
+                <SelectItem value="write">读写</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="w-full space-y-1 sm:w-28">
+            <Label className="text-[11px]">有效期</Label>
+            <Select value={newTokenExpiry} onValueChange={(value) => setNewTokenExpiry(value as '30' | '90' | '365' | 'never')}>
+              <SelectTrigger className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="30">30 天</SelectItem>
+                <SelectItem value="90">90 天</SelectItem>
+                <SelectItem value="365">365 天</SelectItem>
+                <SelectItem value="never">长期有效</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <Button
+            size="sm"
+            className="h-8 shrink-0 text-xs"
+            disabled={creatingApiToken}
+            onClick={() => void handleCreateApiToken()}
+          >
+            {creatingApiToken ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Plus className="mr-1 h-3.5 w-3.5" />}
+            创建令牌
+          </Button>
+        </div>
+
+        {apiTokensLoading && apiTokens.length === 0 ? (
+          <Skeleton className="h-14 rounded-xl" />
+        ) : apiTokens.length === 0 ? (
+          <p className="text-[11px] text-muted-foreground">尚未创建任何 API 令牌。</p>
+        ) : (
+          <div className="space-y-1.5">
+            {apiTokens.map((token) => (
+              <div
+                key={token.id}
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 px-3 py-2 text-xs"
+              >
+                <span className="font-medium">{token.name}</span>
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  {token.prefix}…
+                </code>
+                <Badge variant="outline" className="text-[10px]">
+                  {token.scopes.includes('write') ? '读写' : '只读'}
+                </Badge>
+                {token.expired && (
+                  <Badge variant="outline" className="border-rose-500/30 text-[10px] text-rose-600 dark:text-rose-400">
+                    已过期
+                  </Badge>
+                )}
+                <span className="text-[10px] text-muted-foreground">
+                  最近使用 {relativeTime(token.lastUsedAt)}
+                  {token.expiresAt ? ` · 到期 ${new Date(token.expiresAt).toLocaleDateString()}` : ' · 长期有效'}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ml-auto h-7 px-2 text-[11px] text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                  onClick={() => void handleRevokeApiToken(token.id, token.name)}
+                >
+                  <Trash2 className="mr-1 h-3 w-3" />
+                  吊销
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* ===== 数据主权：导出与删除 ===== */}
       <div className="py-4 space-y-3">

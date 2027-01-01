@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **个人 API 访问令牌（Bearer 鉴权）**：设置 → 账号安全新增「API 访问令牌」，支持只读 / 读写权限与 30/90/365 天或长期有效期，最多 10 个；令牌明文仅创建时返回一次，服务端仅保存 SHA-256 摘要（`Setting(category='api-token')`，无 schema 变更），创建与吊销写审计 `account.api_token_created` / `account.api_token_revoked`。`requireSession` / `trySession` 支持 `Authorization: Bearer <token>`，携带 Bearer 时只按令牌鉴权、绝不回落到 cookie（避免绕过 CSRF），`viewer` 角色仍保持只读；`proxy` 对 Bearer 请求跳过 session cookie 与 CSRF 校验。新增 `GET/POST /api/account/api-tokens` 与 `DELETE /api/account/api-tokens/[id]`，外部脚本与自动化可直接调用平台 API。
 - **关闭自动续费后的挽回提醒**：周期末取消（`cancelAtPeriodEnd`）的订阅在到期前 7 天内不再显示普通“套餐即将到期”，而是明确提示「订阅即将到期且不会自动续费」并引导恢复续费；站内通知中心、SSE 实时通知与外部 `billing_reminder` 推送同步区分（外部推送使用独立去重键 `renewal:<user>:<date>:canceling`，`reason=subscription_canceling`），避免用户误以为会自动续费而到期失权。
 - **聊天内额度与升级上下文**：`GET /api/billing/upgrade-hint` 除升级提示外返回当前套餐、本月 token/费用用量、日/月额度上限与剩余重置时间；聊天输入区升级卡片可展开查看额度明细，额度将尽时无需跳转设置页即可感知用量，升级入口更透明。
 - **订阅生命周期外部触达**：推送通道新增 `billing_reminder` 事件（Personal 工作台可勾选“订阅提醒”），调度器每小时把「套餐即将到期（7 天内）」「试用即将结束 / 已结束（3 天内）」「续费扣款失败」通过用户已配置的 Webhook 通道主动推送；按 `event+dedupeKey` 幂等去重，失败进入通道重试队列，与站内通知中心互补，避免用户错过续费窗口。新增 `dispatchUserPush()` 支持平台级推送（无需绑定智能体、不受智能体免打扰时段限制），`listAllOpenBillingAlerts()` 汇总全站未恢复告警。

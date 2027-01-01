@@ -175,7 +175,7 @@ sequenceDiagram
 | **全链路可观测与计费** | OpenTelemetry 标准 Span 树 + SLO 去重告警与定时巡检 + Token 预算压缩审计 + **网关分位延迟/错误归因/熔断监控与模型级成本账单** |
 | **企业级安全防线** | Session + TOTP 两步验证 · **全量写操作强制 CSRF 校验** · 不可伪造的客户端 IP 限流 · AES-256-GCM 密钥加密 · SSRF 内网防护 · 19 类高危 Shell 拦截 · ToolGuard 规则引擎 · `createdBy` / `agentId` 数据隔离 |
 | **数据保护** | 管理员可一键备份数据库、工作空间与上传文件（SQLite 在线一致性快照），恢复前自动生成回退快照 |
-| **自动化测试覆盖** | **178 个 Vitest 测试套件（1268 项测试）+ 58 项 MoonBit 内核测试全部通过；TypeScript 与生产构建通过** |
+| **自动化测试覆盖** | **181 个 Vitest 测试套件（1287 项测试）+ 58 项 MoonBit 内核测试全部通过；TypeScript 与生产构建通过** |
 
 ---
 
@@ -216,6 +216,22 @@ docker compose up -d
 
 Compose 会在未配置 `ENCRYPTION_KEY` 时自动生成 48 字节随机密钥，并持久化到 `./data/encryption.key`，避免生产启动失败或误用示例密钥。直接部署时仍建议显式配置该变量。
 
+### 4. API 访问令牌（自动化集成）
+
+登录后进入「设置 → 账号安全 → API 访问令牌」创建令牌（可选只读/读写、30/90/365 天或长期有效）。令牌只保存 SHA-256 摘要，明文仅创建时显示一次；服务端按 `Authorization: Bearer <token>` 鉴权，写操作需要「读写」权限，角色为 `viewer` 的账号仍保持只读。
+
+```bash
+curl -H "Authorization: Bearer $TAGENT_TOKEN" http://localhost:19981/api/agents
+
+# 创建会话后向指定会话发送消息
+curl -X POST -H "Authorization: Bearer $TAGENT_TOKEN" -H "Content-Type: application/json" \
+  -d '{"agentId":"<agentId>","title":"收件箱总结"}' \
+  http://localhost:19981/api/conversations
+curl -X POST -H "Authorization: Bearer $TAGENT_TOKEN" -H "Content-Type: application/json" \
+  -d '{"content":"帮我总结今天的收件箱"}' \
+  http://localhost:19981/api/conversations/<conversationId>/messages
+```
+
 ---
 
 ## 📂 目录结构
@@ -251,7 +267,7 @@ T-agent/
 │       └── llm.ts                  # 统一多模型路由、自动 Failover 与 SSE 流式网关
 ├── prisma/schema.prisma            # 74 个领域数据模型 (SQLite / PostgreSQL)
 ├── docs/RSI.md                     # 受约束 RSI 闭环设计、门禁、API 与论文依据
-├── tests/                          # 178 个测试文件 / 1268 项自动化单元测试
+├── tests/                          # 181 个测试文件 / 1287 项自动化单元测试
 └── ARCHITECTURE.md                 # 深度架构设计文档
 ```
 
@@ -267,7 +283,7 @@ npm run moonbit:build    # 编译生成 MoonBit JS Release 产物
 
 # 全栈开发与验证
 npm run dev              # 启动开发服务器 (0.0.0.0:19981)
-npm test                 # 编译 MoonBit 并运行全部 1268 项 Vitest 测试
+npm test                 # 编译 MoonBit 并运行全部 1287 项 Vitest 测试
 npx tsc --noEmit         # TypeScript 严格类型检查
 npm run build            # 生产环境构建
 ```
