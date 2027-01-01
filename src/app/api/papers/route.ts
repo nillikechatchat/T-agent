@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
 
   if (!refresh) {
     const cached = await db.paper.findMany({
-      orderBy: { fetchedAt: 'desc' },
+      orderBy: [{ publishedAt: 'desc' }, { fetchedAt: 'desc' }],
       take: limit,
     })
     if (cached.length > 0) {

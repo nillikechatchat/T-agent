@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
 
   if (!refresh) {
     const cached = await db.newsArticle.findMany({
-      orderBy: { fetchedAt: 'desc' },
+      orderBy: [{ publishedAt: 'desc' }, { fetchedAt: 'desc' }],
       take: limit,
     })
     if (cached.length > 0) {

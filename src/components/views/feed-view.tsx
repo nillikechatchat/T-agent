@@ -5,7 +5,6 @@ import { useEffect, useState, useMemo } from 'react'
 import { toast } from 'sonner'
 import { api, apiFetch } from '@/lib/api'
 import { cn, formatTime } from '@/lib/utils'
-import { fetchAihotItems } from '@/lib/llm'
 import { matchOptimizationDirections, getOptimizationDirection } from '@/lib/agents'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -30,6 +29,10 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
   const [search, setSearch] = useState('')
   const [tab, setTab] = useState<'all' | 'news' | 'paper'>('all')
   const [refreshing, setRefreshing] = useState(false)
+  const [savedKeys, setSavedKeys] = useState<Set<string>>(() => new Set())
+  const [savingKey, setSavingKey] = useState<string | null>(null)
+
+  const itemKey = (item: FeedItem) => `${item.type}:${item.url || item.title}`
 
   const fetchFeed = async (refresh = false) => {
     setLoading(true)
@@ -84,6 +87,9 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
 
   // 收录资讯/论文到知识库
   const saveToKnowledge = async (item: FeedItem) => {
+    const key = itemKey(item)
+    if (savedKeys.has(key) || savingKey === key) return
+    setSavingKey(key)
     try {
       const isPaper = item.type === 'paper'
       const res = await apiFetch('/api/knowledge', {
@@ -98,12 +104,15 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
         }),
       })
       if (res.ok) {
+        setSavedKeys((prev) => new Set(prev).add(key))
         toast.success('已收录到知识库')
       } else {
         toast.error('收录失败')
       }
     } catch {
       toast.error('网络错误')
+    } finally {
+      setSavingKey(null)
     }
   }
 
@@ -125,7 +134,7 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
             </div>
             <h2 className="text-2xl font-bold tracking-tight">最新动态</h2>
             <p className="text-sm text-muted-foreground max-w-xl">
-              汇聚 AI 资讯与学术论文，实时追踪前沿动态。数据源：AITOP（airebao.com）
+              汇聚 AI 资讯与学术论文，实时追踪前沿动态。数据源：AITOP（airebao.com）+ AIHOT（aihot.news）双通道
             </p>
             <div className="flex gap-2 pt-1">
               <Button onClick={() => fetchFeed(true)} disabled={refreshing} variant="outline" size="sm">
@@ -175,8 +184,17 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
           {filtered.map((item, idx) => {
             const isPaper = item.type === 'paper'
             const optDirs = matchOptimizationDirections(`${item.title} ${item.snippet}`)
+            const key = itemKey(item)
+            const isSaved = savedKeys.has(key)
+            const isSaving = savingKey === key
+            let hostname = ''
+            try {
+              hostname = new URL(item.url).hostname
+            } catch {
+              hostname = item.source
+            }
             return (
-              <Card key={idx} className="group relative overflow-hidden hover:shadow-lg hover:border-emerald-500/40 transition-all stagger-in" style={{ animationDelay: `${Math.min(idx * 30, 300)}ms` }}>
+              <Card key={`${item.url}-${idx}`} className="group relative overflow-hidden hover:shadow-lg hover:border-emerald-500/40 transition-all stagger-in" style={{ animationDelay: `${Math.min(idx * 30, 300)}ms` }}>
                 <div className={cn('absolute left-0 top-0 h-full w-0.5', isPaper ? 'bg-rose-500' : 'bg-emerald-500')} />
                 <CardContent className="space-y-3 p-5">
                   <div className="flex items-center justify-between gap-2 text-xs">
@@ -218,16 +236,17 @@ export function FeedView({ hideHeader = false }: { hideHeader?: boolean }) {
                     </div>
                   )}
                   <div className="flex items-center justify-between pt-1">
-                    <span className="text-xs text-muted-foreground truncate">{isPaper ? item.source : new URL(item.url).hostname}</span>
+                    <span className="text-xs text-muted-foreground truncate">{isPaper ? item.source : hostname}</span>
                     <div className="flex items-center gap-1">
                       <Button
                         size="sm"
                         variant="ghost"
                         className="h-6 text-xs"
                         onClick={() => saveToKnowledge(item)}
+                        disabled={isSaved || isSaving}
                       >
                         <BookmarkPlus className="h-3 w-3 mr-1" />
-                        收录
+                        {isSaved ? '已收录' : isSaving ? '收录中…' : '收录'}
                       </Button>
                       <a href={item.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline">
                         {isPaper ? '阅读论文' : '阅读原文'} <ExternalLink className="h-3 w-3" />
