@@ -1065,6 +1065,23 @@ export function PersonalView() {
     }
   }
 
+  const deleteGoal = async (goal: PersonalGoal) => {
+    if (!agentId) return
+    if (!window.confirm(`确认永久删除目标「${goal.title}」？其步骤记录也会一并删除，且无法恢复。`)) {
+      return
+    }
+    setBusy(`delete-${goal.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/goals/${goal.id}`, { method: 'DELETE' })
+      toast.success('目标已永久删除')
+      await loadData(agentId)
+    } catch (error) {
+      toast.error('删除目标失败', { description: (error as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
   const replanGoal = async (goal: PersonalGoal) => {
     if (!agentId) return
     setBusy(`replan-${goal.id}`)
@@ -5123,6 +5140,16 @@ export function PersonalView() {
                         <X className="mr-1 h-3 w-3" />取消
                       </Button>
                     )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs text-red-500"
+                      onClick={() => void deleteGoal(goal)}
+                      disabled={busy === `delete-${goal.id}`}
+                      title="永久删除该目标及其步骤"
+                    >
+                      <Trash2 className="mr-1 h-3 w-3" />删除
+                    </Button>
                   </div>
                   {goal.lastSummary && <p className="mt-2 text-[11px] text-muted-foreground">最近进展：{goal.lastSummary}</p>}
                 </div>

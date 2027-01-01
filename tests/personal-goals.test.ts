@@ -66,6 +66,7 @@ vi.mock('@/lib/personal-flywheel', () => ({
 import {
   advancePersonalGoal,
   createPersonalGoal,
+  deletePersonalGoal,
   normalizeGoalSteps,
   replanPersonalGoal,
   retryPersonalGoal,
@@ -119,6 +120,23 @@ describe('personal goals', () => {
     const fallback = normalizeGoalSteps([], '学习 Rust')
     expect(fallback).toHaveLength(4)
     expect(fallback[0].title).toContain('学习 Rust')
+  })
+
+  it('deletes a goal scoped to the agent', async () => {
+    mocks.goalFindFirst.mockResolvedValue({ id: 'goal-1' })
+    mocks.goalDelete.mockResolvedValue({ id: 'goal-1' })
+    await expect(deletePersonalGoal('personal-1', 'goal-1')).resolves.toBe(true)
+    expect(mocks.goalFindFirst).toHaveBeenCalledWith({
+      where: { id: 'goal-1', agentId: 'personal-1' },
+      select: { id: true },
+    })
+    expect(mocks.goalDelete).toHaveBeenCalledWith({ where: { id: 'goal-1' } })
+  })
+
+  it('does not delete goals from another agent', async () => {
+    mocks.goalFindFirst.mockResolvedValue(null)
+    await expect(deletePersonalGoal('personal-1', 'goal-x')).resolves.toBe(false)
+    expect(mocks.goalDelete).not.toHaveBeenCalled()
   })
 
   it('creates a goal with supplied steps without calling the planner model', async () => {

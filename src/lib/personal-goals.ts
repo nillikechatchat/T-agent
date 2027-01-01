@@ -348,6 +348,20 @@ export async function listPersonalGoals(agentId: string, includeCompleted = true
   })
 }
 
+/**
+ * 永久删除目标及其步骤（按 agentId 隔离，防止跨智能体误删）。
+ * 关联任务与历史记忆保留，便于追溯已完成的工作。
+ */
+export async function deletePersonalGoal(agentId: string, goalId: string): Promise<boolean> {
+  const existing = await db.personalGoal.findFirst({
+    where: { id: goalId, agentId },
+    select: { id: true },
+  })
+  if (!existing) return false
+  await db.personalGoal.delete({ where: { id: goalId } })
+  return true
+}
+
 export async function updatePersonalGoalStatus(
   agentId: string,
   goalId: string,
