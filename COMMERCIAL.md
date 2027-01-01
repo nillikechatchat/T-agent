@@ -4,10 +4,11 @@
 
 ## 1. 最小可交付配置（不开在线支付）
 
-在 `.env` 中至少配置：
+可直接复制 `cp .env.commercial.example .env` 再按注释填写；在 `.env` 中至少配置：
 
 ```bash
-DATABASE_URL=file:./db/custom.db
+# Docker Compose 使用 /app/data 持久化；本地 npm run dev 可用 file:./db/custom.db
+DATABASE_URL=file:/app/data/prod.db
 ADMIN_PASSWORD=<强密码>
 ENCRYPTION_KEY=<至少 32 位随机字符串>
 NEXT_PUBLIC_SITE_URL=https://your-domain.com
