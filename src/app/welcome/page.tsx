@@ -133,12 +133,13 @@ async function WelcomeContent({
   const registrationEnabled = registration.enabled
   const loginQuery = new URLSearchParams()
   if (from) loginQuery.set('next', from)
-  const loginHref = loginQuery.toString() ? `/login?${loginQuery.toString()}` : '/login'
   const registerQuery = new URLSearchParams(loginQuery)
   registerQuery.set('mode', 'register')
   const sharedInviteRaw = Array.isArray(params.invite) ? params.invite[0] : params.invite
   const sharedInvite = (sharedInviteRaw || '').trim().toUpperCase()
   if (/^[A-Z0-9]{4,16}$/.test(sharedInvite)) registerQuery.set('invite', sharedInvite)
+  if (/^[A-Z0-9]{4,16}$/.test(sharedInvite)) loginQuery.set('invite', sharedInvite)
+  const loginHref = loginQuery.toString() ? `/login?${loginQuery.toString()}` : '/login'
   const registerHref = `/login?${registerQuery.toString()}`
   const primaryCtaHref = registrationEnabled ? registerHref : loginHref
   const primaryCtaLabel = registration.requiresInvite && registrationEnabled
