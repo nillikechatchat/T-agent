@@ -26,8 +26,11 @@ vi.mock('@/lib/db', () => ({
   },
 }))
 vi.mock('@/lib/tool-circuit-breaker', () => ({ getAllCircuitBreakers: vi.fn() }))
+vi.mock('@/lib/openapi', () => ({ openapiSpec: { openapi: '3.0.0', info: { title: 'T-agent', version: 'test' }, paths: {} } }))
 
 const routes = [
+  ['/api/api-docs', () => import('@/app/api/api-docs/route')],
+  ['/api/openapi.json', () => import('@/app/api/openapi.json/route')],
   ['/api/metrics', () => import('@/app/api/metrics/route')],
   ['/api/mcp/tools', () => import('@/app/api/mcp/tools/route')],
   ['/api/mcp/catalog', () => import('@/app/api/mcp/catalog/route')],
