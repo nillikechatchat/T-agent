@@ -4,6 +4,7 @@ import { readJsonBody } from '@/lib/json-body'
 import { listInvoiceRequests, updateInvoiceRequestStatus, type InvoiceStatus } from '@/lib/invoices'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
+import { parseBoundedText, parseIdFilter } from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,8 +15,12 @@ export async function GET(req: NextRequest) {
   if (session.role !== 'admin') {
     return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
   }
-  const status = req.nextUrl.searchParams.get('status') || undefined
-  const userId = req.nextUrl.searchParams.get('userId') || undefined
+  const rawStatus = parseBoundedText(req.nextUrl.searchParams.get('status'), 32)
+  const status: InvoiceStatus | undefined =
+    rawStatus === 'pending' || rawStatus === 'issued' || rawStatus === 'rejected'
+      ? rawStatus
+      : undefined
+  const userId = parseIdFilter(req.nextUrl.searchParams.get('userId'))
   const invoices = await listInvoiceRequests(500, { status, userId })
   return NextResponse.json({
     invoices,

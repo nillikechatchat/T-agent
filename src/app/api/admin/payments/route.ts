@@ -11,6 +11,12 @@ import { readJsonBody } from '@/lib/json-body'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
 import { logger } from '@/lib/logger'
+import {
+  parseBoundedInt,
+  parseIdFilter,
+  parsePaymentStatusFilter,
+  parseBoundedText,
+} from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -74,13 +80,13 @@ export async function GET(req: NextRequest) {
   if (session.role !== 'admin') {
     return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
   }
-  const limit = Number(req.nextUrl.searchParams.get('limit') || 50)
+  const limit = parseBoundedInt(req.nextUrl.searchParams.get('limit'), 50, 1, 200)
   const filter = {
-    userId: req.nextUrl.searchParams.get('userId') || undefined,
-    status: req.nextUrl.searchParams.get('status') || undefined,
-    provider: req.nextUrl.searchParams.get('provider') || undefined,
+    userId: parseIdFilter(req.nextUrl.searchParams.get('userId')),
+    status: parsePaymentStatusFilter(req.nextUrl.searchParams.get('status')),
+    provider: parseBoundedText(req.nextUrl.searchParams.get('provider'), 32),
   }
-  const payments = await listPaymentRecords(Number.isFinite(limit) ? limit : 50, filter)
+  const payments = await listPaymentRecords(limit, filter)
   const total = payments.reduce((sum, record) => sum + (record.status === 'paid' ? record.amount : 0), 0)
   return NextResponse.json({
     payments,

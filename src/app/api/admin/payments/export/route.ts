@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { listPaymentRecords, paymentRecordsToCsv } from '@/lib/payments'
+import {
+  parseBoundedText,
+  parseIdFilter,
+  parsePaymentStatusFilter,
+} from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,9 +17,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
   }
   const filter = {
-    userId: req.nextUrl.searchParams.get('userId') || undefined,
-    status: req.nextUrl.searchParams.get('status') || undefined,
-    provider: req.nextUrl.searchParams.get('provider') || undefined,
+    userId: parseIdFilter(req.nextUrl.searchParams.get('userId')),
+    status: parsePaymentStatusFilter(req.nextUrl.searchParams.get('status')),
+    provider: parseBoundedText(req.nextUrl.searchParams.get('provider'), 32),
   }
   const payments = await listPaymentRecords(1000, filter)
   const csv = paymentRecordsToCsv(payments)
@@ -24,6 +29,7 @@ export async function GET(req: NextRequest) {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="t-agent-admin-payments-${today}.csv"`,
+      'Cache-Control': 'no-store',
     },
   })
 }

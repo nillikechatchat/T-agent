@@ -2,6 +2,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { queryAuditLogs } from '@/lib/protocol-stack/audit-log'
 import { AUDIT_FAILURE_ACTIONS } from '@/lib/audit-log-csv'
+import {
+  AUDIT_ACTION_MAX_LENGTH,
+  parseBoundedInt,
+  parseBoundedText,
+  parseDateFilter,
+  parseIdFilter,
+} from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,23 +18,23 @@ export async function GET(req: NextRequest) {
   if (!session.ok) return session.response
   if (session.role !== 'admin') return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
   const { searchParams } = new URL(req.url)
-  const agentId = searchParams.get('agentId') || undefined
-  const userId = searchParams.get('userId') || undefined
-  const action = (searchParams.get('action') || undefined) as string | undefined
-  const actionPrefix = searchParams.get('actionPrefix') || undefined
+  const agentId = parseIdFilter(searchParams.get('agentId'))
+  const userId = parseIdFilter(searchParams.get('userId'))
+  const action = parseBoundedText(searchParams.get('action'), AUDIT_ACTION_MAX_LENGTH)
+  const actionPrefix = parseBoundedText(searchParams.get('actionPrefix'), AUDIT_ACTION_MAX_LENGTH)
   const failuresOnly = searchParams.get('failures') === '1'
-  const since = searchParams.get('since') ? new Date(searchParams.get('since')!) : undefined
-  const until = searchParams.get('until') ? new Date(searchParams.get('until')!) : undefined
-  const limit = searchParams.get('limit') ? parseInt(searchParams.get('limit')!) : 100
+  const since = parseDateFilter(searchParams.get('since'))
+  const until = parseDateFilter(searchParams.get('until'))
+  const limit = parseBoundedInt(searchParams.get('limit'), 100, 1, 1000)
   const logs = await queryAuditLogs({
     agentId,
     userId,
-    action: action as any,
+    action: action as Parameters<typeof queryAuditLogs>[0]['action'],
     actionPrefix,
     actions: failuresOnly ? AUDIT_FAILURE_ACTIONS : undefined,
-    since: since && !Number.isNaN(since.getTime()) ? since : undefined,
-    until: until && !Number.isNaN(until.getTime()) ? until : undefined,
-    limit: Number.isFinite(limit) ? limit : 100,
+    since,
+    until,
+    limit,
   })
   return NextResponse.json({ logs })
 }
