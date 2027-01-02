@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useCurrentUserRole } from '@/lib/use-current-user-role'
 import {
   Table,
   TableBody,
@@ -54,6 +55,7 @@ interface GatewayRuntimeResponse {
 }
 
 export function CircuitBreakerSection() {
+  const isAdmin = useCurrentUserRole() === 'admin'
   const [data, setData] = useState<CircuitBreakerResponse | null>(null)
   const [gateway, setGateway] = useState<GatewayRuntimeResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -62,6 +64,7 @@ export function CircuitBreakerSection() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const load = useCallback(async (silent = false) => {
+    if (!isAdmin) return
     if (silent) {
       setRefreshing(true)
     } else {
@@ -82,16 +85,20 @@ export function CircuitBreakerSection() {
         setLoading(false)
       }
     }
-  }, [])
+  }, [isAdmin])
 
   // 首次加载 + 每 10 秒自动刷新
   useEffect(() => {
-    load()
-    timerRef.current = setInterval(() => load(true), 10000)
+    if (isAdmin) {
+      load()
+      timerRef.current = setInterval(() => load(true), 10000)
+    }
     return () => {
       if (timerRef.current) clearInterval(timerRef.current)
     }
-  }, [load])
+  }, [load, isAdmin])
+
+  if (!isAdmin) return null
 
   const handleManualRefresh = () => {
     load(true)

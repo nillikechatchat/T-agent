@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
+import { useCurrentUserRole } from '@/lib/use-current-user-role'
 import {
   Package,
   CheckCircle2,
@@ -16,10 +17,16 @@ import {
 import type { SkillStats } from './types'
 
 export function SkillsDashboard() {
+  const isAdmin = useCurrentUserRole() === 'admin'
   const [stats, setStats] = useState<SkillStats | null>(null)
   const [loading, setLoading] = useState(true)
 
   const load = useCallback(async () => {
+    if (!isAdmin) {
+      setStats(null)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     try {
       const res = await api<{ stats: SkillStats }>('/api/skills/stats')
@@ -29,9 +36,13 @@ export function SkillsDashboard() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [isAdmin])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    if (isAdmin) load()
+  }, [load, isAdmin])
+
+  if (!isAdmin) return null
 
   if (loading) {
     return (

@@ -5,7 +5,11 @@ import { requireSession } from '@/lib/session-guard'
 
 export async function GET(req: NextRequest) {
   try {
-    await requireSession(req)
+    const session = await requireSession(req)
+    if (!session.ok) return session.response
+    if (session.role !== 'admin') {
+      return Response.json({ error: '仅管理员可查看技能统计' }, { status: 403 })
+    }
     const skills = await db.skill.findMany({
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
     })

@@ -18,6 +18,11 @@ const ADMIN_ONLY_ROUTES = [
   '/api/admin/user-plans',
   '/api/audit-logs',
   '/api/audit-logs/export',
+  '/api/tools/circuit-breaker',
+  '/api/skills/stats',
+  '/api/skills/initialize',
+  '/api/system/backups',
+  '/api/system/update/perform',
 ]
 
 describe('admin-only API authorization matrix', () => {
