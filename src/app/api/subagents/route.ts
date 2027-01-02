@@ -56,14 +56,14 @@ export async function POST(req: NextRequest) {
     const { parentAgentId, subagentType, task, autoExecute = true } = body
 
     // 参数校验
-    if (!parentAgentId) {
-      return NextResponse.json({ error: 'parentAgentId 必填' }, { status: 400 })
+    if (typeof parentAgentId !== 'string' || !parentAgentId.trim() || parentAgentId.length > 128) {
+      return NextResponse.json({ error: 'parentAgentId 必填且不超过 128 字符' }, { status: 400 })
     }
-    if (!subagentType) {
-      return NextResponse.json({ error: 'subagentType 必填' }, { status: 400 })
+    if (typeof subagentType !== 'string' || !subagentType.trim() || subagentType.length > 64) {
+      return NextResponse.json({ error: 'subagentType 必填且不超过 64 字符' }, { status: 400 })
     }
-    if (!task) {
-      return NextResponse.json({ error: 'task 必填' }, { status: 400 })
+    if (typeof task !== 'string' || !task.trim() || task.length > 20_000) {
+      return NextResponse.json({ error: 'task 必填且不超过 20000 字符' }, { status: 400 })
     }
     if (!await requireAgentAccess(parentAgentId, session)) {
       return NextResponse.json({ error: '无权使用该父智能体' }, { status: 404 })
