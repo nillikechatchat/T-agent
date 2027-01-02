@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react'
+import { describeClientError } from '@/lib/client-error-display'
 
 // ====================================================
 // React Error Boundary
@@ -51,24 +52,30 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         return this.props.fallback
       }
 
+      const view = describeClientError(this.state.error)
+
       return (
         <div className="flex min-h-[400px] items-center justify-center p-6">
           <div className="w-full max-w-md rounded-lg border border-destructive/20 bg-destructive/5 p-6 text-center">
             <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10">
               <AlertTriangle className="h-6 w-6 text-destructive" />
             </div>
-            <h2 className="mb-2 text-lg font-semibold">页面出错了</h2>
+            <h2 className="mb-2 text-lg font-semibold">{view.title}</h2>
             <p className="mb-1 text-sm text-muted-foreground">
-              应用遇到了一个意外错误。您可以尝试刷新页面或返回首页。
+              {view.message}
             </p>
-            {this.state.error && (
+            {view.digest && (
+              <p className="mb-2 text-xs text-muted-foreground">
+                错误标识：{view.digest}
+              </p>
+            )}
+            {view.details && (
               <details className="mb-4 mt-3 text-left">
                 <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
                   查看错误详情
                 </summary>
                 <pre className="mt-2 max-h-40 overflow-auto rounded bg-muted p-2 text-xs text-muted-foreground">
-                  {this.state.error.message}
-                  {this.state.error.stack && `\n\n${this.state.error.stack}`}
+                  {view.details}
                 </pre>
               </details>
             )}

@@ -1,6 +1,7 @@
 'use client'
 
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react'
+import { describeClientError } from '@/lib/client-error-display'
 
 // Next.js App Router 全局错误边界
 // 捕获根布局之外的渲染错误
@@ -11,19 +12,19 @@ export default function Error({
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  const view = describeClientError(error, { digest: error.digest })
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-6">
       <div className="w-full max-w-md rounded-lg border border-destructive/20 bg-destructive/5 p-6 text-center">
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10">
           <AlertTriangle className="h-6 w-6 text-destructive" />
         </div>
-        <h2 className="mb-2 text-lg font-semibold">应用发生严重错误</h2>
-        <p className="mb-4 text-sm text-muted-foreground">
-          {error.message || '页面渲染过程中遇到意外错误。'}
-        </p>
-        {error.digest && (
+        <h2 className="mb-2 text-lg font-semibold">{view.title}</h2>
+        <p className="mb-4 text-sm text-muted-foreground">{view.message}</p>
+        {view.digest && (
           <p className="mb-4 text-xs text-muted-foreground">
-            错误标识：{error.digest}
+            错误标识：{view.digest}
           </p>
         )}
         <div className="flex justify-center gap-2">
