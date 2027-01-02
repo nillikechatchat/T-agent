@@ -12,9 +12,9 @@ import type { WorkflowExecutionResult } from '@/lib/workflow-engine'
 import { getHITLManager } from '@/lib/hitl-manager'
 import { createTraceContext, injectTraceHeaders, withTraceContext } from '@/lib/trace-context'
 import { assessConversationComplexity } from '@/lib/memory-growth'
-import { classifyLlmError } from '@/lib/llm-retry'
 import { enforceUsageQuota } from '@/lib/quota-response'
 import { readJsonBody } from '@/lib/json-body'
+import { safeStreamError } from '@/lib/stream-error'
 
 const logger = createNamedLogger('chat-stream')
 
@@ -334,12 +334,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           } else {
             keepCheckpoint = true
             await persistSnapshot(buildFallbackSnapshot()).catch(() => {})
-            const info = classifyLlmError(err)
+            logger.error('流式对话调用失败', { conversationId: id, error: err.message })
+            const safe = safeStreamError(err)
             send({
               type: 'error',
-              message: err.message,
-              retryable: info.retryable,
-              retryAfter: info.retryAfterMs ? Math.ceil(info.retryAfterMs / 1000) : undefined,
+              ...safe,
             })
           }
           finish()
