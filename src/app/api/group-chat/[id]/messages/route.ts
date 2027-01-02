@@ -6,6 +6,8 @@ import { requireSession } from '@/lib/session-guard'
 import { getModelPricing, calculateCost } from '@/lib/models'
 import { createNamedLogger } from '@/lib/logger'
 import { CONTEXT_WINDOW, MAX_MENTION_CHAIN, MAX_REPLY_AGENTS } from '@/lib/constants'
+import { rateLimit } from '@/lib/rate-limit'
+import { enforceUsageQuota } from '@/lib/quota-response'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -160,6 +162,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
+  const limited = await rateLimit(`group-chat-message:${session.userId}`, { max: 20, windowMs: 60_000 })
+  if (limited) return limited
+
   try {
     const { id } = await params
     const body = await req.json()
@@ -167,6 +172,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     if (!content || typeof content !== 'string' || !content.trim()) {
       return NextResponse.json({ error: '消息内容不能为空' }, { status: 400 })
+    }
+    if (content.length > 20_000) {
+      return NextResponse.json({ error: '消息内容不能超过 20000 字' }, { status: 400 })
     }
 
     // 1. 查询会话
@@ -179,6 +187,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (session.role !== 'admin' && conversation.createdBy !== session.userId) {
       return NextResponse.json({ error: '群聊不存在' }, { status: 404 })
     }
+    const quotaGate = await enforceUsageQuota(session)
+    if (!quotaGate.ok) return quotaGate.response
 
     // 2. 获取会话的所有 agent
     const agentIds = parseAgentIds(conversation.agentIds)
@@ -269,7 +279,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       })
     }
     // 首批回复的智能体：仅被 @ 的
-    let queue: Array<{ id: string; name: string }> = userMentions
+    const queue: Array<{ id: string; name: string }> = userMentions
 
     // 6. 依次调用智能体，支持链式 @ 触发
     const contextMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [

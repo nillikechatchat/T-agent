@@ -47,6 +47,8 @@ describe('PUT /api/sandbox/config validation', () => {
     expect((await PUT(request({ provider: 'qemu' }))).status).toBe(400)
     expect((await PUT(request({ maxTimeout: 100 }))).status).toBe(400)
     expect((await PUT(request({ firecrackerKernelPath: 123 }))).status).toBe(400)
+    expect((await PUT(request({ firecrackerKernelPath: 'x'.repeat(501) }))).status).toBe(400)
+    expect((await PUT(request({ firecrackerVmPassword: 'x'.repeat(257) }))).status).toBe(400)
     expect(mocks.sandboxUpsert).not.toHaveBeenCalled()
   })
 

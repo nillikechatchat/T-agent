@@ -7,6 +7,9 @@ export const dynamic = 'force-dynamic'
 
 const SANDBOX_PROVIDERS = ['auto', 'firecracker', 'docker', 'local'] as const
 const MAX_SANDBOX_TIMEOUT_MS = 30 * 60 * 1000
+const MAX_PATH_LENGTH = 500
+const MAX_USERNAME_LENGTH = 64
+const MAX_PASSWORD_LENGTH = 256
 
 function invalid(message: string) {
   return NextResponse.json({ error: message }, { status: 400 })
@@ -117,6 +120,16 @@ export async function PUT(req: NextRequest) {
   if (firecrackerVmPassword !== undefined && vmPassword === undefined) return invalid('firecrackerVmPassword 必须是字符串')
   if (timeout !== undefined && (!Number.isFinite(timeout) || timeout < 1_000 || timeout > MAX_SANDBOX_TIMEOUT_MS)) {
     return invalid(`maxTimeout 必须是 1000-${MAX_SANDBOX_TIMEOUT_MS} 毫秒之间的数字`)
+  }
+  for (const [field, value, max] of [
+    ['firecrackerKernelPath', kernelPath, MAX_PATH_LENGTH],
+    ['firecrackerRootfsPath', rootfsPath, MAX_PATH_LENGTH],
+    ['firecrackerVmUser', vmUser, MAX_USERNAME_LENGTH],
+    ['firecrackerVmPassword', vmPassword, MAX_PASSWORD_LENGTH],
+  ] as const) {
+    if (value !== undefined && value.length > max) {
+      return invalid(`${field} 不能超过 ${max} 字`)
+    }
   }
   if (maxTimeout !== undefined && timeout === undefined) return invalid('maxTimeout 必须是数字')
   if (allowNetwork !== undefined && network === undefined) return invalid('allowNetwork 必须是布尔值')
