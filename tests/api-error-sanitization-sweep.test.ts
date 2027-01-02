@@ -28,7 +28,7 @@ describe('API error sanitization sweep', () => {
   })
 
   it('does not expose raw tool-guard rule errors', async () => {
-    mocks.requireSession.mockResolvedValue({ ok: true, userId: 'u1', role: 'user' })
+    mocks.requireSession.mockResolvedValue({ ok: true, userId: 'admin-1', role: 'admin' })
     mocks.getDefaultToolGuard.mockImplementation(() => { throw new Error('POLICY_SECRET leaked') })
     const res = await getRules(new NextRequest('http://localhost/api/tool-guard/rules'))
     expect(res.status).toBe(500)

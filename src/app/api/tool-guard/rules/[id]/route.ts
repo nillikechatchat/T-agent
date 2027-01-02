@@ -3,6 +3,8 @@ import { logger } from '@/lib/logger'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { getDefaultToolGuard } from '@/lib/tool-guard'
+import { readJsonBody } from '@/lib/json-body'
+import { validateToolGuardRuleInput } from '@/lib/tool-guard-rule-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,16 +40,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const existing = await db.toolGuardRule.findUnique({ where: { id } })
     if (!existing) return NextResponse.json({ error: '未找到该规则' }, { status: 404 })
 
-    const body = await req.json()
-    const data: Record<string, unknown> = {}
-    if (body.name !== undefined) data.name = String(body.name)
-    if (body.description !== undefined) data.description = String(body.description)
-    if (body.toolName !== undefined) data.toolName = String(body.toolName)
-    if (body.pattern !== undefined) data.pattern = String(body.pattern)
-    if (body.action !== undefined) data.action = String(body.action)
-    if (body.reason !== undefined) data.reason = String(body.reason)
-    if (body.enabled !== undefined) data.enabled = Boolean(body.enabled)
-    if (body.priority !== undefined) data.priority = Number(body.priority)
+    const parsed = await readJsonBody<unknown>(req)
+    if (!parsed.ok) return parsed.response
+    const validated = validateToolGuardRuleInput(parsed.body, { partial: true })
+    if (!validated.ok) return NextResponse.json({ error: validated.error }, { status: 400 })
+    const data: Record<string, unknown> = validated.value
 
     const rule = await db.toolGuardRule.update({ where: { id }, data })
     return NextResponse.json({ rule })
