@@ -95,4 +95,32 @@ describe('personal inbox batch triage route', () => {
     expect(personalInbox.triageInboxBatch).not.toHaveBeenCalled()
     expect(inboxPush.notifyTriageResultsForAgent).not.toHaveBeenCalled()
   })
+
+  it('rejects oversized batch item ids and invalid numeric bounds', async () => {
+    const oversized = await triageBatch(request('/api/agents/agent-1/personal/inbox/triage-batch', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'apply', itemIds: Array.from({ length: 31 }, (_, i) => `inbox-${i}`) }),
+    }), params())
+    expect(oversized.status).toBe(400)
+
+    const longId = await triageBatch(request('/api/agents/agent-1/personal/inbox/triage-batch', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'apply', itemIds: ['x'.repeat(129)] }),
+    }), params())
+    expect(longId.status).toBe(400)
+
+    const badSnooze = await triageBatch(request('/api/agents/agent-1/personal/inbox/triage-batch', {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'apply', itemIds: ['inbox-1'], snoozeHours: 'NaN' }),
+    }), params())
+    expect(badSnooze.status).toBe(400)
+
+    const badLimit = await triageBatch(request('/api/agents/agent-1/personal/inbox/triage-batch', {
+      method: 'POST',
+      body: JSON.stringify({ limit: 'NaN' }),
+    }), params())
+    expect(badLimit.status).toBe(200)
+    expect(personalInbox.triageInboxBatch).toHaveBeenCalledWith('agent-1', { limit: 20 })
+    expect(personalInbox.applyInboxTriageBatch).not.toHaveBeenCalled()
+  })
 })
