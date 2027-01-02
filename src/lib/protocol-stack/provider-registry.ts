@@ -1,8 +1,11 @@
 import { db } from '@/lib/db'
 import type { ModelProviderData, ModelInfo, ProviderType } from '@/lib/protocol-stack/types'
-import { decryptApiKey, encryptApiKey } from '@/lib/crypto'
+import { decryptApiKey, encryptApiKey, isSSRFSafe } from '@/lib/crypto'
 
 export async function addProvider(data: ModelProviderData) {
+  if (data.baseUrl && !isSSRFSafe(data.baseUrl)) {
+    throw new Error('服务商 baseUrl 不安全：仅支持 HTTP(S) 且禁止内网/元数据地址')
+  }
   return db.modelProvider.create({
     data: {
       name: data.name,
@@ -15,6 +18,9 @@ export async function addProvider(data: ModelProviderData) {
 }
 
 export async function updateProvider(id: string, data: Partial<ModelProviderData>) {
+  if (data.baseUrl !== undefined && data.baseUrl && !isSSRFSafe(data.baseUrl)) {
+    throw new Error('服务商 baseUrl 不安全：仅支持 HTTP(S) 且禁止内网/元数据地址')
+  }
   return db.modelProvider.update({
     where: { id },
     data: {
@@ -59,6 +65,15 @@ export async function checkProviderHealth(providerId: string): Promise<{ ok: boo
   if (!provider) return { ok: false, latencyMs: 0, error: 'Provider not found' }
   const start = Date.now()
   try {
+    if (!isSSRFSafe(provider.baseUrl)) {
+      const latencyMs = Date.now() - start
+      const error = '服务商 baseUrl 不安全'
+      await db.modelProvider.update({
+        where: { id: providerId },
+        data: { healthCheck: JSON.stringify({ ok: false, latencyMs, error, checkedAt: new Date().toISOString() }) },
+      }).catch(() => {})
+      return { ok: false, latencyMs, error }
+    }
     // Simple health check: try to fetch models list
     const response = await fetch(`${provider.baseUrl}/models`, {
       method: 'GET',
@@ -73,9 +88,9 @@ export async function checkProviderHealth(providerId: string): Promise<{ ok: boo
     }
     await db.modelProvider.update({ where: { id: providerId }, data: { healthCheck: JSON.stringify({ ok: true, latencyMs, checkedAt: new Date().toISOString() }) } })
     return { ok: true, latencyMs }
-  } catch (e) {
+  } catch {
     const latencyMs = Date.now() - start
-    const error = (e as Error).message
+    const error = '服务商健康检查失败'
     await db.modelProvider.update({ where: { id: providerId }, data: { healthCheck: JSON.stringify({ ok: false, latencyMs, error, checkedAt: new Date().toISOString() }) } })
     return { ok: false, latencyMs, error }
   }

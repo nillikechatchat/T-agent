@@ -42,4 +42,27 @@ describe('provider credential storage', () => {
     await expect(getRouteConfig()).resolves.toMatchObject({ apiKey: 'sk-secret' })
     vi.unstubAllGlobals()
   })
+
+  it('rejects internal baseUrl on create and update', async () => {
+    await expect(addProvider({
+      name: 'internal', type: 'custom', baseUrl: 'http://169.254.169.254/latest', apiKey: '', models: [],
+    })).rejects.toThrow('baseUrl 不安全')
+    await expect(updateProvider('provider-1', { baseUrl: 'http://127.0.0.1:11434/v1' }))
+      .rejects.toThrow('baseUrl 不安全')
+    expect(db.modelProvider.create).not.toHaveBeenCalled()
+    expect(db.modelProvider.update).not.toHaveBeenCalled()
+  })
+
+  it('does not fetch for unsafe stored baseUrl during health check', async () => {
+    vi.mocked(db.modelProvider.findFirst).mockResolvedValue({
+      id: 'provider-1', name: 'p', type: 'custom', baseUrl: 'http://169.254.169.254/latest',
+      apiKeyEnc: '', status: 'active',
+    } as never)
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const result = await checkProviderHealth('provider-1')
+    expect(result.ok).toBe(false)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
 })
