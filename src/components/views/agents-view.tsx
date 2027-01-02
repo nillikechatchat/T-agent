@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import { api, apiFetch } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store'
 import { FALLBACK_MODEL } from '@/lib/constants'
@@ -198,9 +198,10 @@ export function AgentsView() {
   }>({ model: FALLBACK_MODEL })
 
   useEffect(() => {
-    fetch('/api/settings')
-      .then((res) => res.json())
+    apiFetch('/api/settings')
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
+        if (!data) return
         // settings API 返回结构：{ settings: { "general.defaultModel": { value } } }
         const settings = data.settings || {}
         const defaultModel = settings['general.defaultModel']?.value

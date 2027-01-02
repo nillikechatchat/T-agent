@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { BillingSection } from '@/components/settings/billing-section'
 import { trackFunnelEvent } from '@/lib/funnel-client'
+import { apiFetch } from '@/lib/api'
 
 interface QuotaStatus {
   enabled: boolean
@@ -48,7 +49,7 @@ export function PlansView() {
 
   const loadQuota = useCallback(async () => {
     try {
-      const res = await fetch('/api/usage/quota', { credentials: 'same-origin', cache: 'no-store' })
+      const res = await apiFetch('/api/usage/quota', { cache: 'no-store' })
       const data = (await res.json().catch(() => ({}))) as {
         quota?: QuotaStatus
         error?: string

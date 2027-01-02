@@ -4,6 +4,7 @@ import { useAppStore, ViewKey } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { PLATFORM_VERSION } from '@/lib/version'
 import { FALLBACK_MODEL } from '@/lib/constants'
+import { apiFetch } from '@/lib/api'
 import {
   LayoutDashboard,
   Bot,
@@ -88,9 +89,10 @@ function SidebarContent() {
   }, [setSidebarCollapsed])
 
   useEffect(() => {
-    fetch('/api/settings')
-      .then((res) => res.json())
+    apiFetch('/api/settings')
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
+        if (!data) return
         // settings API 返回结构：{ settings: { "general.defaultModel": { value } } }
         const defaultModel = data.settings?.['general.defaultModel']?.value
         if (defaultModel) {
