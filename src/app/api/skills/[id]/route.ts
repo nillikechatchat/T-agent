@@ -66,7 +66,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const msg = (e as Error).message
     // 内置技能删除被拒绝
     if (msg.includes('内置技能')) {
-      return NextResponse.json({ error: msg }, { status: 400 })
+      return NextResponse.json({ error: '内置技能不可删除' }, { status: 400 })
     }
     logger.error('删除技能失败', { userId: session.userId, skillId: id, error: msg })
     return NextResponse.json({ error: '删除技能失败' }, { status: 500 })

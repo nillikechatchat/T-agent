@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
 
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
@@ -34,5 +36,26 @@ describe('API error sanitization sweep', () => {
     expect(res.status).toBe(500)
     expect(await res.json()).toEqual({ error: '工具规则操作失败' })
     expect(mocks.loggerError).toHaveBeenCalled()
+  })
+
+  it('never returns raw exception messages in route response bodies', async () => {
+    const root = path.join(process.cwd(), 'src', 'app', 'api')
+    const offenders: string[] = []
+    const walk = async (dir: string): Promise<void> => {
+      const entries = await fs.readdir(dir, { withFileTypes: true })
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) {
+          await walk(full)
+        } else if (entry.name === 'route.ts') {
+          const source = await fs.readFile(full, 'utf8')
+          if (/NextResponse\.json\(\s*\{\s*error:\s*(?:e|err|error|msg)\.?message\b/.test(source)) {
+            offenders.push(path.relative(process.cwd(), full))
+          }
+        }
+      }
+    }
+    await walk(root)
+    expect(offenders).toEqual([])
   })
 })

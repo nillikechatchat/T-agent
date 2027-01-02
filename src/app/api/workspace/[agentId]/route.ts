@@ -94,7 +94,7 @@ export async function POST(
     const msg = e instanceof Error ? e.message : String(e)
     // 非法路径返回 400
     if (msg.includes('非法')) {
-      return NextResponse.json({ error: msg }, { status: 400 })
+      return NextResponse.json({ error: '非法的文件路径' }, { status: 400 })
     }
     logger.error('工作空间写入失败', { error: msg })
     return NextResponse.json({ error: '工作空间写入失败' }, { status: 500 })
