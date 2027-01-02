@@ -69,6 +69,29 @@ export async function apiFetch(url: string, options: RequestInit = {}): Promise<
       res = await fetch(url, { ...options, headers: buildHeaders(token) })
     }
   }
+
+  // 401：统一跳转登录，避免直接调用 apiFetch 的下载/上传等链路静默失败
+  if (res.status === 401 && typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+    window.location.href = '/login'
+  }
+
+  // 429：与 api() 一致地广播配额事件，触发产品内配额提示
+  if (res.status === 429) {
+    const quotaBody = (await res.clone().json().catch(() => null)) as {
+      error?: string
+      code?: string
+      quota?: QuotaSnapshot
+      exceeded?: boolean
+    } | null
+    if (quotaBody?.code === 'USAGE_QUOTA_EXCEEDED' || (quotaBody?.exceeded && quotaBody?.quota)) {
+      dispatchQuotaExceeded({
+        message: quotaBody?.error || '用量已达上限',
+        quota: quotaBody.quota,
+        source: 'api-fetch',
+      })
+    }
+  }
+
   return res
 }
 
@@ -82,15 +105,12 @@ export async function api<T>(
   // 复用 apiFetch 的 CSRF 附加与自动重试逻辑
   const res = await apiFetch(url, { ...options, headers })
 
-  // 401：跳转登录
+  // apiFetch 已统一处理 401 跳转登录
   if (res.status === 401) {
-    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-      window.location.href = '/login'
-    }
     throw new Error('未登录或会话已过期')
   }
 
-  // 429：速率限制
+  // 429：速率限制（apiFetch 已广播配额事件，这里只负责抛错给调用方）
   if (res.status === 429) {
     const retryAfter = res.headers.get('Retry-After')
     const body = (await res.clone().json().catch(() => null)) as {
@@ -103,13 +123,6 @@ export async function api<T>(
       || (retryAfter
       ? `请求过于频繁，请在 ${retryAfter} 秒后重试`
       : '请求过于频繁，请稍后再试')
-    if (body?.code === 'USAGE_QUOTA_EXCEEDED' || (body?.exceeded && body?.quota)) {
-      dispatchQuotaExceeded({
-        message: msg,
-        quota: body.quota,
-        source: 'api',
-      })
-    }
     throw new Error(msg)
   }
 
