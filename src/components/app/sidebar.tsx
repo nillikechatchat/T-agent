@@ -33,6 +33,7 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/ui/tooltip'
 import { useTheme } from 'next-themes'
 import { useEffect, useState } from 'react'
+import { useCurrentUserRole } from '@/lib/use-current-user-role'
 
 function getModelDisplayName(modelId: string): string {
   if (modelId.startsWith('custom:')) {
@@ -78,6 +79,7 @@ const NAV_ITEMS: NavItem[] = [
 
 function SidebarContent() {
   const { view, setView, sidebarCollapsed, toggleSidebar, setSidebarCollapsed, setMobileSidebarOpen } = useAppStore()
+  const role = useCurrentUserRole()
   // 平台配置的默认模型，挂载时从 /api/settings 读取，避免硬编码显示
   const [configuredDefaultModel, setConfiguredDefaultModel] = useState(FALLBACK_MODEL)
 
@@ -206,7 +208,7 @@ function SidebarContent() {
 
         {/* Footer */}
         <div className="border-t border-sidebar-border p-1.5 space-y-0.5 shrink-0">
-          <Tooltip>
+          {role === 'admin' && <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
@@ -221,7 +223,8 @@ function SidebarContent() {
               </Button>
             </TooltipTrigger>
             {sidebarCollapsed && <TooltipContent side="right">API 文档</TooltipContent>}
-          </Tooltip>
+          </Tooltip>}
+
           <Tooltip>
             <TooltipTrigger asChild>
               <Button

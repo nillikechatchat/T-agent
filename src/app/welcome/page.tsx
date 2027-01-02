@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { cookies } from 'next/headers'
 import {
   ArrowRight,
   Bot,
@@ -27,6 +28,7 @@ import { toPublicPlans } from '@/lib/public-pricing'
 import { getRegistrationCtaLabel, getRegistrationPolicy } from '@/lib/registration-policy'
 import { PLATFORM_VERSION } from '@/lib/version'
 import { cn } from '@/lib/utils'
+import { getSession } from '@/lib/auth'
 
 export const metadata: Metadata = {
   title: 'T-agent · 长期在线的个人 Agent 工作台',
@@ -128,6 +130,8 @@ async function WelcomeContent({
   searchParams?: Promise<{ from?: string | string[]; invite?: string | string[] }>
 }) {
   const params = (await searchParams) ?? {}
+  const cookieStore = await cookies()
+  const session = await getSession(cookieStore.get('t-agent-session')?.value)
   const from = safeFrom(params.from)
   const registration = getRegistrationPolicy()
   const registrationEnabled = registration.enabled
@@ -479,7 +483,7 @@ async function WelcomeContent({
           <div className="flex items-center gap-4">
             <Link href={pricingHref} className="hover:text-foreground">定价</Link>
             <Link href={loginHref} className="hover:text-foreground">登录</Link>
-            <Link href="/api/openapi.json" className="hover:text-foreground">API</Link>
+            {session?.role === 'admin' && <Link href="/api/openapi.json" className="hover:text-foreground">API</Link>}
           </div>
         </div>
       </footer>
