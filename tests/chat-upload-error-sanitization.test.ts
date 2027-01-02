@@ -17,6 +17,7 @@ vi.mock('fs/promises', () => ({
 vi.mock('fs', () => ({ existsSync: () => true }))
 
 import { POST } from '@/app/api/chat/upload/route'
+import { validateUploadedFile } from '@/lib/security'
 
 describe('chat upload error sanitization', () => {
   beforeEach(() => {
@@ -37,5 +38,20 @@ describe('chat upload error sanitization', () => {
     expect(body.error).not.toContain('D:\\secret')
     expect(body.error).not.toContain('EACCES')
     expect(mocks.loggerError).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects oversized multipart bodies before parsing', async () => {
+    const res = await POST(new NextRequest('http://localhost/api/chat/upload', {
+      method: 'POST',
+      headers: { 'content-length': String(6 * 1024 * 1024) },
+      body: new FormData(),
+    }))
+    expect(res.status).toBe(413)
+    const body = await res.json()
+    expect(body.error).toContain('文件过大')
+  })
+
+  it('rejects svg uploads that can carry script', () => {
+    expect(validateUploadedFile('diagram.svg', 1024, 'image/svg+xml').valid).toBe(false)
   })
 })

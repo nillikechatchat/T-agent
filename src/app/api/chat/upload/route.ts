@@ -7,6 +7,7 @@ import { validateUploadedFile } from '@/lib/security'
 import { requireSession } from '@/lib/session-guard'
 import { rateLimit } from '@/lib/rate-limit'
 import { logger } from '@/lib/logger'
+import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -20,7 +21,24 @@ export async function POST(req: NextRequest) {
     const limited = await rateLimit(`chat-upload:${session.userId}`, { max: 20, windowMs: 60_000 })
     if (limited) return limited
 
-    const formData = await req.formData()
+    const multipartBudget = MAX_FILE_SIZE + 64 * 1024
+    const declaredLength = Number(req.headers.get('content-length') || 0)
+    if (Number.isFinite(declaredLength) && declaredLength > multipartBudget) {
+      return NextResponse.json(
+        { error: `文件过大（最大 ${MAX_FILE_SIZE_LABEL}）` },
+        { status: 413 },
+      )
+    }
+
+    let formData: FormData
+    try {
+      formData = await req.formData()
+    } catch {
+      return NextResponse.json(
+        { error: `文件过大或格式错误（最大 ${MAX_FILE_SIZE_LABEL}）` },
+        { status: 413 },
+      )
+    }
     const file = formData.get('file') as File | null
     if (!file) {
       return NextResponse.json({ error: '未找到文件' }, { status: 400 })

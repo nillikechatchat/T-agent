@@ -129,7 +129,7 @@ const ALLOWED_FILE_EXTS = new Set([
   '.cs', '.rb', '.php', '.swift', '.kt', '.scala', '.sh', '.bash', '.zsh',
   '.sql', '.html', '.htm', '.css', '.scss', '.less', '.vue', '.svelte',
   // 图片
-  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico',
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
   // 音频
   '.mp3', '.wav', '.ogg', '.m4a',
   // 表格
