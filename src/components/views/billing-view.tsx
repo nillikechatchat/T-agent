@@ -239,12 +239,12 @@ export function BillingView() {
             <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
             刷新
           </Button>
-          <Button size="sm" asChild disabled={!isAdmin}>
+          {isAdmin && <Button size="sm" asChild>
             <a href={exportHref} download>
               <Download className="h-4 w-4" />
               导出当前结果
             </a>
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -618,7 +618,7 @@ export function BillingView() {
           )}
         </CardContent>
       </Card>
-      <BillingInvoicesPanel />
+      {isAdmin && <BillingInvoicesPanel />}
     </div>
   )
 }
