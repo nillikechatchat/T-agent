@@ -8,7 +8,8 @@ import {
   getWorkspacePath,
   validatePath,
 } from '@/lib/workspace'
-import { requireAgentAccess } from '@/lib/agent-access'
+import { requireAgentAccess, requireAgentWriteAccess } from '@/lib/agent-access'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,7 +63,7 @@ export async function GET(
     // 下载模式：直接返回文件二进制流（含所有文件类型）
     if (wantDownload) {
       if (!validatePath(filePath)) {
-        return NextResponse.json({ error: `非法的文件路径: ${filePath}` }, { status: 400 })
+        return NextResponse.json({ error: '非法的文件路径' }, { status: 400 })
       }
       const workspacePath = getWorkspacePath(agentId)
       const fullPath = path.join(workspacePath, filePath)
@@ -96,7 +97,7 @@ export async function GET(
     if (IMAGE_EXTENSIONS.has(ext)) {
       // 校验路径安全性
       if (!validatePath(filePath)) {
-        return NextResponse.json({ error: `非法的文件路径: ${filePath}` }, { status: 400 })
+        return NextResponse.json({ error: '非法的文件路径' }, { status: 400 })
       }
       const workspacePath = getWorkspacePath(agentId)
       const fullPath = path.join(workspacePath, filePath)
@@ -120,13 +121,14 @@ export async function GET(
     const content = await readFile(agentId, filePath)
     return NextResponse.json({ content, type: 'text' })
   } catch (e) {
-    const msg = (e as Error).message
+    const msg = e instanceof Error ? e.message : String(e)
     if (msg.includes('非法')) {
-      return NextResponse.json({ error: msg }, { status: 400 })
+      return NextResponse.json({ error: '非法的文件路径' }, { status: 400 })
     }
     if (msg.includes('ENOENT')) {
       return NextResponse.json({ error: '文件不存在' }, { status: 404 })
     }
+    logger.error('工作空间读取失败', { error: msg })
     return NextResponse.json({ error: '读取文件失败' }, { status: 500 })
   }
 }
@@ -142,7 +144,7 @@ export async function DELETE(
 
   try {
     const { agentId } = await params
-    if (!await requireAgentAccess(agentId, session)) {
+    if (!await requireAgentWriteAccess(agentId, session)) {
       return NextResponse.json({ error: '未找到' }, { status: 404 })
     }
     const { searchParams } = new URL(req.url)
@@ -156,10 +158,11 @@ export async function DELETE(
     await deleteFile(agentId, filePath)
     return NextResponse.json({ ok: true })
   } catch (e) {
-    const msg = (e as Error).message
+    const msg = e instanceof Error ? e.message : String(e)
     if (msg.includes('非法')) {
-      return NextResponse.json({ error: msg }, { status: 400 })
+      return NextResponse.json({ error: '非法的文件路径' }, { status: 400 })
     }
+    logger.error('工作空间删除失败', { error: msg })
     return NextResponse.json({ error: '删除文件失败' }, { status: 500 })
   }
 }

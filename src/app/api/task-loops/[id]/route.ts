@@ -3,6 +3,7 @@ import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { updateTaskLoopStatus, canAccessTaskLoop, type TaskLoopStatus } from '@/lib/task-loop'
 import { logger } from '@/lib/logger'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,13 +40,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: '无权修改该任务循环' }, { status: 403 })
     }
 
-    const body = await req.json()
-    const { status, result } = body
+    const parsed = await readJsonBody<{ status?: unknown; result?: unknown }>(req)
+    if (!parsed.ok) return parsed.response
+    const { status, result } = parsed.body
 
     if (typeof status !== 'string' || !['idle', 'running', 'paused', 'aborted', 'completed', 'failed'].includes(status)) {
       return NextResponse.json({ error: 'status 必填' }, { status: 400 })
     }
-    if (result !== undefined && typeof result !== 'string') {
+    if (result !== undefined && (typeof result !== 'string' || result.length > 20_000)) {
       return NextResponse.json({ error: 'result 必须是字符串' }, { status: 400 })
     }
     // 终态不允许被手动改回运行态，避免绕过中止/完成语义重复执行任务

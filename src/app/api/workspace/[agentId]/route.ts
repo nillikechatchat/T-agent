@@ -4,6 +4,8 @@ import { requireSession } from '@/lib/session-guard'
 import { listFiles, writeFile, ensureWorkspace } from '@/lib/workspace'
 import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
 import { requireAgentAccess } from '@/lib/agent-access'
+import { requireAgentWriteAccess } from '@/lib/agent-access'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,10 +59,12 @@ export async function POST(
 
   try {
     const { agentId } = await params
-    if (!await requireAgentAccess(agentId, session)) {
+    if (!await requireAgentWriteAccess(agentId, session)) {
       return NextResponse.json({ error: '未找到' }, { status: 404 })
     }
-    const body = (await req.json()) as { path?: string; content?: string }
+    const parsed = await readJsonBody<{ path?: unknown; content?: unknown }>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
 
     // 参数校验
     if (!body.path || typeof body.path !== 'string') {
@@ -77,11 +81,12 @@ export async function POST(
 
     return NextResponse.json({ ok: true, path: body.path })
   } catch (e) {
-    const msg = (e as Error).message
+    const msg = e instanceof Error ? e.message : String(e)
     // 非法路径返回 400
     if (msg.includes('非法')) {
       return NextResponse.json({ error: msg }, { status: 400 })
     }
+    logger.error('工作空间写入失败', { error: msg })
     return NextResponse.json({ error: '工作空间写入失败' }, { status: 500 })
   }
 }
