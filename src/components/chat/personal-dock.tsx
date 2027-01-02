@@ -74,6 +74,7 @@ interface InboxItem {
 
 interface PersonalAction {
   id: string
+  key: string
   kind: string
   title: string
   detail: string
@@ -130,6 +131,7 @@ export function PersonalDock({
   const [goals, setGoals] = useState<PersonalGoal[]>([])
   const [inbox, setInbox] = useState<InboxItem[]>([])
   const [actions, setActions] = useState<PersonalAction[]>([])
+  const [snoozedActions, setSnoozedActions] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState('')
@@ -144,7 +146,9 @@ export function PersonalDock({
           `/api/agents/${agentId}/personal/goals?includeCompleted=false`
         ).catch(() => null),
         api<{ items: InboxItem[] }>(`/api/agents/${agentId}/personal/inbox?limit=30`).catch(() => null),
-        api<{ actions: PersonalAction[] }>(`/api/agents/${agentId}/personal/actions`).catch(() => null),
+        api<{ actions: PersonalAction[]; snoozed?: number }>(
+          `/api/agents/${agentId}/personal/actions`
+        ).catch(() => null),
       ])
       if (!briefResult && !goalsResult && !inboxResult && !actionsResult) {
         throw new Error('Personal Agent 数据加载失败')
@@ -152,7 +156,10 @@ export function PersonalDock({
       if (briefResult) setBrief(briefResult)
       if (goalsResult) setGoals(goalsResult.goals ?? [])
       if (inboxResult) setInbox(inboxResult.items ?? [])
-      if (actionsResult) setActions(actionsResult.actions ?? [])
+      if (actionsResult) {
+        setActions(actionsResult.actions ?? [])
+        setSnoozedActions(actionsResult.snoozed ?? 0)
+      }
     } catch (loadError) {
       setError((loadError as Error).message)
     } finally {
@@ -197,6 +204,22 @@ export function PersonalDock({
       await load()
     } catch (advanceError) {
       toast.error('推进失败', { description: (advanceError as Error).message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const snoozeAction = async (action: PersonalAction) => {
+    setBusy(`snooze:${action.id}`)
+    try {
+      await api(`/api/agents/${agentId}/personal/actions/snooze`, {
+        method: 'POST',
+        body: JSON.stringify({ key: action.key, hours: 24 }),
+      })
+      toast.success(`已延后 24 小时：${action.title}`)
+      await load()
+    } catch (snoozeError) {
+      toast.error('延后失败', { description: (snoozeError as Error).message })
     } finally {
       setBusy('')
     }
@@ -330,6 +353,20 @@ export function PersonalDock({
                       size="sm"
                       variant="ghost"
                       className="h-7 text-[10px]"
+                      onClick={() => void snoozeAction(action)}
+                      disabled={busy === `snooze:${action.id}`}
+                    >
+                      {busy === `snooze:${action.id}` ? (
+                        <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                      ) : (
+                        <Clock3 className="mr-1 h-3 w-3" />
+                      )}
+                      延后
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-[10px]"
                       onClick={() => onAsk(`请帮我处理这件事：${action.title}。${action.detail}`)}
                     >
                       让助理处理
@@ -350,6 +387,12 @@ export function PersonalDock({
                   </div>
                 </div>
               ))}
+
+              {snoozedActions > 0 && (
+                <p className="px-1 text-[10px] text-muted-foreground">
+                  另有 {snoozedActions} 条建议已延后，可在完整工作台中查看。
+                </p>
+              )}
 
               {attention.length === 0 ? (
                 <DockEmpty
