@@ -7,6 +7,7 @@ import {
   saveScheduleMutes,
 } from '@/lib/personal-schedule-mutes'
 import { requireSession } from '@/lib/session-guard'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -64,7 +65,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
-  const body = await req.json().catch(() => null) as Record<string, unknown> | null
+  const parsed = await readPersonalJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   const goalId = typeof body?.goalId === 'string' ? body.goalId.trim() : ''
   const stepId = typeof body?.stepId === 'string' ? body.stepId.trim() : ''
   if (!goalId || !stepId) {
@@ -92,7 +95,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
-  const body = await req.json().catch(() => null) as Record<string, unknown> | null
+  const parsed = await readPersonalJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   const goalId = typeof body?.goalId === 'string' ? body.goalId.trim() : ''
   const stepId = typeof body?.stepId === 'string' ? body.stepId.trim() : ''
   if (!goalId || !stepId) {

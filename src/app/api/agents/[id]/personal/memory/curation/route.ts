@@ -7,6 +7,7 @@ import {
 } from '@/lib/personal-memory-curation'
 import { requireSession } from '@/lib/session-guard'
 import { enforceUsageQuota } from '@/lib/quota-response'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -31,9 +32,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
-  const body = await req.json().catch(() => null) as {
+  const parsed = await readPersonalJsonBody<{
     suggestion?: Partial<MemoryCurationSuggestion>
-  } | null
+  }>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const raw = body?.suggestion
   if (!raw || typeof raw !== 'object') {
     return NextResponse.json({ error: 'suggestion 必填' }, { status: 400 })

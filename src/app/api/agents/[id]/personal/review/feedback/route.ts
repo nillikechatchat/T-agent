@@ -3,6 +3,7 @@ import { requireAgentAccess, requireAgentWriteAccess } from '@/lib/agent-access'
 import { db } from '@/lib/db'
 import { submitReviewFeedback } from '@/lib/personal-review'
 import { requireSession } from '@/lib/session-guard'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,11 +29,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
-  const body = await req.json().catch(() => null) as {
+  const parsed = await readPersonalJsonBody<{
     reviewDateKey?: unknown
     helpfull?: unknown
     note?: unknown
-  } | null
+  }>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const reviewDateKey = typeof body?.reviewDateKey === 'string' ? body.reviewDateKey : ''
   if (!/^\d{4}-\d{2}-\d{2}$/.test(reviewDateKey.trim().slice(0, 10))) {
     return NextResponse.json({ error: 'reviewDateKey 格式应为 YYYY-MM-DD' }, { status: 400 })

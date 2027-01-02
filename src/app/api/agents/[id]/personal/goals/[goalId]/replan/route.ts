@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { replanPersonalGoal } from '@/lib/personal-goals'
 import { requireSession } from '@/lib/session-guard'
 import { enforceUsageQuota } from '@/lib/quota-response'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,7 +25,9 @@ export async function POST(
   if (!goal) return NextResponse.json({ error: '目标不存在' }, { status: 404 })
   const quotaGate = await enforceUsageQuota(session)
   if (!quotaGate.ok) return quotaGate.response
-  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const parsed = await readPersonalJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   const feedback = typeof body.feedback === 'string' ? body.feedback.trim().slice(0, 1500) : ''
   const replanned = await replanPersonalGoal(goalId, feedback)
   if (!replanned) {

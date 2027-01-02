@@ -4,6 +4,7 @@ import { db } from '@/lib/db'
 import { executePersonalAction } from '@/lib/personal-actions'
 import { requireSession } from '@/lib/session-guard'
 import { enforceUsageQuota } from '@/lib/quota-response'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,7 +20,9 @@ export async function POST(
   }
   const quotaGate = await enforceUsageQuota(session)
   if (!quotaGate.ok) return quotaGate.response
-  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const parsed = await readPersonalJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   const actionId = typeof body.actionId === 'string' ? body.actionId.trim() : ''
   if (!actionId) {
     return NextResponse.json({ error: 'actionId 必填' }, { status: 400 })

@@ -7,6 +7,7 @@ import {
   TRIAGE_RULES_PREF_KEY,
 } from '@/lib/personal-triage-rules'
 import { requireSession } from '@/lib/session-guard'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,7 +34,9 @@ export async function PUT(
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
-  const body = await req.json().catch(() => null) as Record<string, unknown> | null
+  const parsed = await readPersonalJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   if (!body || typeof body !== 'object') {
     return NextResponse.json({ error: '请求体必须是 JSON 对象' }, { status: 400 })
   }

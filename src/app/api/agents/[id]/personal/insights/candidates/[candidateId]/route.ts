@@ -5,6 +5,7 @@ import {
   reviewPersonalCandidate,
 } from '@/lib/personal-candidate-review'
 import { requireSession } from '@/lib/session-guard'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,7 +19,9 @@ export async function POST(
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
-  const body = await req.json().catch(() => null) as Record<string, unknown> | null
+  const parsed = await readPersonalJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   const action = parsePersonalCandidateAction(body?.action)
   if (!action) {
     return NextResponse.json({ error: 'action 必须是 accept 或 reject' }, { status: 400 })

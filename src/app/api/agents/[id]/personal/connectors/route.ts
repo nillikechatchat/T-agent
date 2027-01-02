@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAgentAccess, requireAgentWriteAccess } from '@/lib/agent-access'
 import { createPersonalConnector, listPersonalConnectors } from '@/lib/personal-connectors'
 import { requireSession } from '@/lib/session-guard'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +21,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
-  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const parsed = await readPersonalJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   if (typeof body.name !== 'string' || !body.name.trim()) {
     return NextResponse.json({ error: 'name 必填' }, { status: 400 })
   }

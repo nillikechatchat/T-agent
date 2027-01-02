@@ -6,6 +6,7 @@ import {
   updatePersonalPushChannel,
 } from '@/lib/personal-push'
 import { requireSession } from '@/lib/session-guard'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,7 +22,9 @@ export async function PATCH(
   }
   const ownerId = await resolveAgentPushOwner(id)
   if (!ownerId) return NextResponse.json({ error: '未找到' }, { status: 404 })
-  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const parsed = await readPersonalJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   const channel = await updatePersonalPushChannel(ownerId, channelId, {
     name: typeof body.name === 'string' ? body.name : undefined,
     enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,

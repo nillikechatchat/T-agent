@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAgentWriteAccess } from '@/lib/agent-access'
 import { deletePersonalConnector, updatePersonalConnector } from '@/lib/personal-connectors'
 import { requireSession } from '@/lib/session-guard'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,7 +16,9 @@ export async function PATCH(
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
-  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const parsed = await readPersonalJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   const connector = await updatePersonalConnector(id, connectorId, {
     name: typeof body.name === 'string' ? body.name : undefined,
     enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,

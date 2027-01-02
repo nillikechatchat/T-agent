@@ -7,6 +7,7 @@ import {
 } from '@/lib/personal-push'
 import { requireSession } from '@/lib/session-guard'
 import { parseBoundedInt } from '@/lib/query-filter-input'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +44,9 @@ export async function POST(
   }
   const ownerId = await resolveAgentPushOwner(id)
   if (!ownerId) return NextResponse.json({ error: '未找到' }, { status: 404 })
-  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const parsed = await readPersonalJsonBody(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   const deliveryId = typeof body.deliveryId === 'string' ? body.deliveryId.trim() : ''
   if (!deliveryId) return NextResponse.json({ error: 'deliveryId 必填' }, { status: 400 })
   const result = await retryPersonalPushDelivery(ownerId, channelId, deliveryId)

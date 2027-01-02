@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAgentWriteAccess } from '@/lib/agent-access'
 import { restoreMemoryBlockRevision } from '@/lib/memory-blocks'
 import { requireSession } from '@/lib/session-guard'
+import { readPersonalJsonBody } from '@/lib/personal-json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,7 +13,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
-  const body = await req.json().catch(() => null) as { revisionId?: unknown } | null
+  const parsed = await readPersonalJsonBody<{ revisionId?: unknown }>(req)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const revisionId = typeof body?.revisionId === 'string' ? body.revisionId.trim() : ''
   if (!revisionId) {
     return NextResponse.json({ error: 'revisionId 必填' }, { status: 400 })
