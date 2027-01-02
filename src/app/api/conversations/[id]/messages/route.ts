@@ -7,6 +7,7 @@ import { requireSession } from '@/lib/session-guard'
 import { isAuthorizationAllowedForRole, parseChatExecutionPolicy } from '@/lib/chat-execution-policy'
 import { enforceUsageQuota } from '@/lib/quota-response'
 import { readJsonBody } from '@/lib/json-body'
+import { MAX_CHAT_MESSAGE_LENGTH, CHAT_MESSAGE_TOO_LONG_MESSAGE } from '@/lib/chat-limits'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -37,8 +38,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const parsed = await readJsonBody<any>(req)
   if (!parsed.ok) return parsed.response
   const body = parsed.body
-  const { content } = body
+  const content = typeof body.content === 'string' ? body.content.trim() : ''
   if (!content) return NextResponse.json({ error: 'content 必填' }, { status: 400 })
+  if (content.length > MAX_CHAT_MESSAGE_LENGTH) {
+    return NextResponse.json({ error: CHAT_MESSAGE_TOO_LONG_MESSAGE }, { status: 400 })
+  }
   const parsedPolicy = parseChatExecutionPolicy(body?.executionPolicy)
   if (!parsedPolicy.ok) {
     return NextResponse.json({ error: parsedPolicy.error }, { status: 400 })
