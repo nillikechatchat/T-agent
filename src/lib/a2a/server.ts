@@ -6,6 +6,7 @@
 import type { AgentCard, A2ATaskStatus, A2ATaskState, A2AMessage } from './types'
 import { generateAgentCard } from './agent-card'
 import { getTaskManager } from './task-manager'
+import { logger } from '@/lib/logger'
 
 export class A2AServer {
   private baseUrl: string
@@ -35,13 +36,16 @@ export class A2AServer {
       peerName: 'external',
     })
 
-    const taskText = params.message.parts?.map((p) => p.text).join('\n\n') || ''
+    const taskText = (params.message.parts || [])
+      .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+      .join('\n\n')
+      .slice(0, 20_000)
     const messageId = `msg_${Date.now()}`
 
     taskManager.updateTaskState(taskId, 'working', {
       messageId,
       role: 'agent',
-      parts: [{ type: 'text', text: taskText ? '任务已接收，正在处理中…' : '任务已接收，正在处理中…' }],
+      parts: [{ type: 'text', text: '任务已接收，正在处理中…' }],
     })
 
     // 异步执行任务（fire-and-forget），完成后更新状态
@@ -58,10 +62,11 @@ export class A2AServer {
           parts: [{ type: 'text', text: result.reply }],
         })
       } catch (e) {
+        logger.error('A2A 任务执行失败', { taskId, agentId: this.agentId, error: e instanceof Error ? e.message : String(e) })
         taskManager.updateTaskState(taskId, 'failed', {
           messageId: `msg_${Date.now()}`,
           role: 'agent',
-          parts: [{ type: 'text', text: `执行失败：${(e as Error).message}` }],
+          parts: [{ type: 'text', text: '任务执行失败，请稍后重试' }],
         })
       }
     })()
