@@ -12,6 +12,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 import { useCurrentUser } from '@/lib/use-current-user-role'
+import { apiFetch } from '@/lib/api'
 import type {
   ChatAuthorizationMode,
   ChatExecutionPreferences,
@@ -122,7 +123,7 @@ export function ChatExecutionSettings({
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/usage/quota', { credentials: 'same-origin', cache: 'no-store' })
+    apiFetch('/api/usage/quota', { cache: 'no-store' })
       .then((res) => res.json())
       .then((data: { quota?: UsageQuotaSnapshot }) => {
         if (!cancelled && data?.quota) setQuota(data.quota)

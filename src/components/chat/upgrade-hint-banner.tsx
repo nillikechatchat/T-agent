@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronUp, Sparkles, X } from
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { trackFunnelEvent } from '@/lib/funnel-client'
+import { apiFetch } from '@/lib/api'
 
 interface UpgradeHint {
   id: string
@@ -86,10 +87,7 @@ export function UpgradeHintBanner({ refreshKey }: { refreshKey?: string | number
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/billing/upgrade-hint', {
-        credentials: 'same-origin',
-        cache: 'no-store',
-      })
+      const res = await apiFetch('/api/billing/upgrade-hint', { cache: 'no-store' })
       if (!res.ok) {
         setSnapshot(null)
         return

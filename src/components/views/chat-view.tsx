@@ -802,10 +802,7 @@ export function ChatView() {
     }
     if (!convId && currentAgent) {
       try {
-        const quotaRes = await fetch('/api/usage/quota', {
-          credentials: 'same-origin',
-          cache: 'no-store',
-        })
+        const quotaRes = await apiFetch('/api/usage/quota', { cache: 'no-store' })
         if (quotaRes.status === 429) {
           const quotaBody = await quotaRes.json().catch(() => null) as {
             error?: string
@@ -895,7 +892,7 @@ export function ChatView() {
     try {
       // 使用流式接口（SSE）
       abortRef.current = new AbortController()
-      const res = await fetch(`/api/conversations/${convId}/messages/stream`, {
+      const res = await apiFetch(`/api/conversations/${convId}/messages/stream`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1740,7 +1737,7 @@ export function ChatView() {
 
     try {
       // 使用流式接口（SSE）
-      const res = await fetch(`/api/group-chat/${selectedGroupConvId}/messages/stream`, {
+      const res = await apiFetch(`/api/group-chat/${selectedGroupConvId}/messages/stream`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
