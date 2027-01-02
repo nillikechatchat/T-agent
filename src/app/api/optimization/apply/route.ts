@@ -6,6 +6,8 @@ import { OPTIMIZATION_DIRECTIONS } from '@/lib/agents'
 import { readFile, writeFile } from '@/lib/workspace'
 import { resolveModel, chatCompletion } from '@/lib/llm'
 import { enforceUsageQuota } from '@/lib/quota-response'
+import { requireAgentWriteAccess } from '@/lib/agent-access'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,9 +22,16 @@ export async function POST(req: NextRequest) {
   try {
     const quotaGate = await enforceUsageQuota(session)
     if (!quotaGate.ok) return quotaGate.response
-    const { agentId, directions } = await req.json()
-    if (!agentId || !Array.isArray(directions) || directions.length === 0) {
+    const parsed = await readJsonBody<{ agentId?: unknown; directions?: unknown }>(req)
+    if (!parsed.ok) return parsed.response
+    const { agentId, directions } = parsed.body
+    if (typeof agentId !== 'string' || !agentId.trim() ||
+      !Array.isArray(directions) || directions.length === 0 || directions.length > 20 ||
+      !directions.every((dir) => typeof dir === 'string')) {
       return NextResponse.json({ error: 'agentId 和 directions 必填' }, { status: 400 })
+    }
+    if (!await requireAgentWriteAccess(agentId, session)) {
+      return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
     }
 
     const agent = await db.agent.findUnique({ where: { id: agentId } })

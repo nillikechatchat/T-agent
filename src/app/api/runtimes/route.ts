@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
 import { logger } from '@/lib/logger'
 import type { NextRequest } from 'next/server'
-import { listRuntimes, checkAllRuntimes, testRuntime, getRuntimeHelp } from '@/lib/runtime'
+import { checkAllRuntimes, testRuntime, getRuntimeHelp } from '@/lib/runtime'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,8 +30,10 @@ export async function POST(request: NextRequest) {
     if (session.role !== 'admin') {
       return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
     }
-    const { type } = await request.json()
-    if (!type || typeof type !== 'string') {
+    const parsed = await readJsonBody<{ type?: unknown }>(request)
+    if (!parsed.ok) return parsed.response
+    const { type } = parsed.body
+    if (!type || typeof type !== 'string' || type.length > 64) {
       return NextResponse.json({ error: '缺少 type 参数' }, { status: 400 })
     }
     const result = await testRuntime(type as any)
