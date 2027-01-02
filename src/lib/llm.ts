@@ -1300,16 +1300,21 @@ export async function* streamChatCompletion(
 
 // AITOP（原 AI HOT）公开资讯 API。
 // 2026 改版后旧 aihot.virxact.com 已归档，权威入口迁移至 airebao.com；
-// aihot.news 的 Agent Skill 接口作为补充数据源，在其可用时合并更多最新条目。
+// aihot.news 的 Agent Skill / 开放 JSON API 作为补充数据源，在其可用时合并更多最新条目。
 const AITOP_BASE = 'https://airebao.com/api/public'
 const AITOP_CLIENT = 'aitop-skill/1.7'
 const AITOP_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 const AITOP_INSTALL_ID = process.env.AITOP_INSTALL_ID || 'tagent000001'
 const AIHOT_SKILL_BASE = 'https://aihot.news/api/v1/agent'
 const AIHOT_SKILL_UA = 'aihot-skill/2.0.0 (+https://aihot.news/aihot-skill/)'
-const AIHOT_ACTOR_ID = process.env.AIHOT_ACTOR_ID || 'fcc065e2-87c8-43e6-9dbb-06a9a3220ef4'
 const AIHOT_API_BASE = 'https://aihot.news/api/v1'
 const AIHOT_API_UA = 'aihot-api/2.0.0'
+// 匿名 actor 假名仅用于 AIHOT 跨渠道去重统计，可通过环境变量轮换；
+// 不是账号或密钥，留空时不携带 aihot-actor 后缀。
+const AIHOT_ACTOR_ID = process.env.AIHOT_ACTOR_ID ?? 'fcc065e2-87c8-43e6-9dbb-06a9a3220ef4'
+// AITOP 新版 /items 为游标分页（每页 20 条，响应带 hasMore/nextCursor）。
+const AITOP_PAGE_SIZE = 20
+const AITOP_MAX_PAGES = 4
 
 type FeedItem = {
   title: string
@@ -1447,6 +1452,32 @@ function mapAihotApiCategory(category: unknown): string {
   return 'industry'
 }
 
+// 校验 AIHOT 开放 JSON API（/api/v1/items）的真实响应结构。
+export function parseAihotApiItems(payload: unknown): FeedItem[] {
+  const items = (payload as { items?: unknown })?.items
+  if (!Array.isArray(items)) return []
+  return items.map((raw) => {
+    const item = (raw || {}) as Record<string, unknown>
+    const links = (item.links || {}) as Record<string, unknown>
+    const source = (item.source || {}) as Record<string, unknown>
+    const attribution = (item.attribution || {}) as Record<string, unknown>
+    const url = String(links.aihot || attribution.url || links.original || '')
+    const publishedAt = typeof item.publishedAt === 'string' && item.publishedAt
+      ? item.publishedAt
+      : typeof item.discoveredAt === 'string'
+        ? item.discoveredAt
+        : null
+    return {
+      title: String(item.title || ''),
+      url,
+      snippet: String(item.summary || item.reason || item.title || ''),
+      source: String(source.name || attribution.name || 'AIHOT'),
+      category: mapAihotApiCategory(item.category),
+      publishedAt,
+    }
+  }).filter((item) => item.title && item.url)
+}
+
 /**
  * AIHOT 2.0 开放 JSON API（https://aihot.news/openapi-v1.json）。
  * 仅用于内部知识/个人非商业场景的兜底补源；面向外部的商业部署须先取得书面授权。
@@ -1478,26 +1509,7 @@ export async function fetchAihotApiItems(options: {
       next: { revalidate: 60 },
     })
     if (!res.ok) return []
-    const data = await res.json() as { items?: Array<Record<string, unknown>> }
-    return (Array.isArray(data.items) ? data.items : []).map((item) => {
-      const links = (item.links || {}) as Record<string, unknown>
-      const source = (item.source || {}) as Record<string, unknown>
-      const attribution = (item.attribution || {}) as Record<string, unknown>
-      const url = String(links.aihot || attribution.url || links.original || '')
-      const publishedAt = typeof item.publishedAt === 'string' && item.publishedAt
-        ? item.publishedAt
-        : typeof item.discoveredAt === 'string'
-          ? item.discoveredAt
-          : null
-      return {
-        title: String(item.title || ''),
-        url,
-        snippet: String(item.summary || item.reason || item.title || ''),
-        source: String(source.name || attribution.name || 'AIHOT'),
-        category: mapAihotApiCategory(item.category),
-        publishedAt,
-      }
-    }).filter((item) => item.title && item.url)
+    return parseAihotApiItems(await res.json())
   } catch {
     return []
   }
@@ -1515,6 +1527,65 @@ export function mergeFeedItems(...groups: FeedItem[][]): FeedItem[] {
     }
   }
   return merged
+}
+
+type AitopRawItem = Record<string, unknown>
+
+// AITOP 新版 /items 条目里 publishedAt 有两种格式：
+// ISO 字符串（2026-07-14T08:00:00Z）或美式短格式（01/01/2027 01:56:25，UTC）。
+// 统一显式按 UTC 解析成 ISO 字符串，避免 new Date() 在本地时区把美式短格式解析错位。
+export function parseAitopPublishedAt(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null
+  const raw = String(value).trim()
+  if (!raw) return null
+  const us = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+  if (us) {
+    const [, month, day, year, hour, minute, second = '0'] = us
+    const normalized = new Date(`${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}T${hour.padStart(2, '0')}:${minute}:${second}Z`)
+    return Number.isNaN(normalized.getTime()) ? null : normalized.toISOString()
+  }
+  const iso = new Date(raw)
+  return Number.isNaN(iso.getTime()) ? null : iso.toISOString()
+}
+
+function mapAitopItem(item: AitopRawItem): FeedItem {
+  return {
+    title: String(item.title || ''),
+    // 新版默认使用站内详情页；sourceUrl 仅用于原文核对。
+    url: String(item.detailUrl || item.sourceUrl || item.url || ''),
+    snippet: String(item.summary || item.title || ''),
+    source: String(item.sourceName || item.source || ''),
+    category: String(item.category || 'news'),
+    publishedAt: parseAitopPublishedAt(item.publishedAt),
+  }
+}
+
+// AITOP 新版 /items 是游标分页：每页固定约 20 条，响应带 hasMore/nextCursor；
+// 旧参数 mode/since/take 已失效（会被忽略或返回空集），必须按新协议翻页。
+async function fetchAitopItemsPaged(
+  params: URLSearchParams,
+  headers: Record<string, string>,
+  take: number,
+): Promise<FeedItem[]> {
+  const collected: FeedItem[] = []
+  let cursor: string | null = null
+  for (let page = 0; page < AITOP_MAX_PAGES && collected.length < take; page++) {
+    const pageParams = new URLSearchParams(params)
+    pageParams.set('limit', String(AITOP_PAGE_SIZE))
+    if (cursor) pageParams.set('cursor', cursor)
+    const res = await fetch(`${AITOP_BASE}/items?${pageParams.toString()}`, { headers })
+    if (!res.ok) throw new Error(`AITOP API ${res.status}`)
+    const data = await res.json() as {
+      items?: AitopRawItem[]
+      hasMore?: boolean
+      nextCursor?: string | null
+    }
+    const batch = Array.isArray(data.items) ? data.items : []
+    collected.push(...batch.map(mapAitopItem))
+    if (!data.hasMore || !data.nextCursor || batch.length === 0) break
+    cursor = String(data.nextCursor)
+  }
+  return mergeFeedItems(collected)
 }
 
 /**
@@ -1543,14 +1614,10 @@ export async function fetchAihotItems(options: {
   take?: number
   q?: string
 } = {}): Promise<FeedItem[]> {
+  const take = options.take ?? 50
   const params = new URLSearchParams()
-  params.set('mode', options.mode || 'selected')
   if (options.category) params.set('category', options.category)
-  if (options.since) params.set('since', options.since)
-  params.set('take', String(options.take || 50))
   if (options.q) params.set('q', options.q)
-
-  params.set('lang', 'zh')
 
   const headers: Record<string, string> = {
     'User-Agent': AITOP_UA,
@@ -1559,32 +1626,20 @@ export async function fetchAihotItems(options: {
   }
   if (process.env.AITOP_API_KEY) headers['X-AITOP-Key'] = process.env.AITOP_API_KEY
 
-  let res: Response
+  let items: FeedItem[]
   try {
-    res = await fetch(`${AITOP_BASE}/items?${params.toString()}`, { headers })
-  } catch {
+    items = await fetchAitopItemsPaged(params, headers, take)
+  } catch (e) {
     const aihotFallback = await resolveAihotFallback(options)
     if (aihotFallback.length > 0) return aihotFallback
-    throw new Error(`无法连接到 AI 资讯服务（AITOP / airebao.com，AIHOT / aihot.news），请检查网络连接`)
+    throw e instanceof Error && e.message.startsWith('AITOP API')
+      ? e
+      : new Error('无法连接到 AI 资讯服务（AITOP / airebao.com，AIHOT / aihot.news），请检查网络连接')
   }
-  if (!res.ok) {
-    const aihotFallback = await resolveAihotFallback(options)
-    if (aihotFallback.length > 0) return aihotFallback
-    throw new Error(`AITOP API ${res.status}`)
-  }
-  const data = await res.json()
-  const items = (data.items || []).map((item: Record<string, unknown>) => ({
-    title: String(item.title || ''),
-    // 新版默认使用站内详情页；sourceUrl 仅用于原文核对。
-    url: String(item.detailUrl || item.sourceUrl || item.url || ''),
-    snippet: String(item.summary || item.title || ''),
-    source: String(item.sourceName || item.source || ''),
-    category: String(item.category || 'news'),
-    publishedAt: item.publishedAt ? String(item.publishedAt) : null,
-  }))
   const aihotItems = await fetchAihotApiItems(options)
-  if (aihotItems.length > 0) return mergeFeedItems(items, aihotItems).slice(0, options.take ?? 50)
-  if (items.length >= (options.take ?? 50)) return items
-  const supplement = await fetchAihotSkillItems({ take: options.take ?? 50 })
-  return mergeFeedItems(items, supplement).slice(0, options.take ?? 50)
+  if (aihotItems.length > 0) return mergeFeedItems(items, aihotItems).slice(0, take)
+  if (items.length >= take) return items.slice(0, take)
+  // mode/since 在新版已被「最新优先 + 游标翻页」取代，不再单独请求。
+  const supplement = await fetchAihotSkillItems({ take })
+  return mergeFeedItems(items, supplement).slice(0, take)
 }

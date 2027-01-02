@@ -45,13 +45,11 @@ export async function GET(req: NextRequest) {
   }> = []
 
   try {
-    // 拉取精选 AI 动态（覆盖行业/产品/研究）
-    const items = await fetchAihotItems({ mode: 'selected', take: 50 })
-    // 数据源为空时再尝试全量模式，避免精选池当天为空导致「最新动态」整页空白
-    const fallbackItems = items.length > 0 ? [] : await fetchAihotItems({ mode: 'all', take: 50 })
+    // 拉取最新 AI 动态（新版 AITOP 最新优先，游标翻页覆盖行业/产品/研究）
+    const items = await fetchAihotItems({ take: 50 })
     // AIHOT 补源需显式开启（AIHOT_SKILL_COMPLEMENT=true 或已取得商业授权）。
     const aihotItems = await fetchAihotSkillSupplement({ take: 100 })
-    const allItems = [...items, ...fallbackItems, ...aihotItems]
+    const allItems = [...items, ...aihotItems]
     const seen = new Set<string>()
     for (const item of allItems) {
       if (seen.has(item.url)) continue

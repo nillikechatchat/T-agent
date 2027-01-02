@@ -253,7 +253,7 @@ export async function executeScheduledTask(taskId: string): Promise<{ success: b
       select: { type: true, name: true },
     })
     if (agent?.type === 'hunter') {
-      const items = await fetchAihotItems({ mode: 'selected', take: 30 })
+      const items = await fetchAihotItems({ take: 30 })
       const source = items.map((item, index) => `${index + 1}. ${item.title}\n${item.snippet}\n${item.url}`).join('\n\n')
       prompt = `${prompt}\n\n以下为平台已抓取的最新 AI HOT 资讯。基于这些资料完成日报，并补充可验证的分析：\n${source}`
     }

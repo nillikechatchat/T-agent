@@ -50,14 +50,14 @@ export async function GET(req: NextRequest) {
 
   try {
     // 从 AITOP 拉取研究/论文类内容（新版分类 slug: paper）
-    const items = await fetchAihotItems({ mode: 'selected', category: 'paper', take: 30 })
+    const items = await fetchAihotItems({ category: 'paper', take: 30 })
     // 也拉取关键词搜索的论文相关内容
-    const searchItems = await fetchAihotItems({ mode: 'selected', q: 'paper arxiv 论文', take: 20 })
-    // 精选/搜索都为空时退回全量模式，避免论文页无数据
+    const searchItems = await fetchAihotItems({ q: 'paper arxiv 论文', take: 20 })
+    // 分类/搜索都为空时退回全量最新，避免论文页无数据
     const aihotItems = await fetchAihotSkillSupplement({ take: 30 })
     const fallbackItems =
       items.length === 0 && searchItems.length === 0 && aihotItems.length === 0
-        ? await fetchAihotItems({ mode: 'all', take: 50 })
+        ? await fetchAihotItems({ take: 50 })
         : []
 
     const allItems = [...items, ...searchItems, ...fallbackItems, ...aihotItems]

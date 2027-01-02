@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
 
       // 对于搜索指令，先执行联网检索
       if (cmd === 'search') {
-        const items = await fetchAihotItems({ mode: 'selected', q: text, take: 8 })
+        const items = await fetchAihotItems({ q: text, take: 8 })
         const searchContext = items.map((item, i) =>
           `[${i + 1}] ${item.title}\n来源: ${item.source}\n摘要: ${item.snippet}\n链接: ${item.url}`
         ).join('\n\n')

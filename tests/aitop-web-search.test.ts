@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchAihotApiItems, fetchAihotItems, parseAihotSkillMarkdown } from '@/lib/llm'
+import { fetchAihotApiItems, fetchAihotItems, parseAihotApiItems, parseAihotSkillMarkdown, parseAitopPublishedAt } from '@/lib/llm'
 import { searchWeb } from '@/lib/web-search'
 
 afterEach(() => {
@@ -37,13 +37,43 @@ describe('AITOP client', () => {
         snippet: 'A concise summary',
         source: 'Example AI',
         category: 'ai-models',
-        publishedAt: '2026-07-14T08:00:00Z',
+        publishedAt: '2026-07-14T08:00:00.000Z',
       },
     ])
     const [url, init] = fetchMock.mock.calls[0] as unknown as [URL | string, RequestInit]
     expect(String(url)).toContain('https://airebao.com/api/public/items')
-    expect(String(url)).toContain('lang=zh')
+    // 新版 API 忽略 lang，不再随 /items 发送；仅保留新版游标分页参数。
+    expect(String(url)).toContain('limit=20')
     expect((init.headers as Record<string, string>)['X-AITOP-Client']).toBe('aitop-skill/1.7')
+  })
+
+  it('normalizes the US-style publishedAt short format used on pagination pages', () => {
+    expect(parseAitopPublishedAt('01/01/2027 01:56:25')).toBe('2027-01-01T01:56:25.000Z')
+    expect(parseAitopPublishedAt('12/31/2026 23:49:11')).toBe('2026-12-31T23:49:11.000Z')
+    expect(parseAitopPublishedAt('2026-07-14T08:00:00Z')).toBe('2026-07-14T08:00:00.000Z')
+    expect(parseAitopPublishedAt('not a date')).toBeNull()
+    expect(parseAitopPublishedAt(null)).toBeNull()
+  })
+
+  it('follows the new cursor pagination until the requested count is reached', async () => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('cursor=page2')) {
+        return new Response(JSON.stringify({ items: [], hasMore: false }), { status: 200 })
+      }
+      return new Response(JSON.stringify({
+        items: [{ id: '1', title: 'Page item', detailUrl: 'https://airebao.com/item/1' }],
+        hasMore: true,
+        nextCursor: 'page2',
+      }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const items = await fetchAihotItems({ take: 2 })
+
+    expect(items).toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(String(fetchMock.mock.calls[1][0])).toContain('cursor=page2')
   })
 
   it('supplements sparse AITOP results with the aihot.news agent skill feed', async () => {
@@ -233,6 +263,37 @@ describe('AITOP client', () => {
 
     expect(await fetchAihotApiItems({ take: 5 })).toEqual([])
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('parses AIHOT open API items with the live response shape', () => {
+    const parsed = parseAihotApiItems({
+      schemaVersion: 1,
+      items: [
+        {
+          id: 'jxwx',
+          title: 'OpenAI 桌面版隐私事件',
+          summary: '摘要内容',
+          source: { name: 'The Decoder：AI News（RSS）' },
+          links: { aihot: 'https://aihot.news/items/jxwx', original: 'https://example.com/original' },
+          category: 'industry',
+          publishedAt: '2027-01-01T09:01:47.000Z',
+          discoveredAt: '2027-01-01T09:24:04.482Z',
+        },
+        { title: '', url: '' },
+      ],
+    })
+    expect(parsed).toEqual([
+      {
+        title: 'OpenAI 桌面版隐私事件',
+        url: 'https://aihot.news/items/jxwx',
+        snippet: '摘要内容',
+        source: 'The Decoder：AI News（RSS）',
+        category: 'industry',
+        publishedAt: '2027-01-01T09:01:47.000Z',
+      },
+    ])
+    expect(parseAihotApiItems({})).toEqual([])
+    expect(parseAihotApiItems(null)).toEqual([])
   })
 })
 

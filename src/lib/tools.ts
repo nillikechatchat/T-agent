@@ -337,9 +337,18 @@ const webFetchTool: BuiltinTool = {
       clearTimeout(timeoutId)
       if (!res) return { success: false, output: '', error: '抓取失败：未收到响应' }
       if (!res.ok) return { success: false, output: '', error: `抓取失败：${res.status}` }
-      const html = await res.text()
+      const contentType = res.headers.get('content-type') || ''
+      const body = await res.text()
+      // JSON（AITOP/AIHOT 开放 API）直接透传，避免被 HTML 清洗破坏结构
+      if (contentType.includes('application/json') || /^[[{]/.test(body.trimStart())) {
+        return { success: true, output: body.slice(0, 5000) }
+      }
+      // Markdown（AIHOT Agent 接口）保留原文，只做截断
+      if (contentType.includes('text/markdown') || contentType.includes('text/plain')) {
+        return { success: true, output: body.slice(0, 5000) }
+      }
       // 简易 HTML 转文本：去标签 + 压缩空白
-      const text = html
+      const text = body
         .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
         .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
         .replace(/<[^>]+>/g, ' ')
