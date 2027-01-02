@@ -10,6 +10,7 @@ import {
 } from '@/lib/workspace'
 import { requireAgentAccess, requireAgentWriteAccess } from '@/lib/agent-access'
 import { logger } from '@/lib/logger'
+import { checkWorkspaceQueryParamPath } from '@/lib/workspace-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -56,22 +57,24 @@ export async function GET(
     const filePath = searchParams.get('path')
     const wantDownload = searchParams.get('download') === '1'
 
-    if (!filePath) {
-      return NextResponse.json({ error: 'path 查询参数必填' }, { status: 400 })
+    const pathCheck = checkWorkspaceQueryParamPath(filePath)
+    if (!pathCheck.ok) {
+      return NextResponse.json({ error: pathCheck.error }, { status: 400 })
     }
+    const safePath = pathCheck.path
 
     // 下载模式：直接返回文件二进制流（含所有文件类型）
     if (wantDownload) {
-      if (!validatePath(filePath)) {
+      if (!validatePath(safePath)) {
         return NextResponse.json({ error: '非法的文件路径' }, { status: 400 })
       }
       const workspacePath = getWorkspacePath(agentId)
-      const fullPath = path.join(workspacePath, filePath)
+      const fullPath = path.join(workspacePath, safePath)
       try {
         const buffer = await fs.readFile(fullPath)
-        const fileName = path.basename(filePath)
+        const fileName = path.basename(safePath)
         // 推断 MIME（未知类型用通用二进制）
-        const mime = getImageMime(path.extname(filePath).toLowerCase())
+        const mime = getImageMime(path.extname(safePath).toLowerCase())
         // RFC 5987 编码文件名，支持中文等非 ASCII 字符
         const encodedName = encodeURIComponent(fileName)
         return new NextResponse(buffer, {
@@ -91,16 +94,16 @@ export async function GET(
     }
 
     // 获取文件扩展名（小写）
-    const ext = path.extname(filePath).toLowerCase()
+    const ext = path.extname(safePath).toLowerCase()
 
     // 图片文件：读取为 base64 返回
     if (IMAGE_EXTENSIONS.has(ext)) {
       // 校验路径安全性
-      if (!validatePath(filePath)) {
+      if (!validatePath(safePath)) {
         return NextResponse.json({ error: '非法的文件路径' }, { status: 400 })
       }
       const workspacePath = getWorkspacePath(agentId)
-      const fullPath = path.join(workspacePath, filePath)
+      const fullPath = path.join(workspacePath, safePath)
       try {
         const buffer = await fs.readFile(fullPath)
         const base64 = buffer.toString('base64')
@@ -118,7 +121,7 @@ export async function GET(
     }
 
     // 文本文件：使用 workspace.readFile 读取（自带路径校验与符号链接防护）
-    const content = await readFile(agentId, filePath)
+    const content = await readFile(agentId, safePath)
     return NextResponse.json({ content, type: 'text' })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
@@ -150,12 +153,13 @@ export async function DELETE(
     const { searchParams } = new URL(req.url)
     const filePath = searchParams.get('path')
 
-    if (!filePath) {
-      return NextResponse.json({ error: 'path 查询参数必填' }, { status: 400 })
+    const pathCheck = checkWorkspaceQueryParamPath(filePath)
+    if (!pathCheck.ok) {
+      return NextResponse.json({ error: pathCheck.error }, { status: 400 })
     }
 
     // 删除文件（文件不存在视为删除成功）
-    await deleteFile(agentId, filePath)
+    await deleteFile(agentId, pathCheck.path)
     return NextResponse.json({ ok: true })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)

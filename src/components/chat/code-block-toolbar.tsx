@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { Copy, Check, Save, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiFetch } from '@/lib/api'
+import { MAX_WORKSPACE_CONTENT_LENGTH, MAX_WORKSPACE_CONTENT_LABEL } from '@/lib/workspace-input'
 
 interface CodeBlockToolbarProps {
   code: string
@@ -50,6 +51,10 @@ export function CodeBlockToolbar({ code, language, agentId }: CodeBlockToolbarPr
 
   const handleSave = async () => {
     if (!agentId) return
+    if (code.length > MAX_WORKSPACE_CONTENT_LENGTH) {
+      toast.error('内容超过工作空间文件上限', { description: `最大 ${MAX_WORKSPACE_CONTENT_LABEL}` })
+      return
+    }
     setSaving(true)
     try {
       const filename = `snippets/snippet_${Date.now()}.${extensionFor(language)}`

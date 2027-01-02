@@ -6,6 +6,7 @@ import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { requireAgentWriteAccess } from '@/lib/agent-access'
 import { readJsonBody } from '@/lib/json-body'
+import { checkWorkspaceContent, checkWorkspacePath } from '@/lib/workspace-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,12 +26,16 @@ export async function GET(
       return NextResponse.json({ error: '未找到' }, { status: 404 })
     }
     const { searchParams } = new URL(req.url)
-    const subdir = searchParams.get('subdir') || undefined
+    const rawSubdir = searchParams.get('subdir')
+    const subdir = rawSubdir ? checkWorkspacePath(rawSubdir) : undefined
+    if (subdir && !subdir.ok) {
+      return NextResponse.json({ error: subdir.error }, { status: 400 })
+    }
 
     // 确保工作区存在（不存在则创建空结构）
     await ensureWorkspace(agentId)
 
-    const files = await listFiles(agentId, subdir)
+    const files = await listFiles(agentId, subdir?.ok ? subdir.path : undefined)
     return NextResponse.json({ files })
   } catch (e) {
     logger.error('工作空间操作失败', { error: e instanceof Error ? e.message : String(e) })
@@ -70,16 +75,21 @@ export async function POST(
     if (!body.path || typeof body.path !== 'string') {
       return NextResponse.json({ error: 'path 必填' }, { status: 400 })
     }
-    if (typeof body.content !== 'string') {
-      return NextResponse.json({ error: 'content 必须为字符串' }, { status: 400 })
+    const pathCheck = checkWorkspacePath(body.path)
+    if (!pathCheck.ok) {
+      return NextResponse.json({ error: pathCheck.error }, { status: 400 })
+    }
+    const contentCheck = checkWorkspaceContent(body.content)
+    if (!contentCheck.ok) {
+      return NextResponse.json({ error: contentCheck.error }, { status: 400 })
     }
 
     // 确保工作区存在
     await ensureWorkspace(agentId)
     // 写入文件（自动创建父目录）
-    await writeFile(agentId, body.path, body.content)
+    await writeFile(agentId, pathCheck.path, contentCheck.content)
 
-    return NextResponse.json({ ok: true, path: body.path })
+    return NextResponse.json({ ok: true, path: pathCheck.path })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     // 非法路径返回 400
