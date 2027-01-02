@@ -71,4 +71,18 @@ describe('HITL decision input validation', () => {
     expect(res.status).toBe(200)
     expect(mocks.allowAllForSession).toHaveBeenCalledWith('conv-1')
   })
+
+  it('rejects oversized modifiedArgs', async () => {
+    mocks.readJsonBody.mockResolvedValue({
+      ok: true,
+      body: {
+        snapshotId: 'snap-1',
+        decision: 'approved',
+        modifiedArgs: { payload: 'x'.repeat(40_000) },
+      },
+    })
+    const res = await decide(request({}))
+    expect(res.status).toBe(400)
+    expect(mocks.handleDecision).not.toHaveBeenCalled()
+  })
 })

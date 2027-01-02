@@ -7,6 +7,8 @@ import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
+const MAX_MODIFIED_ARGS_BYTES = 32 * 1024
+
 export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
@@ -32,6 +34,20 @@ export async function POST(req: NextRequest) {
     }
     if (modifiedArgs !== undefined && (typeof modifiedArgs !== 'object' || modifiedArgs === null || Array.isArray(modifiedArgs))) {
       return NextResponse.json({ error: 'modifiedArgs must be an object' }, { status: 400 })
+    }
+    if (modifiedArgs !== undefined) {
+      let serialized: string
+      try {
+        serialized = JSON.stringify(modifiedArgs)
+      } catch {
+        return NextResponse.json({ error: 'modifiedArgs 无法序列化' }, { status: 400 })
+      }
+      if (serialized.length > MAX_MODIFIED_ARGS_BYTES) {
+        return NextResponse.json(
+          { error: `modifiedArgs 过大（上限 ${MAX_MODIFIED_ARGS_BYTES / 1024}KB）` },
+          { status: 400 }
+        )
+      }
     }
     if (allowAllForSession !== undefined && typeof allowAllForSession !== 'boolean') {
       return NextResponse.json({ error: 'allowAllForSession must be a boolean' }, { status: 400 })
