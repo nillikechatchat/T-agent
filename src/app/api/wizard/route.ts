@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { logger } from '@/lib/logger'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
 import {
   AGENT_OPTIONS,
   AVAILABLE_SKILLS,
@@ -51,7 +52,9 @@ export async function POST(req: NextRequest) {
   if (!session.ok) return session.response
 
   try {
-    const body = (await req.json()) as Partial<WizardState>
+    const parsed = await readJsonBody<Partial<WizardState>>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
 
     // 用初始状态兜底，再合并请求体，避免字段缺失
     const merged: WizardState = {
