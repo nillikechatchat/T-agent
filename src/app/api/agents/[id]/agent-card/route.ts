@@ -3,6 +3,9 @@ import { requireAgentAccess } from '@/lib/agent-access'
 import { requireSession } from '@/lib/session-guard'
 import { getAgentCardByWellKnown, publishAgentCard } from '@/lib/protocol-stack/agent-card'
 import { parseAgentCardData } from '@/lib/protocol-stack/types'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -28,7 +31,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!session.ok) return session.response
   const { id } = await params
   if (!await requireAgentAccess(id, session)) return NextResponse.json({ error: '未找到' }, { status: 404 })
-  const body = await req.json().catch(() => null)
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const data = parseAgentCardData(body)
   if (!data) return NextResponse.json({ error: '参数非法' }, { status: 400 })
   await publishAgentCard(id, data)

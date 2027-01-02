@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { encryptApiKey } from '@/lib/crypto'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -92,12 +95,9 @@ export async function PUT(req: NextRequest) {
   const authorizationError = await authorizeAgent(agentId, session.userId, session.role)
   if (authorizationError) return authorizationError
 
-  let body: Record<string, unknown>
-  try {
-    body = await req.json()
-  } catch {
-    return invalid('请求体格式错误')
-  }
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return invalid('请求体格式错误')
   }

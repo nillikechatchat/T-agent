@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { getDismissedNotifications, notificationDismissedKey } from '@/lib/notifications'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 const MAX_NOTIFICATION_ID_LENGTH = 200
@@ -24,12 +27,9 @@ export async function POST(req: NextRequest) {
     const session = await requireSession(req)
     if (!session.ok) return session.response
 
-    let body: { id?: unknown }
-    try {
-      body = await req.json()
-    } catch {
-      return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-    }
+    const parsed = await readJsonBody<{ id?: unknown }>(req, MAX_BODY_BYTES)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
         typeof body.id !== 'string' || !body.id.trim() || body.id.length > MAX_NOTIFICATION_ID_LENGTH) {
       return NextResponse.json({ error: 'id 必填且不超过 200 字符' }, { status: 400 })

@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { validateTokenPolicy, type TokenOptimizationScope } from '@/lib/token-optimization'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -139,7 +142,9 @@ export async function POST(req: NextRequest) {
   if (!session.ok) return session.response
   if (session.role !== 'admin') return NextResponse.json({ error: '需要管理员权限' }, { status: 403 })
 
-  const result = validatePolicyInput(await req.json().catch(() => null))
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const result = validatePolicyInput(parsed.body)
   if (!result.data) return NextResponse.json({ error: '策略校验失败', details: result.errors }, { status: 400 })
 
   const policy = result.data

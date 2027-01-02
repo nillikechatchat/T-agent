@@ -3,6 +3,9 @@ import { requireSession } from '@/lib/session-guard'
 import { getKnowledge, updateKnowledge, deleteKnowledge } from '@/lib/knowledge'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { logger } from '@/lib/logger'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -45,10 +48,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const { id } = await params
 
   try {
-    const body = await req.json()
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-    }
+    const parsed = await readJsonBody<Record<string, unknown>>(req, MAX_BODY_BYTES)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
 
     // 检查条目是否存在
     const existing = await getKnowledge(id)
@@ -93,7 +95,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (field === 'agentId' && typeof value !== 'string') {
         return NextResponse.json({ error: 'agentId 必须是字符串' }, { status: 400 })
       }
-      if (field === 'status' && !['active', 'archived'].includes(value)) {
+      if (field === 'status' && !['active', 'archived'].includes(String(value))) {
         return NextResponse.json({ error: 'status 非法' }, { status: 400 })
       }
       updateInput[field] = value

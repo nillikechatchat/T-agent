@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -111,8 +114,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params
-    const body = await req.json()
-    const { title, description, agentIds } = body ?? {}
+    const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+    if (!parsed.ok) return parsed.response
+    const { title, description, agentIds } = parsed.body
 
     const existing = await db.groupConversation.findUnique({ where: { id } })
     if (!existing) {

@@ -5,6 +5,9 @@ import {
   normalizePersonalPreferencesPayload,
 } from '@/lib/personal-preferences'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +20,9 @@ export async function GET(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
-  const body = await req.json().catch(() => null) as Record<string, unknown> | null
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return NextResponse.json({ error: '请求体必须是 JSON 对象' }, { status: 400 })
   }

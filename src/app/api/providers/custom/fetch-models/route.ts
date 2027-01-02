@@ -6,6 +6,9 @@ import {
   PROVIDER_PRESETS,
   discoverRemoteModels,
 } from '@/lib/provider-discovery'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -21,7 +24,9 @@ export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
-  const body = await req.json().catch(() => ({}))
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   let baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
   let apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
   const providerId = typeof body.providerId === 'string' ? body.providerId.trim() : ''

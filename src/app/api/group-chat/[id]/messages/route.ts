@@ -8,6 +8,9 @@ import { createNamedLogger } from '@/lib/logger'
 import { CONTEXT_WINDOW, MAX_MENTION_CHAIN, MAX_REPLY_AGENTS } from '@/lib/constants'
 import { rateLimit } from '@/lib/rate-limit'
 import { enforceUsageQuota } from '@/lib/quota-response'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -167,12 +170,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   try {
     const { id } = await params
-    let body: unknown
-    try {
-      body = await req.json()
-    } catch {
-      return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-    }
+    const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: '请求体必须是 JSON 对象' }, { status: 400 })
     }

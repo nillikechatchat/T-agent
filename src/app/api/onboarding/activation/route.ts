@@ -6,6 +6,9 @@ import { getBillingPlans } from '@/lib/billing'
 import { getSubscription, listTrialConversionAlerts } from '@/lib/payments'
 import { resolveUpgradeHint } from '@/lib/upgrade-hints'
 import { checkUsageQuota } from '@/lib/usage-quota'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -89,7 +92,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
-  const body = await req.json().catch(() => null) as {
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as {
     action?: string
     step?: string
   } | null

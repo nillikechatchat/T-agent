@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -10,8 +13,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!session.ok) return session.response
 
   const { id } = await params
-  const body = await req.json()
-  const { versionId } = body as { versionId: string }
+  const parsed = await readJsonBody<{ versionId?: string }>(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const { versionId } = parsed.body
 
   if (!versionId) {
     return NextResponse.json({ error: 'versionId 必填' }, { status: 400 })

@@ -4,6 +4,9 @@ import { confirmEvaluationCandidate, validateEvaluationAssertions } from '@/lib/
 import { advanceEvolutionFlywheel } from '@/lib/evolution/flywheel'
 import type { FlywheelAdvanceResult } from '@/lib/evolution/flywheel'
 import { requireSession } from '@/lib/session-guard'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -12,7 +15,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!session.ok) return session.response
   const { id, candidateId } = await params
   if (!await requireAgentWriteAccess(id, session)) return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
-  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   const assertionCheck = validateEvaluationAssertions(body.assertions)
   if (!assertionCheck.valid) return NextResponse.json({ error: assertionCheck.error }, { status: 400 })
   const riskLevel = body.riskLevel === 'high' ? 'high' : 'standard'

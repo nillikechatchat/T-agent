@@ -3,6 +3,9 @@ import { localRuntime, type DreamType } from '@/lib/local-runtime'
 import { getDefaultModel } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess } from '@/lib/agent-access'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -31,7 +34,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { id } = await params
   const accessError = await checkAccess(id, session)
   if (accessError) return accessError
-  const body = await req.json().catch(() => ({}))
+  const parsed = await readJsonBody<{ type?: string; model?: string; topic?: string }>(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const type = (body.type || 'consolidation') as DreamType
 
   // 优先使用请求指定的模型，否则获取全局默认模型

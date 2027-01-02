@@ -6,6 +6,9 @@ import { executeEvolutionRun } from '@/lib/evolution/run-executor'
 import { parseEvolutionBudget } from '@/lib/evolution/types'
 import { requireSession } from '@/lib/session-guard'
 import { enforceUsageQuota } from '@/lib/quota-response'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -33,7 +36,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!session.ok) return session.response
   const { id } = await params
   if (!await requireAgentWriteAccess(id, session)) return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
-  const body = await req.json().catch(() => ({})) as Record<string, unknown>
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body as Record<string, unknown>
   const budget = parseEvolutionBudget(body.budget)
   const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.slice(0, 128) : ''
   const model = typeof body.model === 'string' ? body.model.slice(0, 200) : ''

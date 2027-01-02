@@ -4,6 +4,9 @@ import { requireAgentAccess } from '@/lib/agent-access'
 import { runEvaluationReplay } from '@/lib/evolution/replay-runner'
 import { hermesChat } from '@/lib/hermes'
 import { enforceUsageQuota } from '@/lib/quota-response'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -18,7 +21,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   const quotaGate = await enforceUsageQuota(session)
   if (!quotaGate.ok) return quotaGate.response
-  const body = await req.json().catch(() => ({}))
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const category = typeof body.category === 'string' ? body.category : undefined
   const limit = typeof body.limit === 'number' ? Math.min(body.limit, 50) : 20
 

@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getAvailablePlugins, installPlugin, uninstallPlugin } from '@/lib/plugin-market'
 import { logger } from '@/lib/logger'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -28,12 +31,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '仅管理员可管理插件' }, { status: 403 })
   }
   try {
-    let body: { action?: unknown; pluginId?: unknown }
-    try {
-      body = await req.json()
-    } catch {
-      return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-    }
+    const parsed = await readJsonBody<{ action?: unknown; pluginId?: unknown }>(req, MAX_BODY_BYTES)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
     }

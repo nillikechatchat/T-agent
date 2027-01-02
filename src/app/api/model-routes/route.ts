@@ -11,6 +11,9 @@ import {
 } from '@/lib/protocol-stack/route-engine'
 import { parseModelRouteData, TASK_TYPES } from '@/lib/protocol-stack/types'
 import { withApiMetrics } from '@/lib/api-response-metrics'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_MODEL_ROUTE_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -37,8 +40,9 @@ export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return withApiMetrics(req, session.response)
   if (session.role !== 'admin') return withApiMetrics(req, NextResponse.json({ error: '需要管理员权限' }, { status: 403 }))
-  const body = await req.json().catch(() => null)
-  const data = parseModelRouteData(body)
+  const parsed = await readJsonBody(req, MAX_MODEL_ROUTE_BODY_BYTES)
+  if (!parsed.ok) return withApiMetrics(req, parsed.response)
+  const data = parseModelRouteData(parsed.body)
   if (!data) return withApiMetrics(req, NextResponse.json({ error: '参数非法' }, { status: 400 }))
   const route = await addRoute(data)
   return withApiMetrics(req, NextResponse.json({ route }, { status: 201 }))
@@ -49,7 +53,9 @@ export async function PATCH(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return withApiMetrics(req, session.response)
   if (session.role !== 'admin') return withApiMetrics(req, NextResponse.json({ error: '需要管理员权限' }, { status: 403 }))
-  const body = await req.json().catch(() => ({}))
+  const parsed = await readJsonBody(req, MAX_MODEL_ROUTE_BODY_BYTES)
+  if (!parsed.ok) return withApiMetrics(req, parsed.response)
+  const body = parsed.body
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return withApiMetrics(req, NextResponse.json({ error: '请求体格式错误' }, { status: 400 }))
   }
@@ -88,7 +94,9 @@ export async function PUT(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return withApiMetrics(req, session.response)
   if (session.role !== 'admin') return withApiMetrics(req, NextResponse.json({ error: '需要管理员权限' }, { status: 403 }))
-  const body = await req.json().catch(() => ({}))
+  const parsed = await readJsonBody(req, MAX_MODEL_ROUTE_BODY_BYTES)
+  if (!parsed.ok) return withApiMetrics(req, parsed.response)
+  const body = parsed.body
   const strategy = body?.strategy as unknown
   if (
     typeof strategy !== 'string' ||

@@ -7,6 +7,9 @@ import {
 } from '@/lib/memory-blocks'
 import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess, requireAgentWriteAccess } from '@/lib/agent-access'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -32,7 +35,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权修改该智能体的记忆' }, { status: 403 })
   }
-  const body = await req.json().catch(() => ({}))
+  const parsed = await readJsonBody<{
+    label?: unknown
+    content?: unknown
+    pinned?: unknown
+  }>(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   if (typeof body.label !== 'string' || !body.label.trim()) {
     return NextResponse.json({ error: 'label 必填' }, { status: 400 })
   }
@@ -41,7 +50,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       agentId: id,
       label: body.label,
       content: typeof body.content === 'string' ? body.content : '',
-      pinned: body.pinned,
+      pinned: typeof body.pinned === 'boolean' ? body.pinned : undefined,
       updatedBy: session.userId,
     })
     return NextResponse.json({ block })

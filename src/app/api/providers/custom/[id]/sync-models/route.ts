@@ -8,6 +8,9 @@ import {
   type CustomProviderModelItem,
 } from '@/lib/provider-discovery'
 import { invalidateModelPricingCache } from '@/lib/models'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -37,7 +40,9 @@ export async function POST(
     )
   }
 
-  const body = await req.json().catch(() => ({}))
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   const selectedIds = Array.isArray(body.selectedIds)
     ? body.selectedIds.map(String)
     : undefined

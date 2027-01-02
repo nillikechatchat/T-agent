@@ -7,6 +7,9 @@ import {
   cancelIntention,
   fireIntention,
 } from '@/lib/prospective-memory'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -39,7 +42,9 @@ export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
-  const body = await req.json().catch(() => null)
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
   }
@@ -97,7 +102,9 @@ export async function PATCH(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
 
-  const body = await req.json().catch(() => null)
+  const parsed = await readJsonBody(req, MAX_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
       typeof body.id !== 'string' || !body.id.trim() ||
       typeof body.action !== 'string' || !['cancel', 'fire'].includes(body.action)) {
