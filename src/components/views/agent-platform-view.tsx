@@ -110,6 +110,7 @@ interface Skill {
 }
 
 function SkillsTab() {
+  const isAdmin = useCurrentUserRole() === 'admin'
   const [skills, setSkills] = useState<Skill[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -236,14 +237,18 @@ function SkillsTab() {
             <CardDescription className="text-xs mt-1">管理智能体可调用的技能，支持内置初始化与自定义创建</CardDescription>
           </div>
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={handleInitialize} disabled={initializing} className="h-8 text-xs">
-              {initializing ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1" />}
-              初始化内置技能
-            </Button>
-            <Button size="sm" onClick={openCreate} className="h-8 text-xs gap-1.5">
-              <Plus className="h-3.5 w-3.5" />
-              创建技能
-            </Button>
+            {isAdmin && (
+              <>
+                <Button size="sm" variant="outline" onClick={handleInitialize} disabled={initializing} className="h-8 text-xs">
+                  {initializing ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1" />}
+                  初始化内置技能
+                </Button>
+                <Button size="sm" onClick={openCreate} className="h-8 text-xs gap-1.5">
+                  <Plus className="h-3.5 w-3.5" />
+                  创建技能
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </CardHeader>

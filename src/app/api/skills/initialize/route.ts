@@ -9,6 +9,9 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '仅管理员可初始化内置技能' }, { status: 403 })
+  }
 
   try {
     await initBuiltinSkills()
