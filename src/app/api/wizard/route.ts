@@ -6,6 +6,7 @@
 // ====================================================
 
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { requireSession } from '@/lib/session-guard'
 import {
   AGENT_OPTIONS,
@@ -38,7 +39,8 @@ export async function GET(req: NextRequest) {
       },
     })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('向导操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '向导操作失败' }, { status: 500 })
   }
 }
 
@@ -85,6 +87,7 @@ export async function POST(req: NextRequest) {
       state: { ...merged, generatedConfig },
     })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('向导操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '向导操作失败' }, { status: 500 })
   }
 }

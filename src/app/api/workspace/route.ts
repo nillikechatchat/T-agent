@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { requireSession } from '@/lib/session-guard'
 import { db } from '@/lib/db'
 import { getWorkspaceInfo, clearWorkspace } from '@/lib/workspace'
@@ -25,7 +26,8 @@ export async function GET(req: NextRequest) {
     )
     return NextResponse.json({ agents: result })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('工作空间操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '工作空间操作失败' }, { status: 500 })
   }
 }
 
@@ -42,6 +44,7 @@ export async function DELETE(req: NextRequest) {
     await clearWorkspace(agentId)
     return NextResponse.json({ ok: true, agentId })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('工作空间操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '工作空间操作失败' }, { status: 500 })
   }
 }

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import type { NextRequest } from 'next/server'
 import { listRuntimes, checkAllRuntimes, testRuntime, getRuntimeHelp } from '@/lib/runtime'
 import { requireSession } from '@/lib/session-guard'
@@ -35,6 +36,7 @@ export async function POST(request: NextRequest) {
     const result = await testRuntime(type as any)
     return NextResponse.json(result)
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('获取运行时信息失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '获取运行时信息失败' }, { status: 500 })
   }
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { requireSession } from '@/lib/session-guard'
 import { listFiles, writeFile, ensureWorkspace } from '@/lib/workspace'
 import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
@@ -30,7 +31,8 @@ export async function GET(
     const files = await listFiles(agentId, subdir)
     return NextResponse.json({ files })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('工作空间操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '工作空间操作失败' }, { status: 500 })
   }
 }
 

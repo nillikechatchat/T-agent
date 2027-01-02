@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { getAgentSkills, assignSkillToAgent, unassignSkillFromAgent } from '@/lib/skills'
@@ -18,7 +19,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const skills = await getAgentSkills(id)
     return NextResponse.json({ skills })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('智能体技能操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '智能体技能操作失败' }, { status: 500 })
   }
 }
 
@@ -59,7 +61,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     return NextResponse.json({ ok: true, count: skillIds.length })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('智能体技能操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '智能体技能操作失败' }, { status: 500 })
   }
 }
 
@@ -81,6 +84,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     await unassignSkillFromAgent(id, skillId)
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('智能体技能操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '智能体技能操作失败' }, { status: 500 })
   }
 }

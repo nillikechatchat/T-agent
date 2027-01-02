@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { fetchAihotItems } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
 import { TIMEOUT } from '@/lib/constants'
@@ -88,6 +89,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: '未知 action' }, { status: 400 })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('工具调用失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '工具调用失败' }, { status: 500 })
   }
 }

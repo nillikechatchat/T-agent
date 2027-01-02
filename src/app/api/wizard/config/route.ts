@@ -6,6 +6,7 @@
 // ====================================================
 
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { requireSession } from '@/lib/session-guard'
 import {
   createInitialState,
@@ -102,6 +103,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(payload)
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('向导配置失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '向导配置失败' }, { status: 500 })
   }
 }

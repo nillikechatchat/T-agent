@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { requireSession } from '@/lib/session-guard'
 import { initBuiltinSkills } from '@/lib/skills'
 
@@ -13,6 +14,7 @@ export async function POST(req: NextRequest) {
     await initBuiltinSkills()
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('初始化技能失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '初始化技能失败' }, { status: 500 })
   }
 }

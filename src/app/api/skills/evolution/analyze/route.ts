@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { analyzeTrajectories, generateSkillProposal, validateSkill } from '@/lib/harness-evolution/skill-evolution'
@@ -73,6 +74,7 @@ export async function POST(req: NextRequest) {
       message: `生成 1 条技能提案，基于 ${analysis.total} 条轨迹`,
     })
   } catch (e) {
-    return Response.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('技能进化分析失败', { error: e instanceof Error ? e.message : String(e) })
+    return Response.json({ error: '技能进化分析失败' }, { status: 500 })
   }
 }

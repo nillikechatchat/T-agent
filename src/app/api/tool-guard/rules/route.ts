@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { requireSession } from '@/lib/session-guard'
 import { getDefaultToolGuard, type GuardAction } from '@/lib/tool-guard'
 
@@ -16,7 +17,8 @@ export async function GET(req: NextRequest) {
     const rules = guard.getRules()
     return NextResponse.json({ rules })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('工具规则操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '工具规则操作失败' }, { status: 500 })
   }
 }
 
@@ -59,6 +61,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, rules: guard.getRules() }, { status: 201 })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('工具规则操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '工具规则操作失败' }, { status: 500 })
   }
 }

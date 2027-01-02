@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { requireSession } from '@/lib/session-guard'
 import { getHITLManager } from '@/lib/hitl-manager'
 import { db } from '@/lib/db'
@@ -80,6 +81,7 @@ export async function POST(req: NextRequest) {
       resumeRequired: ['approved', 'modified'].includes(result.status),
     })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('审批操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '审批操作失败' }, { status: 500 })
   }
 }

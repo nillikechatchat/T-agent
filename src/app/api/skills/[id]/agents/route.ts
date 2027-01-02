@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server'
+import { logger } from '@/lib/logger'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 
@@ -22,7 +23,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       allAgents,
     })
   } catch (e) {
-    return Response.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('技能关联操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return Response.json({ error: '技能关联操作失败' }, { status: 500 })
   }
 }
 
@@ -46,6 +48,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
     return Response.json({ ok: true, count: agentIds.length })
   } catch (e) {
-    return Response.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('技能关联操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return Response.json({ error: '技能关联操作失败' }, { status: 500 })
   }
 }

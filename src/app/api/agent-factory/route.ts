@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { designAgent, DOMAIN_SUGGESTIONS, SCENARIO_SUGGESTIONS, type AgentFactoryInput } from '@/lib/agent-factory'
 import { requireSession } from '@/lib/session-guard'
 import { enforceUsageQuota } from '@/lib/quota-response'
@@ -30,6 +31,7 @@ export async function POST(request: NextRequest) {
       language: body.language === 'en' ? 'en' : 'zh',
     }))
   } catch (error) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 500 })
+    logger.error('智能体工厂操作失败', { error: error instanceof Error ? error.message : String(error) })
+    return NextResponse.json({ error: '智能体工厂操作失败' }, { status: 500 })
   }
 }

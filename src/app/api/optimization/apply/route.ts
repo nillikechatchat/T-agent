@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { requireSession } from '@/lib/session-guard'
 import { db } from '@/lib/db'
 import { OPTIMIZATION_DIRECTIONS } from '@/lib/agents'
@@ -108,6 +109,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ applied, message: `已应用 ${applied.length} 个优化方向` })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('应用优化建议失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '应用优化建议失败' }, { status: 500 })
   }
 }

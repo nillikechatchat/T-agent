@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { db } from '@/lib/db'
 import { requireAgentWriteAccess } from '@/lib/agent-access'
 import { publishSkill } from '@/lib/harness-evolution/skill-evolution'
@@ -82,6 +83,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     return NextResponse.json({ ok: true, action: existing ? 'updated' : 'created', name: proposal.name, evolvedSkillId: evolved.id, skillId })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('批准进化提案失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '批准进化提案失败' }, { status: 500 })
   }
 }

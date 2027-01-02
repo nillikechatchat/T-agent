@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { createSubagent, executeSubagentTask } from '@/lib/subagent'
@@ -37,7 +38,8 @@ export async function GET(req: NextRequest) {
     })
     return NextResponse.json({ tasks })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('子智能体操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '子智能体操作失败' }, { status: 500 })
   }
 }
 
@@ -78,6 +80,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ agentId, taskId, status: 'pending' }, { status: 201 })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('子智能体操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '子智能体操作失败' }, { status: 500 })
   }
 }

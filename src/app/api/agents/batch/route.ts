@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { readJsonBody } from '@/lib/json-body'
@@ -43,6 +44,7 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json({ action, affected: result.count, status: newStatus })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('批量操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '批量操作失败' }, { status: 500 })
   }
 }

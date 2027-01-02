@@ -12,9 +12,9 @@ export async function GET(req: NextRequest) {
   try {
     const info = await getVersionInfo()
     return NextResponse.json(info)
-  } catch (e) {
+  } catch {
     return NextResponse.json(
-      { error: `获取版本信息失败：${(e as Error).message}` },
+      { error: '获取版本信息失败，请稍后重试' },
       { status: 500 }
     )
   }

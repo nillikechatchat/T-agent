@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { db } from '@/lib/db'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { requireSession } from '@/lib/session-guard'
@@ -46,6 +47,7 @@ export async function GET(req: NextRequest) {
       })),
     })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('获取进化提案失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '获取进化提案失败' }, { status: 500 })
   }
 }

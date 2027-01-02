@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { logger } from '@/lib/logger'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { getDefaultToolGuard } from '@/lib/tool-guard'
@@ -19,7 +20,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     await guard.removeRule(id)
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('工具规则操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '工具规则操作失败' }, { status: 500 })
   }
 }
 
@@ -50,6 +52,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const rule = await db.toolGuardRule.update({ where: { id }, data })
     return NextResponse.json({ rule })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('工具规则操作失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '工具规则操作失败' }, { status: 500 })
   }
 }
