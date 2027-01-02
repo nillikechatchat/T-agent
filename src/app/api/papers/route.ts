@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { fetchAihotItems, fetchAihotSkillSupplement } from '@/lib/llm'
+import { fetchAihotItems, fetchAihotSkillSupplement, parseAitopPublishedAt } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
 import { clampFeedLimit, getFeedSettings } from '@/lib/feed-settings'
 
@@ -69,6 +69,7 @@ export async function GET(req: NextRequest) {
       const category = item.category.toLowerCase()
       const looksLikePaper = /arxiv|论文|paper|research/i.test(`${item.title} ${item.snippet}`)
       if (category !== 'paper' && category !== 'research' && !looksLikePaper) continue
+      const publishedAt = parseAitopPublishedAt(item.publishedAt)
 
       papers.push({
         title: item.title.replace(/^\[\d+\.\d+\]\s*/, ''),
@@ -76,7 +77,7 @@ export async function GET(req: NextRequest) {
         abstract: item.snippet,
         url: item.url,
         tags: extractTags(`${item.title} ${item.snippet}`),
-        publishedAt: item.publishedAt ? new Date(item.publishedAt) : null,
+        publishedAt: publishedAt ? new Date(publishedAt) : null,
       })
     }
   } catch (e) {

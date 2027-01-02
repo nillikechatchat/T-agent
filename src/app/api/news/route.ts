@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { fetchAihotItems, fetchAihotSkillSupplement } from '@/lib/llm'
+import { fetchAihotItems, fetchAihotSkillSupplement, parseAitopPublishedAt } from '@/lib/llm'
 import { requireSession } from '@/lib/session-guard'
 import { clampFeedLimit, getFeedSettings } from '@/lib/feed-settings'
 
@@ -54,13 +54,14 @@ export async function GET(req: NextRequest) {
     for (const item of allItems) {
       if (seen.has(item.url)) continue
       seen.add(item.url)
+      const publishedAt = parseAitopPublishedAt(item.publishedAt)
       articles.push({
         title: item.title,
         url: item.url,
         snippet: item.snippet,
         source: item.source,
         category: mapCategory(item.category),
-        publishedAt: item.publishedAt ? new Date(item.publishedAt) : null,
+        publishedAt: publishedAt ? new Date(publishedAt) : null,
       })
     }
   } catch (e) {
