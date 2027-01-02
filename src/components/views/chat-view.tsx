@@ -274,6 +274,13 @@ export function ChatView() {
     return agents[0] ?? null
   }, [agents, selectedAgentId])
 
+  // 用户可用的 Personal Agent：优先当前选中的 personal，其次列表里的第一个 personal。
+  // 让聊天界面在任意智能体下都能打开 Personal 助手坞，而不必先切换到 Personal 智能体。
+  const personalAgent = useMemo(() => {
+    if (currentAgent?.type === 'personal') return currentAgent
+    return agents.find((a) => a.type === 'personal') ?? null
+  }, [agents, currentAgent])
+
   const draftKey = useMemo(
     () => {
       if (!currentAgent) return null
@@ -391,10 +398,10 @@ export function ChatView() {
   }, [])
 
   useEffect(() => {
-    if (!currentAgent || currentAgent.type !== 'personal') {
+    if (!personalAgent) {
       setPersonalDockOpen(false)
     }
-  }, [currentAgent?.id, currentAgent?.type])
+  }, [personalAgent])
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -411,7 +418,7 @@ export function ChatView() {
       if (
         (event.metaKey || event.ctrlKey) &&
         event.key.toLowerCase() === 'j' &&
-        currentAgent?.type === 'personal'
+        personalAgent
       ) {
         event.preventDefault()
         setPersonalDockOpen((open) => !open)
@@ -419,7 +426,7 @@ export function ChatView() {
     }
     window.addEventListener('keydown', handleShortcut)
     return () => window.removeEventListener('keydown', handleShortcut)
-  }, [currentAgent?.type])
+  }, [personalAgent])
 
   // 按服务商分组的自定义模型（用于对话内切换模型下拉框）
   const [customModels, setCustomModels] = useState<Array<{ id: string; name: string; providerName: string }>>([])
@@ -1480,6 +1487,12 @@ export function ChatView() {
 
   // Personal 助手坞 → 输入框：把建议转成可编辑指令，避免直接静默发送。
   const handleAskPersonal = useCallback((prompt: string) => {
+    // 若当前不是 Personal 智能体，先切换到 Personal，避免把助理指令发给普通智能体。
+    if (personalAgent && currentAgent && personalAgent.id !== currentAgent.id) {
+      setSelectedAgentId(personalAgent.id)
+      setGroupMode(false)
+      writeChatGroupMode(false)
+    }
     setInput((previous) => {
       const next = previous.trim() ? `${previous.trim()}\n\n${prompt}` : prompt
       return next
@@ -1489,7 +1502,7 @@ export function ChatView() {
       const length = textareaRef.current?.value.length ?? 0
       textareaRef.current?.setSelectionRange(length, length)
     })
-  }, [])
+  }, [currentAgent, personalAgent])
 
   // 文件上传（按钮选择与拖拽共用同一校验与提示链路）
   const uploadChatFile = async (file: File) => {
@@ -2344,6 +2357,7 @@ export function ChatView() {
           >
             <ChatSidebar
               currentAgent={currentAgent}
+              showPersonalEntry={Boolean(personalAgent)}
               groupMode={groupMode}
               conversations={conversations}
               groupConversations={groupConversations}
@@ -2364,7 +2378,7 @@ export function ChatView() {
               onDeleteGroupConversation={setDeleteGroupConvId}
               onManageGroup={handleOpenManageGroup}
               onOpenPersonal={() => {
-                if (isPersonalAgent) {
+                if (personalAgent) {
                   setHistoryOpen(false)
                   setPersonalDockOpen(true)
                 }
@@ -2382,7 +2396,7 @@ export function ChatView() {
         </>
       )}
 
-      {isPersonalAgent && personalDockOpen && (
+      {personalAgent && personalDockOpen && (
         <>
           <button
             type="button"
@@ -2392,8 +2406,8 @@ export function ChatView() {
           />
           <div className="absolute inset-y-0 right-0 z-40 xl:static xl:z-auto">
             <PersonalDock
-              agentId={currentAgent.id}
-              agentName={currentAgent.name}
+              agentId={personalAgent.id}
+              agentName={personalAgent.name}
               width={dockResize.width}
               resizeHandle={dockResize.resizeHandle}
               onClose={() => setPersonalDockOpen(false)}

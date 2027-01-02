@@ -121,7 +121,7 @@ export function ChatComposerHeader({
             <Search className="h-4 w-4" />
           </Button>
         )}
-        {onOpenPersonal && currentAgent?.type === 'personal' && (
+        {onOpenPersonal && (
           <Button
             variant={personalOpen ? 'default' : 'ghost'}
             size="sm"

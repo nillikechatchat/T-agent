@@ -44,6 +44,8 @@ export interface ChatSidebarProps {
   onDeleteGroupConversation: (id: string) => void
   onManageGroup: (conversation: GroupConversation) => void
   onOpenPersonal: () => void
+  /** 是否展示 Personal 助手坞入口（默认仅 Personal 智能体显示） */
+  showPersonalEntry?: boolean
   onSearch?: (query: string) => void
   onModeChange?: (groupMode: boolean) => void
   /** 覆盖式历史抽屉模式：不做侧栏边框，由 ChatView 统一处理遮罩 */
@@ -72,6 +74,7 @@ export function ChatSidebar({
   onDeleteGroupConversation,
   onManageGroup,
   onOpenPersonal,
+  showPersonalEntry = false,
   onSearch,
   onModeChange,
   overlay,
@@ -92,7 +95,7 @@ export function ChatSidebar({
   const cancelRenameRef = useRef(false)
   const agentInfo = getAgentTypeInfo(currentAgent.type)
   const AgentIcon = TYPE_ICON_MAP[agentInfo.icon] ?? Bot
-  const isPersonal = currentAgent.type === 'personal'
+  const isPersonal = currentAgent.type === 'personal' || showPersonalEntry
 
   const filteredConversations = useMemo(() => {
     const keyword = query.trim().toLowerCase()
