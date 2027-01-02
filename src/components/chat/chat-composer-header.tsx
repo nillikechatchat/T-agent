@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import {
   Bot,
   ChevronDown,
+  Search,
   MessageSquarePlus,
   PanelLeft,
   Sparkles,
@@ -26,6 +27,8 @@ export interface ChatComposerHeaderProps {
   onToggleHistory: () => void
   onAgentChange: (id: string) => void
   onNewChat: () => void
+  onToggleSearch?: () => void
+  searchOpen?: boolean
   onOpenPersonal?: () => void
   personalOpen?: boolean
 }
@@ -41,6 +44,8 @@ export function ChatComposerHeader({
   onToggleHistory,
   onAgentChange,
   onNewChat,
+  onToggleSearch,
+  searchOpen,
   onOpenPersonal,
   personalOpen,
 }: ChatComposerHeaderProps) {
@@ -104,6 +109,18 @@ export function ChatComposerHeader({
 
       <div className="flex shrink-0 items-center gap-1">
         {extraActions}
+        {onToggleSearch && (
+          <Button
+            variant={searchOpen ? 'default' : 'ghost'}
+            size="icon"
+            className={cn('h-8 w-8 rounded-xl', searchOpen && 'bg-emerald-600 text-white hover:bg-emerald-700')}
+            onClick={onToggleSearch}
+            aria-label="搜索当前对话"
+            title="搜索当前对话 (Ctrl/Cmd+F)"
+          >
+            <Search className="h-4 w-4" />
+          </Button>
+        )}
         {onOpenPersonal && currentAgent?.type === 'personal' && (
           <Button
             variant={personalOpen ? 'default' : 'ghost'}

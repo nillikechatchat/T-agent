@@ -185,6 +185,7 @@ export function ChatView() {
   const [newConversationDraft, setNewConversationDraft] = useState(false)
   const newConversationDraftRef = useRef(false)
   const [personalDockOpen, setPersonalDockOpen] = useState(false)
+  const [messageSearchOpen, setMessageSearchOpen] = useState(false)
   const historyResize = usePanelResize({
     storageKey: 'chat.historyWidth',
     min: CHAT_SIDEBAR_MIN,
@@ -399,6 +400,12 @@ export function ChatView() {
     const handleShortcut = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setPersonalDockOpen(false)
+        setMessageSearchOpen(false)
+        return
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setMessageSearchOpen(true)
         return
       }
       if (
@@ -2081,6 +2088,8 @@ export function ChatView() {
               handleNewConversation()
             }
           }}
+          onToggleSearch={() => setMessageSearchOpen((open) => !open)}
+          searchOpen={messageSearchOpen}
           onOpenPersonal={() => setPersonalDockOpen((open) => !open)}
           personalOpen={personalDockOpen}
           extraActions={
@@ -2245,6 +2254,8 @@ export function ChatView() {
             </div>
           )}
           <MessageList
+            searchOpen={messageSearchOpen}
+            onToggleSearch={() => setMessageSearchOpen((open) => !open)}
             groupMode={groupMode}
             currentAgent={currentAgent}
             currentConv={currentConv}

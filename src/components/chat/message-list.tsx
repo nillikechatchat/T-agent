@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { getAgentTypeInfo } from '@/lib/agents'
+import { findMessageMatches, messageDomId, nextSearchMatchIndex } from '@/lib/message-search'
 import { LoadingState, ErrorState } from '@/components/ui/feedback'
 import { Button } from '@/components/ui/button'
 import {
@@ -17,10 +18,12 @@ import {
   EmptyMessages,
 } from '@/components/chat/message-parts'
 import { TYPE_ICON_MAP } from '@/components/chat/constants'
-import { ArrowDown, Bot, Users } from 'lucide-react'
+import { ArrowDown, Bot, ChevronDown, ChevronUp, Search, Users, X } from 'lucide-react'
 import type { Agent, Conversation, Message, GroupConversation, GroupMessage } from '@/components/chat/types'
 
 export interface MessageListProps {
+  searchOpen?: boolean
+  onToggleSearch?: () => void
   groupMode: boolean
   currentAgent: Agent | null
   currentConv: Conversation | null
@@ -45,6 +48,8 @@ export interface MessageListProps {
 }
 
 export function MessageList({
+  searchOpen = false,
+  onToggleSearch,
   groupMode,
   currentAgent,
   currentConv,
@@ -70,6 +75,101 @@ export function MessageList({
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
   const [showJump, setShowJump] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [matchIndex, setMatchIndex] = useState(-1)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const suppressAutoScrollRef = useRef(false)
+  const activeKey = groupMode ? currentGroupConv?.id : currentConv?.id
+  const previousActiveKeyRef = useRef(activeKey)
+  const [localSearchOpen, setLocalSearchOpen] = useState(false)
+  const isSearchOpen = onToggleSearch ? searchOpen : localSearchOpen
+  const setSearchOpen = useCallback((next: boolean | ((open: boolean) => boolean)) => {
+    if (onToggleSearch) {
+      if (typeof next === 'boolean' && next !== searchOpen) onToggleSearch()
+      return
+    }
+    setLocalSearchOpen(next)
+  }, [onToggleSearch, searchOpen])
+
+  const activeMessages = useMemo<Array<Message | GroupMessage>>(
+    () => (groupMode ? groupMessages : messages),
+    [groupMode, groupMessages, messages],
+  )
+  const matches = useMemo(
+    () => (isSearchOpen ? findMessageMatches(activeMessages, searchQuery) : []),
+    [isSearchOpen, activeMessages, searchQuery],
+  )
+  const activeMatch = matchIndex >= 0 && matchIndex < matches.length ? matches[matchIndex] : null
+  const effectiveMatchIndex = activeMatch ? matchIndex : -1
+  const effectiveSnippet = activeMatch?.snippet ?? ''
+
+  const jumpToMatch = useCallback((index: number) => {
+    const match = matches[index]
+    if (!match) return
+    setMatchIndex(index)
+    suppressAutoScrollRef.current = true
+    stickToBottomRef.current = false
+    const element = document.getElementById(messageDomId(match.id))
+    element?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [matches])
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false)
+    setSearchQuery('')
+    setMatchIndex(-1)
+    suppressAutoScrollRef.current = false
+    if (onToggleSearch) {
+      if (searchOpen) onToggleSearch()
+    } else {
+      setLocalSearchOpen(false)
+    }
+  }, [onToggleSearch, searchOpen, setSearchOpen])
+
+  useEffect(() => {
+    if (!isSearchOpen) return
+    searchInputRef.current?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeSearch()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isSearchOpen, closeSearch])
+
+  useEffect(() => {
+    if (onToggleSearch) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setSearchOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onToggleSearch, setSearchOpen])
+
+  if (previousActiveKeyRef.current !== activeKey) {
+    previousActiveKeyRef.current = activeKey
+    if (matchIndex !== -1) setMatchIndex(-1)
+  }
+
+  const handleSearchQueryChange = (nextQuery: string) => {
+    setSearchQuery(nextQuery)
+    const nextMatches = isSearchOpen
+      ? findMessageMatches(activeMessages, nextQuery)
+      : []
+    setMatchIndex(nextMatches.length > 0 ? 0 : -1)
+    const first = nextMatches[0]
+    if (first) {
+      suppressAutoScrollRef.current = true
+      stickToBottomRef.current = false
+      requestAnimationFrame(() => {
+        document.getElementById(messageDomId(first.id))?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      })
+    }
+  }
 
   const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
     const element = scrollRef.current
@@ -79,7 +179,6 @@ export function MessageList({
     element.scrollTo({ top: element.scrollHeight, behavior })
   }
 
-  const activeKey = groupMode ? currentGroupConv?.id : currentConv?.id
   useEffect(() => {
     stickToBottomRef.current = true
     setShowJump(false)
@@ -89,12 +188,16 @@ export function MessageList({
   useEffect(() => {
     const latest = groupMode ? groupMessages.at(-1) : messages.at(-1)
     const userJustSent = latest?.role === 'user'
-    if (stickToBottomRef.current || userJustSent) {
+    if (suppressAutoScrollRef.current) {
+      suppressAutoScrollRef.current = false
+      return
+    }
+    if ((stickToBottomRef.current || userJustSent) && !isSearchOpen) {
       requestAnimationFrame(() => scrollToBottom(sending ? 'auto' : 'smooth'))
     } else if (latest) {
       setShowJump(true)
     }
-  }, [messages, groupMessages, sending, groupMode])
+  }, [messages, groupMessages, sending, groupMode, isSearchOpen, activeKey])
 
   const handleScroll = () => {
     const element = scrollRef.current
@@ -107,6 +210,65 @@ export function MessageList({
 
   const scrollContainer = (children: React.ReactNode) => (
     <div className="relative h-full" role="log" aria-live="polite" aria-relevant="additions text" aria-label="对话消息">
+      {isSearchOpen && (
+        <div
+          role="search"
+          aria-label="搜索当前对话消息"
+          className="absolute right-4 top-3 z-20 flex w-[min(420px,calc(100%-2rem))] items-center gap-1.5 rounded-xl border border-border/80 bg-background/95 px-2 py-1.5 shadow-lg backdrop-blur-xl sm:right-6"
+        >
+          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <input
+            ref={searchInputRef}
+            value={searchQuery}
+            onChange={(event) => handleSearchQueryChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                const delta = event.shiftKey ? -1 : 1
+                jumpToMatch(nextSearchMatchIndex(effectiveMatchIndex, delta, matches.length))
+              }
+            }}
+            placeholder="查找消息…"
+            aria-label="查找消息"
+            className="h-7 min-w-0 flex-1 bg-transparent px-1 text-xs outline-none placeholder:text-muted-foreground"
+          />
+          <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground" aria-live="polite">
+            {searchQuery.trim() ? (matches.length > 0 ? `${effectiveMatchIndex + 1}/${matches.length}` : '无结果') : 'Ctrl+F'}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            disabled={matches.length === 0}
+            onClick={() => jumpToMatch(nextSearchMatchIndex(effectiveMatchIndex, -1, matches.length))}
+            aria-label="上一条匹配"
+            className="h-6 w-6 rounded-lg"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            disabled={matches.length === 0}
+            onClick={() => jumpToMatch(nextSearchMatchIndex(effectiveMatchIndex, 1, matches.length))}
+            aria-label="下一条匹配"
+            className="h-6 w-6 rounded-lg"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={closeSearch}
+            aria-label="关闭搜索"
+            className="h-6 w-6 rounded-lg"
+          >
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
@@ -129,6 +291,7 @@ export function MessageList({
       )}
       <span className="sr-only" role="status" aria-live="polite">
         {sending ? '正在生成回复' : ''}
+        {effectiveSnippet ? `当前匹配：${effectiveSnippet}` : ''}
       </span>
     </div>
   )
@@ -182,11 +345,12 @@ export function MessageList({
             </div>
           ) : (
             groupMessages.map((msg) => (
-              <GroupMessageBubble
-                key={msg.id}
-                message={msg}
-                agentType={getAgentTypeById(msg.agentId)}
-              />
+              <div key={msg.id} id={messageDomId(msg.id)}>
+                <GroupMessageBubble
+                  message={msg}
+                  agentType={getAgentTypeById(msg.agentId)}
+                />
+              </div>
             ))
           )}
           {sending && !groupMessages.some((m) => m.isStreaming) && (
@@ -230,17 +394,18 @@ export function MessageList({
           />
         ) : (
           messages.map((msg) => (
-            <MessageBubble
-              key={msg.id}
-              message={msg}
-              agentName={currentAgent.name}
-              agentType={currentAgent.type}
-              agentId={currentAgent.id}
-              onResend={msg.role === 'user' ? onResendMessage : undefined}
-              onRegenerate={msg.role === 'assistant' ? onRegenerateMessage : undefined}
-              onEdit={msg.role === 'user' ? onEditMessage : undefined}
-              onHITLDecision={onHITLDecision}
-            />
+            <div key={msg.id} id={messageDomId(msg.id)} data-search-active={activeMatch?.id === msg.id ? 'true' : undefined}>
+              <MessageBubble
+                message={msg}
+                agentName={currentAgent.name}
+                agentType={currentAgent.type}
+                agentId={currentAgent.id}
+                onResend={msg.role === 'user' ? onResendMessage : undefined}
+                onRegenerate={msg.role === 'assistant' ? onRegenerateMessage : undefined}
+                onEdit={msg.role === 'user' ? onEditMessage : undefined}
+                onHITLDecision={onHITLDecision}
+              />
+            </div>
           ))
         )}
         {sending && !messages.some((m) => m.isStreaming) && (
