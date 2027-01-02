@@ -11,6 +11,13 @@ export const SETTINGS_TABS = [
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number]
 
+// 仅管理员可见的设置分区；后端接口本身也已收紧，这里只是 UI 入口对齐。
+export const ADMIN_ONLY_SETTINGS_TABS: readonly SettingsTab[] = [
+  'circuit-breaker',
+  'audit',
+  'payment-setup',
+]
+
 const SETTINGS_TAB_ALIASES: Record<string, SettingsTab> = {
   provider: 'models',
   providers: 'models',
@@ -25,6 +32,15 @@ export function normalizeSettingsTab(value: string | null): SettingsTab | null {
 
 export function isSettingsTab(value: string | null): value is SettingsTab {
   return value !== null && (SETTINGS_TABS as readonly string[]).includes(value)
+}
+
+export function isAdminOnlySettingsTab(tab: SettingsTab): boolean {
+  return ADMIN_ONLY_SETTINGS_TABS.includes(tab)
+}
+
+export function visibleSettingsTabs(role: string | null): SettingsTab[] {
+  if (role === 'admin') return [...SETTINGS_TABS]
+  return SETTINGS_TABS.filter((tab) => !isAdminOnlySettingsTab(tab))
 }
 
 export function readSettingsTab(search: string): SettingsTab {

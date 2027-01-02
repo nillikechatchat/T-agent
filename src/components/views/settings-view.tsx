@@ -14,6 +14,7 @@ import {
   readSettingsTab,
   updateSettingsTabSearch,
   normalizeSettingsTab,
+  isAdminOnlySettingsTab,
   type SettingsTab,
 } from '@/lib/settings-tabs'
 import { PLATFORM_VERSION, PLATFORM_INFO } from '@/lib/version'
@@ -2887,6 +2888,7 @@ function ModelPricingSection() {
 // ============ 主组件 ============
 export function SettingsView() {
   const { theme, setTheme } = useTheme()
+  const role = useCurrentUser()?.role ?? null
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(readInitialSettingsTab)
 
   // 支持 /?view=settings&tab=audit 这类深链直达具体设置分区
@@ -2897,6 +2899,11 @@ export function SettingsView() {
     window.addEventListener('popstate', syncTabFromLocation)
     return () => window.removeEventListener('popstate', syncTabFromLocation)
   }, [])
+
+  // 角色加载后若落在管理员专属分区，回退到默认分区（深链不能绕过）。
+  // 角色异步加载完成前不渲染专属分区；加载后深链直达也会在此被挡回。
+  const effectiveTab: SettingsTab =
+    role !== 'admin' && isAdminOnlySettingsTab(settingsTab) ? 'system' : settingsTab
 
   const handleSettingsTabChange = (next: string) => {
     const tab = normalizeSettingsTab(next)
@@ -3052,16 +3059,16 @@ export function SettingsView() {
       </div>
 
       {/* 子标签切换：系统设置 / 插件市场 / 平台配置 */}
-      <Tabs value={settingsTab} onValueChange={handleSettingsTabChange}>
+      <Tabs value={effectiveTab} onValueChange={handleSettingsTabChange}>
         <TabsList>
           <TabsTrigger value="system">系统设置</TabsTrigger>
           <TabsTrigger value="models">模型接入</TabsTrigger>
           <TabsTrigger value="plugins">插件市场</TabsTrigger>
           <TabsTrigger value="platform">平台配置</TabsTrigger>
-          <TabsTrigger value="circuit-breaker">工具熔断</TabsTrigger>
-          <TabsTrigger value="audit">审计日志</TabsTrigger>
+          {role === 'admin' && <TabsTrigger value="circuit-breaker">工具熔断</TabsTrigger>}
+          {role === 'admin' && <TabsTrigger value="audit">审计日志</TabsTrigger>}
           <TabsTrigger value="billing">套餐账单</TabsTrigger>
-          <TabsTrigger value="payment-setup">支付上线向导</TabsTrigger>
+          {role === 'admin' && <TabsTrigger value="payment-setup">支付上线向导</TabsTrigger>}
         </TabsList>
 
       <TabsContent value="system" className="space-y-5">

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isAdminOnlySettingsTab,
   isSettingsTab,
   normalizeSettingsTab,
   readSettingsTab,
   updateSettingsTabSearch,
+  visibleSettingsTabs,
 } from '@/lib/settings-tabs'
 
 describe('settings tab deep links', () => {
@@ -36,5 +38,24 @@ describe('settings tab deep links', () => {
       '?view=settings'
     )
     expect(updateSettingsTabSearch('', 'billing')).toBe('?tab=billing')
+  })
+
+  it('marks admin-only tabs and hides them for non-admin roles', () => {
+    expect(isAdminOnlySettingsTab('circuit-breaker')).toBe(true)
+    expect(isAdminOnlySettingsTab('audit')).toBe(true)
+    expect(isAdminOnlySettingsTab('payment-setup')).toBe(true)
+    expect(isAdminOnlySettingsTab('system')).toBe(false)
+    expect(isAdminOnlySettingsTab('billing')).toBe(false)
+
+    expect(visibleSettingsTabs('admin')).toContain('audit')
+    expect(visibleSettingsTabs('admin')).toContain('payment-setup')
+    const nonAdmin = visibleSettingsTabs('user')
+    expect(nonAdmin).not.toContain('circuit-breaker')
+    expect(nonAdmin).not.toContain('audit')
+    expect(nonAdmin).not.toContain('payment-setup')
+    expect(nonAdmin).toContain('system')
+    expect(nonAdmin).toContain('models')
+    expect(nonAdmin).toContain('billing')
+    expect(visibleSettingsTabs(null)).not.toContain('audit')
   })
 })
