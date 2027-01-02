@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { buildPersonalSchedule, buildScheduleIcal } from '@/lib/personal-schedule'
 import { requireSession } from '@/lib/session-guard'
+import { parseBoundedInt } from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,11 +17,11 @@ export async function GET(
     return NextResponse.json({ error: '未找到' }, { status: 404 })
   }
   const search = req.nextUrl.searchParams
-  const days = Number(search.get('days') || 5)
-  const focusMinutes = Number(search.get('focusMinutes') || 50)
+  const days = parseBoundedInt(search.get('days'), 5, 1, 30)
+  const focusMinutes = parseBoundedInt(search.get('focusMinutes'), 50, 10, 240)
   const plan = await buildPersonalSchedule(id, {
-    days: Number.isFinite(days) ? days : 5,
-    focusMinutes: Number.isFinite(focusMinutes) ? focusMinutes : 50,
+    days,
+    focusMinutes,
   })
   const ics = buildScheduleIcal(plan)
   return new NextResponse(ics, {

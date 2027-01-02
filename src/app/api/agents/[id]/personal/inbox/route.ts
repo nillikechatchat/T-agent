@@ -13,6 +13,7 @@ import {
   type InboxStatus,
 } from '@/lib/personal-inbox'
 import { requireSession } from '@/lib/session-guard'
+import { parseBoundedInt } from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,11 +25,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const search = req.nextUrl.searchParams
   const status = search.get('status') || ''
   const source = search.get('source') || ''
-  const limit = Number(search.get('limit') || 50)
+  const limit = parseBoundedInt(search.get('limit'), 50, 1, 200)
   const items = await listInboxItems(id, {
     status: (INBOX_STATUSES as readonly string[]).includes(status) ? status as InboxStatus : '',
     source: (INBOX_SOURCES as readonly string[]).includes(source) ? source as InboxSource : '',
-    limit: Number.isFinite(limit) ? limit : 50,
+    limit,
   })
   return NextResponse.json({ items })
 }

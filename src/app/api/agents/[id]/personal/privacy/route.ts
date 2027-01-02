@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { listMemoryBlockRevisions } from '@/lib/memory-blocks'
 import { requireSession } from '@/lib/session-guard'
+import { parseBoundedInt } from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,7 +13,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!await requireAgentAccess(id, session)) {
     return NextResponse.json({ error: '未找到' }, { status: 404 })
   }
-  const limit = Number(req.nextUrl.searchParams.get('limit') || 100)
-  const revisions = await listMemoryBlockRevisions(id, Number.isFinite(limit) ? limit : 100)
+  const limit = parseBoundedInt(req.nextUrl.searchParams.get('limit'), 100, 1, 200)
+  const revisions = await listMemoryBlockRevisions(id, limit)
   return NextResponse.json({ revisions })
 }

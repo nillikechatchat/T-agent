@@ -6,6 +6,7 @@ import {
   retryPersonalPushDelivery,
 } from '@/lib/personal-push'
 import { requireSession } from '@/lib/session-guard'
+import { parseBoundedInt } from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,10 +23,10 @@ export async function GET(
   const ownerId = await resolveAgentPushOwner(id)
   if (!ownerId) return NextResponse.json({ deliveries: [] })
   const search = req.nextUrl.searchParams
-  const rawLimit = Number(search.get('limit') || 20)
+  const limit = parseBoundedInt(search.get('limit'), 20, 1, 100)
   const deliveries = await listChannelPushDeliveries(ownerId, channelId, {
     event: search.get('event') || undefined,
-    limit: Number.isFinite(rawLimit) ? rawLimit : 20,
+    limit,
   })
   return NextResponse.json({ deliveries })
 }

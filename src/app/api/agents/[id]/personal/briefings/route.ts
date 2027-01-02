@@ -4,6 +4,7 @@ import { buildPersonalBrief } from '@/lib/personal-agent'
 import { upsertInboxItem } from '@/lib/personal-inbox'
 import { dispatchPersonalPush } from '@/lib/personal-push'
 import { requireSession } from '@/lib/session-guard'
+import { parseBoundedInt } from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,8 +15,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!await requireAgentWriteAccess(id, session)) {
     return NextResponse.json({ error: '无权操作该智能体' }, { status: 403 })
   }
-  const rawHours = Number(req.nextUrl.searchParams.get('windowHours') || 24)
-  const windowHours = Number.isFinite(rawHours) ? Math.min(72, Math.max(1, Math.floor(rawHours))) : 24
+  const windowHours = parseBoundedInt(req.nextUrl.searchParams.get('windowHours'), 24, 1, 72)
   const now = new Date()
   const brief = await buildPersonalBrief(id, { now, windowHours })
   const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
