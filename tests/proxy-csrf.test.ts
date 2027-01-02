@@ -30,7 +30,8 @@ describe('proxy 路由分层', () => {
     expect(proxy(request('/manifest.webmanifest', { cookies: '' })).status).toBe(200)
     expect(proxy(request('/sw.js', { cookies: '' })).status).toBe(200)
     expect(proxy(request('/api/health', { cookies: '' })).status).toBe(200)
-    expect(proxy(request('/api/openapi.json', { cookies: '' })).status).toBe(200)
+    expect(proxy(request('/api/openapi.json', { cookies: '' })).status).toBe(401)
+    expect(proxy(request('/api/api-docs', { cookies: '' })).status).toBe(401)
   })
 
   it('API 缺少 session cookie 返回 401', () => {

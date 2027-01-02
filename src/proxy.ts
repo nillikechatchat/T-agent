@@ -26,8 +26,6 @@ const PUBLIC_PATHS = [
   '/api/public/plans',
   '/api/matrix/incoming',
   '/api/health',
-  '/api/api-docs',
-  '/api/openapi.json',
 ]
 
 const SESSION_COOKIE = 't-agent-session'

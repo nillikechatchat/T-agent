@@ -561,6 +561,11 @@ function McpTab() {
   const handleViewTools = async (s: McpServer) => {
     setToolsServerName(s.name)
     setToolsDialogOpen(true)
+    if (!isAdmin) {
+      setTools([])
+      setToolsLoading(false)
+      return
+    }
     setToolsLoading(true)
     setTools([])
     try {
@@ -643,15 +648,17 @@ function McpTab() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-1">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 w-7 p-0"
-                          onClick={() => handleViewTools(s)}
-                          title="查看工具"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </Button>
+                                        {isAdmin && (
+                                          <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            className="h-7 w-7 p-0"
+                                            onClick={() => handleViewTools(s)}
+                                            title="查看工具"
+                                          >
+                                            <Eye className="h-3.5 w-3.5" />
+                                          </Button>
+                                        )}
                         {isAdmin && (isConnected ? (
                           <Button
                             size="sm"

@@ -1316,6 +1316,7 @@ function passwordStrength(pw: string): { ok: boolean; msg: string } {
 }
 
 function AccountSecuritySection() {
+  const role = useCurrentUser()?.role ?? null
   // ===== 用户信息 =====
   const [me, setMe] = useState<MeUser | null>(null)
   const [meLoading, setMeLoading] = useState(true)
@@ -2305,15 +2306,17 @@ function AccountSecuritySection() {
           <code className="mx-1 rounded bg-muted px-1 py-0.5 text-[10px]">Authorization: Bearer &lt;token&gt;</code>
           即可调用平台 API。令牌只保存摘要，明文仅创建时显示一次；写操作需「读写」权限。
         </p>
-        <a
-          href="/api/api-docs"
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
-        >
-          查看 API 文档与接入示例
-          <ExternalLink className="h-3 w-3" />
-        </a>
+        {role === 'admin' && (
+          <a
+            href="/api/api-docs"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+          >
+            查看 API 文档与接入示例
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        )}
 
         {createdToken && (
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 space-y-2">
