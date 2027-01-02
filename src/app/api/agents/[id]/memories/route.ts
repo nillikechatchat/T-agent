@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/session-guard'
 import { requireAgentAccess } from '@/lib/agent-access'
 import { db } from '@/lib/db'
 import { readJsonBody } from '@/lib/json-body'
+import { parseBoundedInt } from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,9 +17,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!await requireAgentAccess(id, session)) return NextResponse.json({ error: '未找到' }, { status: 404 })
   const url = new URL(req.url)
   const type = url.searchParams.get('type') as MemoryType | null
-  const limit = parseInt(url.searchParams.get('limit') || '50')
-  const offset = parseInt(url.searchParams.get('offset') || '0')
-  const query = url.searchParams.get('q')
+  const limit = parseBoundedInt(url.searchParams.get('limit'), 50, 1, 200)
+  const offset = parseBoundedInt(url.searchParams.get('offset'), 0, 0, 100_000)
+  const query = (url.searchParams.get('q') || '').trim().slice(0, 500)
 
   if (query) {
     const items = await localRuntime.memory.retrieve(id, query, { limit })
