@@ -1,10 +1,16 @@
 import { NextResponse } from 'next/server'
 import { openapiSpec } from '@/lib/openapi'
+import { requireSession } from '@/lib/session-guard'
 
 export const dynamic = 'force-dynamic'
 
-// GET /api/api-docs — Swagger UI 可视化 API 文档
-export async function GET() {
+// GET /api/api-docs — Swagger UI 可视化 API 文档（仅管理员可读）
+export async function GET(req: Request) {
+  const session = await requireSession(req as never)
+  if (!session.ok) return session.response
+  if (session.role !== 'admin') {
+    return NextResponse.json({ error: '仅管理员可查看 API 文档' }, { status: 403 })
+  }
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
