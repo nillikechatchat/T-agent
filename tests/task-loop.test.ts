@@ -79,7 +79,7 @@ describe('task loop runtime', () => {
     expect(db.taskLoop.update).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         status: 'failed',
-        result: expect.stringContaining('invalid api key'),
+        result: expect.stringContaining('模型服务商鉴权失败'),
       }),
     }))
   })

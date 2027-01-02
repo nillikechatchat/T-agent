@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { createNamedLogger } from '@/lib/logger'
 import { classifyLlmError } from '@/lib/llm-retry'
+import { safeStreamError } from '@/lib/stream-error'
 import { checkUsageQuotaForUser } from '@/lib/usage-quota'
 
 const logger = createNamedLogger('task-loop')
@@ -211,12 +212,13 @@ async function executeLoop(id: string, runtime: LoopRuntime): Promise<void> {
       category: info.category,
       recoverable,
     })
+    const safeMessage = safeStreamError(err).message
     await db.taskLoop.update({
       where: { id },
       data: {
         status,
         currentTurn,
-        result: `${finalResult}\n\n${recoverable ? '[循环已暂停，可恢复]' : '[循环执行失败]'} ${err.message}`.slice(-30_000),
+        result: `${finalResult}\n\n${recoverable ? '[循环已暂停，可恢复]' : '[循环执行失败]'} ${safeMessage}`.slice(-30_000),
         completedAt: recoverable ? null : new Date(),
       },
     }).catch(() => {})

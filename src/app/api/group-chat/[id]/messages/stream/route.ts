@@ -9,6 +9,7 @@ import { createNamedLogger } from '@/lib/logger'
 import { createTraceContext, injectTraceHeaders, withTraceContext } from '@/lib/trace-context'
 import { enforceUsageQuota } from '@/lib/quota-response'
 import { readJsonBody } from '@/lib/json-body'
+import { safeStreamError } from '@/lib/stream-error'
 import {
   CONTEXT_WINDOW,
   MAX_MENTION_CHAIN,
@@ -182,9 +183,9 @@ ${groupSystemPromptExtra}`
       }
     } else if (chunk.type === 'error') {
       failed = true
-      fullReply = `⚠️ ${agent.name} 调用失败：${chunk.error}`
-      send({ type: 'token', content: fullReply, agentId: agent.id })
       logger.error('智能体流式调用失败', { agentId: agent.id, error: chunk.error })
+      fullReply = `⚠️ ${agent.name} 调用失败：${safeStreamError(chunk.error || '模型调用失败').message}`
+      send({ type: 'token', content: fullReply, agentId: agent.id })
       break
     }
   }
