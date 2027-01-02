@@ -120,9 +120,11 @@ export async function POST(req: NextRequest) {
       )
     }
     const uniqueAgentIds = Array.from(new Set(agentIds.filter((x: unknown): x is string => typeof x === 'string' && x.length > 0)))
-    if (uniqueAgentIds.length < 2) {
+    if (uniqueAgentIds.length < 2 || uniqueAgentIds.length > 20 ||
+      (typeof title === 'string' && title.length > 200) ||
+      (typeof description === 'string' && description.length > 1000)) {
       return NextResponse.json(
-        { error: '群聊至少需要 2 个不重复的智能体' },
+        { error: '群聊参数不合法' },
         { status: 400 }
       )
     }
