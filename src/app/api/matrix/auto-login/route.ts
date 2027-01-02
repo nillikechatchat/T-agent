@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { callBridge } from '@/lib/matrix-proxy'
+import { matrixErrorResponse } from '@/lib/matrix-error'
 
 export const dynamic = 'force-dynamic'
 
@@ -53,10 +54,7 @@ export async function POST(req: NextRequest) {
       message: '自动登录成功',
     })
   } catch (e) {
-    const err = e as Error & { errcode?: string; status?: number }
-    return NextResponse.json(
-      { error: err.message || '自动登录失败', errcode: err.errcode },
-      { status: err.status || 401 }
-    )
+    return matrixErrorResponse(e, '自动登录失败', 401)
   }
 }
+

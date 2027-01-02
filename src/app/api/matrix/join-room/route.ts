@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { callBridge } from '@/lib/matrix-proxy'
+import { matrixErrorResponse } from '@/lib/matrix-error'
 import { readJsonBody } from '@/lib/json-body'
 import { validateMatrixJoinRoomInput } from '@/lib/matrix-room-input'
 
@@ -26,10 +27,7 @@ export async function POST(req: NextRequest) {
     )
     return NextResponse.json(result)
   } catch (e) {
-    const err = e as Error & { errcode?: string; status?: number }
-    return NextResponse.json(
-      { error: err.message || '加入房间失败', errcode: err.errcode },
-      { status: err.status || 500 }
-    )
+    return matrixErrorResponse(e, '加入房间失败')
   }
 }
+

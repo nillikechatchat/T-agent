@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { callBridge } from '@/lib/matrix-proxy'
+import { matrixErrorResponse } from '@/lib/matrix-error'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,10 +26,7 @@ export async function GET(req: NextRequest) {
     }>('/api/matrix/rooms', { method: 'GET' })
     return NextResponse.json(result)
   } catch (e) {
-    const err = e as Error & { errcode?: string; status?: number }
-    return NextResponse.json(
-      { error: err.message || '获取房间列表失败', errcode: err.errcode },
-      { status: err.status || 500 }
-    )
+    return matrixErrorResponse(e, '获取房间列表失败')
   }
 }
+
