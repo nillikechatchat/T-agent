@@ -5,12 +5,14 @@ import { NextRequest } from 'next/server'
 const mocks = vi.hoisted(() => ({
   verifyWechatSignature: vi.fn(),
   applyWechatPayment: vi.fn(),
+  userFindUnique: vi.fn(),
 }))
 
 vi.mock('@/lib/payments', () => ({
   verifyWechatSignature: mocks.verifyWechatSignature,
   applyWechatPayment: mocks.applyWechatPayment,
 }))
+vi.mock('@/lib/db', () => ({ db: { user: { findUnique: mocks.userFindUnique } } }))
 
 import { POST } from '@/app/api/payments/wechat/notify/route'
 
@@ -35,6 +37,7 @@ describe('wechat notify route', () => {
     vi.clearAllMocks()
     process.env.WECHAT_PAY_API_V3_KEY = API_V3_KEY
     mocks.verifyWechatSignature.mockReturnValue(true)
+    mocks.userFindUnique.mockResolvedValue({ id: 'u1' })
     mocks.applyWechatPayment.mockResolvedValue({ planId: 'pro', applied: true })
   })
 

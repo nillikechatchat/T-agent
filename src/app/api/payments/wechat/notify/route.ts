@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { applyWechatPayment, verifyWechatSignature } from '@/lib/payments'
 import { createNamedLogger } from '@/lib/logger'
 import { readWebhookBody } from '@/lib/webhook-body'
+import { normalizeBillingUserId, userExists } from '@/lib/billing-user'
 
 export const dynamic = 'force-dynamic'
 
@@ -89,9 +90,14 @@ export async function POST(req: NextRequest) {
   } catch {
     context = {}
   }
+  const userId = normalizeBillingUserId(context.userId)
   const tradeNo = resource.transaction_id || resource.out_trade_no
-  if (!context.userId || !context.planId || !tradeNo) {
+  if (!userId || typeof context.planId !== 'string' || !context.planId || !tradeNo) {
     return NextResponse.json({ code: 'FAIL', message: '缺少订单信息' }, { status: 400 })
+  }
+  if (!await userExists(userId)) {
+    logger.warn('微信支付回调对应用户不存在', { userId, tradeNo })
+    return NextResponse.json({ code: 'SUCCESS', message: '成功' })
   }
   if (context.months !== undefined && (!Number.isInteger(context.months) || context.months < 1 || context.months > 36)) {
     return NextResponse.json({ code: 'FAIL', message: '购买月数异常' }, { status: 400 })
@@ -103,7 +109,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await applyWechatPayment({
-      userId: context.userId,
+      userId,
       planId: context.planId,
       tradeNo,
       outTradeNo: resource.out_trade_no,
@@ -111,7 +117,7 @@ export async function POST(req: NextRequest) {
       months: Number(context.months ?? 1),
       amount: paidAmount,
     })
-    logger.info('微信支付订单已处理', { userId: context.userId, planId: context.planId, tradeNo, applied: result.applied })
+    logger.info('微信支付订单已处理', { userId, planId: context.planId, tradeNo, applied: result.applied })
     return NextResponse.json({ code: 'SUCCESS', message: '成功' })
   } catch (error) {
     logger.error('微信支付回调处理失败', {

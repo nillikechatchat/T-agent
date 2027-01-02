@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   applyPromoUsage: vi.fn(),
   recordFunnelEvent: vi.fn(),
   loggerError: vi.fn(),
+  userFindUnique: vi.fn(),
 }))
 
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
@@ -25,6 +26,7 @@ vi.mock('@/lib/logger', () => ({
   logger: { error: mocks.loggerError },
   createNamedLogger: () => ({ error: mocks.loggerError, warn: vi.fn(), info: vi.fn() }),
 }))
+vi.mock('@/lib/db', () => ({ db: { user: { findUnique: mocks.userFindUnique } } }))
 vi.mock('@/lib/payments', () => ({
   getStripeClient: mocks.getStripeClient,
   isPaymentsEnabled: mocks.isPaymentsEnabled,
@@ -46,6 +48,7 @@ function postRequest(url: string, headers: Record<string, string> = {}) {
 describe('Stripe checkout', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.userFindUnique.mockResolvedValue({ id: 'u1' })
     mocks.requireSession.mockResolvedValue({ ok: true, userId: 'u1', role: 'user' })
     mocks.isPaymentsEnabled.mockReturnValue(true)
     mocks.readJsonBody.mockResolvedValue({ ok: true, body: { planId: 'pro' } })

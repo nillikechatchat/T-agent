@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server'
 import { applyAlipayPayment, isAlipayEnabled, verifyAlipaySign } from '@/lib/payments'
 import { createNamedLogger } from '@/lib/logger'
 import { readWebhookBody, MAX_WEBHOOK_BODY_BYTES } from '@/lib/webhook-body'
+import { normalizeBillingUserId, userExists } from '@/lib/billing-user'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,12 +44,16 @@ export async function POST(req: NextRequest) {
   } catch {
     context = {}
   }
-  const userId = context.userId
+  const userId = normalizeBillingUserId(context.userId)
   const planId = context.planId
   const tradeNo = params.trade_no || params.out_trade_no
   if (!userId || !planId || !tradeNo) {
     logger.warn('支付宝通知缺少用户或套餐信息', { outTradeNo: params.out_trade_no })
     return new Response('fail', { status: 400 })
+  }
+  if (!await userExists(userId)) {
+    logger.warn('支付宝通知对应用户不存在', { userId, outTradeNo: params.out_trade_no })
+    return new Response('success')
   }
   if (context.months !== undefined && (!Number.isInteger(context.months) || context.months < 1 || context.months > 36)) {
     logger.warn('支付宝通知购买月数异常', { outTradeNo: params.out_trade_no, months: context.months })

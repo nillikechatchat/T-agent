@@ -14,6 +14,7 @@ import { recordFunnelEvent } from '@/lib/funnel-events'
 import { getBillingPlans } from '@/lib/billing'
 import { createNamedLogger } from '@/lib/logger'
 import { readWebhookBody } from '@/lib/webhook-body'
+import { normalizeBillingUserId, userExists } from '@/lib/billing-user'
 
 export const dynamic = 'force-dynamic'
 
@@ -120,9 +121,13 @@ export async function POST(req: NextRequest) {
           amount_total?: number | null
           metadata?: Record<string, string> | null
         }
-        const userId = session.metadata?.userId || session.client_reference_id || ''
+        const userId = normalizeBillingUserId(session.metadata?.userId || session.client_reference_id) || ''
         const planId = session.metadata?.planId
         if (userId) {
+            if (!await userExists(userId)) {
+              logger.warn('跳过不存在用户的 Stripe checkout 事件', { userId })
+              break
+            }
             // Stripe 会重放 Webhook 或乱序投递：若该订阅已在 Stripe 端取消/失效，不能用旧 checkout 事件重新激活套餐
             const subscriptionId = session.subscription || ''
             const currentSubscription = subscriptionId ? await getSubscription(userId) : null
@@ -183,11 +188,15 @@ export async function POST(req: NextRequest) {
           canceled_at?: number | null
           items?: { data?: Array<{ price?: { id?: string }; current_period_end?: number }> }
         }
-        const userId = sub.metadata?.userId || ''
+        const userId = normalizeBillingUserId(sub.metadata?.userId) || ''
         const planId = sub.metadata?.planId
         const priceId = sub.items?.data?.[0]?.price?.id
         const status = event.type === 'customer.subscription.deleted' ? 'canceled' : (sub.status || 'canceled')
         if (userId) {
+          if (!await userExists(userId)) {
+            logger.warn('跳过不存在用户的 Stripe 订阅事件', { userId, eventType: event.type, subscriptionId: sub.id })
+            break
+          }
           await applySubscriptionStatus({
             userId,
             planId,
@@ -216,7 +225,7 @@ export async function POST(req: NextRequest) {
           subscription: owner.subscriptionId,
           userId: owner.userId || undefined,
         })
-        if (!owner.userId) break
+        if (!owner.userId || !await userExists(owner.userId)) break
         await recordStripePaymentFailure({
           userId: owner.userId,
           subscriptionId: owner.subscriptionId,
@@ -231,7 +240,7 @@ export async function POST(req: NextRequest) {
       case 'invoice.paid': {
         const invoice = event.data.object as StripeInvoiceLike
         const owner = await resolveInvoiceOwner(invoice)
-        if (owner.userId) {
+        if (owner.userId && await userExists(owner.userId)) {
           await clearBillingAlerts(owner.userId, owner.subscriptionId)
         }
         break
