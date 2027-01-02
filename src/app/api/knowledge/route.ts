@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
+import { parseBoundedInt } from '@/lib/query-filter-input'
 import { readJsonBody } from '@/lib/json-body'
 import { listKnowledge, createKnowledge } from '@/lib/knowledge'
 import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
@@ -22,8 +23,8 @@ export async function GET(req: NextRequest) {
     const category = searchParams.get('category') || undefined
     const search = searchParams.get('search') || undefined
     const status = searchParams.get('status') || undefined
-    const page = parseInt(searchParams.get('page') || '1', 10) || 1
-    const pageSize = parseInt(searchParams.get('pageSize') || '20', 10) || 20
+    const page = parseBoundedInt(searchParams.get('page'), 1, 1, 10_000)
+    const pageSize = parseBoundedInt(searchParams.get('pageSize'), 20, 1, 100)
 
     // admin 可见所有，普通用户只能看自己的 + 系统默认的（createdBy 为空字符串）
     const createdByFilter = session.role === 'admin'

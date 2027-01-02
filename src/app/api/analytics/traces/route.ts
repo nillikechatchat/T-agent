@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { getTraceAnalytics, getTraceDetail, ALLOWED_TRACE_FILTERS, validateTraceFilters } from '@/lib/observability-service'
+import { parseBoundedInt } from '@/lib/query-filter-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,8 +22,8 @@ export async function GET(req: NextRequest) {
     status: searchParams.get('status') as 'running' | 'completed' | 'failed' | 'cancelled' | 'timed_out' | undefined,
     startTime: searchParams.get('startTime') ? Number(searchParams.get('startTime')) : undefined,
     endTime: searchParams.get('endTime') ? Number(searchParams.get('endTime')) : undefined,
-    page: Number(searchParams.get('page')) || 1,
-    pageSize: Number(searchParams.get('pageSize')) || 20,
+    page: parseBoundedInt(searchParams.get('page'), 1, 1, 10_000),
+    pageSize: parseBoundedInt(searchParams.get('pageSize'), 20, 1, 100),
   }
 
   if (mode === 'detail') {
