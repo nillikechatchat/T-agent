@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
 import { logger } from '@/lib/logger'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_WORKFLOW_RUNS_BODY_BYTES = 32 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -95,9 +98,15 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: '只有管理员可以删除工作流执行记录' }, { status: 403 })
     }
 
-    const body = await req.json().catch(() => null) as { ids?: unknown } | null
-    const { ids } = body as { ids?: string[]; all?: boolean }
-    if (Array.isArray(ids) && ids.length > 0 && ids.length <= 100 && ids.every((id) => typeof id === 'string')) {
+    const parsed = await readJsonBody<{ ids?: unknown }>(req, MAX_WORKFLOW_RUNS_BODY_BYTES)
+    if (!parsed.ok) return parsed.response
+    const { ids } = parsed.body
+    if (
+      Array.isArray(ids) &&
+      ids.length > 0 &&
+      ids.length <= 100 &&
+      ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)
+    ) {
       const result = await db.workflowRun.deleteMany({ where: { id: { in: ids } } })
       return NextResponse.json({ deleted: result.count })
     }

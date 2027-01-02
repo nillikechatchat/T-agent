@@ -4,6 +4,9 @@ import { canAccessTaskLoop, enqueueTaskLoopMessage, startTaskLoop } from '@/lib/
 import { db } from '@/lib/db'
 import { enforceUsageQuota } from '@/lib/quota-response'
 import { logger } from '@/lib/logger'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_FOLLOW_UP_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -16,8 +19,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!await canAccessTaskLoop(loop, session)) {
     return NextResponse.json({ error: '无权操作该任务循环' }, { status: 403 })
   }
-  const body = await req.json().catch(() => null)
-  const message = typeof body?.message === 'string' ? body.message.trim() : ''
+  const parsed = await readJsonBody<{ message?: unknown }>(req, MAX_FOLLOW_UP_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const message = typeof parsed.body.message === 'string' ? parsed.body.message.trim() : ''
   if (!message || message.length > 20_000) {
     return NextResponse.json({ error: 'message 长度需为 1–20000 字符' }, { status: 400 })
   }

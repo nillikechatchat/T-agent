@@ -6,6 +6,9 @@ import { requireAgentAccess } from '@/lib/agent-access'
 import { enforceUsageQuota } from '@/lib/quota-response'
 import { rateLimit } from '@/lib/rate-limit'
 import { logger } from '@/lib/logger'
+import { readJsonBody } from '@/lib/json-body'
+
+const MAX_TASK_LOOP_BODY_BYTES = 64 * 1024
 
 export const dynamic = 'force-dynamic'
 
@@ -35,12 +38,20 @@ export async function POST(req: NextRequest) {
   const limited = await rateLimit(`task-loop-create:${session.userId}`, { max: 10, windowMs: 60_000 })
   if (limited) return limited
 
-  const body = await req.json().catch(() => null)
-  const agentId = typeof body?.agentId === 'string' ? body.agentId.trim() : ''
-  const conversationId = typeof body?.conversationId === 'string' ? body.conversationId : ''
-  const initialInput = typeof body?.initialInput === 'string'
+  const parsed = await readJsonBody<{
+    agentId?: unknown
+    conversationId?: unknown
+    initialInput?: unknown
+    message?: unknown
+    maxTurns?: unknown
+  }>(req, MAX_TASK_LOOP_BODY_BYTES)
+  if (!parsed.ok) return parsed.response
+  const body = parsed.body
+  const agentId = typeof body.agentId === 'string' ? body.agentId.trim() : ''
+  const conversationId = typeof body.conversationId === 'string' ? body.conversationId : ''
+  const initialInput = typeof body.initialInput === 'string'
     ? body.initialInput.trim()
-    : typeof body?.message === 'string' ? body.message.trim() : ''
+    : typeof body.message === 'string' ? body.message.trim() : ''
   if (agentId.length > 200 || conversationId.length > 200 || !agentId || !initialInput || initialInput.length > 20_000) {
     return NextResponse.json({ error: 'agentId 和 initialInput 必填且长度受限' }, { status: 400 })
   }
@@ -57,7 +68,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const maxTurns = Number(body?.maxTurns)
+  const maxTurns = Number(body.maxTurns)
   if (maxTurns !== undefined && !Number.isFinite(maxTurns)) {
     return NextResponse.json({ error: 'maxTurns 必须是数字' }, { status: 400 })
   }
