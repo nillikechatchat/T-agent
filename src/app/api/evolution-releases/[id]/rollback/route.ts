@@ -4,6 +4,7 @@ import { requireAgentAccess } from '@/lib/agent-access'
 import { rollbackEvolutionRelease } from '@/lib/evolution/release-controller'
 import { requireSession } from '@/lib/session-guard'
 import { readJsonBody } from '@/lib/json-body'
+import { MAX_EVOLUTION_NOTE_LENGTH, parseEvolutionNote } from '@/lib/evolution-note-input'
 
 const MAX_BODY_BYTES = 64 * 1024
 
@@ -34,7 +35,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     version = previous?.version ?? -1
   }
   if (!Number.isInteger(version) || version < 0) return NextResponse.json({ error: '回滚版本无效' }, { status: 400 })
-  const restored = await rollbackEvolutionRelease(release.agentId, version, typeof body.note === 'string' ? body.note : '管理员回滚', session.userId)
+  const note = parseEvolutionNote(body.note, '管理员回滚')
+  if (note === null) return NextResponse.json({ error: `note 必须是字符串且不超过 ${MAX_EVOLUTION_NOTE_LENGTH} 字符` }, { status: 400 })
+  const restored = await rollbackEvolutionRelease(release.agentId, version, note, session.userId)
   if (!restored) return NextResponse.json({ error: '目标版本不存在' }, { status: 404 })
   return NextResponse.json({ restored: true, version })
 }
