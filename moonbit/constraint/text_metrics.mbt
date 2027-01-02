@@ -49,7 +49,7 @@ pub fn checkCommandSafety(command : String) -> String {
     compact.contains(".env") {
     return "检测到危险命令模式"
   }
-  if compact.contains("chmod 777 /") {
+  if hasWord(compact, "chmod") && compact.contains("777") && compact.contains("/") {
     return "检测到危险命令模式"
   }
   if compact.contains("ssh ") || compact.contains("scp ") {

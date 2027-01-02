@@ -239,7 +239,8 @@ fn hasDownloadPipe(text : String, command : String) -> Bool {
         if currentSegment.contains(command) {
           let normalizedAfterPipe = normalizeWhitespace(afterPipe)
           if normalizedAfterPipe.has_prefix("sh") ||
-            normalizedAfterPipe.has_prefix("bash") {
+            normalizedAfterPipe.has_prefix("bash") ||
+            normalizedAfterPipe.has_prefix("zsh") {
             found = true
             active = false
           } else {
