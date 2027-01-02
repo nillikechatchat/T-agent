@@ -76,7 +76,7 @@ export function CodeBlockToolbar({ code, language, agentId }: CodeBlockToolbarPr
   }
 
   return (
-    <div className="flex items-center gap-1 px-2 py-1 bg-muted/50 border-b border-border/50 rounded-t-lg">
+    <div className="flex items-center gap-1 bg-muted/50 px-2 py-1">
       <span className="text-[10px] text-muted-foreground font-mono mr-auto">{language}</span>
       <button
         type="button"

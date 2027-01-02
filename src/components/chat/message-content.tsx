@@ -49,7 +49,7 @@ SyntaxHighlighter.registerLanguage('shell', bash)
 import { cn } from '@/lib/utils'
 import { CodeBlockToolbar } from './code-block-toolbar'
 import { MermaidBlock } from './mermaid-block'
-import { CsvTableBlock, HtmlPreviewBlock } from './structured-block'
+import { CsvTableBlock, HtmlPreviewBlock, JsonPreviewBlock, DiffPreviewBlock } from './structured-block'
 import { isSafeImageSrc, isSafeLinkHref } from '@/lib/render-safety'
 import {
   Bot,
@@ -268,14 +268,33 @@ type ChartDataItem = { label: string; value: number }
 function parseChartData(code: string): { type: string; title?: string; data: ChartDataItem[] } | null {
   try {
     const parsed = JSON.parse(code)
-    if (parsed && typeof parsed === 'object' && parsed.type && Array.isArray(parsed.data)) {
-      return parsed
+    if (parsed && typeof parsed === 'object') {
+      const candidate = parsed as { type?: unknown; title?: unknown; data?: unknown }
+      if (
+        typeof candidate.type === 'string' &&
+        Array.isArray(candidate.data) &&
+        candidate.data.length <= 100 &&
+        candidate.data.every((item) =>
+          item &&
+          typeof item === 'object' &&
+          typeof (item as ChartDataItem).label === 'string' &&
+          typeof (item as ChartDataItem).value === 'number' &&
+          Number.isFinite((item as ChartDataItem).value),
+        )
+      ) {
+        return {
+          type: candidate.type,
+          title: typeof candidate.title === 'string' ? candidate.title : undefined,
+          data: candidate.data as ChartDataItem[],
+        }
+      }
     }
   } catch {}
   return null
 }
 
 function BarChartView({ title, data }: { title?: string; data: ChartDataItem[] }) {
+  if (data.length === 0) return null
   const maxVal = Math.max(...data.map(d => d.value), 1)
   return (
     <div className="my-2 rounded-lg border border-border bg-background/50 p-3">
@@ -299,6 +318,7 @@ function BarChartView({ title, data }: { title?: string; data: ChartDataItem[] }
 }
 
 function PieChartView({ title, data }: { title?: string; data: ChartDataItem[] }) {
+  if (data.length === 0) return null
   const total = data.reduce((s, d) => s + d.value, 0) || 1
   const colors = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899']
   const segments = data.reduce<Array<{ pct: number; dashArray: string; dashOffset: number }>>((acc, d) => {
@@ -345,6 +365,8 @@ function PieChartView({ title, data }: { title?: string; data: ChartDataItem[] }
 }
 
 function LineChartView({ title, data }: { title?: string; data: ChartDataItem[] }) {
+  if (data.length === 0) return null
+  if (data.length === 1) return <BarChartView title={title} data={data} />
   const maxVal = Math.max(...data.map(d => d.value), 1)
   const points = data.map((d, i) =>
     `${(i / (data.length - 1)) * 100},${100 - (d.value / maxVal) * 90}`
@@ -514,6 +536,17 @@ export function MessageContent({
                   if (lang === 'csv' || lang === 'tsv') {
                     const table = <CsvTableBlock code={codeStr} language={lang} agentId={agentId} />
                     if (table) return table
+                  }
+
+                  // JSON 结构视图
+                  if (lang === 'json') {
+                    return <JsonPreviewBlock code={codeStr} language={lang} agentId={agentId} />
+                  }
+
+                  // Unified diff 差异视图
+                  if (lang === 'diff' || lang === 'patch') {
+                    const diff = <DiffPreviewBlock code={codeStr} language={lang} agentId={agentId} />
+                    if (diff) return diff
                   }
 
                   // HTML 安全预览

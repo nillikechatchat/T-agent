@@ -9,7 +9,7 @@
 export function toCopyableText(content: string, maxLength = 100_000): string {
   if (!content) return ''
   const normalized = content
-    .replace(/```(?:a2ui|chart|mermaid)\s*\n([\s\S]*?)```/g, (_match, body: string) => body.trim())
+    .replace(/```(?:a2ui|chart|mermaid|csv|tsv|json|diff|patch)\s*\n([\s\S]*?)```/g, (_match, body: string) => body.trim())
     .replace(/\n{3,}/g, '\n\n')
     .trim()
   return normalized.length > maxLength ? `${normalized.slice(0, maxLength)}\n…` : normalized
@@ -17,5 +17,5 @@ export function toCopyableText(content: string, maxLength = 100_000): string {
 
 /** 复制内容是否包含可渲染的富媒体块，用于给用户提示。 */
 export function hasRichBlocks(content: string): boolean {
-  return /```(?:a2ui|chart|mermaid|html|svg)\b/.test(content)
+  return /```(?:a2ui|chart|mermaid|html|svg|csv|tsv|json|diff|patch)\b/.test(content)
 }

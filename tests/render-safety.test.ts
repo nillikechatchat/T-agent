@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isSafeImageSrc, isSafeLinkHref, stripDangerousHtml } from '@/lib/render-safety'
 import { toCopyableText, hasRichBlocks } from '@/lib/chat-copy-text'
-import { parseCsv } from '@/components/chat/structured-block'
+import { parseCsv, parseBoundedDiff, parseBoundedJson } from '@/components/chat/structured-block'
 
 describe('render safety', () => {
   it('allows safe link protocols only', () => {
@@ -70,5 +70,22 @@ describe('csv table parsing', () => {
       ['a', 'b'],
       ['x"y', 'z'],
     ])
+  })
+})
+
+describe('structured message previews', () => {
+  it('builds bounded json trees with truncation markers', () => {
+    const node = parseBoundedJson('{"a":[1,2],"nested":{"x":true}}')
+    expect(node?.kind).toBe('object')
+    expect(node?.entries?.map((entry) => entry.key)).toEqual(['a', 'nested'])
+    expect(parseBoundedJson('{bad json')).toBeNull()
+    expect(parseBoundedJson('{"a":1}', 0)).toEqual({ kind: 'primitive', primitive: '…', truncated: true })
+  })
+
+  it('parses unified diff lines with markers', () => {
+    const lines = parseBoundedDiff('--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n same')
+    expect(lines?.map((line) => line.type)).toEqual(['hunk', 'hunk', 'hunk', 'remove', 'add', 'context'])
+    expect(lines?.[3].text).toBe('old')
+    expect(parseBoundedDiff('plain text')).toBeNull()
   })
 })
