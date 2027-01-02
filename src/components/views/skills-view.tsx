@@ -446,6 +446,8 @@ function CatalogPanel({ onInstalled }: { onInstalled: () => void }) {
 // ----------------------------------------------------
 
 export function SkillsView() {
+  const role = useCurrentUserRole()
+  const isAdmin = role === 'admin'
   const [tab, setTab] = useState('dashboard')
 
   const [skills, setSkills] = useState<SkillData[]>([])
@@ -487,6 +489,7 @@ export function SkillsView() {
   useEffect(() => { loadSkills() }, [loadSkills])
 
   const loadAgentCounts = useCallback(async (skillList: SkillData[]) => {
+    if (!isAdmin) return
     const counts: Record<string, number> = {}
     await Promise.all(skillList.map(async (s) => {
       try {
@@ -495,11 +498,11 @@ export function SkillsView() {
       } catch { counts[s.id] = 0 }
     }))
     setAgentCounts(counts)
-  }, [])
+  }, [isAdmin])
 
   useEffect(() => {
-    if (skills.length > 0) loadAgentCounts(skills)
-  }, [skills, loadAgentCounts])
+    if (isAdmin && skills.length > 0) loadAgentCounts(skills)
+  }, [skills, loadAgentCounts, isAdmin])
 
   const handleCreate = () => {
     setEditingSkill(null)
