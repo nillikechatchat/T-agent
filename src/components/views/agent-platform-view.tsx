@@ -123,6 +123,12 @@ function SkillsTab() {
   const [form, setForm] = useState({ name: '', description: '', content: '', category: '', tags: '' })
 
   const load = useCallback(async () => {
+    if (!isAdmin) {
+      setLoading(false)
+      setSkills([])
+      setError(null)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
@@ -134,7 +140,7 @@ function SkillsTab() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [isAdmin])
 
   useEffect(() => {
     load()
@@ -950,6 +956,18 @@ function ToolGuardTab() {
     if (action === 'allow') return <Badge className="h-5 text-[10px] px-1.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-0">允许</Badge>
     if (action === 'confirm') return <Badge className="h-5 text-[10px] px-1.5 bg-amber-500/15 text-amber-600 dark:text-amber-400 border-0">需确认</Badge>
     return <Badge className="h-5 text-[10px] px-1.5 bg-rose-500/15 text-rose-600 dark:text-rose-400 border-0">拒绝</Badge>
+  }
+
+  if (!isAdmin) {
+    return (
+      <Card>
+        <CardContent className="flex flex-col items-center gap-2 py-12 text-center">
+          <Shield className="h-8 w-8 text-muted-foreground" />
+          <div className="text-sm font-medium">仅管理员可管理安全规则</div>
+          <div className="text-xs text-muted-foreground">ToolGuard 规则会影响全站工具调用权限，请使用管理员账号登录。</div>
+        </CardContent>
+      </Card>
+    )
   }
 
   return (
