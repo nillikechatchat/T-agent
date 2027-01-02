@@ -130,8 +130,10 @@ export function parseRemoteModelsPayload(payload: unknown): CustomProviderModelI
 
   const seen = new Set<string>()
   const result: CustomProviderModelItem[] = []
+  const MAX_REMOTE_MODELS = 1000
 
   for (const item of rawList) {
+    if (result.length >= MAX_REMOTE_MODELS) break
     if (typeof item === 'string') {
       const id = item.trim()
       if (!id || seen.has(id)) continue
@@ -256,7 +258,23 @@ export async function discoverRemoteModels(options: {
     })
     const latencyMs = Date.now() - start
     if (!response.ok) {
-      const errText = await response.text().catch(() => '')
+      // 上游错误体不可信：只取前 200 字符用于排障，且剥离控制字符，避免把
+      // 内部端点详情/超长 HTML 回显到客户端。
+      const rawError = await response.text().catch(() => '')
+      const errText = rawError
+        .slice(0, 200)
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .trim()
+      const bodyLength = Number(response.headers.get('content-length') || rawError.length)
+      if (Number.isFinite(bodyLength) && bodyLength > 1_000_000) {
+        return {
+          ok: false,
+          latencyMs,
+          models: [],
+          endpoint,
+          error: `远程服务商返回异常响应（HTTP ${response.status}）`,
+        }
+      }
       return {
         ok: false,
         latencyMs,
