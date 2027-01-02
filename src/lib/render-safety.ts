@@ -2,13 +2,43 @@
 
 const SAFE_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 const SAFE_IMAGE_PROTOCOLS = new Set(['http:', 'https:'])
+const SAFE_INTERNAL_LINK_PATHS = [
+  '/chat',
+  '/agents',
+  '/tasks',
+  '/workspace',
+  '/knowledge',
+  '/settings',
+  '/pricing',
+  '/welcome',
+  '/login',
+] as const
 
-/** 判断 Markdown 链接是否可安全渲染；相对路径与片段允许。 */
+function isSafeInternalLinkPath(trimmed: string): boolean {
+  if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) return false
+  if (trimmed.includes('\\') || /[\u0000-\u001F\u007F]/.test(trimmed)) return false
+  const pathname = trimmed.split(/[?#]/, 1)[0]
+  if (pathname === '/') return true
+  const decoded = (() => {
+    try {
+      return decodeURIComponent(pathname)
+    } catch {
+      return pathname
+    }
+  })()
+  const normalized = decoded.replace(/\/+$/, '')
+  if (normalized.includes('..') || /%2e%2e/i.test(pathname)) return false
+  if (SAFE_INTERNAL_LINK_PATHS.includes(normalized as (typeof SAFE_INTERNAL_LINK_PATHS)[number])) return true
+  return SAFE_INTERNAL_LINK_PATHS.some((prefix) => normalized.startsWith(`${prefix}/`))
+}
+
+/** 判断 Markdown 链接是否可安全渲染；片段与白名单站内路径允许。 */
 export function isSafeLinkHref(href: string | null | undefined): boolean {
   if (!href) return false
   const trimmed = href.trim()
   if (!trimmed) return false
-  if (trimmed.startsWith('#') || trimmed.startsWith('/')) return true
+  if (trimmed.startsWith('#')) return true
+  if (trimmed.startsWith('/')) return isSafeInternalLinkPath(trimmed)
   try {
     const url = new URL(trimmed, 'https://example.invalid')
     return SAFE_LINK_PROTOCOLS.has(url.protocol)
