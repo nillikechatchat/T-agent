@@ -1049,7 +1049,7 @@ export const openapiSpec = {
       post: {
         tags: ['MCP'],
         summary: '调用 MCP 工具',
-        description: '按用户限流（每分钟 20 次）。',
+        description: '仅限管理员；按用户限流（每分钟 20 次），args 最大 32KB。',
         security: [{ sessionAuth: [], csrfAuth: [] }, { bearerAuth: [] }],
         requestBody: {
           required: true,
@@ -1069,6 +1069,8 @@ export const openapiSpec = {
         },
         responses: {
           '200': { description: '调用结果 { result }' },
+          '400': { description: '参数不合法或超出大小限制' },
+          '403': { description: '需要管理员权限' },
           '429': { description: '请求过于频繁' },
         },
       },

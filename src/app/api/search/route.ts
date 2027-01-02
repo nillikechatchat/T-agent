@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { requireSession } from '@/lib/session-guard'
+import { rateLimit } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -8,11 +9,15 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: NextRequest) {
   const session = await requireSession(req)
   if (!session.ok) return session.response
-  const q = req.nextUrl.searchParams.get('q')?.trim() ?? ''
-  if (!q || q.length < 1) {
+  const limited = await rateLimit(`search:${session.userId}`, { max: 60, windowMs: 60_000 })
+  if (limited) return limited
+  const rawQuery = req.nextUrl.searchParams.get('q')?.trim() ?? ''
+  if (!rawQuery) {
     return NextResponse.json({ agents: [], tasks: [], papers: [], news: [], conversations: [] })
   }
-  const keyword = q.toLowerCase().slice(0, 100)
+  // 超长关键词没有搜索价值，沿用历史行为静默截断，避免前端命令面板报错。
+  const q = rawQuery.slice(0, 100)
+  const keyword = q.toLowerCase()
   const agentVisibility = session.role === 'admin'
     ? {}
     : { OR: [{ createdBy: session.userId }, { createdBy: '' }] }

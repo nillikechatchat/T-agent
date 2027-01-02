@@ -42,7 +42,8 @@ describe('高代价接口限流', () => {
 
   it('MCP 工具调用超过每分钟 20 次被限流', async () => {
     const userId = 'mcp-burst-user'
-    sessionGuard.requireSession.mockResolvedValue({ ok: true, userId, username: 'u', role: 'user' })
+    // 直调 MCP 仅限管理员，因此限流测试使用管理员身份验证阈值本身。
+    sessionGuard.requireSession.mockResolvedValue({ ok: true, userId, username: 'u', role: 'admin' })
     const body = { serverId: 's1', toolName: 'echo', args: {} }
 
     for (let i = 0; i < 20; i++) {

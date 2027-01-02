@@ -16,7 +16,10 @@ vi.mock('@/lib/a2a/server', () => ({
 }))
 vi.mock('@/lib/session-guard', () => ({ requireSession: mocks.requireSession }))
 vi.mock('@/lib/tool-guard', () => ({ getDefaultToolGuard: mocks.getDefaultToolGuard }))
-vi.mock('@/lib/logger', () => ({ logger: { error: mocks.loggerError } }))
+vi.mock('@/lib/logger', () => ({
+  logger: { error: mocks.loggerError },
+  createNamedLogger: () => ({ error: mocks.loggerError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
+}))
 
 import { POST as a2aPost } from '@/app/api/a2a/tasks/route'
 import { POST as guardPost } from '@/app/api/tool-guard/check/route'
