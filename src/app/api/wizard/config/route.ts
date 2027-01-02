@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { logger } from '@/lib/logger'
 import { requireSession } from '@/lib/session-guard'
 import { readJsonBody } from '@/lib/json-body'
+import { sanitizeWizardStateBody } from '@/lib/wizard-state-input'
 import {
   createInitialState,
   diagnosePainPoints,
@@ -35,7 +36,11 @@ export async function POST(req: NextRequest) {
 
     const parsed = await readJsonBody<Partial<WizardState>>(req)
     if (!parsed.ok) return parsed.response
-    const body = parsed.body
+    const sanitized = sanitizeWizardStateBody(parsed.body as Record<string, unknown>)
+    if (!sanitized.ok) {
+      return NextResponse.json({ error: sanitized.error }, { status: 400 })
+    }
+    const body = sanitized.value
 
     // 用初始状态兜底，再合并请求体
     const merged: WizardState = {
