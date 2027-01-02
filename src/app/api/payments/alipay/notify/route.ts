@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { applyAlipayPayment, isAlipayEnabled, verifyAlipaySign } from '@/lib/payments'
 import { createNamedLogger } from '@/lib/logger'
+import { readWebhookBody, MAX_WEBHOOK_BODY_BYTES } from '@/lib/webhook-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,7 +12,13 @@ export async function POST(req: NextRequest) {
   if (!isAlipayEnabled()) {
     return new Response('fail', { status: 503 })
   }
-  const form = await req.formData()
+  const declared = Number(req.headers.get('content-length') || 0)
+  if (Number.isFinite(declared) && declared > MAX_WEBHOOK_BODY_BYTES) {
+    return new Response('fail', { status: 413 })
+  }
+  const raw = await readWebhookBody(req)
+  if (!raw.ok) return new Response('fail', { status: 413 })
+  const form = new URLSearchParams(raw.payload)
   const params: Record<string, string> = {}
   for (const [key, value] of form.entries()) {
     if (typeof value === 'string') params[key] = value

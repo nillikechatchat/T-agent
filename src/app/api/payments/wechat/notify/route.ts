@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { applyWechatPayment, verifyWechatSignature } from '@/lib/payments'
 import { createNamedLogger } from '@/lib/logger'
+import { readWebhookBody } from '@/lib/webhook-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +18,9 @@ interface WechatNotifyResource {
 
 // POST /api/payments/wechat/notify — 微信支付回调（验签 + 幂等开通）
 export async function POST(req: NextRequest) {
-  const body = await req.text()
+  const raw = await readWebhookBody(req)
+  if (!raw.ok) return NextResponse.json({ code: 'FAIL', message: '请求体过大' }, { status: 413 })
+  const body = raw.payload
   const timestamp = req.headers.get('wechatpay-timestamp') || ''
   const nonce = req.headers.get('wechatpay-nonce') || ''
   const signature = req.headers.get('wechatpay-signature') || ''

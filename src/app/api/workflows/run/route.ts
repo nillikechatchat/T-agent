@@ -5,6 +5,7 @@ import { requireSession } from '@/lib/session-guard'
 import { rateLimit } from '@/lib/rate-limit'
 import { enforceUsageQuota } from '@/lib/quota-response'
 import { logger } from '@/lib/logger'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -73,10 +74,9 @@ export async function POST(req: NextRequest) {
     const quotaGate = await enforceUsageQuota(session)
     if (!quotaGate.ok) return quotaGate.response
 
-    const body = await req.json().catch(() => null) as Record<string, unknown> | null
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return NextResponse.json({ error: '请求体必须是 JSON 对象' }, { status: 400 })
-    }
+    const parsed = await readJsonBody<Record<string, unknown>>(req)
+    if (!parsed.ok) return parsed.response
+    const body = parsed.body
     const { nodes = [], edges = [], input = '', workflowName = '未命名工作流', workflowId } = body as {
       nodes: RunNode[]
       edges: RunEdge[]
@@ -93,6 +93,17 @@ export async function POST(req: NextRequest) {
     }
     if (typeof input !== 'string' || input.length > 20_000 || typeof workflowName !== 'string' || workflowName.length > 120) {
       return NextResponse.json({ error: '输入或工作流名称不合法' }, { status: 400 })
+    }
+    if (workflowId !== undefined && (typeof workflowId !== 'string' || workflowId.length > 128)) {
+      return NextResponse.json({ error: 'workflowId 不合法' }, { status: 400 })
+    }
+    if (!nodes.every((node) => node && typeof node === 'object' && typeof node.id === 'string' && node.id.length <= 128 &&
+        typeof node.agentId === 'string' && node.agentId.length <= 128 &&
+        typeof node.agentName === 'string' && node.agentName.length <= 128 &&
+        typeof node.agentType === 'string' && node.agentType.length <= 64) ||
+      !edges.every((edge) => edge && typeof edge === 'object' && typeof edge.from === 'string' &&
+        typeof edge.to === 'string' && edge.from.length <= 128 && edge.to.length <= 128)) {
+      return NextResponse.json({ error: '工作流节点与边字段不合法' }, { status: 400 })
     }
 
     if (workflowId) {

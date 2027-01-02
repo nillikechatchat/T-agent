@@ -13,6 +13,7 @@ import { applyPromoUsage } from '@/lib/promo-codes'
 import { recordFunnelEvent } from '@/lib/funnel-events'
 import { getBillingPlans } from '@/lib/billing'
 import { createNamedLogger } from '@/lib/logger'
+import { readWebhookBody } from '@/lib/webhook-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -96,7 +97,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: '缺少 Webhook 配置或签名' }, { status: 400 })
   }
 
-  const payload = await req.text()
+  const raw = await readWebhookBody(req)
+  if (!raw.ok) return raw.response
+  const payload = raw.payload
   let event
   try {
     event = stripe.webhooks.constructEvent(payload, signature, secret)
