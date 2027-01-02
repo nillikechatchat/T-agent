@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { checkUpdate } from '@/lib/updater'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,12 +15,10 @@ export async function GET(req: NextRequest) {
     const status = await checkUpdate()
     return NextResponse.json(status)
   } catch (e) {
+    logger.error('检查更新失败', { userId: session.userId, error: e instanceof Error ? e.message : String(e) })
     return NextResponse.json(
-      {
-        hasUpdate: false,
-        error: `检查更新失败：${(e as Error).message}`,
-      },
-      { status: 500 }
+      { hasUpdate: false, error: '检查更新失败，请稍后重试' },
+      { status: 500 },
     )
   }
 }

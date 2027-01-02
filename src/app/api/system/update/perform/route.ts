@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { requireSession } from '@/lib/session-guard'
 import { performUpdate, type UpdateProgress } from '@/lib/updater'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,21 +43,22 @@ export async function POST(req: NextRequest) {
           step: result.success ? 'done' : 'error',
           message: result.success
             ? `更新成功！新版本 ${result.newVersion}（commit ${result.newCommit}）`
-            : `更新失败：${result.error}`,
+            : '更新失败，请查看服务端日志或稍后重试',
           progress: result.success ? 100 : 0,
           done: true,
           success: result.success,
           newCommit: result.newCommit,
           newVersion: result.newVersion,
-          error: result.error,
+          error: result.success ? undefined : '更新失败，请查看服务端日志或稍后重试',
         })
       } catch (e) {
+        logger.error('系统更新执行异常', { userId: session.userId, error: e instanceof Error ? e.message : String(e) })
         send({
           step: 'error',
-          message: `更新异常：${(e as Error).message}`,
+          message: '更新异常，请查看服务端日志或稍后重试',
           progress: 0,
           done: true,
-          error: (e as Error).message,
+          error: '更新异常，请查看服务端日志或稍后重试',
         })
       } finally {
         controller.close()
