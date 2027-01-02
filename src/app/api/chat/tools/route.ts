@@ -5,6 +5,7 @@ import { requireSession } from '@/lib/session-guard'
 import { TIMEOUT } from '@/lib/constants'
 import { readJsonBody } from '@/lib/json-body'
 import { enforceUsageQuota } from '@/lib/quota-response'
+import { parseChatToolInput } from '@/lib/chat-tool-input'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -15,10 +16,11 @@ export async function POST(req: NextRequest) {
     const session = await requireSession(req)
     if (!session.ok) return session.response
 
-    const parsed = await readJsonBody<any>(req)
+    const parsed = await readJsonBody<unknown>(req)
     if (!parsed.ok) return parsed.response
-    const body = parsed.body
-    const { action, params } = body
+    const input = parseChatToolInput(parsed.body)
+    if (!input.ok) return NextResponse.json({ error: input.error }, { status: 400 })
+    const { action, command: cmd, text, agentId } = input.value
     const quotaGate = await enforceUsageQuota(session)
     if (!quotaGate.ok) return quotaGate.response
 
@@ -40,10 +42,6 @@ export async function POST(req: NextRequest) {
 
     // 执行快捷指令
     if (action === 'execute_command') {
-      const cmd = params?.command
-      const text = params?.text || ''
-      const agentId = params?.agentId
-
       const commandHandlers: Record<string, { systemPrompt: string; label: string }> = {
         summarize: { systemPrompt: '请总结以下对话内容的要点，用 Markdown 列表格式输出。', label: '总结' },
         translate: { systemPrompt: '请将以下文本翻译成英文，保持原意和专业术语。', label: '翻译' },
@@ -53,9 +51,9 @@ export async function POST(req: NextRequest) {
         brainstorm: { systemPrompt: '请围绕以下主题进行头脑风暴，给出至少 5 个创意方向。', label: '头脑风暴' },
       }
 
-      const handler = commandHandlers[cmd]
+      const handler = cmd ? commandHandlers[cmd] : undefined
       if (!handler) {
-        return NextResponse.json({ error: `未知指令: ${cmd}` }, { status: 400 })
+        return NextResponse.json({ error: '未知指令' }, { status: 400 })
       }
 
       // 对于搜索指令，先执行联网检索
@@ -71,8 +69,7 @@ export async function POST(req: NextRequest) {
         })
       }
 
-      // 做梦指令
-      if (cmd === 'dream' && agentId) {
+      if (cmd === 'dream' && agentId && session.role === 'admin') {
         return NextResponse.json({
           systemPrompt: '',
           label: '触发做梦',
