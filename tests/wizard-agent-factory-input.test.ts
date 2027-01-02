@@ -48,4 +48,18 @@ describe('wizard and agent factory input boundaries', () => {
     expect(res.status).toBe(400)
     expect(mocks.designAgent).not.toHaveBeenCalled()
   })
+
+  it('rejects oversized domain and scenario fields', async () => {
+    const domain = await postAgentFactory(request(JSON.stringify({
+      idea: '帮我搭建销售助手',
+      domain: 'x'.repeat(81),
+    })))
+    expect(domain.status).toBe(400)
+    const scenario = await postAgentFactory(request(JSON.stringify({
+      idea: '帮我搭建销售助手',
+      scenario: 'x'.repeat(121),
+    })))
+    expect(scenario.status).toBe(400)
+    expect(mocks.designAgent).not.toHaveBeenCalled()
+  })
 })

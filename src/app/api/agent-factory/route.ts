@@ -26,11 +26,15 @@ export async function POST(request: NextRequest) {
     const idea = typeof body.idea === 'string' ? body.idea.trim() : ''
     if (!idea) return NextResponse.json({ error: 'idea 字段必填' }, { status: 400 })
     if (idea.length > 500) return NextResponse.json({ error: '想法描述限 500 字以内' }, { status: 400 })
+    const domain = typeof body.domain === 'string' ? body.domain.trim() : ''
+    const scenario = typeof body.scenario === 'string' ? body.scenario.trim() : ''
+    if (domain.length > 80) return NextResponse.json({ error: 'domain 限 80 字以内' }, { status: 400 })
+    if (scenario.length > 120) return NextResponse.json({ error: 'scenario 限 120 字以内' }, { status: 400 })
 
     return NextResponse.json(await designAgent({
       idea,
-      domain: typeof body.domain === 'string' ? body.domain.trim() || undefined : undefined,
-      scenario: typeof body.scenario === 'string' ? body.scenario.trim() || undefined : undefined,
+      domain: domain || undefined,
+      scenario: scenario || undefined,
       language: body.language === 'en' ? 'en' : 'zh',
     }))
   } catch (error) {
