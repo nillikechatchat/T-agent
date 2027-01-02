@@ -124,7 +124,7 @@
 
 FSM 转换规则、9 大行为检测器及风险评分由 `moonbit/` 中的 MoonBit 实现并编译至 JavaScript；TypeScript 层保留异步 Hook、Action 执行和引擎 API。`npm run dev`、`npm test` 和 `npm run build` 会先构建 MoonBit JS 运行时，独立检查与测试可使用 `npm run moonbit:check` 和 `npm run moonbit:test`。
 
-`tool_safety.mbt` 是 8.1.2 新增的窄边界试点：接收工具名与最多 32KB 的参数 JSON，输出风险等级、0–1 评分、命中原因和审批建议。它当前只写入结构化告警，不改变既有 `checkCommandSafety()`、ToolGuard、工作区校验和 HITL 的最终决策；待真实流量语料验证误报率后，再决定是否将高置信度信号升级为审批条件。该边界遵循“MoonBit 负责确定性规则，TypeScript 负责 I/O、持久化与执行”的原则，跨语言 JSON 序列化成本也计入后续迁移评估。
+`tool_safety.mbt` 是 8.1.2 新增的窄边界试点：接收工具名与最多 32KB 的参数 JSON，输出风险等级、0–1 评分、命中原因和审批建议。它当前只写入结构化告警，不改变既有 `checkCommandSafety()`、ToolGuard、工作区校验和 HITL 的最终决策；待真实流量语料验证误报率后，再决定是否将高置信度信号升级为审批条件。`text_metrics.mbt` 是第二个窄边界试点：统一 token 估算与命令安全规则，TypeScript 仅在桥接已就绪且返回有效结果时采用，否则保留原有规则回退。该边界遵循“MoonBit 负责确定性规则，TypeScript 负责 I/O、持久化与执行”的原则，跨语言 JSON 序列化成本也计入后续迁移评估。
 
 ### 受约束 RSI 闭环
 

@@ -17,8 +17,8 @@
     "db:push": "prisma db push",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
-      "db:reset": "prisma migrate reset",
-      "commercial:setup": "tsx scripts/commercial-setup.ts"
+    "db:reset": "prisma migrate reset",
+    "commercial:setup": "tsx scripts/commercial-setup.ts"
   },
   "prisma": {
     "schema": "prisma/schema.prisma"
@@ -70,8 +70,10 @@
     "embla-carousel-react": "^8.6.0",
     "framer-motion": "^12.23.2",
     "input-otp": "^1.4.2",
+    "katex": "^0.19.8",
     "lucide-react": "^0.525.0",
-    "next": "^16.1.1",
+    "mermaid": "^13.0.0",
+    "next": "^16.5.3",
     "next-auth": "^4.24.11",
     "next-intl": "^4.3.4",
     "next-themes": "^0.4.6",
@@ -86,8 +88,10 @@
     "react-syntax-highlighter": "^15.6.1",
     "recharts": "^2.15.4",
     "redis": "^6.4.0",
+    "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
-    "sharp": "^0.34.3",
+    "remark-math": "^6.0.0",
+    "sharp": "^0.35.6",
     "sonner": "^2.0.6",
     "stripe": "^23.4.0",
     "tailwind-merge": "^3.3.1",
@@ -95,7 +99,7 @@
     "uuid": "^11.1.0",
     "vaul": "^1.1.2",
     "z-ai-web-dev-sdk": "^0.0.18",
-    "zod": "^4.0.2",
+    "zod": "^4.6.7",
     "zustand": "^5.0.6"
   },
   "devDependencies": {
@@ -106,7 +110,7 @@
     "bun-types": "^1.3.4",
     "eslint": "^9",
     "eslint-config-next": "^16.1.1",
-    "prisma": "^6.11.1",
+    "prisma": "^6.19.3",
     "tailwindcss": "^4",
     "tw-animate-css": "^1.3.5",
     "typescript": "^5",

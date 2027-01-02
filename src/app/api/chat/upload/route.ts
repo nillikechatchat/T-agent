@@ -36,13 +36,20 @@ export async function POST(req: NextRequest) {
     const fileName = path.basename(file.name) // 防止路径穿越
     const fileType = file.type
     const fileExt = path.extname(fileName).toLowerCase()
+    // 落盘名只保留安全字符：原文件名可能包含 Windows 非法字符（: * ? " < > |）导致写入失败
+    const safeStem = path.basename(fileName, path.extname(fileName))
+      .replace(/[^\w\u4e00-\u9fa5.-]+/g, '_')
+      .replace(/^\.+/, '')
+      .slice(0, 80) || 'file'
+    const safeExt = /^\.[a-z0-9]{1,10}$/i.test(fileExt) ? fileExt : ''
 
     const uploadDir = path.join(process.cwd(), 'upload', 'chat')
     if (!existsSync(uploadDir)) {
       await mkdir(uploadDir, { recursive: true })
     }
     // 用「时间戳 + 随机串」命名：同一毫秒内的两次上传此前会互相覆盖
-    const filePath = path.join(uploadDir, `${Date.now()}_${randomBytes(4).toString('hex')}_${fileName}`)
+    const storedName = `${Date.now()}_${randomBytes(4).toString('hex')}_${safeStem}${safeExt}`
+    const filePath = path.join(uploadDir, storedName)
     await writeFile(filePath, buffer)
 
     let textContent = ''
@@ -53,7 +60,13 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
-      file: { name: fileName, type: fileType, size: file.size, ext: fileExt, path: filePath },
+      file: {
+        name: fileName,
+        type: fileType,
+        size: file.size,
+        ext: fileExt,
+        storedName,
+      },
       textContent,
       isText: textContent.length > 0,
       isImage: fileType.startsWith('image/'),

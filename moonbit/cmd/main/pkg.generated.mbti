@@ -8,9 +8,13 @@ pub fn analyzeToolCallJson(String, String) -> String
 
 pub fn assessPersonalWeeklyRiskJson(String) -> String
 
+pub fn checkCommandSafetyJson(String) -> String
+
 pub fn computeRiskScoreJson(String) -> Double
 
 pub fn derivePersonalExplorationBudgetJson(String) -> String
+
+pub fn estimateTokensJson(String) -> Int32
 
 pub fn evaluateEvolutionFlywheelJson(String) -> String
 

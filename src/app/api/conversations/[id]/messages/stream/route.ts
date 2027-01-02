@@ -15,6 +15,7 @@ import { assessConversationComplexity } from '@/lib/memory-growth'
 import { enforceUsageQuota } from '@/lib/quota-response'
 import { readJsonBody } from '@/lib/json-body'
 import { safeStreamError } from '@/lib/stream-error'
+import { MAX_CHAT_MESSAGE_LENGTH, CHAT_MESSAGE_TOO_LONG_MESSAGE } from '@/lib/chat-limits'
 
 const logger = createNamedLogger('chat-stream')
 
@@ -65,10 +66,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           send({ type: 'done', ...data, traceId: traceContext.traceId })
         }
         try {
-        const content = typeof body?.content === 'string' ? body.content : ''
+        const content = typeof body?.content === 'string' ? body.content.trim() : ''
+        // 编辑重发已在 PATCH 事务中更新并截断历史；此标志只跳过重复写入，
+        // 不跳过会话归属、配额、检查点或工具审批校验。
+        const skipPersistUserMessage = body?.skipPersistUserMessage === true
         const resumeRequested = body?.resume === true || content.trim() === '继续'
         if (!content.trim() && !resumeRequested) {
           send({ type: 'error', message: 'content 必填' })
+          finish()
+          return
+        }
+        if (content.length > MAX_CHAT_MESSAGE_LENGTH) {
+          send({
+            type: 'error',
+            message: CHAT_MESSAGE_TOO_LONG_MESSAGE,
+          })
           finish()
           return
         }
@@ -92,7 +104,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         // 2. 保存用户消息（“继续”/resume 为恢复指令，不重复保存）
         const isResume = resumeRequested
         let userMsg
-        if (!isResume) {
+        if (!isResume && !skipPersistUserMessage) {
           userMsg = await db.message.create({
             data: {
               conversationId: id,

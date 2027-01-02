@@ -17,6 +17,8 @@ pub fn assessPersonalWeeklyRisk(PersonalWeeklyRiskInput) -> PersonalWeeklyRiskDe
 
 pub fn calibratePersonalPatrolBanditHistory(Array[PersonalPatrolCandidateHistory]) -> PersonalPatrolBanditCalibration
 
+pub fn checkCommandSafety(String) -> String
+
 pub fn classifyTrajectoryCategory(String, String, Array[String]) -> String
 
 pub fn derivePersonalExplorationBudget(PersonalExplorationBudgetInput) -> PersonalExplorationBudgetDecision
@@ -38,6 +40,8 @@ pub fn detectPrematureTermination(Array[RunHistoryEntry]) -> DetectionResult
 pub fn detectScopeCreep(Array[RunHistoryEntry]) -> DetectionResult
 
 pub fn detectTokenWaste(Array[RunHistoryEntry]) -> DetectionResult
+
+pub fn estimateTokens(String) -> Int32
 
 pub fn evaluateEvolutionFlywheel(EvolutionFlywheelInput) -> EvolutionFlywheelDecision
 

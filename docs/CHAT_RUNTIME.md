@@ -55,3 +55,26 @@
 - 群聊：同样消费 `retry` 与错误事件，按 `agentId` 路由 token 到对应智能体消息。
 - Personal Agent 工作台通过 `PersonalCommandBar` 直接创建会话并携带提示词进入聊天视图，
   复用同一套流式执行、授权策略与恢复能力。
+
+## 富文本输入与输出
+
+- 单条消息输入上限为 32,000 字符，前端实时计数，单聊与群聊流式接口在服务端再次校验。
+- Markdown 输出支持 GFM、KaTeX 数学公式、Mermaid 图表、CSV/TSV 表格、HTML 沙箱预览与通用代码高亮。
+- Mermaid 使用 `securityLevel: strict` 按需渲染；图表失败时回退为可复制源码，不阻塞后续对话。
+- HTML 预览先移除脚本、事件属性与危险协议，再放入 `sandbox=""` 的隔离 iframe；默认显示源码，用户主动点击才预览。
+- Markdown 链接只允许 HTTP(S)、`mailto:`、相对路径与片段；图片拒绝 SVG 和脚本型 data URL，并启用 `no-referrer`。
+- 复制操作会移除 chart/a2ui/mermaid 等内部渲染围栏，保留可再次粘贴的 Markdown 内容。
+
+## 消息编辑与恢复
+
+- 用户消息可通过气泡操作“编辑并重发”；`PATCH /api/conversations/[id]/messages/[messageId]` 负责校验归属、
+  更新内容并在同一事务中清理后续消息。
+- 编辑后的重发携带 `skipPersistUserMessage`，只复用流式执行链路，不会再次写入同一条用户消息。
+- 上传接口不向浏览器返回服务器磁盘绝对路径；落盘文件名使用安全字符与随机前缀，原文件名仅作为展示元数据。
+
+## 确定性内核边界
+
+- MoonBit 负责纯计算与确定性规则：当前新增 token 估算与命令安全判定，并通过 JS bridge 供 TypeScript 调用。
+- 安全关键的命令检查只有在内核已成功加载时采用其结果；内核不可用或桥接异常时回退 TypeScript 规则，
+  不会把“未加载”视为安全。
+- Next.js/Prisma/浏览器 API 与异步 I/O 仍由 TypeScript 承担；MoonBit 的迁移边界以“可确定性重放、无外部副作用”为标准。

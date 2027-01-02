@@ -9,6 +9,7 @@ import { ChatExecutionSettings } from '@/components/chat/execution-settings'
 import { UpgradeHintBanner } from '@/components/chat/upgrade-hint-banner'
 import type { ChatExecutionPreferences } from '@/lib/chat-execution-policy'
 import type { SlashCommand } from '@/lib/chat-slash-commands'
+import { MAX_CHAT_MESSAGE_LENGTH } from '@/lib/chat-limits'
 import {
   Search,
   Hash,
@@ -53,6 +54,7 @@ export interface ChatInputProps {
   onDropFile?: (file: File) => void
   dragActive?: boolean
   uploadHint?: string | null
+  uploading?: boolean
   // 快捷指令（仅单聊）
   onQuickCommand: (cmd: string) => void
   slashCommands: SlashCommand[]
@@ -87,6 +89,7 @@ export function ChatInput({
   onDropFile,
   dragActive = false,
   uploadHint,
+  uploading = false,
   onQuickCommand,
   slashCommands,
   slashCommandIndex,
@@ -101,6 +104,9 @@ export function ChatInput({
   const dragDepthRef = useRef(0)
   const [localDragActive, setLocalDragActive] = useState(false)
   const showDragOverlay = Boolean(onDropFile && (dragActive || localDragActive)) && !groupMode
+  const isImageAttachment = Boolean(
+    uploadedFile && (uploadedFile.isImage || /\.(png|jpe?g|gif|webp)$/i.test(uploadedFile.name))
+  )
 
   // 自适应输入框高度：内容越多越高，达到上限后内部滚动。
   useEffect(() => {
@@ -146,14 +152,22 @@ export function ChatInput({
 
         {!groupMode && uploadedFile && (
           <div className="mb-2 flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
-            {uploadedFile.name.match(/\.(jpg|jpeg|png|gif|webp|svg)$/i) ? (
+            {isImageAttachment && uploadedFile.previewUrl ? (
+              <img
+                src={uploadedFile.previewUrl}
+                alt={uploadedFile.name}
+                className="h-9 w-9 shrink-0 rounded-md border border-emerald-500/20 object-cover"
+              />
+            ) : isImageAttachment ? (
               <FileImage className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             ) : uploadedFile.name.match(/\.(js|ts|py|go|rs|java|c|cpp|html|css|json|yaml|yml|md)$/i) ? (
               <FileCode className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             ) : (
               <FileText className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             )}
-            <span className="flex-1 truncate text-xs">{uploadedFile.name}</span>
+            <span className="min-w-0 flex-1 truncate text-xs" title={uploadedFile.name}>
+              {uploadedFile.name}
+            </span>
             <span className="shrink-0 text-[10px] text-muted-foreground">
               {(uploadedFile.size / 1024).toFixed(1)}KB
             </span>
@@ -350,6 +364,18 @@ export function ChatInput({
               value={input}
               onChange={onInputChange}
               onKeyDown={onKeyDown}
+              onPaste={onDropFile && !groupMode ? (event) => {
+                const items = event.clipboardData?.items
+                if (!items) return
+                for (const item of Array.from(items)) {
+                  if (item.kind !== 'file') continue
+                  const pasted = item.getAsFile()
+                  if (!pasted) continue
+                  event.preventDefault()
+                  onDropFile(pasted)
+                  return
+                }
+              } : undefined}
               onTouchStart={(event) => {
                 const touch = event.touches[0]
                 touchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null
@@ -407,7 +433,11 @@ export function ChatInput({
                     aria-label="上传文件"
                     title="上传文件"
                   >
-                    <Paperclip className="h-3.5 w-3.5" />
+                    {uploading ? (
+                      <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                    ) : (
+                      <Paperclip className="h-3.5 w-3.5" />
+                    )}
                   </Button>
                 </>
               )}
@@ -418,8 +448,18 @@ export function ChatInput({
                 />
               )}
 
-              <span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
-                {input.length > 0 ? `${input.length} 字` : 'Enter 发送'}
+              <span
+                className={cn(
+                  'ml-auto text-[10px] tabular-nums',
+                  input.length > MAX_CHAT_MESSAGE_LENGTH
+                    ? 'text-rose-500'
+                    : 'text-muted-foreground'
+                )}
+                title={input.length > MAX_CHAT_MESSAGE_LENGTH ? '消息超出长度上限，请拆分后发送' : undefined}
+              >
+                {input.length > 0
+                  ? `${input.length} / ${MAX_CHAT_MESSAGE_LENGTH} 字`
+                  : 'Enter 发送'}
               </span>
               {input && (
                 <Button
@@ -468,7 +508,7 @@ export function ChatInput({
 
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] text-muted-foreground">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0">Enter 发送 · Shift+Enter 换行</span>
+            <span className="shrink-0">Enter 发送 · Shift+Enter 换行 · 可粘贴或拖入附件</span>
             {groupMode ? (
               <span className="hidden shrink-0 text-violet-600 dark:text-violet-400 sm:inline">
                 · 群聊按 @ 指定回复

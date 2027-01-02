@@ -47,6 +47,7 @@ import {
   parseSlashCommand,
   type SlashCommand,
 } from '@/lib/chat-slash-commands'
+import { MAX_CHAT_MESSAGE_LENGTH, CHAT_MESSAGE_TOO_LONG_MESSAGE } from '@/lib/chat-limits'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/feedback'
@@ -224,6 +225,7 @@ export function ChatView() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const [uploadedFile, setUploadedFile] = useState<UploadedFile | null>(null)
+  const [uploading, setUploading] = useState(false)
   const [uploadHint, setUploadHint] = useState<string | null>(null)
   // 群聊模式（持久化）
   const [groupMode, setGroupMode] = useState(() => readChatGroupMode())
@@ -733,10 +735,19 @@ export function ChatView() {
   }
 
   // 发送消息
-  const handleSend = async (overrideContent?: string, overrideConvId?: string, attempt = 0) => {
+  const handleSend = async (
+    overrideContent?: string,
+    overrideConvId?: string,
+    attempt = 0,
+    options?: { skipPersistUserMessage?: boolean },
+  ) => {
     let content = (overrideContent ?? input).trim()
     if (!content || sending) return
     const originalContent = content
+    if (content.length > MAX_CHAT_MESSAGE_LENGTH) {
+      toast.error(CHAT_MESSAGE_TOO_LONG_MESSAGE)
+      return
+    }
 
     if (!overrideConvId && /^\/new$/i.test(content)) {
       clearChatDraft(draftKey)
@@ -882,7 +893,11 @@ export function ChatView() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ content, executionPolicy }),
+        body: JSON.stringify({
+          content,
+          executionPolicy,
+          ...(options?.skipPersistUserMessage ? { skipPersistUserMessage: true } : {}),
+        }),
         signal: abortRef.current.signal,
       })
 
@@ -1043,6 +1058,39 @@ export function ChatView() {
       handleSendRef.current(message.content, currentConv.id)
     }
   }, [currentConv])
+  // 编辑用户消息：更新原消息并清理其后回复，然后重发
+  const handleEditMessage = useCallback(async (message: Message, nextContent: string) => {
+    if (!currentConv?.id || sending || message.role !== 'user') return
+    const trimmed = nextContent.trim()
+    if (!trimmed || trimmed.length > MAX_CHAT_MESSAGE_LENGTH) {
+      toast.error(CHAT_MESSAGE_TOO_LONG_MESSAGE)
+      return
+    }
+    try {
+      setSending(true)
+      const result = await api<{
+        message: { id: string; content: string }
+        removedAfter: number
+      }>(`/api/conversations/${currentConv.id}/messages/${message.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ content: trimmed }),
+      })
+      setMessages((prev) => {
+        const index = prev.findIndex((item) => item.id === result.message.id)
+        if (index < 0) return prev
+        return prev.slice(0, index + 1).map((item) =>
+          item.id === result.message.id ? { ...item, content: result.message.content } : item
+        )
+      })
+      toast.success('已更新消息，正在重新生成回复')
+      // PATCH 已负责落库和截断；重发时明确跳过用户消息持久化，避免一条编辑产生两条记录。
+      await handleSendRef.current(trimmed, currentConv.id, 0, { skipPersistUserMessage: true })
+    } catch (e) {
+      toast.error('编辑失败', { description: (e as Error).message })
+    } finally {
+      setSending(false)
+    }
+  }, [currentConv, sending])
   const handleRegenerateMessage = useCallback((message: Message) => {
     if (!currentConv?.id) return
     // 截断消息直接续写；其余情况重发最近一条用户消息
@@ -1441,17 +1489,25 @@ export function ChatView() {
 
   // 文件上传（按钮选择与拖拽共用同一校验与提示链路）
   const uploadChatFile = async (file: File) => {
+    setUploading(true)
     try {
       setUploadHint(null)
+      if (uploadedFile?.previewUrl) URL.revokeObjectURL(uploadedFile.previewUrl)
       const formData = new FormData()
       formData.append('file', file)
       const res = await apiFetch('/api/chat/upload', { method: 'POST', body: formData })
       const data = await res.json()
       if (data.ok) {
+        const isImage = Boolean(data.isImage || file.type.startsWith('image/'))
+        const previewUrl = isImage && typeof URL !== 'undefined' && URL.createObjectURL
+          ? URL.createObjectURL(file)
+          : undefined
         setUploadedFile({
           name: data.file.name,
           size: data.file.size,
           content: data.textContent || '',
+          previewUrl,
+          isImage,
         })
         toast.success(data.message)
       } else {
@@ -1463,6 +1519,8 @@ export function ChatView() {
       const reason = (err as Error).message
       setUploadHint(`上传失败：${reason}`)
       toast.error('上传失败', { description: reason })
+    } finally {
+      setUploading(false)
     }
   }
 
@@ -1625,6 +1683,10 @@ export function ChatView() {
   const handleGroupSend = async (overrideContent?: string) => {
     const content = (overrideContent ?? input).trim()
     if (!content || !selectedGroupConvId || sending) return
+    if (content.length > MAX_CHAT_MESSAGE_LENGTH) {
+      toast.error(CHAT_MESSAGE_TOO_LONG_MESSAGE)
+      return
+    }
 
     // 乐观更新：追加用户消息
     const optimisticUser: GroupMessage = {
@@ -2207,6 +2269,7 @@ export function ChatView() {
             onCreateGroup={() => setShowCreateGroup(true)}
             onResendMessage={handleResendMessage}
             onRegenerateMessage={handleRegenerateMessage}
+            onEditMessage={handleEditMessage}
             onHITLDecision={handleHITLDecision}
             getAgentTypeById={getAgentTypeById}
           />
@@ -2244,8 +2307,12 @@ export function ChatView() {
           onSelectSlashCommand={selectSlashCommand}
           uploadedFile={uploadedFile}
           onFileUpload={handleFileUpload}
-          onClearUploadedFile={() => setUploadedFile(null)}
+          onClearUploadedFile={() => {
+            if (uploadedFile?.previewUrl) URL.revokeObjectURL(uploadedFile.previewUrl)
+            setUploadedFile(null)
+          }}
           onDropFile={(file) => void uploadChatFile(file)}
+          uploading={uploading}
           uploadHint={uploadHint}
           onQuickCommand={handleQuickCommand}
           currentAgent={currentAgent}

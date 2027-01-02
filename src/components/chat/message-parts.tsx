@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { MessageContent } from '@/components/chat/message-content'
 import { MessageContextMenu } from '@/components/chat/message-context-menu'
-import { Bot, Sparkles, ArrowRight, Copy, RotateCcw } from 'lucide-react'
+import { toCopyableText, hasRichBlocks } from '@/lib/chat-copy-text'
+import { Bot, Sparkles, ArrowRight, Copy, RotateCcw, Pencil, Check, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { TYPE_ICON_MAP, SUGGESTIONS, formatTime } from './constants'
 import type { Message } from './types'
@@ -30,6 +31,7 @@ export const MessageBubble = memo(function MessageBubble({
   onResend,
   onRegenerate,
   onDelete,
+  onEdit,
   onHITLDecision,
 }: {
   message: Message
@@ -39,16 +41,47 @@ export const MessageBubble = memo(function MessageBubble({
   onResend?: (message: Message) => void
   onRegenerate?: (message: Message) => void
   onDelete?: (messageId: string) => void
+  onEdit?: (message: Message, nextContent: string) => void
   onHITLDecision?: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
 }) {
   const isUser = message.role === 'user'
   const info = getAgentTypeInfo(agentType)
   const Icon = TYPE_ICON_MAP[info.icon] ?? Bot
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(message.content)
+
+  const startEdit = () => {
+    setDraft(message.content)
+    setEditing(true)
+  }
+
+  const cancelEdit = () => {
+    setEditing(false)
+    setDraft(message.content)
+  }
+
+  const submitEdit = () => {
+    const next = draft.trim()
+    if (!next) {
+      toast.error('内容不能为空')
+      return
+    }
+    if (next === message.content.trim()) {
+      setEditing(false)
+      return
+    }
+    onEdit?.(message, next)
+    setEditing(false)
+  }
 
   const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(message.content)
-    toast.success('已复制')
+    const text = toCopyableText(message.content)
+    navigator.clipboard.writeText(text)
+      .then(() => {
+        toast.success(hasRichBlocks(message.content) ? '已复制（已移除图表围栏）' : '已复制')
+      })
+      .catch(() => toast.error('复制失败，请检查浏览器剪贴板权限'))
   }, [message.content])
 
   const handleResend = useCallback(() => {
@@ -84,6 +117,7 @@ export const MessageBubble = memo(function MessageBubble({
           isUser={isUser}
           onCopy={handleCopy}
           onResend={isUser ? handleResend : undefined}
+          onEdit={isUser && onEdit ? startEdit : undefined}
           onDelete={onDelete ? () => onDelete(message.id) : undefined}
           onClose={closeContextMenu}
         />
@@ -132,7 +166,38 @@ export const MessageBubble = memo(function MessageBubble({
               : 'rounded-2xl rounded-tl-md border border-border/55 bg-card/85 px-4 py-3 text-foreground shadow-[0_8px_30px_-24px_rgba(15,23,42,0.5)] backdrop-blur-sm'
           )}
         >
-          {isUser ? message.content : (
+          {isUser ? (
+            editing ? (
+              <div className="space-y-2">
+                <textarea
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  aria-label="编辑消息内容"
+                  rows={Math.min(8, Math.max(2, draft.split('\n').length))}
+                  className="w-full resize-y rounded-lg border border-white/30 bg-white/15 px-2 py-1.5 text-sm text-white outline-none placeholder:text-white/60 focus:border-white/60"
+                />
+                <div className="flex items-center justify-end gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={cancelEdit}
+                    className="h-7 gap-1 rounded-lg px-2 text-[11px] text-white/90 hover:bg-white/15 hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                    取消
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={submitEdit}
+                    className="h-7 gap-1 rounded-lg bg-white px-2 text-[11px] text-emerald-700 hover:bg-white/90"
+                  >
+                    <Check className="h-3 w-3" />
+                    保存并重发
+                  </Button>
+                </div>
+              </div>
+            ) : message.content
+          ) : (
             message.isStreaming && !message.content && !message.thinking ? (
               <div className="flex items-center gap-1 py-2">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500/60 animate-pulse" style={{ animationDelay: '0ms' }} />
@@ -160,6 +225,12 @@ export const MessageBubble = memo(function MessageBubble({
               <Button size="sm" variant="ghost" className="h-6 gap-1 rounded-lg px-1.5 text-[10px] text-muted-foreground" onClick={handleResend} title="重发" aria-label="重发消息">
                 <RotateCcw className="h-3 w-3" />
                 重发
+              </Button>
+            )}
+            {isUser && onEdit && !editing && (
+              <Button size="sm" variant="ghost" className="h-6 gap-1 rounded-lg px-1.5 text-[10px] text-muted-foreground" onClick={startEdit} title="编辑并重发" aria-label="编辑消息">
+                <Pencil className="h-3 w-3" />
+                编辑
               </Button>
             )}
             {!isUser && onRegenerate && (

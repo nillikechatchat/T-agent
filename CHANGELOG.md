@@ -8,6 +8,7 @@
 
 ### 商业化与生产健壮性
 
+- **聊天富格式渲染与安全输入输出**：消息输出新增 KaTeX 数学、Mermaid 图表、CSV/TSV 表格与 HTML 沙箱预览，链接/图片按协议白名单渲染；输入统一 32,000 字符限制并支持粘贴/拖拽附件预览。新增 `PATCH /api/conversations/[id]/messages/[messageId]` 原子编辑与重发，上传响应不再暴露服务器绝对路径，`readJsonBody` 对空请求体和流式超限返回稳定错误。MoonBit 确定性内核新增 token 估算与命令安全检查桥接，未加载时保持 TypeScript 安全回退；全量 266 个测试文件 / 1698 项通过，MoonBit 61 项通过。
 - **邀请码参数跨公开页透传**：访客携带 `?invite=XXXXXXXX` 先访问 `/welcome` 或 `/pricing` 再点击定价/CTA 时，`invite` 与 `from` 参数会持续透传到 `/login`（包括登录后回跳链接），避免先比价再注册时丢掉邀请码；补充公开链路透传测试，全量 202 个测试文件 / 1388 项通过。
 - **公开页 metadataBase 对齐交付域名**：根布局新增 `metadataBase: new URL(getSiteUrl())`，使 Open Graph / social 卡片与相对元数据在客户部署后使用真实公开域名而非 `localhost`；同步补充回归断言，全量 202 个测试文件 / 1387 项通过。
 - **公开 SEO 元数据使用绝对站点地址**：把静态 `public/robots.txt` 改为 Next 动态 `src/app/robots.ts`，`Sitemap:` 由 `getSiteUrl()` 生成绝对 URL（与 `sitemap.ts` 一致），避免客户部署后因相对 sitemap 路径导致收录异常；新增 SEO 元数据测试，全量 202 个测试文件 / 1387 项通过。

@@ -1471,6 +1471,16 @@ pub fn selectPersonalReminderCadenceGateJson(inputJson : String) -> String {
 }
 
 ///|
+pub fn estimateTokensJson(content : String) -> Int32 {
+  @constraint.estimateTokens(content)
+}
+
+///|
+pub fn checkCommandSafetyJson(command : String) -> String {
+  @constraint.checkCommandSafety(command)
+}
+
+///|
 extern "js" fn publishBridge(
   transition : (String, String) -> Bool,
   detectors : (String) -> String,
@@ -1502,8 +1512,10 @@ extern "js" fn publishBridge(
   selectGoalAdvanceGate : (String) -> String,
   deriveExplorationBudget : (String) -> String,
   selectReminderCadenceGate : (String) -> String,
+  estimateTokens : (String) -> Int32,
+  checkCommandSafety : (String) -> String,
 ) -> Unit =
-  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions, evaluatePatrolExperiment, selectPatrolExperimentCandidate, scorePreferenceEvidence, evaluatePreferenceReplay, selectGoalAdvanceGate, deriveExplorationBudget, selectReminderCadenceGate) {
+  #| function(transition, detectors, detector, riskScore, verifyReply, evaluateLoopProgress, planWorkflowLayers, evaluateHarnessTrajectory, selectOptimalRoute, analyzeToolCall, evaluateEvolutionGates, planEvolutionBudget, evaluateEvolutionFlywheel, assessPersonalWeeklyRisk, rankPersonalActions, adaptPersonalDailyPlan, selectInboxPushAlerts, selectTriagePushResults, selectPatrolTriageIds, selectPatrolPending, selectPatrolAutoApply, recommendPatrolPolicy, evaluatePatrolPolicyVersions, evaluatePatrolExperiment, selectPatrolExperimentCandidate, scorePreferenceEvidence, evaluatePreferenceReplay, selectGoalAdvanceGate, deriveExplorationBudget, selectReminderCadenceGate, estimateTokens, checkCommandSafety) {
   #|   globalThis.__tagentMoonbitConstraints = {
   #|     transition,
   #|     detectors,
@@ -1535,6 +1547,8 @@ extern "js" fn publishBridge(
   #|     selectGoalAdvanceGate,
   #|     deriveExplorationBudget,
   #|     selectReminderCadenceGate,
+  #|     estimateTokens,
+  #|     checkCommandSafety,
   #|   };
   #| }
 
@@ -1565,5 +1579,7 @@ fn main {
     selectPersonalGoalAdvanceGateJson,
     derivePersonalExplorationBudgetJson,
     selectPersonalReminderCadenceGateJson,
+    estimateTokensJson,
+    checkCommandSafetyJson,
   )
 }

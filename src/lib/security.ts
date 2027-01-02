@@ -12,6 +12,7 @@ export { encryptApiKey, decryptApiKey, isEncrypted, isSSRFSafe, isModelProviderU
 import { exec } from 'child_process'
 import { promisify } from 'util'
 import { MAX_FILE_SIZE, MAX_FILE_SIZE_LABEL } from '@/lib/constants'
+import { isMoonBitRuntimeReady, checkCommandSafetyWithMoonBit } from '@/lib/constraint/moonbit-runtime'
 
 const execAsync = promisify(exec)
 
@@ -47,6 +48,15 @@ export interface SecurityCheckResult {
 
 export function checkCommandSafety(command: string): SecurityCheckResult {
   const trimmed = command.trim()
+  // 安全路径不能把“桥接未加载”当成安全。只有内核明确返回空原因时才放行。
+  if (isMoonBitRuntimeReady()) {
+    const moonBitReason = checkCommandSafetyWithMoonBit(trimmed)
+    if (moonBitReason !== null) {
+      return moonBitReason
+        ? { safe: false, reason: moonBitReason, pattern: 'moonbit' }
+        : { safe: true, pattern: 'moonbit' }
+    }
+  }
   for (const pattern of DANGEROUS_PATTERNS) {
     if (pattern.test(trimmed)) {
       return { safe: false, reason: `检测到危险命令模式`, pattern: pattern.source }

@@ -126,6 +126,7 @@ sequenceDiagram
 | **7 态有限状态机** | `moonbit/constraint/fsm.mbt` | 强制校验 `idle` → `thinking` → `acting` → `observing` → `responding` → `done` / `error` 合法状态跃迁 |
 | **9 大行为检测器** | `moonbit/constraint/detectors.mbt` | 实时拦截越权操作（`overreach`）、暴力重试（`brute-force`）、工具幻觉（`hallucination`）、死循环（`loop`）、偷懒短复（`laziness`）、Token 浪费（`token-waste`）、过早终止（`premature-termination`）、范围蔓延（`scope-creep`）与上下文丢失（`context-loss`） |
 | **输出与收敛验证器** | `moonbit/constraint/verifier.mbt` | `verifyReply` 确定性检测假完成、工具失败隐瞒与未闭环建议；`evaluateLoopProgress` 阻断无进展循环 |
+| **确定性文本指标** | `moonbit/constraint/text_metrics.mbt` | `estimateTokens` 统一跨语言 token 估算；`checkCommandSafety` 复用行为检测器与命令规则，供运行时在桥接就绪时优先调用 |
 | **DAG 波前规划器** | `moonbit/constraint/harness.mbt` | `planWorkflowLayers` 一次扫描完成环路检测与拓扑波前分层；`evaluateHarnessTrajectory` 生成双通道证据 |
 | **智能路由评分器** | `moonbit/constraint/router.mbt` | `selectOptimalRoute` 综合成功率、延迟、成本与负载均衡度，实现确定性选路与连续失败熔断 |
 

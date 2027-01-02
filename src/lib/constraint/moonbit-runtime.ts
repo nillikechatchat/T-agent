@@ -379,6 +379,8 @@ type MoonBitConstraintBridge = {
   selectGoalAdvanceGate: (inputJson: string) => string
   deriveExplorationBudget: (inputJson: string) => string
   selectReminderCadenceGate: (inputJson: string) => string
+  estimateTokens: (content: string) => number
+  checkCommandSafety: (command: string) => string
 }
 
 declare global {
@@ -391,6 +393,11 @@ function getMoonBitBridge(): MoonBitConstraintBridge {
     throw new Error('MoonBit constraint runtime was not initialized')
   }
   return bridge
+}
+
+/** 判断确定性内核是否已加载；安全关键调用不得把未加载状态误判为通过。 */
+export function isMoonBitRuntimeReady(): boolean {
+  return Boolean(globalThis.__tagentMoonbitConstraints)
 }
 
 export function isLegalTransition(from: string, to: string): boolean {
@@ -1562,4 +1569,29 @@ function serializeHistory(history: unknown[]): string {
     return safeEntry
   })
   return JSON.stringify(safeHistory)
+}
+
+// ----------------------------------------------------
+// 确定性文本指标：token 估算与命令安全判定
+// MoonBit 负责纯计算；调用方在桥接不可用时回退到本地实现。
+// ----------------------------------------------------
+
+/** 尝试用 MoonBit 内核估算 token；桥接不可用时返回 null。 */
+export function estimateTokensWithMoonBit(content: string): number | null {
+  try {
+    const value = getMoonBitBridge().estimateTokens(content)
+    return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : null
+  } catch {
+    return null
+  }
+}
+
+/** 尝试用 MoonBit 内核判定命令安全；返回 null 表示桥接不可用。 */
+export function checkCommandSafetyWithMoonBit(command: string): string | null {
+  try {
+    const reason = getMoonBitBridge().checkCommandSafety(command)
+    return typeof reason === 'string' ? reason : null
+  } catch {
+    return null
+  }
 }

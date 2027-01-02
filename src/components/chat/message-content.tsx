@@ -5,6 +5,9 @@
 import { useMemo, useState, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import rehypeKatex from 'rehype-katex'
+import 'katex/dist/katex.min.css'
 import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter'
 import oneDark from 'react-syntax-highlighter/dist/cjs/styles/prism/one-dark'
 import tsx from 'react-syntax-highlighter/dist/cjs/languages/prism/tsx'
@@ -45,6 +48,9 @@ SyntaxHighlighter.registerLanguage('yml', yaml)
 SyntaxHighlighter.registerLanguage('shell', bash)
 import { cn } from '@/lib/utils'
 import { CodeBlockToolbar } from './code-block-toolbar'
+import { MermaidBlock } from './mermaid-block'
+import { CsvTableBlock, HtmlPreviewBlock } from './structured-block'
+import { isSafeImageSrc, isSafeLinkHref } from '@/lib/render-safety'
 import {
   Bot,
   CheckCircle2,
@@ -478,7 +484,8 @@ export function MessageContent({
           return (
             <ReactMarkdown
               key={i}
-              remarkPlugins={[remarkGfm]}
+              remarkPlugins={[remarkGfm, remarkMath]}
+              rehypePlugins={[rehypeKatex]}
               components={{
                 code({ className, children, ...props }) {
                   const match = /language-(\w+)/.exec(className || '')
@@ -496,6 +503,22 @@ export function MessageContent({
                   // 信息图渲染：chart 语言
                   if (lang === 'chart') {
                     return <ChartRenderer code={codeStr} language={lang} />
+                  }
+
+                  // Mermaid 图表（按需加载）
+                  if (lang === 'mermaid') {
+                    return <MermaidBlock code={codeStr} agentId={agentId} />
+                  }
+
+                  // CSV/TSV 表格视图
+                  if (lang === 'csv' || lang === 'tsv') {
+                    const table = <CsvTableBlock code={codeStr} language={lang} agentId={agentId} />
+                    if (table) return table
+                  }
+
+                  // HTML 安全预览
+                  if (lang === 'html' || lang === 'htm') {
+                    return <HtmlPreviewBlock code={codeStr} language={lang} agentId={agentId} />
                   }
 
                   return (
@@ -543,14 +566,22 @@ export function MessageContent({
                   return <blockquote className="border-l-2 border-emerald-500/40 pl-2 my-1.5 italic text-muted-foreground">{children}</blockquote>
                 },
                 a({ href, children }) {
-                  return <a href={href} target="_blank" rel="noopener noreferrer" className="text-emerald-600 dark:text-emerald-400 underline underline-offset-2 hover:opacity-80">{children}</a>
+                  if (!isSafeLinkHref(href)) {
+                    return <span className="text-muted-foreground">{children}</span>
+                  }
+                  const isExternal = /^https?:\/\//i.test(href || '')
+                  return <a href={href} target={isExternal ? '_blank' : undefined} rel={isExternal ? 'noopener noreferrer nofollow' : undefined} className="text-emerald-600 dark:text-emerald-400 underline underline-offset-2 hover:opacity-80">{children}</a>
                 },
                 img({ src, alt }) {
+                  if (typeof src !== 'string' || !isSafeImageSrc(src)) {
+                    return <span className="text-[11px] text-muted-foreground">[图片：{alt || '已阻止不安全来源'}]</span>
+                  }
                   return (
                     <img
-                      src={typeof src === 'string' ? src : ''}
+                      src={src}
                       alt={alt || ''}
                       loading="lazy"
+                      referrerPolicy="no-referrer"
                       className="max-w-full rounded-lg my-2 cursor-pointer hover:opacity-90 transition-opacity"
                       onClick={(e) => {
                         // 点击放大

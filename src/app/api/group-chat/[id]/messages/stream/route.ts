@@ -9,6 +9,7 @@ import { createNamedLogger } from '@/lib/logger'
 import { createTraceContext, injectTraceHeaders, withTraceContext } from '@/lib/trace-context'
 import { enforceUsageQuota } from '@/lib/quota-response'
 import { readJsonBody } from '@/lib/json-body'
+import { MAX_CHAT_MESSAGE_LENGTH, CHAT_MESSAGE_TOO_LONG_MESSAGE } from '@/lib/chat-limits'
 import { safeStreamError } from '@/lib/stream-error'
 import {
   CONTEXT_WINDOW,
@@ -292,6 +293,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         if (!content || typeof content !== 'string' || !content.trim()) {
           send({ type: 'error', message: '消息内容不能为空' })
           finish() // 补发 done 确保前端退出流式
+          return
+        }
+        if (content.length > MAX_CHAT_MESSAGE_LENGTH) {
+          send({
+            type: 'error',
+            message: CHAT_MESSAGE_TOO_LONG_MESSAGE,
+          })
+          finish()
           return
         }
 

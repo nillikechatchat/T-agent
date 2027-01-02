@@ -17,17 +17,75 @@ export type JsonBodyResult<T> =
   | { ok: true; body: T }
   | { ok: false; response: NextResponse }
 
+/** 默认请求体上限 2MB，防止超大 JSON 拖垮解析与后续 LLM 调用。 */
+export const DEFAULT_JSON_BODY_LIMIT = 2 * 1024 * 1024
+
 /**
  * 解析请求体 JSON。
  * - 畸形 JSON / 空 body → 返回 400 响应，不抛异常
  * - 非对象（数组、字符串、数字）→ 同样返回 400
+ * - 超过 maxBytes → 返回 413，避免内存放大
  */
 export async function readJsonBody<T = Record<string, unknown>>(
-  req: Request
+  req: Request,
+  maxBytes: number = DEFAULT_JSON_BODY_LIMIT
 ): Promise<JsonBodyResult<T>> {
+  const declaredLength = Number(req.headers.get('content-length') || 0)
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: `请求体过大（上限 ${Math.floor(maxBytes / 1024)}KB）` },
+        { status: 413 }
+      ),
+    }
+  }
+  // 没有请求体时不能伪装成空对象，否则会让调用方绕过“content 必填”等校验。
+  if (!req.body) {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: '请求体格式错误' }, { status: 400 }),
+    }
+  }
+  const reader = req.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel()
+        return {
+          ok: false,
+          response: NextResponse.json(
+            { error: `请求体过大（上限 ${Math.floor(maxBytes / 1024)}KB）` },
+            { status: 413 }
+          ),
+        }
+      }
+      chunks.push(value)
+    }
+  } catch {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: '读取请求体失败' }, { status: 400 }),
+    }
+  }
   let parsed: unknown
   try {
-    parsed = await req.json()
+    const bytes = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    const text = new TextDecoder().decode(bytes)
+    if (!text.trim()) {
+      return { ok: false, response: NextResponse.json({ error: '请求体格式错误' }, { status: 400 }) }
+    }
+    parsed = JSON.parse(text)
   } catch {
     return {
       ok: false,

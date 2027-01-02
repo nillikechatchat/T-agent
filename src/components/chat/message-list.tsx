@@ -39,6 +39,7 @@ export interface MessageListProps {
   onCreateGroup: () => void
   onResendMessage: (msg: Message) => void
   onRegenerateMessage?: (msg: Message) => void
+  onEditMessage?: (msg: Message, nextContent: string) => void
   onHITLDecision: (snapshotId: string, decision: 'approved' | 'rejected') => Promise<void>
   getAgentTypeById: (id: string) => string
 }
@@ -62,6 +63,7 @@ export function MessageList({
   onCreateGroup,
   onResendMessage,
   onRegenerateMessage,
+  onEditMessage,
   onHITLDecision,
   getAgentTypeById,
 }: MessageListProps) {
@@ -104,7 +106,7 @@ export function MessageList({
   }
 
   const scrollContainer = (children: React.ReactNode) => (
-    <div className="relative h-full">
+    <div className="relative h-full" role="log" aria-live="polite" aria-relevant="additions text" aria-label="对话消息">
       <div
         ref={scrollRef}
         onScroll={handleScroll}
@@ -118,12 +120,16 @@ export function MessageList({
           size="sm"
           variant="secondary"
           onClick={() => scrollToBottom('smooth')}
+          aria-label="回到底部最新消息"
           className="absolute bottom-4 left-1/2 z-10 h-8 -translate-x-1/2 rounded-full border border-border/70 px-3 text-[11px] shadow-lg"
         >
           <ArrowDown className="mr-1 h-3.5 w-3.5" />
           回到底部
         </Button>
       )}
+      <span className="sr-only" role="status" aria-live="polite">
+        {sending ? '正在生成回复' : ''}
+      </span>
     </div>
   )
 
@@ -232,6 +238,7 @@ export function MessageList({
               agentId={currentAgent.id}
               onResend={msg.role === 'user' ? onResendMessage : undefined}
               onRegenerate={msg.role === 'assistant' ? onRegenerateMessage : undefined}
+              onEdit={msg.role === 'user' ? onEditMessage : undefined}
               onHITLDecision={onHITLDecision}
             />
           ))

@@ -128,4 +128,7 @@ export interface UploadedFile {
   name: string
   size: number
   content: string
+  /** 图片附件的前端预览地址（object URL），仅用于本地展示，不上传也不持久化 */
+  previewUrl?: string
+  isImage?: boolean
 }

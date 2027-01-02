@@ -1,4 +1,5 @@
 import { createHash } from 'crypto'
+import { estimateTokensWithMoonBit } from '@/lib/constraint/moonbit-runtime'
 
 export type TokenOptimizationScope = 'chat' | 'group-chat' | 'workflow' | 'subagent' | 'default'
 
@@ -130,6 +131,10 @@ function sortFragments(fragments: ContextFragment[]): ContextFragment[] {
 
 export function estimateTokens(content: string): number {
   if (!content) return 0
+
+  // 优先使用 MoonBit 确定性内核，保证跨语言同一口径
+  const moonBitEstimate = estimateTokensWithMoonBit(content)
+  if (moonBitEstimate !== null) return moonBitEstimate
 
   let estimated = 0
   let latinCharacters = 0

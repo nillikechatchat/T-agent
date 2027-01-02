@@ -27,6 +27,7 @@ export interface InputAreaProps {
   onClearUploadedFile: () => void
   onDropFile?: (file: File) => void
   uploadHint?: string | null
+  uploading?: boolean
   onQuickCommand: (prompt: string) => void
   slashCommands: SlashCommand[]
   slashCommandIndex: number
@@ -59,6 +60,7 @@ export function InputArea({
   onClearUploadedFile,
   onDropFile,
   uploadHint,
+  uploading,
   onQuickCommand,
   slashCommands,
   slashCommandIndex,
@@ -91,6 +93,7 @@ export function InputArea({
       onClearUploadedFile={onClearUploadedFile}
       onDropFile={onDropFile}
       uploadHint={uploadHint}
+      uploading={uploading}
       onQuickCommand={onQuickCommand}
       slashCommands={slashCommands}
       slashCommandIndex={slashCommandIndex}
