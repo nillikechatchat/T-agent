@@ -71,8 +71,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ memory }, { status: 201 })
   } catch (e) {
     // 防污染校验失败返回 400（而非 500）
+    const message = e instanceof Error ? e.message : ''
+    const safeMessage = /^(内容|记忆|防污染|类型|标签|重要)/.test(message)
+      ? message
+      : '创建记忆失败，请检查输入'
     return NextResponse.json(
-      { error: (e as Error).message },
+      { error: safeMessage },
       { status: 400 }
     )
   }
@@ -126,7 +130,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (updated.count === 0) return NextResponse.json({ error: '记忆不存在' }, { status: 404 })
     return NextResponse.json({ ok: true })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 400 })
+    const message = e instanceof Error ? e.message : ''
+    const safeMessage = /^(内容|记忆|防污染|类型|标签|重要)/.test(message)
+      ? message
+      : '更新记忆失败，请检查输入'
+    return NextResponse.json({ error: safeMessage }, { status: 400 })
   }
 }
 

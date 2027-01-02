@@ -82,6 +82,6 @@ export async function POST(
     if (msg.includes('非法')) {
       return NextResponse.json({ error: msg }, { status: 400 })
     }
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return NextResponse.json({ error: '工作空间写入失败' }, { status: 500 })
   }
 }

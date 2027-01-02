@@ -127,7 +127,7 @@ export async function GET(
     if (msg.includes('ENOENT')) {
       return NextResponse.json({ error: '文件不存在' }, { status: 404 })
     }
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return NextResponse.json({ error: '读取文件失败' }, { status: 500 })
   }
 }
 
@@ -160,6 +160,6 @@ export async function DELETE(
     if (msg.includes('非法')) {
       return NextResponse.json({ error: msg }, { status: 400 })
     }
-    return NextResponse.json({ error: msg }, { status: 500 })
+    return NextResponse.json({ error: '删除文件失败' }, { status: 500 })
   }
 }

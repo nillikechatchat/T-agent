@@ -418,7 +418,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           }
         })()
         } catch (e) {
-          send({ type: 'error', message: (e as Error).message })
+          logger.error('流式对话处理异常', { conversationId: id, error: e instanceof Error ? e.message : String(e) })
+          send({ type: 'error', message: '对话处理异常，请稍后重试' })
           finish()
         } finally {
           controller.close()

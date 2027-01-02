@@ -521,7 +521,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
               }
             }
           } catch (e) {
-            const errMsg = (e as Error).message || '调用失败'
+            logger.warn('群聊智能体流式调用失败', { agentId: agent.id, error: e instanceof Error ? e.message : String(e) })
+            const errMsg = '模型调用失败，请稍后重试'
             const errContent = `⚠️ ${agent.name} 调用失败：${errMsg}`
             await db.groupMessage.create({
               data: {
@@ -580,9 +581,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         // 8. 全部完成
         finish({ totalAgents, successAgents })
         } catch (e) {
-          send({ type: 'error', message: (e as Error).message })
+          logger.error('群聊流式消息发送失败', { error: e instanceof Error ? e.message : String(e) })
+          send({ type: 'error', message: '群聊消息发送失败，请稍后重试' })
           finish() // 补发 done 确保前端退出流式
-          logger.error('群聊流式消息发送失败', { error: (e as Error).message })
         } finally {
           controller.close()
         }

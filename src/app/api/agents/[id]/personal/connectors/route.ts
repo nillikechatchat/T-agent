@@ -43,6 +43,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     })
     return NextResponse.json({ connector }, { status: 201 })
   } catch (error) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 400 })
+    const message = error instanceof Error ? error.message : ''
+    const safeMessage = /^(连接器|Callback|clientId|clientSecret|URL|地址)/.test(message)
+      ? message
+      : '创建连接器失败，请检查输入'
+    return NextResponse.json({ error: safeMessage }, { status: 400 })
   }
 }

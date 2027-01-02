@@ -50,8 +50,8 @@ export async function GET(req: NextRequest) {
         deviceId: string
         message: string
       }>('/api/matrix/status', { method: 'GET' })
-    } catch (e) {
-      bridgeError = (e as Error).message
+    } catch {
+      bridgeError = '读取 Matrix Bridge 状态失败'
     }
   } else {
     bridgeError = 'Matrix Bridge 服务不可达（端口 3004 未监听），请先启动 docker-compose -f docker-compose.matrix.yml up -d'

@@ -69,6 +69,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const result = await localRuntime.dream.dream(id, { type, model })
     return NextResponse.json(result, { status: 201 })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    console.error('[dreams API] 造梦失败:', e instanceof Error ? e.message : e)
+    return NextResponse.json({ error: '造梦失败，请稍后再试' }, { status: 500 })
   }
 }

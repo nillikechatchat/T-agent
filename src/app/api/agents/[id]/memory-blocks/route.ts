@@ -46,7 +46,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     })
     return NextResponse.json({ block })
   } catch (error) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 400 })
+    const message = error instanceof Error ? error.message : ''
+    const safeMessage = /^(内容|标题|记忆|类型|标签|置顶)/.test(message)
+      ? message
+      : '更新记忆块失败，请检查输入'
+    return NextResponse.json({ error: safeMessage }, { status: 400 })
   }
 }
 

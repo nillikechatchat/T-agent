@@ -284,8 +284,8 @@ export async function GET(req: NextRequest) {
             },
             timestamp: now.toISOString(),
           })
-        } catch (e) {
-          if (!closed) send('error', { message: (e as Error).message })
+        } catch {
+          if (!closed) send('error', { message: '通知流处理异常，请稍后重试' })
         }
       }
 

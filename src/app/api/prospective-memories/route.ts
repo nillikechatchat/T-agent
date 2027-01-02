@@ -84,7 +84,11 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json(record, { status: 201 })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 400 })
+    const message = e instanceof Error ? e.message : ''
+    const safeMessage = /^(内容|标题|触发|上下文|重要|时间|标签)/.test(message)
+      ? message
+      : '创建前瞻记忆失败，请检查输入'
+    return NextResponse.json({ error: safeMessage }, { status: 400 })
   }
 }
 

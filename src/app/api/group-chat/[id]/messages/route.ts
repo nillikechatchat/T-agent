@@ -353,7 +353,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           }
         }
       } catch (e) {
-        const errMsg = (e as Error).message || '调用失败'
+        logger.warn('群聊智能体调用失败', { agentId: agent.id, error: e instanceof Error ? e.message : String(e) })
+        const errMsg = '模型调用失败，请稍后重试'
         await db.groupMessage.create({
           data: {
             groupConversationId: id,
