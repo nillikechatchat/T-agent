@@ -47,6 +47,18 @@ function bounded(value: unknown, max: number): string {
   return typeof value === 'string' ? value.slice(0, max) : ''
 }
 
+const MAX_INBOX_METADATA_BYTES = 16_000
+
+function serializeInboxMetadata(value: unknown): string {
+  if (!value || typeof value !== 'object') return '{}'
+  try {
+    const serialized = JSON.stringify(value)
+    return serialized.length <= MAX_INBOX_METADATA_BYTES ? serialized : '{}'
+  } catch {
+    return '{}'
+  }
+}
+
 function pick<T extends readonly string[]>(value: unknown, allowed: T, fallback: T[number]): T[number] {
   return typeof value === 'string' && (allowed as readonly string[]).includes(value)
     ? value as T[number]
@@ -218,7 +230,7 @@ export async function upsertInboxItem(input: UpsertInboxItemInput) {
     priority: pick(input.priority, INBOX_PRIORITIES, 'medium'),
     occurredAt: input.occurredAt ?? null,
     dueAt: input.dueAt ?? null,
-    metadata: JSON.stringify(input.metadata || {}),
+    metadata: serializeInboxMetadata(input.metadata),
   }
   if (!externalId) {
     return db.personalInboxItem.create({ data: { agentId: input.agentId, source, externalId, ...data } })

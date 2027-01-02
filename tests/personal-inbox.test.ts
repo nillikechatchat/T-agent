@@ -138,6 +138,18 @@ describe('personal inbox', () => {
     }))
   })
 
+  it('drops oversized metadata instead of persisting unbounded JSON', async () => {
+    await upsertInboxItem({
+      agentId: 'personal-1',
+      source: 'manual',
+      title: '事件',
+      metadata: { note: 'x'.repeat(20_000) },
+    })
+    expect(mocks.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ metadata: '{}' }),
+    })
+  })
+
   it('lists pending items and isolates by agent', async () => {
     await listInboxItems('personal-1', { limit: 20 })
     expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
