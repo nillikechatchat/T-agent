@@ -11,6 +11,8 @@ import {
   type McpCategory,
 } from '@/lib/mcp-catalog'
 
+const MAX_MCP_CATALOG_QUERY_LENGTH = 120
+
 export const dynamic = 'force-dynamic'
 
 // GET /api/mcp/catalog — 返回 MCP 服务器预置目录
@@ -29,7 +31,8 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url)
     const category = searchParams.get('category') as McpCategory | null
-    const q = searchParams.get('q')
+    const rawQ = searchParams.get('q')
+    const q = rawQ ? rawQ.trim().slice(0, MAX_MCP_CATALOG_QUERY_LENGTH) : null
     const onlyActive = searchParams.get('active') === 'true'
     const onlyStats = searchParams.get('stats') === 'true'
 

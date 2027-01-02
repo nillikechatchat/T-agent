@@ -7,6 +7,8 @@ import { db } from '@/lib/db'
 import type { RegistryEntry, RegistryServerDetail, UpdateInfo } from './types'
 
 const DEFAULT_REGISTRY_URL = 'https://registry.modelcontextprotocol.io'
+const MAX_SEARCH_QUERY_LENGTH = 120
+const MAX_SEARCH_CATEGORY_LENGTH = 64
 
 interface RegistrySearchResponse {
   servers: RegistryEntry[]
@@ -22,8 +24,10 @@ export class McpRegistryClient {
 
   async search(query: string, category?: string): Promise<RegistryEntry[]> {
     const params = new URLSearchParams()
-    if (query) params.set('q', query)
-    if (category) params.set('category', category)
+    const safeQuery = (query || '').trim().slice(0, MAX_SEARCH_QUERY_LENGTH)
+    const safeCategory = (category || '').trim().slice(0, MAX_SEARCH_CATEGORY_LENGTH)
+    if (safeQuery) params.set('q', safeQuery)
+    if (safeCategory) params.set('category', safeCategory)
 
     try {
       const resp = await fetch(`${this.baseUrl}/api/servers/search?${params.toString()}`, {
