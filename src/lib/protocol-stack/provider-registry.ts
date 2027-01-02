@@ -1,10 +1,10 @@
 import { db } from '@/lib/db'
 import type { ModelProviderData, ModelInfo, ProviderType } from '@/lib/protocol-stack/types'
-import { decryptApiKey, encryptApiKey, isSSRFSafe } from '@/lib/crypto'
+import { decryptApiKey, encryptApiKey, isModelProviderUrlSafe } from '@/lib/crypto'
 
 export async function addProvider(data: ModelProviderData) {
-  if (data.baseUrl && !isSSRFSafe(data.baseUrl)) {
-    throw new Error('服务商 baseUrl 不安全：仅支持 HTTP(S) 且禁止内网/元数据地址')
+  if (data.baseUrl && !isModelProviderUrlSafe(data.baseUrl)) {
+    throw new Error('服务商 baseUrl 不安全：仅支持 HTTP(S) 且禁止云元数据地址')
   }
   return db.modelProvider.create({
     data: {
@@ -18,8 +18,8 @@ export async function addProvider(data: ModelProviderData) {
 }
 
 export async function updateProvider(id: string, data: Partial<ModelProviderData>) {
-  if (data.baseUrl !== undefined && data.baseUrl && !isSSRFSafe(data.baseUrl)) {
-    throw new Error('服务商 baseUrl 不安全：仅支持 HTTP(S) 且禁止内网/元数据地址')
+  if (data.baseUrl !== undefined && data.baseUrl && !isModelProviderUrlSafe(data.baseUrl)) {
+    throw new Error('服务商 baseUrl 不安全：仅支持 HTTP(S) 且禁止云元数据地址')
   }
   return db.modelProvider.update({
     where: { id },
@@ -65,7 +65,7 @@ export async function checkProviderHealth(providerId: string): Promise<{ ok: boo
   if (!provider) return { ok: false, latencyMs: 0, error: 'Provider not found' }
   const start = Date.now()
   try {
-    if (!isSSRFSafe(provider.baseUrl)) {
+    if (!isModelProviderUrlSafe(provider.baseUrl)) {
       const latencyMs = Date.now() - start
       const error = '服务商 baseUrl 不安全'
       await db.modelProvider.update({
