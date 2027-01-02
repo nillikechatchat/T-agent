@@ -6,23 +6,13 @@ import { rateLimit } from '@/lib/rate-limit'
 import { enforceUsageQuota } from '@/lib/quota-response'
 import { logger } from '@/lib/logger'
 import { readJsonBody } from '@/lib/json-body'
+import type { RunEdge, RunNode } from '@/lib/workflow-run-input'
+import { parseWorkflowRunBody, truncateWorkflowNodeInput } from '@/lib/workflow-run-input'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
 // 工作流真实执行：拓扑排序后链式调用 LLM，节点间传递输出
-interface RunNode {
-  id: string
-  agentId: string
-  agentName: string
-  agentType: string
-  config: { temperature: number; maxTokens: number }
-}
-
-interface RunEdge {
-  from: string
-  to: string
-}
 
 // 拓扑排序（Kahn 算法）
 function topoSort(nodes: RunNode[], edges: RunEdge[]): RunNode[] {
@@ -76,35 +66,9 @@ export async function POST(req: NextRequest) {
 
     const parsed = await readJsonBody<Record<string, unknown>>(req)
     if (!parsed.ok) return parsed.response
-    const body = parsed.body
-    const { nodes = [], edges = [], input = '', workflowName = '未命名工作流', workflowId } = body as {
-      nodes: RunNode[]
-      edges: RunEdge[]
-      input: string
-      workflowName: string
-      workflowId?: string
-    }
-
-    if (!Array.isArray(nodes) || !Array.isArray(edges) || !nodes.length) {
-      return NextResponse.json({ error: '工作流节点与边格式错误' }, { status: 400 })
-    }
-    if (nodes.length > 30 || edges.length > 100) {
-      return NextResponse.json({ error: '单次执行最多支持 30 个节点与 100 条边' }, { status: 400 })
-    }
-    if (typeof input !== 'string' || input.length > 20_000 || typeof workflowName !== 'string' || workflowName.length > 120) {
-      return NextResponse.json({ error: '输入或工作流名称不合法' }, { status: 400 })
-    }
-    if (workflowId !== undefined && (typeof workflowId !== 'string' || workflowId.length > 128)) {
-      return NextResponse.json({ error: 'workflowId 不合法' }, { status: 400 })
-    }
-    if (!nodes.every((node) => node && typeof node === 'object' && typeof node.id === 'string' && node.id.length <= 128 &&
-        typeof node.agentId === 'string' && node.agentId.length <= 128 &&
-        typeof node.agentName === 'string' && node.agentName.length <= 128 &&
-        typeof node.agentType === 'string' && node.agentType.length <= 64) ||
-      !edges.every((edge) => edge && typeof edge === 'object' && typeof edge.from === 'string' &&
-        typeof edge.to === 'string' && edge.from.length <= 128 && edge.to.length <= 128)) {
-      return NextResponse.json({ error: '工作流节点与边字段不合法' }, { status: 400 })
-    }
+    const parsedInput = parseWorkflowRunBody(parsed.body)
+    if (!parsedInput.ok) return NextResponse.json({ error: parsedInput.error }, { status: 400 })
+    const { nodes, edges, input, workflowName, workflowId } = parsedInput.value
 
     if (workflowId) {
       const workflow = await db.workflow.findUnique({ where: { id: workflowId }, select: { createdBy: true } })
@@ -181,6 +145,8 @@ export async function POST(req: NextRequest) {
           ? upstreamOutputs[0]
           : upstreamOutputs.map((o, idx) => `【输入 ${idx + 1}】\n${o}`).join('\n\n')
       }
+      // 多上游输出拼接可能放大到数百 KB；限制节点实际输入，防止 token 账单失控。
+      nodeInput = truncateWorkflowNodeInput(nodeInput)
 
       const nodeStart = Date.now()
       try {
