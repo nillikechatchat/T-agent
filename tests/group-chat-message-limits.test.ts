@@ -42,4 +42,20 @@ describe('group chat message resource limits', () => {
     expect(res.status).toBe(400)
     expect(mocks.findUnique).not.toHaveBeenCalled()
   })
+
+  it('rejects malformed JSON bodies with 400 instead of 500', async () => {
+    const malformed = new NextRequest('http://localhost/api/group-chat/g1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{bad json',
+    })
+    const arrayBody = new NextRequest('http://localhost/api/group-chat/g1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '[]',
+    })
+    expect((await POST(malformed, context)).status).toBe(400)
+    expect((await POST(arrayBody, context)).status).toBe(400)
+    expect(mocks.findUnique).not.toHaveBeenCalled()
+  })
 })

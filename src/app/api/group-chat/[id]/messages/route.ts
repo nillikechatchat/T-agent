@@ -167,8 +167,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   try {
     const { id } = await params
-    const body = await req.json()
-    const { content } = body ?? {}
+    let body: unknown
+    try {
+      body = await req.json()
+    } catch {
+      return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: '请求体必须是 JSON 对象' }, { status: 400 })
+    }
+    const { content } = body as { content?: unknown }
 
     if (!content || typeof content !== 'string' || !content.trim()) {
       return NextResponse.json({ error: '消息内容不能为空' }, { status: 400 })

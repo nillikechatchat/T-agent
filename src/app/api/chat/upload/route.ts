@@ -5,8 +5,8 @@ import path from 'path'
 import { randomBytes } from 'crypto'
 import { validateUploadedFile } from '@/lib/security'
 import { requireSession } from '@/lib/session-guard'
-import { TIMEOUT } from '@/lib/constants'
 import { rateLimit } from '@/lib/rate-limit'
+import { logger } from '@/lib/logger'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -63,6 +63,7 @@ export async function POST(req: NextRequest) {
         : `已上传文件「${fileName}」（${(file.size / 1024).toFixed(1)}KB）。`,
     })
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    logger.error('聊天文件上传失败', { error: e instanceof Error ? e.message : String(e) })
+    return NextResponse.json({ error: '文件上传失败，请稍后重试' }, { status: 500 })
   }
 }
