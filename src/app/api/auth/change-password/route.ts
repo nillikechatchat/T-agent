@@ -10,6 +10,7 @@ import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
 import { validatePasswordStrength } from '@/lib/password-policy'
 import { rateLimit } from '@/lib/rate-limit'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,18 +27,16 @@ export async function POST(req: NextRequest) {
   if (limited) return limited
 
   // 2. 解析请求体
-  let body: { currentPassword?: string; newPassword?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-  }
-  const { currentPassword, newPassword } = body
+  const parsed = await readJsonBody<{ currentPassword?: unknown; newPassword?: unknown }>(req)
+  if (!parsed.ok) return parsed.response
+  const { currentPassword, newPassword } = parsed.body
   if (
     typeof currentPassword !== 'string' ||
     typeof newPassword !== 'string' ||
     !currentPassword ||
-    !newPassword
+    !newPassword ||
+    currentPassword.length > 512 ||
+    newPassword.length > 512
   ) {
     return NextResponse.json({ error: '当前密码和新密码必填' }, { status: 400 })
   }

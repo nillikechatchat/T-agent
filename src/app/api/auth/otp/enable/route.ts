@@ -8,6 +8,7 @@ import {
 import { requireSession } from '@/lib/session-guard'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,13 +23,9 @@ export async function POST(req: NextRequest) {
   if (!sessionCheck.ok) return sessionCheck.response
 
   // 2. 解析请求体
-  let body: { secret?: string; token?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-  }
-  const { secret, token } = body
+  const parsed = await readJsonBody<{ secret?: unknown; token?: unknown }>(req)
+  if (!parsed.ok) return parsed.response
+  const { secret, token } = parsed.body
   if (!secret || !token) {
     return NextResponse.json({ error: 'secret 和 token 必填' }, { status: 400 })
   }

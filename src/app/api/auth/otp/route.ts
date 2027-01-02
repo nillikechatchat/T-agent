@@ -11,6 +11,7 @@ import {
   recordChallengeFailure,
   verifyLoginChallenge,
 } from '@/lib/login-challenge'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,18 +19,25 @@ export const dynamic = 'force-dynamic'
 // 请求体：{ userId, otpToken, challengeToken }
 // challengeToken 由 /api/auth/login 在密码校验通过后签发，一次性有效。
 export async function POST(req: NextRequest) {
-  let body: { userId?: string; otpToken?: string; challengeToken?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-  }
-  const { userId, otpToken, challengeToken } = body
+  const parsed = await readJsonBody<{
+    userId?: unknown
+    otpToken?: unknown
+    challengeToken?: unknown
+  }>(req)
+  if (!parsed.ok) return parsed.response
+  const { userId, otpToken, challengeToken } = parsed.body
 
   if (!userId || !otpToken) {
     return NextResponse.json({ error: 'userId 和 otpToken 必填' }, { status: 400 })
   }
   if (typeof userId !== 'string' || typeof otpToken !== 'string') {
+    return NextResponse.json({ error: '请求参数格式错误' }, { status: 400 })
+  }
+  if (userId.length > 128 || otpToken.length > 32) {
+    return NextResponse.json({ error: '请求参数格式错误' }, { status: 400 })
+  }
+  const challenge = typeof challengeToken === 'string' ? challengeToken : undefined
+  if (challenge && challenge.length > 256) {
     return NextResponse.json({ error: '请求参数格式错误' }, { status: 400 })
   }
   if (!/^\d{6}$/.test(otpToken.trim())) {
@@ -44,7 +52,7 @@ export async function POST(req: NextRequest) {
   if (limited) return limited
 
   // 必须持有密码校验后签发的挑战令牌，否则视为未通过第一因素
-  if (!(await verifyLoginChallenge(challengeToken, userId))) {
+  if (!(await verifyLoginChallenge(challenge, userId))) {
     await recordAudit({
       action: 'auth.otp.failed',
       resource: `user:${userId}`,
@@ -68,7 +76,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (!verifyOTP(otpToken, user.otpSecret)) {
-    const remaining = await recordChallengeFailure(challengeToken)
+    const remaining = await recordChallengeFailure(challenge)
     if (remaining === 0) {
       return NextResponse.json(
         { error: '验证码错误次数过多，请重新输入密码', code: 'CHALLENGE_EXHAUSTED' },
@@ -86,7 +94,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 验证成功：消费挑战令牌（一次性）
-  await consumeLoginChallenge(challengeToken, userId)
+  await consumeLoginChallenge(challenge, userId)
 
   await db.user.update({
     where: { id: user.id },

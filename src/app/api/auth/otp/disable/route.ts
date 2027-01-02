@@ -5,6 +5,7 @@ import { requireSession } from '@/lib/session-guard'
 import { recordAudit } from '@/lib/protocol-stack/audit-log'
 import { resolveClientIp } from '@/lib/client-ip'
 import { rateLimit } from '@/lib/rate-limit'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,14 +22,10 @@ export async function POST(req: NextRequest) {
   if (limited) return limited
 
   // 2. 解析请求体
-  let body: { password?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-  }
-  const { password } = body
-  if (!password) {
+  const parsed = await readJsonBody<{ password?: unknown }>(req)
+  if (!parsed.ok) return parsed.response
+  const { password } = parsed.body
+  if (typeof password !== 'string' || !password || password.length > 512) {
     return NextResponse.json({ error: '密码必填' }, { status: 400 })
   }
 

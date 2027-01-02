@@ -15,6 +15,7 @@ import {
   recordChallengeFailure,
   verifyLoginChallenge,
 } from '@/lib/login-challenge'
+import { readJsonBody } from '@/lib/json-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,17 +26,24 @@ export const dynamic = 'force-dynamic'
 // 不匹配返回 401
 export async function POST(req: NextRequest) {
   // 1. 解析请求体
-  let body: { userId?: string; recoveryCode?: string; challengeToken?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return NextResponse.json({ error: '请求体格式错误' }, { status: 400 })
-  }
-  const { userId, recoveryCode, challengeToken } = body
+  const parsed = await readJsonBody<{
+    userId?: unknown
+    recoveryCode?: unknown
+    challengeToken?: unknown
+  }>(req)
+  if (!parsed.ok) return parsed.response
+  const { userId, recoveryCode, challengeToken } = parsed.body
   if (!userId || !recoveryCode) {
     return NextResponse.json({ error: 'userId 和 recoveryCode 必填' }, { status: 400 })
   }
   if (typeof userId !== 'string' || typeof recoveryCode !== 'string') {
+    return NextResponse.json({ error: '请求参数格式错误' }, { status: 400 })
+  }
+  if (userId.length > 128 || recoveryCode.length > 128) {
+    return NextResponse.json({ error: '请求参数格式错误' }, { status: 400 })
+  }
+  const challenge = typeof challengeToken === 'string' ? challengeToken : undefined
+  if (challenge && challenge.length > 256) {
     return NextResponse.json({ error: '请求参数格式错误' }, { status: 400 })
   }
 
@@ -47,7 +55,7 @@ export async function POST(req: NextRequest) {
   if (limited) return limited
 
   // 恢复码同样必须先通过密码环节：没有有效挑战令牌一律拒绝
-  if (!(await verifyLoginChallenge(challengeToken, userId))) {
+  if (!(await verifyLoginChallenge(challenge, userId))) {
     await recordAudit({
       action: 'auth.recovery.used',
       resource: `user:${userId}`,
@@ -76,7 +84,7 @@ export async function POST(req: NextRequest) {
   // 3. 校验恢复码
   const matchedIndex = await verifyRecoveryCode(recoveryCode, user.otpRecoveryCodes)
   if (matchedIndex < 0) {
-    const remaining = await recordChallengeFailure(challengeToken)
+    const remaining = await recordChallengeFailure(challenge)
     await recordAudit({
       action: 'auth.recovery.used',
       userId: user.id,
@@ -95,7 +103,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 恢复码校验通过：消费挑战令牌（一次性）
-  await consumeLoginChallenge(challengeToken, userId)
+  await consumeLoginChallenge(challenge, userId)
 
   // 4. 删除该恢复码（一次性使用），同时记录最后登录时间
   const newHashedCodes = removeRecoveryCodeByIndex(user.otpRecoveryCodes, matchedIndex)
