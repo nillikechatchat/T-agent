@@ -3,11 +3,12 @@ import { createA2AServer } from '@/lib/a2a/server'
 import type { A2AMessage } from '@/lib/a2a/types'
 import { authorizeA2ARequest } from '@/lib/a2a/auth'
 import { logger } from '@/lib/logger'
+import { normalizeA2AAgentId } from '@/lib/a2a-request-input'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(req: NextRequest) {
-  const agentId = req.nextUrl.searchParams.get('agentId') || 'default'
+  const agentId = normalizeA2AAgentId(req.nextUrl.searchParams.get('agentId'))
   try {
     const authorization = await authorizeA2ARequest(req, agentId)
     if (!authorization.ok) return authorization.response

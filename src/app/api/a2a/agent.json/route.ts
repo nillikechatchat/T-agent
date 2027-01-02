@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createA2AServer } from '@/lib/a2a/server'
 import { db } from '@/lib/db'
+import { normalizeA2AAgentId } from '@/lib/a2a-request-input'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(req: NextRequest) {
-  const agentId = req.nextUrl.searchParams.get('agentId') || 'default'
+  const agentId = normalizeA2AAgentId(req.nextUrl.searchParams.get('agentId'))
   const config = await db.a2AConfig.findUnique({ where: { agentId } })
   if (!config?.enabled) {
     return NextResponse.json({ error: 'A2A 服务未启用' }, { status: 404 })

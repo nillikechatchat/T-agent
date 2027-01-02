@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createA2AServer } from '@/lib/a2a/server'
 import { authorizeA2ARequest } from '@/lib/a2a/auth'
+import { isSafeA2ATaskId, normalizeA2AAgentId } from '@/lib/a2a-request-input'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,7 +10,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
-  const agentId = req.nextUrl.searchParams.get('agentId') || 'default'
+  const agentId = normalizeA2AAgentId(req.nextUrl.searchParams.get('agentId'))
+  if (!isSafeA2ATaskId(id)) {
+    return NextResponse.json({ error: 'task not found' }, { status: 404 })
+  }
   const authorization = await authorizeA2ARequest(req, agentId)
   if (!authorization.ok) return authorization.response
   const baseUrl = `${req.nextUrl.protocol}//${req.nextUrl.host}`
@@ -34,7 +38,10 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params
-  const agentId = req.nextUrl.searchParams.get('agentId') || 'default'
+  const agentId = normalizeA2AAgentId(req.nextUrl.searchParams.get('agentId'))
+  if (!isSafeA2ATaskId(id)) {
+    return NextResponse.json({ error: 'task not found' }, { status: 404 })
+  }
   const authorization = await authorizeA2ARequest(req, agentId)
   if (!authorization.ok) return authorization.response
   const baseUrl = `${req.nextUrl.protocol}//${req.nextUrl.host}`
