@@ -4,6 +4,8 @@
 // 服务端到服务端调用，不走 Caddy，无需 XTransformPort
 // ====================================================
 
+import { logger } from '@/lib/logger'
+
 /** Bridge 服务地址（mini-services/matrix-bridge，端口 3004） */
 const BRIDGE_BASE_URL =
   process.env.MATRIX_BRIDGE_URL || 'http://localhost:3004'
@@ -30,8 +32,9 @@ export async function callBridge<T = unknown>(
     })
   } catch (e) {
     // fetch 网络错误（bridge 未启动 / 端口未监听）
+    logger.error('无法连接 Matrix Bridge 服务', { path, error: e instanceof Error ? e.message : String(e) })
     throw new Error(
-      `无法连接 Matrix Bridge 服务 (${BRIDGE_BASE_URL})，请确认 mini-service 已启动：${(e as Error).message}`
+      'Matrix Bridge 服务暂不可用，请确认桥接服务已启动'
     )
   }
 
@@ -42,13 +45,19 @@ export async function callBridge<T = unknown>(
   } catch {
     // 非 JSON 响应
     if (!res.ok) {
-      throw new Error(`Bridge ${path} 返回 ${res.status} ${res.statusText}`)
+      logger.error('Matrix Bridge 返回非 JSON 响应', { path, status: res.status })
+      const err = new Error('Matrix Bridge 服务响应异常') as Error & { status?: number }
+      err.status = res.status
+      throw err
     }
     return undefined as unknown as T
   }
 
   if (!res.ok) {
-    const errMsg = data?.error || `Bridge ${path} 失败 (${res.status})`
+    const errMsg = typeof data?.error === 'string' && data.error.length <= 200
+      ? data.error
+      : 'Matrix Bridge 请求失败，请稍后重试'
+    logger.error('Matrix Bridge 请求失败', { path, status: res.status, errcode: data?.errcode })
     const err = new Error(errMsg) as Error & { errcode?: string; status?: number }
     if (data?.errcode) err.errcode = data.errcode
     err.status = res.status
