@@ -83,4 +83,26 @@ describe('workflow run hardening', () => {
     expect(res.status).toBe(400)
     expect(mocks.deleteManyRuns).not.toHaveBeenCalled()
   })
+
+  it('rejects executing a workflow owned by another user', async () => {
+    mocks.findUniqueWorkflow.mockResolvedValue({ createdBy: 'other-user' })
+    const res = await runWorkflow(jsonRequest('http://localhost/api/workflows/run', {
+      nodes: [{ id: 'n1', agentId: 'a1', agentName: 'Analyst', agentType: 'assistant' }],
+      edges: [],
+      workflowId: 'wf-1',
+    }))
+    expect(res.status).toBe(403)
+    expect(mocks.findManyAgents).not.toHaveBeenCalled()
+    expect(mocks.chatCompletion).not.toHaveBeenCalled()
+  })
+
+  it('rejects workflows referencing agents the user cannot access', async () => {
+    mocks.findManyAgents.mockResolvedValue([])
+    const res = await runWorkflow(jsonRequest('http://localhost/api/workflows/run', {
+      nodes: [{ id: 'n1', agentId: 'a1', agentName: 'Analyst', agentType: 'assistant' }],
+      edges: [],
+    }))
+    expect(res.status).toBe(404)
+    expect(mocks.chatCompletion).not.toHaveBeenCalled()
+  })
 })
